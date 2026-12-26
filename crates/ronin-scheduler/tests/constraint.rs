@@ -77,17 +77,26 @@ fn regexp_matches_and_invalid_patterns_fail() {
 }
 
 // req: SCH-002, ARC-6 (request limits, Task 6: a pattern reads as Go's
-// `regexp` does, as in a filter, and one that would take long to compile
-// matches nothing)
+// `regexp` does, as in a filter; one that a filter has no room for still
+// matches, and one that would take long to compile matches nothing)
 #[test]
 fn a_regexp_is_read_as_in_a_filter() {
     assert!(holds("7", "regexp", r"^\d$"));
     assert!(!holds("\u{663}", "regexp", r"^\d$"), "an Arabic digit");
     assert!(holds("A", "regexp", r"^\101$"));
-    assert!(holds("a", "regexp", &r"\pL*".repeat(2)));
+    // More than the 256 KiB of a filter's: a stored job may have it.
+    assert!(holds("abcdefgh", "regexp", &r"\pL".repeat(8)));
+    assert!(holds("a", "regexp", "(?:a{100}){0,1000}"));
+    let begun = std::time::Instant::now();
+    assert!(!holds(
+        "a".repeat(17).as_str(),
+        "regexp",
+        &r"\pL".repeat(17)
+    ));
     assert!(!holds("a", "regexp", &r"\pL*".repeat(8500)));
-    // Short, but more than 256 KiB compiled.
-    assert!(!holds("a", "regexp", "(?:a{100}){0,1000}"));
+    // Short, but more than 10 MiB compiled.
+    assert!(!holds("a", "regexp", "(?:a{1000}){0,1000}"));
+    assert!(begun.elapsed() < std::time::Duration::from_secs(5));
 }
 
 // req: SCH-002 (constraint operators)

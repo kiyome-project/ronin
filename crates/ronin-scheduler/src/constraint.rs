@@ -8,8 +8,9 @@
 //! both sides are integers or both are floats, lexical otherwise. Sets are
 //! comma-separated; items are trimmed. Values with units (`2 GiB`,
 //! `1500 MHz`) compare within their base unit (see [`crate::units`]);
-//! across base units they never match. A `regexp` reads as Go's does, within
-//! the limits of a filter ([`filter::compile`]); one over them matches nothing.
+//! across base units they never match. A `regexp` reads as Go's does, with a
+//! filter's budget for the time to compile it ([`filter::compile`]) and up to
+//! 10 MiB compiled; one over either matches nothing.
 //!
 //! A node without the left value matches only `!=` and `is_not_set` (the
 //! docs: "The default behavior for `!=` is to include nodes that don't
@@ -28,8 +29,10 @@ use crate::interp::resolve;
 use crate::units::quantity;
 use crate::version::VersionReq;
 
-/// The compiled size limit of a pattern, in bytes: that of a filter's.
-const REGEX_SIZE: usize = 256 * 1024;
+/// The compiled size limit of a pattern, in bytes: the default of the crate
+/// `regex`, not the 256 KiB of a filter's. A pattern of a stored job over it
+/// matches no node any more, which stops the allocations of a system job.
+const REGEX_SIZE: usize = 10 << 20;
 
 /// Checks constraints against nodes, compiling each pattern once.
 #[derive(Debug, Default)]
