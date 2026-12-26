@@ -956,8 +956,9 @@ async fn a_founder_that_gives_up_is_free_again() {
     s.log.allow_bootstrap(9).unwrap();
 }
 
-// req: RFT-004 (a bootstrap that openraft refuses is tried again with the same
-// ID; until then the server agrees to no other. One that stops starts none)
+// req: RFT-004 (a bootstrap that fails, but not since another server's vote is
+// here, is tried again with the same ID; until then the server agrees to no
+// other. One that stops starts none)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refused_bootstrap_is_tried_again() {
     let dirs = dirs();

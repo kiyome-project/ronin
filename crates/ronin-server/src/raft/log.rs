@@ -29,8 +29,9 @@
 //!   before it initializes the group; a follower adopts it from the
 //!   leader of its own membership (the RPC listener); a group without one gets it through the
 //!   log ([`RaftLog::propose_group`]), and every server takes the first one
-//!   it applies. It is never overwritten. The file counts only with an
-//!   initialized log: beside an empty `raft.db` it is a crashed bootstrap's
+//!   it applies. It is never overwritten. Only a founder whose start openraft
+//!   refuses forgets the one it made (raft hardening plan Q6). The file counts
+//!   only with an initialized log: beside an empty `raft.db` it is a crashed bootstrap's
 //!   and is deleted, and without `raft.db` the server does not start.
 //! - **Purge (raft safety plan Q11).** openraft purges the log while the
 //!   snapshot that covers it is still being installed. [`durable::pair`]
@@ -108,7 +109,7 @@ use std::time::{Duration, Instant};
 
 use kiyome_core::{Clock, IdGen};
 use kiyome_raft::durable::{self, StartError};
-use kiyome_raft::log_store::{RedbLogStore, StoreError};
+use kiyome_raft::log_store::RedbLogStore;
 use kiyome_raft::network::{StreamNetworkFactory, frame_len};
 use kiyome_raft::openraft::error::{ClientWriteError, Fatal, InitializeError, RaftError};
 use kiyome_raft::openraft::storage::{RaftLogReader, RaftLogStorage, RaftStateMachine};
@@ -311,16 +312,26 @@ pub enum OpenError {
     /// The data directory.
     #[error("data directory: {0}")]
     Io(#[from] io::Error),
-    /// The log store.
-    #[error("raft log store: {0}")]
-    Store(#[from] StoreError),
+    /// The log store, at this path, cannot be read; and the [`way_out`].
+    #[error(
+        "raft log store {0}: {1}. The file may still be good: another agent may run on this \
+         directory, the disk or the access rights may be at fault, or another ronin version may \
+         read it. If it is damaged, first copy it elsewhere: it may hold the only copy of the \
+         last writes. An older copy of it does not do: it has forgotten votes. {2}"
+    )]
+    Store(
+        PathBuf,
+        #[source] Box<dyn std::error::Error + Send + Sync>,
+        String,
+    ),
     /// The state machine's snapshots.
     #[error(transparent)]
     Machine(#[from] MachineError),
     /// The log and the snapshots do not fit together, or cannot be read.
     #[error("raft log: {0}")]
     Start(#[from] Box<StartError<u64>>),
-    /// The log is purged beyond the snapshots; and the [`way_out`].
+    /// The log is purged beyond the snapshots, or none of them covers the
+    /// state; and the [`way_out`].
     #[error("raft log: {0}. {1}")]
     LostSnapshot(Box<StartError<u64>>, String),
     /// A group ID or snapshots without the log they belong to; and the
@@ -400,9 +411,17 @@ pub fn way_out(server: &Path, lost: &str) -> String {
 pub(crate) struct GroupFile {
     group: Group,
     dir: PathBuf,
-    /// Whether `group` is known but not in the file yet. Held while the
-    /// file is written, so the file and `group` agree.
-    unstored: Arc<Mutex<bool>>,
+    /// Held while the file is written, so the file and `group` agree.
+    kept: Arc<Mutex<Kept>>,
+}
+
+/// What is known of a [`GroupFile`]'s group.
+#[derive(Debug, Default)]
+struct Kept {
+    /// It is not in the file yet.
+    unstored: bool,
+    /// This server created it, and did not join it.
+    founded: bool,
 }
 
 impl GroupFile {
@@ -411,7 +430,7 @@ impl GroupFile {
         Self {
             group: Group::default(),
             dir: dir.to_path_buf(),
-            unstored: Arc::default(),
+            kept: Arc::default(),
         }
     }
 
@@ -443,13 +462,13 @@ impl GroupFile {
     /// a leader that knew none would propose another. Says both to `say`,
     /// once, since a group is taken once.
     pub(crate) fn join(&self, id: [u8; GROUP_LEN], say: impl Fn(&str)) -> bool {
-        let mut unstored = self.lock();
+        let mut kept = self.lock();
         if !self.group.set(id) {
             return false;
         }
         say(&format!("raft: joined group {}", group_hex(&id)));
         if let Err(e) = self.write(&id) {
-            *unstored = true;
+            kept.unstored = true;
             say(&format!("raft: cannot store the Raft group: {e}"));
         }
         true
@@ -457,9 +476,11 @@ impl GroupFile {
 
     /// Stores a group that could not be stored before.
     fn keep(&self) {
-        let mut unstored = self.lock();
-        if *unstored && let Some(id) = self.group.get() {
-            *unstored = self.write(&id).is_err();
+        let mut kept = self.lock();
+        if kept.unstored
+            && let Some(id) = self.group.get()
+        {
+            kept.unstored = self.write(&id).is_err();
         }
     }
 
@@ -468,7 +489,7 @@ impl GroupFile {
     /// if the server still `may` start one once it is stored; else none is
     /// known or stored, and this server may join another group.
     fn found(&self, may: impl Fn() -> Result<(), &'static str>) -> io::Result<()> {
-        let _unstored = self.lock();
+        let mut kept = self.lock();
         let may = || may().map_err(io::Error::other);
         if self.group.get().is_some() {
             return may();
@@ -478,17 +499,39 @@ impl GroupFile {
             // One that stays is overwritten by the next ID, or deleted at the
             // next start. But if a vote is stored before that start, it reads
             // as this server's group.
-            let _ = std::fs::remove_file(self.dir.join("raft-group"))
-                .and_then(|()| std::fs::File::open(&self.dir)?.sync_all());
+            let _ = self.delete();
             return Err(e);
         }
         // Unknown, under the lock every setter holds.
-        let _ = self.group.set(id);
+        kept.founded = self.group.set(id);
         Ok(())
     }
 
-    fn lock(&self) -> MutexGuard<'_, bool> {
-        self.unstored.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Forgets the ID that this server created, in memory and in the file:
+    /// only once it is certain that no membership was stored with it. One that
+    /// it joined stays.
+    fn forget(&self) -> io::Result<()> {
+        let mut kept = self.lock();
+        if !std::mem::take(&mut kept.founded) {
+            return Ok(());
+        }
+        self.group.clear();
+        self.delete().map_err(|e| {
+            io::Error::other(format!(
+                "this server started no Raft group, but cannot delete its ID in {}: {e}; unless \
+                 the server joins a group first, delete that file before the next start",
+                self.dir.join("raft-group").display()
+            ))
+        })
+    }
+
+    fn delete(&self) -> io::Result<()> {
+        std::fs::remove_file(self.dir.join("raft-group"))?;
+        std::fs::File::open(&self.dir)?.sync_all()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn write(&self, id: &[u8; GROUP_LEN]) -> io::Result<()> {
@@ -508,11 +551,16 @@ impl GroupFile {
 /// Why the log and the snapshots in `server` do not go together.
 fn unpaired(e: StartError<u64>, server: &Path) -> OpenError {
     match e {
-        StartError::Purged { .. } => {
+        StartError::Purged { .. } | StartError::NoSnapshot { .. } => {
             OpenError::LostSnapshot(Box::new(e), way_out(server, "snapshot"))
         }
-        e => Box::new(e).into(),
+        e @ StartError::Storage(_) => Box::new(e).into(),
     }
+}
+
+/// Why the log store in `server` cannot be read.
+fn unreadable(e: impl Into<Box<dyn std::error::Error + Send + Sync>>, server: &Path) -> OpenError {
+    OpenError::Store(server.join("raft.db"), e.into(), way_out(server, "raft.db"))
 }
 
 /// Whether `store` holds a vote or a log, as openraft's `is_initialized`
@@ -552,7 +600,8 @@ async fn note_named(
 struct MayBootstrap {
     /// It founds one itself: nobody else, for as long as that takes.
     founding: bool,
-    /// The last other server it let, and when.
+    /// The last other server it let, or whose vote stopped its own start, and
+    /// when.
     agreed: Option<(u64, Instant)>,
 }
 
@@ -615,7 +664,25 @@ impl Founding<'_> {
             return Err(IN_A_GROUP.into());
         }
         self.name_group()?;
-        let started = raft.initialize(members).await;
+        self.start(members).await
+    }
+
+    /// Starts the group with `members`. If openraft does not allow it, another
+    /// server's vote came after the last look at Raft, and no membership was
+    /// stored: the ID this server made is forgotten, so that it can join that
+    /// one's group (raft hardening plan Q6). After any other error a membership
+    /// may be stored with it.
+    async fn start(&self, members: BTreeMap<u64, BasicNode>) -> Result<(), String> {
+        let started = self.log.raft.initialize(members).await;
+        if let Err(RaftError::APIError(InitializeError::NotAllowed(e))) = &started {
+            // The ID kept other bootstraps away; now this does, until that
+            // server's log is here.
+            let by = e.vote.leader_id.node_id;
+            self.log.may_bootstrap().agreed = Some((by, Instant::now()));
+            if let Err(e) = self.log.groups.forget() {
+                stderr(&format!("raft: {e}"));
+            }
+        }
         started.map_err(|e| e.to_string())
     }
 
@@ -803,8 +870,9 @@ impl RaftLog {
         if group.try_exists()? && !db.try_exists()? {
             return Err(OpenError::LostLog(db, way_out(&dir, "file")));
         }
-        let mut store = RedbLogStore::open(&db)?;
-        let (initialized, last_log) = initialized(&mut store).await.map_err(Box::new)?;
+        let mut store = RedbLogStore::open(&db).map_err(|e| unreadable(e, &dir))?;
+        let read = initialized(&mut store).await;
+        let (initialized, last_log) = read.map_err(|e| unreadable(e, &dir))?;
         let groups = if initialized {
             GroupFile::open(&dir)?
         } else {
@@ -839,7 +907,8 @@ impl RaftLog {
             }
         }
         let archives = Archives::open(&dir, deps.limits)?;
-        note_named(&mut store, &archives).await.map_err(Box::new)?;
+        let noted = note_named(&mut store, &archives).await;
+        noted.map_err(|e| unreadable(e, &dir))?;
         machine.archives = Some(archives.clone());
         // `raft.db`, `snapshots`, `restores` and `server` itself are there for good
         // before anything relies on them, and the group file is gone.
@@ -1715,6 +1784,14 @@ mod tests {
 
     /// Raft node 2 on `dir`: alone in its group with `bootstrap`, else in none.
     async fn open(dir: &Path, bootstrap: bool) -> (Arc<RaftLog>, watch::Receiver<Leadership>) {
+        try_open(dir, bootstrap).await.unwrap()
+    }
+
+    /// [`open`], or why it does not.
+    async fn try_open(
+        dir: &Path,
+        bootstrap: bool,
+    ) -> Result<(Arc<RaftLog>, watch::Receiver<Leadership>), OpenError> {
         let clock = Arc::new(SystemClock::new());
         let env = Env::new(
             clock.clone(),
@@ -1734,7 +1811,7 @@ mod tests {
             bootstrap,
             ..RaftLogConfig::default()
         };
-        RaftLog::open(config, deps).await.unwrap()
+        RaftLog::open(config, deps).await
     }
 
     /// Raft node 2 on `dir`, which leads its group alone, changed by `change`
@@ -2072,6 +2149,130 @@ mod tests {
         assert_eq!(log.group().get(), None);
         assert!(!dir.path().join("server/raft-group").exists());
         log.shutdown().await;
+    }
+
+    /// Has server 9's vote reach the founder after its last look at Raft, and
+    /// `founding` start its group, which openraft refuses.
+    async fn overtaken(founding: &Founding<'_>) {
+        let vote = VoteRequest::new(Vote::new(1, 9), None);
+        founding.log.raft.vote(vote).await.unwrap();
+        let alone = BTreeMap::from([(2, BasicNode::default())]);
+        let why = founding.start(alone).await.unwrap_err();
+        assert!(why.starts_with("not allowed to initialize"), "{why}");
+    }
+
+    // req: RFT-004 (raft hardening Q6: a founder whose start openraft refuses
+    // forgets the ID it made, so that another group can take it in; for a while
+    // it agrees only with the server that reached it)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_founder_forgets_its_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("server/raft-group");
+        let (log, _) = open(dir.path(), false).await;
+        let founding = log.found().unwrap();
+        founding.name_group().unwrap();
+        assert_ne!(log.group().get(), None);
+        assert!(file.exists());
+        overtaken(&founding).await;
+        assert_eq!(log.group().get(), None);
+        assert!(!file.exists());
+        drop(founding);
+        log.allow_bootstrap(8).unwrap_err();
+        log.allow_bootstrap(9).unwrap();
+        assert!(log.join_group([5; GROUP_LEN]));
+        let stored = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(stored.trim(), group_hex(&[5; GROUP_LEN]));
+        log.shutdown().await;
+    }
+
+    // req: RFT-004 (raft hardening Q6: an ID that cannot be deleted is forgotten
+    // all the same, and the operator is told which file to delete)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_forgotten_group_whose_file_stays_is_told() {
+        let undeletable = |file: &Path| {
+            std::fs::remove_file(file).unwrap();
+            std::fs::create_dir(file).unwrap();
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let groups = GroupFile::new(dir.path());
+        groups.found(|| Ok(())).unwrap();
+        let file = dir.path().join("raft-group");
+        undeletable(&file);
+        let why = groups.forget().unwrap_err().to_string();
+        assert!(why.contains(&file.display().to_string()), "{why}");
+        assert_eq!(groups.group().get(), None);
+
+        let (log, _) = open(dir.path(), false).await;
+        let founding = log.found().unwrap();
+        founding.name_group().unwrap();
+        undeletable(&dir.path().join("server/raft-group"));
+        overtaken(&founding).await;
+        assert_eq!(log.group().get(), None);
+        log.shutdown().await;
+    }
+
+    // req: RFT-004 (raft hardening Q6: only the ID this server made is
+    // forgotten, not that of a group which took it in while it founded one)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_founder_keeps_the_group_it_joined() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, _) = open(dir.path(), false).await;
+        let founding = log.found().unwrap();
+        assert!(log.join_group([5; GROUP_LEN]));
+        founding.name_group().unwrap();
+        overtaken(&founding).await;
+        assert_eq!(log.group().get(), Some([5; GROUP_LEN]));
+        assert!(dir.path().join("server/raft-group").exists());
+        log.shutdown().await;
+    }
+
+    // req: RFT-003 (raft hardening, Task 4: a start without a snapshot that
+    // covers the state, or with a log that cannot be read, says what to do, and
+    // to copy first what may be the last copy)
+    #[tokio::test]
+    async fn a_start_without_a_covering_snapshot_says_what_to_do() {
+        kiyome_raft::openraft::declare_raft_types!(
+            Other:
+                D = String,
+                R = (),
+                NodeId = char,
+                Node = BasicNode,
+                SnapshotData = crate::raft::ArchiveBuf,
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("server");
+        let uncovered = StartError::NoSnapshot {
+            applied: LogId::default(),
+            last_log: None,
+            snapshot: None,
+        };
+        let why = unpaired(uncovered, &server).to_string();
+        let start = "raft log: no stored snapshot covers the state machine";
+        assert!(why.starts_with(start), "{why}");
+        assert!(why.ends_with(&way_out(&server, "snapshot")), "{why}");
+
+        std::fs::create_dir(&server).unwrap();
+        let db = server.join("raft.db");
+        for opens in [false, true] {
+            if opens {
+                std::fs::remove_file(&db).unwrap();
+                // Its vote does not decode.
+                let mut store = RedbLogStore::<Other>::open(&db).unwrap();
+                store.save_vote(&Vote::new(1, 'x')).await.unwrap();
+            } else {
+                std::fs::write(&db, b"no database").unwrap();
+            }
+            let why = try_open(dir.path(), false).await.map(drop).unwrap_err();
+            let why = why.to_string();
+            let start = format!("raft log store {}: ", db.display());
+            assert!(why.starts_with(&start), "{why}");
+            let (copy, delete) = (why.find("first copy it elsewhere"), why.find("delete"));
+            assert_ne!(copy, None, "{why}");
+            assert!(copy < delete, "{why}");
+            assert!(why.ends_with(&way_out(&server, "raft.db")), "{why}");
+            assert!(db.exists());
+        }
     }
 
     // req: RFT-002 (raft liveness Q5: an evaluation whose write is too large is

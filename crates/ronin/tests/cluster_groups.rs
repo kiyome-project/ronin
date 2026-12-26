@@ -11,12 +11,12 @@
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kiyome_raft::log_store::RedbLogStore;
 use kiyome_raft::network::StreamNetworkFactory;
 use kiyome_raft::openraft::network::{RPCOption, RaftNetwork as _, RaftNetworkFactory as _};
-use kiyome_raft::openraft::raft::{AppendEntriesRequest, AppendEntriesResponse};
+use kiyome_raft::openraft::raft::{AppendEntriesRequest, AppendEntriesResponse, VoteRequest};
 use kiyome_raft::openraft::storage::RaftLogStorage as _;
 use kiyome_raft::openraft::{BasicNode, Vote};
 use ronin::agent::{Agent, Ports};
@@ -505,6 +505,58 @@ async fn an_unreachable_ronin_server_is_not_made_a_voter() {
     register(&agents[leader], "still-committing").await;
     ghost.shutdown().await;
     stop_all(agents).await;
+}
+
+// req: RFT-004, WIRE-005 (raft hardening Q6: a founder that the vote of a
+// group's leader reaches at the last moment, while openraft still stores it,
+// starts none. That group takes it in, without a restart)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_founder_joins_the_group_that_reached_it() {
+    let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let a = Agent::start(&lone("a", dirs[0].path(), None), own_ports(), rng())
+        .await
+        .unwrap();
+    let founder = joiner("f", dirs[1].path(), None);
+    let founder = Agent::start(&founder, own_ports(), rng()).await.unwrap();
+    let (log, theirs) = (founder.raft_log(), a.raft_log());
+    let raft = log.raft();
+    let members = [(log.node(), BasicNode::new(founder.rpc_addr()))];
+
+    // openraft's core takes what waits for it in order, and shows the vote in
+    // the metrics only once nothing waits.
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    raft.external_request(move |_| {
+        let _ = held.recv_timeout(Duration::from_secs(10));
+    });
+    let founding = log.found().unwrap().initialize(members.into());
+    let mut founding = std::pin::pin!(founding);
+    let term = theirs.raft().metrics().borrow().current_term;
+    let vote = VoteRequest::new(Vote::new(term, theirs.node()), None);
+    let mut voted = std::pin::pin!(raft.vote(vote));
+    tokio::select! {
+        biased;
+        r = &mut founding => panic!("{r:?}"),
+        r = &mut voted => panic!("{r:?}"),
+        () = std::future::ready(()) => {}
+    }
+    let group = log.group().clone();
+    raft.external_request(move |_| {
+        let since = Instant::now();
+        while group.get().is_none() && since.elapsed() < Duration::from_secs(10) {
+            std::thread::yield_now();
+        }
+    });
+    go.send(()).unwrap();
+    let why = founding.await.unwrap_err();
+    assert!(why.starts_with("not allowed to initialize"), "{why}");
+    assert!(voted.await.unwrap().vote_granted);
+
+    let join = vec![a.serf_addr().to_string()];
+    founder.membership().join(join).await.unwrap();
+    formed(&[&a, &founder], 15).await;
+    voters(&a, 2).await;
+    assert_eq!(log.group().hex(), theirs.group().hex());
+    stop_all(vec![a, founder]).await;
 }
 
 /// Leads another group, in the term `term` first: sends the server `target` at

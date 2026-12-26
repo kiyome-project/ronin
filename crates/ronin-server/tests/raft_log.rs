@@ -232,7 +232,7 @@ async fn a_log_that_cannot_open_says_why() {
     };
     // The directory of a running log.
     let twice = open(dir.path().to_path_buf()).await.map(drop);
-    assert!(matches!(twice, Err(OpenError::Store(_))), "{twice:?}");
+    assert!(matches!(twice, Err(OpenError::Store(..))), "{twice:?}");
     // A file where the directory should be.
     let file = dir.path().join("file");
     std::fs::write(&file, b"x").unwrap();
@@ -243,7 +243,7 @@ async fn a_log_that_cannot_open_says_why() {
     let open_to_others = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink("/proc/self", open_to_others.path().join("server")).unwrap();
     let on = open(open_to_others.path().to_path_buf()).await.map(drop);
-    assert!(matches!(on, Err(OpenError::Store(_))), "{on:?}");
+    assert!(matches!(on, Err(OpenError::Store(..))), "{on:?}");
     // req: RFT-002 (a group file that holds no ID, or cannot be read)
     let other = tempfile::tempdir().unwrap();
     let s = single(other.path()).await;

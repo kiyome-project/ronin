@@ -475,13 +475,14 @@ async fn bootstrap(log: &RaftLog, members: BTreeMap<u64, BasicNode>) -> Result<(
 
 /// The tags `own` gossips next, if they change: once it is a `member`, its
 /// Raft knowing a membership, its group formed (`ronin_raft=1`), and its
-/// `group` once known (`ronin_group`). A vote is no membership: a server
-/// stores one with the first heartbeat, and must look fresh if it leaves
-/// before its first snapshot is installed (raft safety plan Q3).
+/// `group` while known (`ronin_group`): a founder can forget it (raft hardening
+/// plan Q6). A vote is no membership: a server stores one with the first
+/// heartbeat, and must look fresh if it leaves before its first snapshot is
+/// installed (raft safety plan Q3).
 fn announcement(own: &ServerTags, member: bool, group: Option<&str>) -> Option<ServerTags> {
     let tags = ServerTags {
         raft: own.raft || member,
-        group: group.map(str::to_owned).or_else(|| own.group.clone()),
+        group: group.map(str::to_owned),
         ..own.clone()
     };
     (tags != *own).then_some(tags)
@@ -1135,8 +1136,9 @@ mod tests {
         let both = announcement(&grouped, true, g).unwrap();
         assert_eq!((both.raft, both.group.clone()), (true, hex));
         assert_eq!(announcement(&both, true, g), None);
-        // Neither is taken back.
-        assert_eq!(announcement(&both, false, None), None);
+        // A membership is not taken back, a group that is forgotten is.
+        assert_eq!(announcement(&both, false, g), None);
+        assert_eq!(announcement(&both, false, None), Some(raft));
     }
 
     // req: RFT-002 (raft safety Q1: a leader that waits for members to name

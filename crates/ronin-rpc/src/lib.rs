@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -307,22 +307,36 @@ pub fn group_id(hex: &str) -> Option<[u8; GROUP_LEN]> {
     (id != [0; GROUP_LEN] && group_hex(&id) == hex).then_some(id)
 }
 
-/// This server's Raft group ID, once known: set once, never overwritten
-/// (raft safety plan Q1, ronin-internal). Clones share it.
+/// This server's Raft group ID, once known: never overwritten, and forgotten
+/// only if no such group was started (raft safety plan Q1, raft hardening plan
+/// Q6, ronin-internal). Clones share it.
 #[derive(Clone, Default, Debug)]
-pub struct Group(Arc<OnceLock<[u8; GROUP_LEN]>>);
+pub struct Group(Arc<Mutex<Option<[u8; GROUP_LEN]>>>);
 
 impl Group {
     /// The ID; `None` while unknown.
     #[must_use]
     pub fn get(&self) -> Option<[u8; GROUP_LEN]> {
-        self.0.get().copied()
+        *self.lock()
     }
 
     /// Sets the ID; true only if it was unknown.
     #[must_use]
     pub fn set(&self, id: [u8; GROUP_LEN]) -> bool {
-        self.0.set(id).is_ok()
+        let mut known = self.lock();
+        let unknown = known.is_none();
+        known.get_or_insert(id);
+        unknown
+    }
+
+    /// Forgets the ID: only for a founder that is certain that it started no
+    /// group with it.
+    pub fn clear(&self) {
+        *self.lock() = None;
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<[u8; GROUP_LEN]>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The ID as [`group_hex`]; `None` while unknown.
@@ -485,8 +499,8 @@ mod tests {
         assert_eq!(got, [&[RAFT_BYTE][..], &[0; GROUP_LEN], b"frame"].concat());
     }
 
-    // req: RFT-002 (a group is set once and never overwritten; clones share
-    // it; its hex is 32 lowercase digits)
+    // req: RFT-002 (a group is set once and never overwritten, until it is
+    // forgotten; clones share it; its hex is 32 lowercase digits)
     #[test]
     fn a_group_is_set_once() {
         let group = Group::default();
@@ -504,6 +518,10 @@ mod tests {
         for bad in ["", "x", &hex[1..], &hex.to_uppercase(), &"0".repeat(32)] {
             assert_eq!(group_id(bad), None, "{bad:?}");
         }
+        group.clone().clear();
+        assert_eq!(group.get(), None);
+        assert!(group.set([9; GROUP_LEN]));
+        assert_eq!(group.get(), Some([9; GROUP_LEN]));
     }
 
     /// What `io` gives within 5 s: a mutant that never writes fails, not
