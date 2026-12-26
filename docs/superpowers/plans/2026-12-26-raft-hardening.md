@@ -24,7 +24,6 @@ The Global Constraints of `2026-12-23-raft-safety.md` bind this plan word for wo
 **In:** the first two groups of R2e's list ("Can stop a server", "Restores and bootstrap"), start errors without a way out, reads of archive files on a runtime thread, and the tests for two restores at once and a restore during a Raft snapshot.
 
 **Out, and why:**
-- *v0.15.0 of kiyome-crates:* adopted in an own commit once unsu tagged it.
 - *Everything else on R2e's list:* known limits, each documented. None loses an acknowledged write or stops a server that runs within its limits. Phase 5 (chaos, performance) takes them up, or an earlier need does.
 - *After this plan:* the HCL2 jobspec (JS-001, JS-002, JS-005), the largest part of Phase 1's scope still missing.
 
@@ -107,6 +106,7 @@ The Global Constraints of `2026-12-23-raft-safety.md` bind this plan word for wo
 - [ ] **Step 3: Failing test** `a_restore_that_was_answered_is_not_proposed`: hold the `restoring` turn, begin a restore, take the majority away until it answers `MajorityLost`, bring the majority back, free the turn: the state's index stays, and no entry of kind 39 is in the log.
 - [ ] **Step 4:** Implement Q4 and Q5; run the tests.
 - [ ] **Step 5: Tests for what R2e left untested:** `two_restores_through_two_servers` (different archives, at once: both answer, the three states are equal and are one of the two archives) and `a_restore_while_a_raft_snapshot_is_built` (`snapshot_threshold` small, writes running: the states are equal, also after a restart of each server).
+- [ ] **Step 5b (left by the review of Task 2):** a `commit_restore` of an archive that the leader holds does not wait behind the pull of another one for longer than a turn.
 - [ ] **Step 6:** `rpc.md` §1 (`Ronin.Stage`: turns and times). Gates, 5 runs of the Raft and cluster tests, commit.
 
 ### Task 4: A founder that was refused, and starts that say what to do
@@ -123,6 +123,26 @@ The Global Constraints of `2026-12-23-raft-safety.md` bind this plan word for wo
 - [ ] **Step 3: Group test** in `cluster_groups.rs`, `a_refused_founder_joins_the_group_that_reached_it`: no restart, no deletion by hand.
 - [ ] **Step 4: Failing test** `a_start_without_a_covering_snapshot_says_what_to_do`: `StartError::NoSnapshot` carries `way_out(server, "snapshot")`, as `Purged` does. For a store that cannot be read (`StoreError`), the message names `raft.db` and the same way out.
 - [ ] **Step 5:** `gossip.md`: the third point of "What this does not cover" goes; the list of refused starts gets the two new ones. Gates, 5 runs of the gossip and cluster tests, commit.
+
+### Task 5: kiyome-crates v0.15.0, and no filter costs a server its threads
+
+Added 2026-12-27, once v0.15.0 was tagged. It runs before Task 3.
+
+A crafted `?filter=` keeps `kiyome_bexpr::parse` busy for up to 43 s (measured in kiyome-crates): under `(?i)` it folds each wide class before it checks a size. The lists and the evaluations parse within a filter's turn, whose 10 s do not cover parsing; `GET /v1/vars` parses on a thread of the runtime, which can cost a leader its lead.
+
+**Files:**
+- Modify: `Cargo.toml`, `Cargo.lock`, `dev` and `devenv/scripts/mutants.sh` with their tests (copied from the tag), `crates/ronin-http/src/evals.rs`, `listing.rs`, `variables.rs`, `docs/protocol/http-api.md`, `docs/protocol/gossip.md`, `docs/spec/09-dependencies.md` if it names the version
+- Test: `crates/ronin-http/tests`, `fixtures/api/scenarios/conventions.toml` or a scenario beside it, `crates/ronin-gossip/tests/pool.rs`, `crates/ronin/tests/agent.rs`, `crates/ronin/tests/support/pool.rs`
+
+**Interfaces:**
+- Produces: one function in `ronin-http` that parses every filter of a client, with `kiyome_bexpr::parse_limited(filter, 256 * 1024)`, the size limit `parse` has. No other call of `parse` on a client's text is left.
+
+- [ ] **Step 0: First commit, left by the review of Task 2** (documents and one message): "Any other is damaged" becomes "Any other `.damaged` file is damaged" in `way_out` (`raft/log.rs`) and in `gossip.md`, Lost Raft state; there the sentences about `.damaged` files move behind "What was written after it is lost".
+- [ ] **Step 1:** The pin and the copied files. The gossip and agent tests go back to the ordinary seed; `gossip.md` says what a leaving member shows now. Run the gossip and agent tests 20 times.
+- [ ] **Step 2: Failing tests:** the crafted filter (`Name matches "(?i)[\\p{Any}…]"`, near 64 KiB) on `/v1/jobs`, `/v1/evaluations/count`, `DELETE /v1/evaluations` and `/v1/vars` is answered within 5 s with the error of a bad filter; and on a runtime with one worker thread another request is answered meanwhile, for `/v1/vars` too.
+- [ ] **Step 3:** Implement: the one function; `/v1/vars` parses off the runtime's threads and within a turn, as the lists do.
+- [ ] **Step 4: Record against 2.0.7** (`fixtures/api/record.sh`: isolated network, the egress probe must pass, `down_all` afterwards): `matches` with `\d`, `\w`, `\s`, `\b` on text beyond ASCII, a class with `[` and `&&` inside, `\Q…\E`, and what the new parser refuses but Go accepts (`\101`, `\p{^L}`, `a(?i)*`, `(?ii)`, two groups of one name). Where ronin differs, `http-api.md` says so.
+- [ ] **Step 5:** `http-api.md`, "a filter that takes long": parsing has a budget (about 16 wide classes or 16 KiB of patterns in one filter); one search is still not interrupted, and holds its turn: 30 to 75 s for 1 MiB of text at worst (measured in kiyome-crates). Gates, commit.
 
 ## Done when
 
