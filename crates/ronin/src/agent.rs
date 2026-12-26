@@ -25,7 +25,8 @@
 //! The scheduler workers run only while the server leads (plan Q12).
 //!
 //! When the log or its state machine halts (plan Q31, FSM-2), the agent
-//! stops and exits 1.
+//! says why at once, stops and exits 1. Its Raft ends first, so that another
+//! server can lead, and requests in flight get [`HALT_DRAIN`].
 
 use std::future::Future;
 use std::io::Write;
@@ -383,6 +384,10 @@ pub const MSG_NO_RPC: &str =
 /// How long the server's tasks get to stop.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
+/// How long the requests in flight get once the agent halted (provisional): a
+/// blocking query waits for a write, and none comes any more.
+const HALT_DRAIN: Duration = Duration::from_secs(3);
+
 /// A running agent.
 #[derive(Debug)]
 pub struct Agent {
@@ -692,6 +697,19 @@ impl Agent {
         self.end(true).await
     }
 
+    /// [`Agent::stop`] once it halted: its Raft ends first, since it may lead
+    /// and refuses every write, and requests in flight get [`HALT_DRAIN`].
+    async fn give_way(self) {
+        self.log.shutdown().await;
+        let server = self.server.abort_handle();
+        tokio::spawn(async move {
+            tokio::time::sleep(HALT_DRAIN).await;
+            server.abort();
+        });
+        // Why it halted is the error that counts.
+        let _ = self.end(true).await;
+    }
+
     /// Stops the agent as a crash would, for tests: the HTTP API ends at
     /// once, and the rest as in [`Agent::stop`] without the leave, so peers
     /// see the member `failed` once gossip's suspicion timeout passes
@@ -837,14 +855,12 @@ pub async fn run_until(
     shutdown: impl Future<Output = ()> + Send,
     force: impl Future<Output = ()> + Send,
 ) -> u8 {
-    exit_code(
-        async {
-            let agent = Agent::start(args, ports, rng).await?;
-            announce(&agent);
-            serve_until(agent, Box::pin(shutdown), Box::pin(force)).await
-        }
-        .await,
-    )
+    let ended = async {
+        let agent = Agent::start(args, ports, rng).await?;
+        announce(&agent);
+        Ok(serve_until(agent, Box::pin(shutdown), Box::pin(force)).await)
+    };
+    ended.await.unwrap_or_else(|e| exit_code(Err(e)))
 }
 
 /// Prints [`MSG_LISTENING`] with the address and, for a dev agent,
@@ -859,27 +875,31 @@ fn announce(agent: &Agent) {
 
 /// Serves with `agent` until `shutdown` completes or it halts
 /// ([`Agent::halted`]), then stops it; while it waits for requests in flight,
-/// `force` ends it at once ([`ERR_FORCED`]).
-///
-/// # Errors
-/// The halt with its reason, a forced stop, or a failed one.
+/// `force` ends it at once ([`ERR_FORCED`]). Prints why it halted before it
+/// stops.
+/// Returns the exit code: 0, or 1 after a halt, a forced stop or a failed one.
 pub async fn serve_until(
     agent: Agent,
     shutdown: Pin<Box<dyn Future<Output = ()> + Send + '_>>,
     force: Pin<Box<dyn Future<Output = ()> + Send + '_>>,
-) -> anyhow::Result<()> {
+) -> u8 {
     let halted = tokio::select! {
         () = shutdown => None,
-        reason = agent.halted() => Some(reason),
+        reason = agent.halted() => Some(exit_code(Err(anyhow::anyhow!(reason)))),
+    };
+    let stop = async {
+        if halted.is_some() {
+            agent.give_way().await;
+            return Ok(());
+        }
+        agent.stop().await
     };
     let stopped = tokio::select! {
-        stopped = agent.stop() => stopped,
+        stopped = stop => stopped,
         () = force => Err(anyhow::anyhow!(ERR_FORCED)),
     };
-    match halted {
-        Some(reason) => Err(anyhow::anyhow!(reason)),
-        None => stopped,
-    }
+    let stopped = exit_code(stopped);
+    halted.unwrap_or(stopped)
 }
 
 /// 0, or 1 after printing the error.

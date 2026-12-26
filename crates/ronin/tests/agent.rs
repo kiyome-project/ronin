@@ -16,8 +16,11 @@ use ronin_cli::AgentArgs;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+#[path = "../../ronin-server/tests/support/own_process.rs"]
+mod own_process;
 mod support;
 
+use own_process::stderr_of;
 use support::{once_closed, own_ports};
 
 fn rng() -> Arc<dyn kiyome_core::Rng> {
@@ -676,8 +679,7 @@ async fn a_halted_log_ends_the_agent() {
     )
     .await
     .expect("the agent ends");
-    let err = ended.unwrap_err().to_string();
-    assert!(err.contains("boom"), "{err}");
+    assert_eq!(ended, 1);
 }
 
 // req: BQ-1, ARC-1 (a blocking summary read on the dev agent answers once
@@ -1641,11 +1643,93 @@ async fn a_halted_log_ends_open_event_streams() {
     )
     .await
     .expect("the agent ends within 5 s");
-    let err = ended.unwrap_err().to_string();
-    assert!(err.contains("boom"), "{err}");
+    assert_eq!(ended, 1);
     tokio::time::timeout(std::time::Duration::from_secs(5), lines.ends())
         .await
         .expect("the stream's connection closes");
+}
+
+/// A connection to `addr` with a request that stays open: the server got its
+/// `head` by now.
+async fn left_open(addr: std::net::SocketAddr, head: &str) -> TcpStream {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    s.write_all(head.as_bytes()).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    s
+}
+
+/// The head of a blocking query for the jobs that waits for `wait`.
+fn blocking_head(wait: &str) -> String {
+    format!("GET /v1/jobs?index=1000&wait={wait} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+}
+
+// req: ARC-1, BQ-1 (raft hardening plan, final review: no request in flight
+// holds a halted agent for longer than a few seconds: neither a blocking
+// query, which no write wakes any more, nor an upload that stalls, nor that of
+// a restore)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_halted_log_ends_open_requests() {
+    let agent = Agent::start(&dev(), Ports::ephemeral(), rng())
+        .await
+        .unwrap();
+    let addr = agent.http_addr;
+    let upload = |path| format!("PUT {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{{");
+    let _open = [
+        left_open(addr, &blocking_head("5m")).await,
+        left_open(addr, &upload("/v1/jobs")).await,
+        left_open(addr, &upload("/v1/operator/snapshot")).await,
+    ];
+    agent.raft_log().halt("boom");
+    let ended = ronin::agent::serve_until(
+        agent,
+        Box::pin(std::future::pending()),
+        Box::pin(std::future::pending()),
+    );
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(15), ended).await;
+    assert_eq!(ended.expect("the agent ends within 15 s"), 1);
+}
+
+// req: ARC-1, RFT-004 (raft hardening plan, final review: a halted agent says
+// why at once, and once; then its Raft ends, so that another server can lead,
+// and only then it waits for the requests in flight, which are still answered)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_halted_agent_says_why_and_ends_raft_first() {
+    const ANSWERED: &str = "the request in flight is answered";
+    if let Some(shown) = stderr_of("a_halted_agent_says_why_and_ends_raft_first") {
+        let (before, _) = shown.split_once(ANSWERED).unwrap();
+        let why = "ronin agent: the log halted: boom\n";
+        assert!(before.contains(why), "{shown}");
+        assert_eq!(shown.matches("boom").count(), 1, "{shown}");
+        assert!(!shown.contains("raft: "), "{shown}");
+        return;
+    }
+    let agent = Agent::start(&dev(), Ports::ephemeral(), rng())
+        .await
+        .unwrap();
+    let log = agent.raft_log();
+    let mut open = left_open(agent.http_addr, &blocking_head("2s")).await;
+    let answer = tokio::spawn(async move {
+        let mut out = String::new();
+        open.read_to_string(&mut out).await.unwrap();
+        eprintln!("{ANSWERED}");
+        out
+    });
+    log.halt("boom");
+    let ended = tokio::spawn(ronin::agent::serve_until(
+        agent,
+        Box::pin(std::future::pending()),
+        Box::pin(std::future::pending()),
+    ));
+    let mut metrics = log.raft().metrics();
+    let raft = metrics.wait_for(|m| m.running_state.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(10), raft)
+        .await
+        .expect("Raft ends")
+        .unwrap();
+    assert!(!answer.is_finished(), "Raft ends before the drain does");
+    let answer = answer.await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert_eq!(ended.await.unwrap(), 1);
 }
 
 // req: API-002 (the dev agent's scheduler workers over a socket: it leads,

@@ -589,6 +589,43 @@ async fn all_follow(agents: &[Agent], leader: SocketAddr) {
     }
 }
 
+// req: RFT-004, ARC-1 (raft hardening plan, final review: a leader that halts
+// with a blocking query open is replaced within seconds: until its Raft ends it
+// leads, and refuses every write)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_halted_leader_is_replaced() {
+    let (_dirs, mut agents) = three().await;
+    let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
+    let halted = agents.remove(leader);
+    let (addr, was) = (halted.http_addr, halted.rpc_addr().to_string());
+    let query = "/v1/jobs?index=100000&wait=5m";
+    let query = tokio::spawn(async move { request(addr, "GET", query, "").await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    halted.raft_log().halt("boom");
+    let ended = tokio::spawn(ronin::agent::serve_until(
+        halted,
+        Box::pin(std::future::pending()),
+        Box::pin(std::future::pending()),
+    ));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let leaders = [view(&agents[0]).await.0, view(&agents[1]).await.0];
+            if leaders[0] == leaders[1] && !leaders[0].is_empty() && leaders[0] != was {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("another server leads within 10 s");
+    register(&agents[0], "after").await;
+    has_job(&agents[1], "after", 5).await;
+    let ended = tokio::time::timeout(Duration::from_secs(15), ended).await;
+    assert_eq!(ended.expect("the halted agent ends").unwrap(), 1);
+    query.abort();
+    stop_all(agents).await;
+}
+
 // req: RFT-004 (transfer-leadership to a follower answers `Noop: false`
 // from the old leader to the target, and every server follows the target)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

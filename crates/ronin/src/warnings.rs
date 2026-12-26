@@ -20,7 +20,7 @@ const REPEAT: Duration = Duration::from_mins(1);
 
 /// Parts of the lines of openraft 0.9 that mean nothing to an operator, unless
 /// they say [`PANICKED`].
-const LEFT_OUT: [&str; 14] = [
+const LEFT_OUT: [&str; 15] = [
     // After every election: the answer of a voter that was not needed any more.
     "A message will be ignored because vote changed: ",
     // After every change of the members: an answer from before it.
@@ -43,6 +43,8 @@ const LEFT_OUT: [&str; 14] = [
     " RaftCore; message: ",
     "core_call fatal error error=",
     "::recv_msg error=",
+    // An agent that halted ends Raft first, and again with the rest.
+    "Double call to Raft::shutdown()",
     // A change of the members that failed: who asked for it says so.
     " step error: ",
 ];
