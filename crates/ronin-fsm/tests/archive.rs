@@ -500,6 +500,8 @@ fn a_gzip_bomb_is_refused() {
             assert_eq!(member, "archive");
             assert!(limit < past, "{limit}");
         }
+        // From kiyome-crates v0.16.0 on; once that is pinned, this arm alone.
+        ArchiveError::Unexpected(name) => assert_eq!(name, "@LongLink"),
         other => panic!("{other}"),
     }
 }
