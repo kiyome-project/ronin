@@ -1506,6 +1506,12 @@ mod tests {
     fn an_upload_over_the_limits_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let archives = Archives::open(dir.path(), LIMITS).unwrap();
+        // Its members, 1/8192 of them for gzip and 64 KiB.
+        let of = |state_bin, small_member| Limits {
+            state_bin,
+            small_member,
+        };
+        assert_eq!(largest_archive(of(65_536, 1024)), 67_584 + 8 + 65_536);
         let cap = largest_archive(LIMITS);
         let good = archive(5);
         let padded = |len: u64| {
