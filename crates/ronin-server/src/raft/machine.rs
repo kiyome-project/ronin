@@ -34,8 +34,9 @@
 //!   snapshot install brings it back, replacing the whole state with the
 //!   leader's past the entry that halted it; the reason it clears stays
 //!   readable ([`Machine::cleared_halt`]). A panic in an apply, or while a
-//!   snapshot is built or installed, halts it for good (raft hardening plan
-//!   Q1): openraft hears of it late or never.
+//!   snapshot is built, installed or read, halts it for good (raft hardening
+//!   plan Q1): openraft hears of it late or never. The state it leaves is in
+//!   no snapshot.
 //! - **Snapshots.** A snapshot is the Nomad archive of
 //!   [`snapshot::save`](crate::snapshot::save) and one record more, with what
 //!   an entry can change and Nomad's records do not hold, so a server that
@@ -851,6 +852,12 @@ impl RaftSnapshotBuilder<TypeConfig> for Machine {
         }
         let (state, meta, n) = {
             let mut inner = lock(&self.inner);
+            // It may have waited for an apply that panicked: the store can be
+            // past `last_applied`, and no server could start from such a pair.
+            if self.inner.is_poisoned() {
+                let why = AnyError::error("a panic left the state half applied");
+                return Err(StorageIOError::write_snapshot(None, why).into());
+            }
             let n = next_snapshot(&mut inner);
             let meta = SnapshotMeta {
                 last_log_id: inner.last_applied,
@@ -943,6 +950,7 @@ impl RaftStateMachine<TypeConfig> for Machine {
     async fn get_current_snapshot(
         &mut self,
     ) -> Result<Option<Snapshot<TypeConfig>>, StorageError<u64>> {
+        let _halts = HaltOnPanic(self, "the snapshot read");
         let newest = blocking(|| self.newest()).map_err(|e| read_error(&e))?;
         Ok(newest.map(|(meta, data)| Snapshot {
             meta,

@@ -11,10 +11,10 @@
 
 use std::io::{SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use kiyome_core::Env;
+use kiyome_core::{Clock, Env, Sleep};
 use kiyome_raft::openraft::storage::{RaftStateMachine, SnapshotMeta};
 use kiyome_raft::openraft::{
     BasicNode, CommittedLeaderId, Entry as RaftEntry, EntryPayload, LogId, Membership,
@@ -1105,7 +1105,8 @@ fn as_pipe(
 }
 
 /// Has the next snapshot of a machine opened on `dir` panic: their numbers go
-/// on above the one it leaves here, and overflow.
+/// on above the one it leaves here, and overflow. Only a build with overflow
+/// checks panics then: with `--release` the tests that use this fail.
 fn overflow_snapshots(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
     for ext in ["snap", "json.unreadable"] {
@@ -1141,6 +1142,102 @@ async fn a_panic_halts_for_good() {
         assert_eq!(machine.halted(), Some(halted), "the first reason stays");
         assert_eq!(machine.cleared_halt(), None);
     }
+}
+
+/// The clock of a leader: once armed, whoever asks it for the time says so,
+/// waits until it is let go, and panics.
+#[derive(Debug, Default)]
+struct NoTime(Mutex<Option<(oneshot::Sender<()>, mpsc::Receiver<()>)>>);
+
+impl Clock for NoTime {
+    fn now(&self) -> jiff::Timestamp {
+        let armed = self.0.lock().unwrap().take();
+        if let Some((asked, go)) = armed {
+            asked.send(()).unwrap();
+            go.recv_timeout(Duration::from_secs(20)).unwrap();
+            panic!("no time");
+        }
+        jiff::Timestamp::UNIX_EPOCH
+    }
+
+    fn monotonic(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn sleep(&self, _: Duration) -> Sleep {
+        Box::pin(std::future::pending())
+    }
+}
+
+// req: FSM-2, SNAP-002 (raft hardening Q1: an apply that panics leaves the
+// store ahead of the last applied entry; a build that waited for it stores no
+// such pair, from which every start would halt)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_build_behind_an_apply_that_panics_stores_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = open(dir.path());
+    let clock = Arc::new(NoTime::default());
+    let ids = Arc::new(SeqIdGen::default());
+    let env = Env::new(clock.clone(), Arc::new(SeededRng::new(1)), ids);
+    let state = f.machine.reader().snapshot();
+    f.leader.with(|leader| {
+        *leader = Leader::new(LeaderConfig::default(), &env);
+        leader.establish(&state);
+    });
+    f.leadership.send(Some(1)).unwrap();
+    // The leader looks at the time once this is committed.
+    let waits = Evaluation {
+        wait_until: ronin_structs::go::GoTime::from_unix(1, 0),
+        ..eval("e1")
+    };
+    let write = Write::Deployments(DeploymentWrites {
+        evals: vec![Arc::new(waits)],
+        ..Default::default()
+    });
+    let entry = write_at(1, &write, 0, None);
+    let (asked, asks) = oneshot::channel();
+    let (go, going) = mpsc::channel();
+    *clock.0.lock().unwrap() = Some((asked, going));
+    let apply = tokio::spawn({
+        let (mut machine, entry) = (f.machine.clone(), entry.clone());
+        async move { machine.apply([entry]).await }
+    });
+    let asks = tokio::time::timeout(Duration::from_secs(20), asks).await;
+    asks.expect("the entry is committed").unwrap();
+    let behind = tokio::spawn({
+        let mut machine = f.machine.clone();
+        async move { machine.build_snapshot().await.map(drop) }
+    });
+    // It waits for the machine by then; if not, it finds it halted.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    go.send(()).unwrap();
+    assert!(apply.await.unwrap_err().is_panic());
+    let built = behind.await.unwrap();
+    let halted = Some("raft: the apply panicked".into());
+    assert_eq!(f.machine.halted(), halted);
+
+    let mut again = open(dir.path());
+    again.machine.apply([entry]).await.unwrap();
+    assert_eq!(again.machine.halted(), None);
+    assert_eq!(state_index(&again), 1);
+    let why = built.unwrap_err().to_string();
+    assert!(why.contains("a panic left the state"), "{why}");
+}
+
+// req: FSM-2, SNAP-002 (raft hardening Q1: also a panic while a stored snapshot
+// is read halts the machine)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panic_in_a_snapshot_read_halts_the_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let machine = open(dir.path()).machine;
+    let mut reads = machine.clone();
+    // tokio refuses to give a thread away in a `LocalSet`: with a panic.
+    let local = tokio::task::LocalSet::new();
+    let read = local.spawn_local(async move { reads.get_current_snapshot().await.map(drop) });
+    let read = local.run_until(read).await;
+    assert!(read.unwrap_err().is_panic());
+    let halted = Some("raft: the snapshot read panicked".into());
+    assert_eq!(machine.halted(), halted);
 }
 
 // req: FSM-2, SNAP-001 (raft hardening Q1: a build can panic while the archive
