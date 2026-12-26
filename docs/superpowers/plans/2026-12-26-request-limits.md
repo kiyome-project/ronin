@@ -144,7 +144,8 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 - [ ] **Step 1: Failing tests.** Fuzzy search over a job of 10 000 tasks and an ID of 1 KB clones at most `LIMIT_RESULTS` matches per key (count them through the function that turns a borrowed name into a `FuzzyMatch`). `page` evaluates the filter on no more objects than it needs to find `per_page + 1` matches from the token on (count the calls of `item`), forward and reversed, and keeps no value when it answers stubs; `count_matching` keeps none.
 - [ ] **Step 2:** `names` yields borrowed names and scopes; rank them, and copy only the kept ones.
 - [ ] **Step 3:** `page` orders and cuts the keys first, then filters until `per_page + 1` match. An error of the filter on an object behind the page is then no longer answered: compare with the recordings of `backlog` and `lists` first; if one shows such an error, keep evaluating and only drop the values.
-- [ ] **Step 4:** All recorded list and search scenarios pass unchanged; gates; commit.
+- [ ] **Step 4: List answers without a JSON tree.** Building one takes 10 to 16 times its size (Task 1), since each item becomes a `Value` first. Write the items of a page straight into the answer; a `Value` is made only for the filter, one object at a time, and dropped after it. The bytes answered stay the same. Test: the answers of the recorded scenarios; measure the list case of `limits-measure.sh` again and add it to the table (wanted: at most 4 times the answer).
+- [ ] **Step 5:** All recorded list and search scenarios pass unchanged; gates; commit.
 
 ## Task 5: Answers and connections (finding 10)
 
