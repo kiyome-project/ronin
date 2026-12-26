@@ -52,6 +52,7 @@ use crate::eval_writes::{
 };
 use crate::leader::{EVAL_BLOCKED, EVAL_PENDING};
 use crate::plan_request::{PlanRequest, materialize};
+use crate::runtime::blocking;
 use crate::view::StateView;
 use crate::worker::BoxFuture;
 use crate::{Delivery, LeaderHandle, ProcessError, Processor};
@@ -158,7 +159,9 @@ impl SchedulerProcessor {
                 return Ok(());
             }
             let now = nanos(self.clock.now());
-            let (job, plan, outcome) = match self.plan(&eval, &snapshot, now) {
+            // A job's constraints can take long (`http-api.md`, slow filters).
+            let planned = blocking(|| self.plan(&eval, &snapshot, now));
+            let (job, plan, outcome) = match planned {
                 Ok(planned) => planned,
                 Err(Unsupported::JobType(kind)) => {
                     return self.fail(&eval, token, &kind, now).await;

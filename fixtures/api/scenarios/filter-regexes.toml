@@ -100,7 +100,7 @@ raw = true
 name = "pool-space-no-break"
 method = "PUT"
 path = "/v1/node/pools"
-body = '{"Name": "space-no-break", "Description": "a b"}'
+body = '{"Name": "space-no-break", "Description": "a\u00a0b"}'
 expect_status = 200
 raw = true
 

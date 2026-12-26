@@ -59,8 +59,9 @@ pub const ERR_BAD_FILTER: &str = "invalid filter expression";
 /// what `kiyome_bexpr::parse` has.
 const REGEX_SIZE: usize = 256 * 1024;
 
-/// How long a request may take to evaluate its filter once, the wait for its
-/// [`Turn`] included (provisional, not in the reference).
+/// How long a request may take to parse and evaluate its filter once, the wait
+/// for its [`Turn`] included (provisional, not in the reference). It ends no
+/// parse.
 pub const FILTER_WAIT: Duration = Duration::from_secs(10);
 
 /// 400: the filter took longer than [`FILTER_WAIT`] (provisional text, not in
@@ -179,7 +180,7 @@ pub fn uuid_prefix(prefix: &str, lead: &str) -> Result<String, ApiError> {
     Ok(spelled)
 }
 
-/// One for each filter that is evaluated: half the machine's cores.
+/// One for each filter that is parsed or evaluated: half the machine's cores.
 static TURNS: LazyLock<Semaphore> = LazyLock::new(|| {
     let cores = available_parallelism().map_or(1, NonZero::get);
     Semaphore::new((cores / 2).max(1))

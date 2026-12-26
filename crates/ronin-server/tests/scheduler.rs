@@ -29,9 +29,9 @@ use ronin_server::{
 };
 use ronin_state::{Snapshot, StateStore};
 use ronin_structs::{
-    AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation, DriverInfo,
-    Evaluation, Job, Node, NodeCpuResources, NodeDiskResources, NodeMemoryResources, NodeResources,
-    Resources, Task, TaskGroup,
+    AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation, Constraint,
+    DriverInfo, Evaluation, Job, Node, NodeCpuResources, NodeDiskResources, NodeMemoryResources,
+    NodeResources, Resources, Task, TaskGroup,
 };
 use tokio::sync::watch;
 
@@ -324,6 +324,32 @@ async fn run_eval(sink: &Arc<Sink>, e: Evaluation) -> Result<(), ProcessError> {
 
 fn job_allocs(s: &Snapshot) -> Vec<Arc<Allocation>> {
     s.allocs_by_job("default", "web").cloned().collect()
+}
+
+// req: RFT-002, SCH-001 (raft hardening: a job's slow regular expression keeps
+// its worker busy, not a thread of the runtime, which Raft needs for its
+// heartbeats)
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_slow_constraint_holds_up_no_other_task() {
+    let mut j = job("service", 1, 500);
+    j.constraints = Some(vec![Constraint {
+        l_target: "${node.unique.name}".into(),
+        operand: "regexp".into(),
+        r_target: format!("(?i)n1|{}", r"\p{Any}".repeat(40)),
+    }]);
+    let sink = Sink::new(store(&["n1"], Some(j), vec![]), Mode::Apply);
+    let (begin, started) = tokio::sync::oneshot::channel();
+    let scheduled = Arc::clone(&sink);
+    let scheduled = tokio::spawn(async move {
+        begin.send(()).unwrap();
+        run_eval(&scheduled, eval("pending")).await
+    });
+    started.await.unwrap();
+    // It needs the one worker thread, on which the evaluation began.
+    tokio::spawn(async {}).await.unwrap();
+    assert!(!scheduled.is_finished(), "it kept the other task waiting");
+    scheduled.await.unwrap().unwrap();
+    assert_eq!(job_allocs(&sink.snapshot()).len(), 1);
 }
 
 // req: SCH-001 (an evaluation is scheduled and committed end to end)

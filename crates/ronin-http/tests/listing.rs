@@ -1017,6 +1017,8 @@ async fn regular_expressions_match_as_recorded() {
         let r = send(api.clone(), method, uri, &request["body"]).await;
         if r.status() == StatusCode::BAD_REQUEST {
             assert!(text(r).await.starts_with(ERR_BAD_FILTER), "{name}");
+            assert_eq!(step["response"]["status"], 200, "{name}");
+            assert!(!names(&step["response"]["body"]).is_empty(), "{name}");
             refused.push(name.to_owned());
             continue;
         }
