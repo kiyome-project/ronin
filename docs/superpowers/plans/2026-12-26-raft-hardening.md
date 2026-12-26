@@ -122,6 +122,10 @@ The Global Constraints of `2026-12-23-raft-safety.md` bind this plan word for wo
 **Interfaces:**
 - Produces: `Group::clear(&self)`, called only by `GroupFile::forget(&self) -> io::Result<()>`, under the lock every setter holds.
 
+- [ ] **Step 0: First commit, left by the review of Task 3:**
+  - `crates/ronin/src/cluster.rs`: the reconcile waits 1 s, a member says `still taking the archive` after 10 s at the earliest, so its branch for `StageError::Taking` is never reached: a comment says that it guards against a change of the two times.
+  - `raft/restores.rs`: a held archive decoded in its turn starts one `expire`, not two.
+  - `tests/raft_replication.rs`, `a_restore_while_a_raft_snapshot_is_built`: `beside > 0` must not depend on the speed of the disk, nor count a snapshot that is only queued.
 - [ ] **Step 1: Failing test** `a_refused_founder_forgets_its_group`: name the group, store a vote of another server in the Raft, `initialize` fails; `group().get()` is `None`, `raft-group` is gone, and `join` takes another ID.
 - [ ] **Step 2:** Implement Q6. A `raft-group` that cannot be deleted is told on stderr with its path. The other errors of `initialize` keep the ID: test one.
 - [ ] **Step 3: Group test** in `cluster_groups.rs`, `a_refused_founder_joins_the_group_that_reached_it`: no restart, no deletion by hand.
