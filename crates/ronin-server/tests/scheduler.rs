@@ -335,7 +335,8 @@ async fn a_slow_constraint_holds_up_no_other_task() {
     j.constraints = Some(vec![Constraint {
         l_target: "${node.unique.name}".into(),
         operand: "regexp".into(),
-        r_target: format!("(?i)n1|{}", r"\p{Any}".repeat(40)),
+        // Nearly the most work a pattern may be.
+        r_target: format!("(?i)n1|{}", r"\p{Any}".repeat(15)),
     }]);
     let sink = Sink::new(store(&["n1"], Some(j), vec![]), Mode::Apply);
     let (begin, started) = tokio::sync::oneshot::channel();

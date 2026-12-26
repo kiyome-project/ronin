@@ -481,11 +481,11 @@ fn a_member_over_its_limit_is_refused_unread() {
     );
 }
 
-// req: SNAP-001 (a gzip bomb: the tar reader buffers a GNU long name itself,
-// so the whole decompressed stream is capped)
+// req: SNAP-001 (a gzip bomb: the tar reader would buffer a GNU long name
+// itself, so such an entry is refused unread)
 #[test]
 fn a_gzip_bomb_is_refused() {
-    // Far past what the limits allow, whatever slack the stream cap adds.
+    // Far past what the limits allow.
     let past = TINY.state_bin + 2 * TINY.small_member + (1 << 20);
     let name = vec![b'a'; usize::try_from(past).unwrap()];
     let bomb = targz_claiming(
@@ -496,11 +496,6 @@ fn a_gzip_bomb_is_refused() {
     );
     assert!(bomb.len() < 4096, "{}", bomb.len());
     match read_archive_with_limits(bomb.as_slice(), TINY).unwrap_err() {
-        ArchiveError::TooLarge { member, limit } => {
-            assert_eq!(member, "archive");
-            assert!(limit < past, "{limit}");
-        }
-        // From kiyome-crates v0.16.0 on; once that is pinned, this arm alone.
         ArchiveError::Unexpected(name) => assert_eq!(name, "@LongLink"),
         other => panic!("{other}"),
     }

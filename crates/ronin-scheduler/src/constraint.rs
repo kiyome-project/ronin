@@ -8,7 +8,8 @@
 //! both sides are integers or both are floats, lexical otherwise. Sets are
 //! comma-separated; items are trimmed. Values with units (`2 GiB`,
 //! `1500 MHz`) compare within their base unit (see [`crate::units`]);
-//! across base units they never match.
+//! across base units they never match. A `regexp` reads as Go's does, within
+//! the limits of a filter ([`filter::compile`]); one over them matches nothing.
 //!
 //! A node without the left value matches only `!=` and `is_not_set` (the
 //! docs: "The default behavior for `!=` is to include nodes that don't
@@ -20,12 +21,15 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use regex::Regex;
-use ronin_structs::{Constraint, Node};
+use regex::bytes::Regex;
+use ronin_structs::{Constraint, Node, filter};
 
 use crate::interp::resolve;
 use crate::units::quantity;
 use crate::version::VersionReq;
+
+/// The compiled size limit of a pattern, in bytes: that of a filter's.
+const REGEX_SIZE: usize = 256 * 1024;
 
 /// Checks constraints against nodes, compiling each pattern once.
 #[derive(Debug, Default)]
@@ -81,7 +85,9 @@ impl Matcher {
             ">=" => order(left, right).is_ge(),
             "<" => order(left, right).is_lt(),
             "<=" => order(left, right).is_le(),
-            "regexp" => self.regex(right).is_some_and(|re| re.is_match(left)),
+            "regexp" => self
+                .regex(right)
+                .is_some_and(|re| re.is_match(left.as_bytes())),
             "version" => self
                 .version(false, right)
                 .is_some_and(|req| req.matches(left)),
@@ -128,7 +134,7 @@ impl Matcher {
     fn regex(&mut self, pattern: &str) -> Option<&Regex> {
         self.patterns
             .entry(pattern.to_owned())
-            .or_insert_with(|| Regex::new(pattern).ok())
+            .or_insert_with(|| filter::compile(pattern, REGEX_SIZE).ok())
             .as_ref()
     }
 }

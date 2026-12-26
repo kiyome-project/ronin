@@ -276,10 +276,10 @@ pub fn without_content(e: kiyome_codec::Error) -> kiyome_codec::Error {
         return e;
     };
     // What serde expected is ours too. A check of our own says nothing after
-    // its quote.
+    // its quote, and in a text that the codec cut, all is of the input.
     let expected = found
         .rsplit_once(", expected ")
-        .filter(|_| !found.ends_with('"'))
+        .filter(|_| !found.ends_with(['"', '…']))
         .map_or(String::new(), |(_, e)| format!(", expected {e}"));
     kiyome_codec::Error::Message(format!("{}{expected}", what.trim_end()))
 }

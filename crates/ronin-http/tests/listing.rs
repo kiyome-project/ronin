@@ -996,7 +996,7 @@ async fn a_filter_that_takes_long_to_parse_is_refused() {
 }
 
 // req: API-005 (raft hardening, Task 5: a regular expression matches as in the
-// reference, recorded `filter-regexes`; ronin refuses five that are valid there)
+// reference, recorded `filter-regexes`)
 #[tokio::test]
 async fn regular_expressions_match_as_recorded() {
     let (api, _) = common::writable_api_with_pools();
@@ -1006,7 +1006,6 @@ async fn regular_expressions_match_as_recorded() {
             .map(|p| p["Name"].as_str().unwrap().to_owned())
             .collect()
     };
-    let mut refused = Vec::new();
     for step in common::recording("filter-regexes")["steps"]
         .as_array()
         .unwrap()
@@ -1015,29 +1014,12 @@ async fn regular_expressions_match_as_recorded() {
         let (method, uri) = (&request["method"], &request["path"]);
         let (method, uri) = (method.as_str().unwrap(), uri.as_str().unwrap());
         let r = send(api.clone(), method, uri, &request["body"]).await;
-        if r.status() == StatusCode::BAD_REQUEST {
-            assert!(text(r).await.starts_with(ERR_BAD_FILTER), "{name}");
-            assert_eq!(step["response"]["status"], 200, "{name}");
-            assert!(!names(&step["response"]["body"]).is_empty(), "{name}");
-            refused.push(name.to_owned());
-            continue;
-        }
         assert_eq!(r.status(), StatusCode::OK, "{name}");
         if method == "GET" {
             let want = names(&step["response"]["body"]);
             assert_eq!(names(&json_of(r).await), want, "{name}");
         }
     }
-    let differ = [
-        "octal",
-        "negated-property",
-        "repeat-after-flags",
-        "flag-twice",
-        "group-name-twice",
-    ];
-    // kiyome-crates v0.16.0 takes these too: with its pin, nothing is refused.
-    let known = |name: &String| differ.contains(&name.as_str());
-    assert!(refused.iter().all(known), "{refused:?}");
 }
 
 // req: API-005, RFT-002 (raft hardening, Task 5: a filter is parsed off the

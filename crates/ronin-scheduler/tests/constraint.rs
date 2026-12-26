@@ -76,6 +76,20 @@ fn regexp_matches_and_invalid_patterns_fail() {
     assert_eq!(m.cached_patterns(), 3);
 }
 
+// req: SCH-002, ARC-6 (request limits, Task 6: a pattern reads as Go's
+// `regexp` does, as in a filter, and one that would take long to compile
+// matches nothing)
+#[test]
+fn a_regexp_is_read_as_in_a_filter() {
+    assert!(holds("7", "regexp", r"^\d$"));
+    assert!(!holds("\u{663}", "regexp", r"^\d$"), "an Arabic digit");
+    assert!(holds("A", "regexp", r"^\101$"));
+    assert!(holds("a", "regexp", &r"\pL*".repeat(2)));
+    assert!(!holds("a", "regexp", &r"\pL*".repeat(8500)));
+    // Short, but more than 256 KiB compiled.
+    assert!(!holds("a", "regexp", "(?:a{100}){0,1000}"));
+}
+
 // req: SCH-002 (constraint operators)
 #[test]
 fn sets_contain_all_or_any() {

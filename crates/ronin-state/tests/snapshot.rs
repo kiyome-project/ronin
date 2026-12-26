@@ -252,12 +252,18 @@ fn malformed_input_fails_and_leaves_the_store_unchanged() {
         e => panic!("{e}"),
     }
     // The text is reported: it may not hold what may be a variable's value.
-    for value in ["hunter2", "a\", expected hunter2"] {
+    let cut = format!("a, expected hunter2{}", "x".repeat(2000));
+    for (value, expected) in [
+        ("hunter2", ", expected struct Node"),
+        ("a\", expected hunter2", ", expected struct Node"),
+        // The codec cuts the text at 1 KiB, before its own words.
+        (&cut, ""),
+    ] {
         let mut bin = vec![0x80];
         rec(&mut bin, 0, &value);
         assert_eq!(
             store.restore(9, &bin).unwrap_err().to_string(),
-            "snapshot record 0 (type 0) at byte 1: invalid type: string, expected struct Node"
+            format!("snapshot record 0 (type 0) at byte 1: invalid type: string{expected}")
         );
     }
 
