@@ -977,7 +977,8 @@ mod validation {
             .map(|e| e.unwrap().path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
             .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
-            .filter(|s| s != "validation")
+            // `job-limits`: ronin has none yet (request limits plan, Task 2).
+            .filter(|s| s != "validation" && s != "job-limits")
             .collect();
         scenarios.sort();
         let mut seen = 0;

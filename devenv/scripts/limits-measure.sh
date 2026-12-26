@@ -1,0 +1,317 @@
+#!/bin/sh
+# What small requests cost a ronin agent in memory and time (request limits
+# plan, Tasks 1 and 6). Each case runs against a fresh `ronin agent -dev` on
+# loopback, sizes going up; a series ends when the agent was killed or went
+# over 3 GiB. Prints a Markdown table.
+#   ./dev cargo build --release --locked --package ronin
+#   MEMORY=4g ./dev devenv/scripts/limits-measure.sh [CASE...]
+# Cases (default all): empty-tasks validate-update plan-count defaults
+# object-sizes children honest-save
+#
+# MB are 10^6 bytes. "Before" and "after" are VmRSS, "peak" is VmHWM, the
+# kernel's own high-water mark, reset before each request through clear_refs.
+# memory.peak of the container, on the last line, includes this script and
+# the page cache.
+set -eu
+[ "$(cat /sys/fs/cgroup/memory.max)" != max ] && [ "$(cat /sys/fs/cgroup/memory.swap.max)" = 0 ] || {
+    echo "limits-measure: needs a container with a memory limit and no swap: MEMORY=4g ./dev $0" >&2
+    exit 1
+}
+bin="${CARGO_TARGET_DIR:-target}/release/ronin"
+[ -x "$bin" ] || {
+    echo "limits-measure: no $bin: ./dev cargo build --release --locked --package ronin" >&2
+    exit 1
+}
+[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save
+python3 -I - "$bin" "$@" <<'PY'
+import gzip, hashlib, http.client, io, json, subprocess, sys, tarfile, tempfile, time
+
+BIN, CASES = sys.argv[1], sys.argv[2:]
+CAPTURE = "fixtures/wire/rpc/nomad-2.0.7/snapshot.snap"
+STOP_MB = 3072
+MB = 1e6
+
+
+class Agent:
+    def __enter__(self):
+        self.log = tempfile.NamedTemporaryFile("r")
+        self.p = subprocess.Popen([BIN, "agent", "-dev"], stderr=open(self.log.name, "w"))
+        for _ in range(300):
+            if "HTTP API on http://127.0.0.1:4646" in open(self.log.name).read():
+                return self
+            if self.p.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.p.kill()
+        sys.exit("the agent did not start: " + open(self.log.name).read())
+
+    def __exit__(self, *_):
+        self.p.kill()
+        self.p.wait()
+
+    def mem(self, key="VmRSS"):
+        """MB (10^6 bytes) of /proc/<pid>/status; None once the agent is gone."""
+        for line in open(f"/proc/{self.p.pid}/status"):
+            if line.startswith(key + ":"):
+                return int(line.split()[1]) * 1024 / MB
+        return None
+
+    def ask(self, method, path, body=None):
+        """(status, answer); the status is None when the agent died of it."""
+        c = http.client.HTTPConnection("127.0.0.1", 4646, timeout=900)
+        try:
+            c.request(method, path, body)
+            r = c.getresponse()
+            return r.status, r.read()
+        except OSError as e:
+            return None, str(e).encode()
+        except http.client.HTTPException as e:
+            return None, repr(e).encode()
+        finally:
+            c.close()
+
+    def ok(self, *request):
+        status, answer = self.ask(*request)
+        if status != 200:
+            sys.exit(f"{request[:2]}: {status} {answer[:300]!r}")
+        return answer
+
+    def settle(self):
+        """Waits until no evaluation is pending."""
+        for _ in range(600):
+            if self.ok("GET", "/v1/evaluations?filter=Status+%3D%3D+%22pending%22") == b"[]":
+                return
+            time.sleep(0.5)
+        sys.exit("evaluations stay pending")
+
+
+def row(*cells):
+    print("| " + " | ".join(str(c) for c in cells) + " |", flush=True)
+
+
+def measure(agent, what, method, path, body):
+    """One request: a row of the table. Returns the answer, None to stop the series."""
+    rest = agent.mem()
+    with open(f"/proc/{agent.p.pid}/clear_refs", "w") as f:
+        f.write("5")
+    start = time.monotonic()
+    status, answer = agent.ask(method, path, body)
+    took = time.monotonic() - start
+    if status is None:
+        time.sleep(1)
+        killed = agent.p.poll()
+        row(what, len(body or b""), f"{rest:.0f}", f"no answer (agent exit {killed})", "-", f"{took:.2f}", "-", "-")
+        return None
+    peak = agent.mem("VmHWM")
+    time.sleep(1)
+    text = answer[:90].decode("utf-8", "replace").replace("|", "\\|").replace("\n", " ") if status != 200 else ""
+    row(what, len(body or b""), f"{rest:.0f}", f"{peak:.0f}", f"{agent.mem():.0f}", f"{took:.2f}", len(answer), f"{status} {text}")
+    return answer if peak < STOP_MB else None
+
+
+def series(cases):
+    for case in cases:
+        with Agent() as agent:
+            if measure(agent, *case) is None:
+                return
+
+
+def as_json(value):
+    return json.dumps(value, separators=(",", ":")).encode()
+
+
+# Just enough msgpack: maps, arrays, short strings and positive integers.
+def pack(v):
+    if isinstance(v, bytes):
+        return v
+    if isinstance(v, str):
+        return b"\xda" + len(v.encode()).to_bytes(2, "big") + v.encode()
+    if isinstance(v, list):
+        return b"\xdd" + len(v).to_bytes(4, "big") + b"".join(map(pack, v))
+    if isinstance(v, dict):
+        return b"\xdf" + len(v).to_bytes(4, "big") + b"".join(pack(k) + pack(x) for k, x in v.items())
+    return b"\xce" + v.to_bytes(4, "big")
+
+
+def archive(state):
+    meta = json.dumps({"Version": 1, "ID": "1-50-0", "Index": 50, "Term": 1, "Peers": "kA==",
+                       "Configuration": {"Servers": []}, "ConfigurationIndex": 1, "Size": len(state)}).encode()
+    sums = "".join(f"{hashlib.sha256(d).hexdigest()}  {n}\n" for n, d in (("meta.json", meta), ("state.bin", state)))
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=6) as gz, tarfile.open(fileobj=gz, mode="w") as tar:
+        for name, data in (("meta.json", meta), ("state.bin", state), ("SHA256SUMS", sums.encode())):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def state_bin(snap):
+    with tarfile.open(fileobj=io.BytesIO(snap), mode="r:gz") as tar:
+        return tar.extractfile("state.bin").read()
+
+
+def end_of(b, i):
+    """The end of the msgpack value at b[i]."""
+    c, i, items = b[i], i + 1, 0
+    size = lambda n: int.from_bytes(b[i:i + n], "big")
+    if 0x80 <= c < 0x90:
+        items = 2 * (c & 15)
+    elif 0x90 <= c < 0xA0:
+        items = c & 15
+    elif 0xA0 <= c < 0xC0:
+        return i + (c & 31)
+    elif 0xC4 <= c <= 0xC6 or 0xD9 <= c <= 0xDB:
+        n = 1 << (c - (0xC4 if c < 0xD0 else 0xD9))
+        return i + n + size(n)
+    elif 0xCA <= c <= 0xCB:
+        return i + (4 << (c - 0xCA))
+    elif 0xCC <= c <= 0xD3:
+        return i + (1 << (c - 0xCC) % 4)
+    elif 0xDC <= c <= 0xDF:
+        n = 2 << (c & 1)
+        items = size(n) * (1 if c < 0xDE else 2)
+        i += n
+    elif 0xC7 <= c <= 0xC9 or 0xD4 <= c <= 0xD8:
+        sys.exit("msgpack extension in the capture")
+    for _ in range(items):
+        i = end_of(b, i)
+    return i
+
+
+def records(b):
+    i = end_of(b, 0)
+    while i < len(b):
+        end = end_of(b, i + 1)
+        yield b[i], b[i + 1:end]
+        i = end
+
+
+def task(name):
+    return {"Name": name, "Driver": "raw_exec"}
+
+
+def job(id_, groups, **more):
+    return {"ID": id_, "Name": id_, "Type": "service", "Datacenters": ["*"], "TaskGroups": groups, **more}
+
+
+def restored(what, snap, objects, copies):
+    """A save restored into a fresh agent: what its objects take at rest."""
+    size = len(state_bin(snap))
+    with Agent() as agent:
+        before = agent.mem()
+        if measure(agent, f"{what}: restore of its save", "PUT", "/v1/operator/snapshot", snap) is None:
+            return
+        held = (agent.mem() - before) * MB
+        print(f"\n{what}: state.bin {size} bytes, at rest {held:.0f} bytes more, {held / size:.1f} times; "
+              f"each of {objects} x {copies}: {size / objects / copies:.0f} bytes encoded, "
+              f"{held / objects / copies:.0f} in memory\n", flush=True)
+
+
+def written(what, objects, copies, writes):
+    """Makes `writes`, then saves and restores the state."""
+    with Agent() as agent:
+        before = agent.mem()
+        for w in writes:
+            agent.ok(*w)
+        agent.settle()
+        print(f"\n{what}: the agent that took the writes grew from {before:.0f} to {agent.mem():.0f} MB\n", flush=True)
+        snap = agent.ok("GET", "/v1/operator/snapshot")
+    restored(what, snap, objects, copies)
+
+
+def empty_tasks():
+    def crafted(n):
+        groups = [{"Name": "g", "Tasks": b"\xdd" + n.to_bytes(4, "big") + b"\x80" * n}]
+        return archive(b"\x80\x01" + pack({"ID": "bomb", "Namespace": "default", "TaskGroups": groups}))
+    series((f"(a) restore, {n} empty tasks", "PUT", "/v1/operator/snapshot", crafted(n)) for n in (100_000, 300_000, 1_000_000))
+
+
+def validate_update():
+    series((f"(b) validate, 10 KB Update, {n} groups", "PUT", "/v1/validate/job",
+            as_json({"Job": job("u", [{}] * n, Update={"x": "x" * 10_000})})) for n in (1000, 3000, 10_000))
+
+
+def plan_count():
+    def cases(sizes):
+        for name, count in sizes:
+            groups = [{"Name": "n" * name, "Count": count, "Tasks": [task("t")]}]
+            yield (f"(c) plan, group name of {name} bytes, Count {count}", "PUT", "/v1/job/p/plan", as_json({"Job": job("p", groups)}))
+    series(cases([(10_000, 1000), (10_000, 2000), (10_000, 4000)]))
+    # The most that `job_max_count` and a name limit of 1024 bytes let pass.
+    series(cases([(16, 12_500), (16, 25_000), (16, 50_000)]))
+    series(cases([(1024, 50_000)]))
+
+
+def defaults():
+    """`{}` as a task: up to the 2 MB a body may have."""
+    def cases():
+        for groups, tasks in ((1000, 10), (1, 10_000), (1, 100_000), (1, 600_000)):
+            yield (f"validate, {groups} groups of {tasks} tasks, all {{}}", "PUT", "/v1/validate/job",
+                   as_json({"Job": job("d", [{"Tasks": [{}] * tasks}] * groups)}))
+    series(cases())
+
+
+def object_sizes():
+    def jobs(groups):
+        return [("PUT", "/v1/jobs", as_json({"Job": job(f"j{i}", groups)})) for i in range(100)]
+    # A job and its version are two records.
+    written("(d) 100 jobs, one group of 1000 minimal tasks; a task", 100_000, 2,
+            jobs([{"Name": "g", "Count": 0, "Tasks": [task(f"t{i}") for i in range(1000)]}]))
+    written("(d) 100 jobs, 1000 minimal groups of one task; a group", 100_000, 2,
+            jobs([{"Name": f"g{i}", "Count": 0, "Tasks": [task("t")]} for i in range(1000)]))
+    groups = [{"Name": f"g{i}", "Count": 1, "Tasks": [task("t")]} for i in range(1000)]
+    written("(d) a job of 1000 groups evaluated 200 times; an evaluate", 200, 1,
+            [("PUT", "/v1/jobs", as_json({"Job": job("e", groups)}))]
+            + [("PUT", "/v1/job/e/evaluate", b'{"JobID":"e"}')] * 200)
+
+
+def children():
+    parent = job("parent", [{"Name": "g", "Count": 1, "Tasks": [task(f"t{i}") for i in range(1000)]}],
+                 Type="batch", ParameterizedJob={})
+    written("a parent of 1000 minimal tasks dispatched 200 times; a child", 200, 1,
+            [("PUT", "/v1/jobs", as_json({"Job": parent}))] + [("PUT", "/v1/job/parent/dispatch", b"{}")] * 200)
+
+
+def honest_save():
+    """10 000 copies of the capture's job `features`, with 3 allocations each."""
+    capture = list(records(state_bin(open(CAPTURE, "rb").read())))
+    of = lambda kind: next(r for k, r in capture if k == kind and b"features" in r and b"features2" not in r)
+    uuid = lambda n: b"%08x-0000-4000-8000-%012x" % (n, n)
+    id_of = lambda r: r[r.index(b"\xa2ID\xda\x00\x24") + 6:][:36]
+    alloc, ev = of(4), of(3)
+    out = bytearray(b"\x80")
+    for n in range(10_000):
+        name = b"j%07d" % n
+        for kind in (1, 9, 7):
+            out += bytes([kind]) + of(kind).replace(b"features", name)
+        out += b"\x03" + ev.replace(b"features", name).replace(id_of(ev), uuid(n))
+        for a in range(3):
+            out += b"\x04" + alloc.replace(b"features", name).replace(id_of(alloc), uuid(10_000 + 3 * n + a))
+    snap = archive(bytes(out))
+    print(f"\n(e) state.bin {len(out)} bytes, archive {len(snap)} bytes\n", flush=True)
+    with Agent() as agent:
+        if measure(agent, "(e) restore, 10 000 jobs with 3 allocations each", "PUT", "/v1/operator/snapshot", snap) is None:
+            return
+        saved = measure(agent, "(f) save of that state", "GET", "/v1/operator/snapshot", None)
+        if saved is None:
+            return
+        print(f"\n(f) state.bin saved: {len(state_bin(saved))} bytes\n", flush=True)
+        if measure(agent, "(e) the same restore over that state", "PUT", "/v1/operator/snapshot", snap) is None:
+            return
+        for path, count in (("jobs", 10_000), ("allocations", 30_000), ("allocations", 30_000)):
+            answer = measure(agent, f"list of its {path}", "GET", "/v1/" + path, None)
+            assert answer is None or len(json.loads(answer)) == count, path
+
+
+ALL = {"empty-tasks": empty_tasks, "validate-update": validate_update, "plan-count": plan_count, "defaults": defaults,
+       "object-sizes": object_sizes, "children": children, "honest-save": honest_save}
+unknown = [c for c in CASES if c not in ALL]
+if unknown:
+    sys.exit(f"no such case: {unknown}")
+row("Request", "Bytes sent", "MB before", "MB at the peak", "MB 1 s after", "Seconds", "Bytes answered", "Status")
+row(*["---"] * 8)
+for name in CASES:
+    ALL[name]()
+print("\ncontainer:", *(f"{f} {' '.join(open('/sys/fs/cgroup/memory.' + f).read().split())};" for f in ("max", "peak", "events")))
+PY

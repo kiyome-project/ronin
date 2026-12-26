@@ -2,7 +2,46 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** planned. It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
+**Status:** Task 1 done 2026-12-26. It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
+
+**Measured** (Task 1, 2026-12-26, tree of b812903, release build, one dev agent in a container with 4 GiB and no swap, a fresh agent for each series or request; `MEMORY=4g ./dev devenv/scripts/limits-measure.sh`). MB are 10^6 bytes of resident size: before the request, and the kernel's high-water mark during it (`VmHWM`, reset before each request). An idle agent takes 15 MB. No run was killed by its limit.
+
+| | Request | Sent | Before | Peak | Time |
+|---|---|---|---|---|---|
+| (a) | restore, one job with 100 000 empty tasks | 605 B | 15 | 88 | 0.03 s |
+| (a) | the same with 1 000 000 | 1.5 KB | 16 | 722 | 0.2 s |
+| (b) | `validate`, `Update` of 10 KB, 1000 groups | 13 KB | 15 | 31 | 0.01 s |
+| (b) | the same with 10 000 groups | 40 KB | 15 | 170 | 0.1 s |
+| (c) | `plan`, group name of 10 KB, `Count` 1000 | 10 KB | 15 | 41 | 0.04 s |
+| (c) | the same, `Count` 2000 | 10 KB | 15 | 66 | 0.08 s |
+| (c) | the same, `Count` 4000 | 10 KB | 15 | 114 | 0.13 s |
+| (c) | `plan`, group name of 16 bytes, `Count` 12 500, 25 000 | 166 B | 15 | 19, 22 | 1.1 s, 5.4 s |
+| (c) | the same, `Count` 50 000 | 166 B | 15 | 27 | 27 s |
+| (c) | `plan`, group name of 1024 bytes, `Count` 50 000 | 1.2 KB | 16 | 179 | 30 s |
+| | `validate`, 1000 groups of 10 tasks, each `{}` | 42 KB | 15 | 71 | 0.07 s |
+| | `validate`, 600 000 tasks, each `{}` | 1.8 MB | 15 | 3113 | 2.2 s |
+| (e) | restore, 10 000 jobs with 3 allocations each, `state.bin` of 286 MB | 2.6 MB | 15 | 932, then 647 at rest | 0.7 s |
+| (e) | the same again, over that state | 2.6 MB | 648 | 1563 | 0.8 s |
+| (f) | one save of that state | | 647 | 936 | 1.0 s |
+| | `GET /v1/jobs` of that state, an answer of 5.8 MB | | 1278 | 1369 | 0.1 s |
+| | `GET /v1/allocations` of that state, an answer of 117 MB | | 1296 | 2536, then 2420 at rest | 0.8 s |
+
+| (d) Object | In `state.bin` | In memory after a restore | In all, for each write, on the agent that took the writes |
+|---|---|---|---|
+| a task with a name and a driver (one record) | 662 B | 1.3 KB | |
+| an empty task of (a) | 1 B | 0.7 KB | |
+| a group of one such task (one record) | 1.5 KB | 2.5 KB | |
+| an `evaluate` of a job of 1000 groups, all its evaluations | 703 KB | 1.8 MB | 3.9 MB |
+| a dispatched child of a parent of 1000 tasks (662 KB encoded), two records | 1.3 MB | 2.7 MB | 1.4 MB |
+
+The objects of (d) are averages over 100 jobs of 1000 tasks or groups (`Count` 0), 200 evaluates and 200 dispatches, without a node. "In memory" is the growth at rest of a fresh agent that restored the save, so it may hold some freed memory too.
+
+**Recorded** (`fixtures/api/scenarios/job-limits.toml`, 77 steps, twice with the same result), on a 2.0.7 server without a client:
+- `job_max_count` is checked at register, `plan`, `validate` and scale, for `service`, `batch`, `sysbatch` and `system`. The item is `total count was greater than configured job_max_count: 50001 > 50000`, the last of the job's items. Register and `plan` answer 500 with it in the usual frame, `validate` 200 with it in `Error` and `ValidationErrors`, a scale 500 with the bare text. A scale is checked before an active deployment blocks it (seen by hand).
+- The documentation exempts `system` jobs; the recording does not. It makes no difference there: a `system` group with a count over 1 is refused at once, with `Job task group g has count 50000. Count cannot exceed 1 with system scheduler`. ronin does not have that check.
+- That item stands before the group's `Task group g validation failed: …`, and a group's `ShutdownDelay must be a positive value` before both (`order-validate`, `order-system-validate`). ronin puts the `ShutdownDelay` item last.
+- IDs, group names and task names of 4096 bytes, 1001 groups (the plan too, by hand) and an `IdPrefixTemplate` of 1024 bytes are all accepted. No lower limit was found.
+- By hand, from one address other than loopback: with 99 idle connections the next one is served; with 100 the next is answered as soon as it is open, without a request, and closed: `HTTP/1.1 429 Too Many Requests`, `Content-Type: text/plain`, `Content-Length: 81`, `Connection: close`, and the body `Your IP is issuing too many concurrent connections, please rate limit your calls` with a newline. The other 100 stay open.
 
 **Goal:** no request of a client takes memory or time out of proportion to its size, and no accepted request leaves the group in a state that its next leader dies of.
 
@@ -33,14 +72,22 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 
 ## Decisions (provisional)
 
-- **Q1. `job_max_count`** (server block, int, default 50000, 0 for none): the sum of the counts of a job's groups. Checked at register and scale, as documented; `system` jobs are exempt (documented), `sysbatch` as the recording shows. Also at `plan` and `validate` if the recording shows it there; if the reference does not refuse a plan, ronin does all the same, since a plan costs the same. Two scales at once may pass it together: the check reads the state before the write.
+- **Q1. `job_max_count`** (server block, int, default 50000, 0 for none): the sum of the counts of a job's groups. Checked at register, `plan`, `validate` and scale, for every job type, with the recorded texts, statuses and order. Two scales at once may pass it together: the check reads the state before the write.
+  - *After Task 1:* the value stands. Changed: `system` is not exempt, and ronin gets the recorded `Count cannot exceed 1 with system scheduler`; `plan` and `validate` are recorded, so no deviation. A count within the limit takes 27 s to plan today, from the search in `Indexes::claim`: Task 2, Step 4 is needed for the limit to help.
 - **Q2. The shape of a job**, checked on the submitted JSON before any default is filled, in `submitted_job`, so for register, plan and validate: at most 1000 groups; at most 10 000 tasks over all groups; at most 1024 bytes for the job's ID, name and namespace and for a group's and a task's name; at most 16 MiB of copies (size of the job's `Update` × groups, plus size of each group's `RestartPolicy` × its tasks). `id_prefix_template` of a dispatch: 1024 bytes. A recorded limit of the reference that is lower wins.
+  - *After Task 1:* all values stand, and all are deviations: the reference accepts 4096 bytes for each name, 1001 groups and a prefix of 1024 bytes. At the limits one request costs about 55 MB (10 000 tasks), 25 MB (16 MiB of copies, 1.6 times their size) or 165 MB (`Count` 50 000 with a name of 1024 bytes). Not bounded by them: repeated evaluates of a job of 1000 groups, 3.9 MB each until GC.
 - **Q3. Answers of Q2:** 400 with a plain text that names the limit and the value, for example `job has 1001 task groups, more than the 1000 this server accepts`.
+  - *After Task 1:* stands, for the limits of Q2 only. Q1 has the recorded answers.
 - **Q4. Plans take turns**, half the cores at once like filters, with a wait of 10 s, then 503.
-- **Q5. A parent's children:** the encoded size of the parent × its children that are not dead stays within 1 GiB. A dispatch over it is refused (429); a periodic launch over it is skipped with one line on stderr per parent until a launch succeeds again; a forced one is refused. A count alone would hit honest queues: a job of 2 KB may have 500 000 children, one of 1 MB may have 1000.
+  - *After Task 1:* stands, once Step 4 of Task 2 is done: with plans of 27 s a wait of 10 s would refuse honest ones.
+- **Q5. A parent's children:** the encoded size of the parent × its children that are not dead stays within 256 MiB. A dispatch over it is refused (429); a periodic launch over it is skipped with one line on stderr per parent until a launch succeeds again; a forced one is refused. A count alone would hit honest queues: a job of 2 KB may have 130 000 children, one of 1 MB may have 256.
+  - *After Task 1:* changed from 1 GiB. A child is stored twice, as a job and as a version, and takes twice its encoded size in memory: four times the parent's after a restart from a snapshot. 1 GiB would be 4 GiB in memory and 2 GiB of `state.bin`; 256 MiB is 1 GiB and 512 MiB. It holds for each parent, not for all together.
 - **Q6. Answers:** 1 GiB for all HTTP answers held at once. A read without room gets 503; the answer of a write goes out uncharged, as on the RPC side; an answer larger than the whole budget passes when nothing else is held. A connection on which nothing could be written for 30 s is closed. At most 100 connections per client address (`limits.http_max_conns_per_client`, documented, 0 for none), loopback included. One snapshot save is built at a time.
+  - *After Task 1:* the values stand; the answer to connection 101 is recorded above. Whether the reference counts loopback was not tried. A save took 1.0 times its `state.bin` on top (an archive that compresses badly adds its own size), so one at a time is right. **Open:** the budget counts the bytes of an answer, but building a list takes 10 to 16 times that, and glibc keeps the memory for each of its arenas: 25 lists of 35 MB one after the other left an agent at 1237 MB instead of 207 MB, and at 549 MB with `MALLOC_ARENA_MAX=1`. Task 4 or 5 has to say what bounds it.
 - **Q7. The own snapshot has no limit when it is read:** a server that wrote it can read it. An archive that a client uploads keeps `Limits::DEFAULT`.
+  - *After Task 1:* stands; nothing measured speaks against it.
 - **Q8. The restore's budget in bytes** (what kiyome-codec charges; the heap may be twice that) is the larger of 256 MiB and eight times `state.bin`, provided the measurement of an honest save (Task 1) stays below half of it; else the factor is raised to twice the measured one.
+  - *After Task 1:* stands. The honest save takes 2.2 times its `state.bin` at rest, and 3.2 times at the peak with `state.bin` itself. The codec charges no more than the heap, so at most about 2.2 times, below half of eight. It was not measured with the codec, whose version is not pinned yet. The 1 000 000 empty tasks take 707 MB, so at least 353 MB are charged and 256 MiB refuses them.
 
 ## Review Focus
 
@@ -71,7 +118,7 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
   - a halt during an ordinary stop is noticed: the reason is printed, the drain is cut as after any halt, and the exit code is not 0;
   - the first `SIGTERM` after a halt ends the process;
   - a halted server that does not lead leaves gossip before its Raft ends, so that a group of two can remove it and go on alone; if that costs more than a few lines, one sentence in `rpc.md` says that the group then waits for it as after a crash.
-- [ ] **Step 1: Failing tests.** In `limits.rs`: for each limit of Q2 the value itself passes and one more fails with its text; an `Update` of 160 KB with 1000 groups fails before anything is copied, one of 1 KB passes; `null` and wrong types pass (the decoder refuses them as today). In `job_limits.rs`: register, plan and validate each refuse 1001 groups with 400; the recorded steps of `job-limits` compare equal; a scale over the sum is refused with the recorded answer and writes nothing; `system` jobs pass; with `job_max_count` 0 anything passes. In `agent.rs`: `server { job_max_count = 10 }` refuses a job of 11.
+- [ ] **Step 1: Failing tests.** In `limits.rs`: for each limit of Q2 the value itself passes and one more fails with its text; an `Update` of 160 KB with 1000 groups fails before anything is copied, one of 1 KB passes; `null` and wrong types pass (the decoder refuses them as today). In `job_limits.rs`: register, plan and validate each refuse 1001 groups with 400; the recorded steps of `job-limits` compare equal; a scale over the sum is refused with the recorded answer and writes nothing; a `system` group with a count over 1 is refused with the recorded text; with `job_max_count` 0 any count passes. `job-limits` joins the default scenarios of `compat-api.sh`, without the steps that Q2 refuses (names of 4096 bytes, 1001 groups), which move to a scenario of their own. `existing_validation_texts_keep_their_place` (`ronin-http/tests/job_writes.rs`) reads its refusals again. In `agent.rs`: `server { job_max_count = 10 }` refuses a job of 11.
 - [ ] **Step 2:** Run them, see them fail.
 - [ ] **Step 3:** Implement. `check_shape` runs in `submitted_job` before `canonicalize`, `check_count` beside `validate` and in `scale` over the state's job with the new count, saturating.
 - [ ] **Step 4:** `Indexes::claim` goes on from the last index it gave instead of from 0. Test: claims fill gaps in ascending order (`{0, 2}` in use gives 1, 3, 4), and 50 000 claims end within a second.
@@ -117,7 +164,7 @@ Needs kiyome-crates v0.16.0, which has the budget in bytes: `Options::max_bytes`
 **Files:** Modify `Cargo.toml`, `Cargo.lock`, `ronin-state/src/{snapshot,store}.rs`, `ronin-server/src/raft/machine.rs`, `ronin-scheduler/src/constraint.rs`, `ronin-fsm/tests/archive.rs`, `docs/protocol/{http-api,snapshot}.md`.
 
 - [ ] **Step 1: Pin v0.16.0.** `constraint.rs` compiles a job's pattern with `bexpr::compile` and a size of 256 KiB; `regular_expressions_match_as_recorded` asserts that nothing is refused, and `a_gzip_bomb_is_refused` wants `Unexpected` alone; the five differences leave `http-api.md`. Texts of decoding errors are cut at 1 KiB there: compare the documented ones.
-- [ ] **Step 2: Failing tests.** The archive of 1 000 000 empty tasks from Task 1 is refused, and the server's resident size stays below 1 GiB (in the measuring container); an honest save of 10 000 jobs with 3 allocations each restores; a machine whose own snapshot is over the limits it takes from clients opens again (with small limits as a parameter).
+- [ ] **Step 2: Failing tests.** The archive of 1 000 000 empty tasks from Task 1 is refused, and the server's resident size stays below 600 MB (in the measuring container; before the budget it is 722 MB, so 1 GiB would prove nothing); an honest save of 10 000 jobs with 3 allocations each restores; a machine whose own snapshot is over the limits it takes from clients opens again (with small limits as a parameter).
 - [ ] **Step 3:** Charge the restore in bytes (Q8), beside the budget of elements, read the own snapshot without a limit (Q7), and let a follower install what its leader sends.
 - [ ] **Step 4:** Repeat the measurements (a) and (e) of Task 1, add them to the table; gates; commit.
 

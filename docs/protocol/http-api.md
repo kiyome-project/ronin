@@ -474,6 +474,7 @@ Recorded 2026-12-20 (plan H23, Task 112, Q143–Q146), against a 2.0.7 server wi
 | Regular expressions (`filter-regexes.toml`) | `GET /v1/node/pools` (`filter` with `matches`) |
 | Search (`search.toml`) | `PUT /v1/search` (+`POST`, `namespace`, the errors, `GET`), `PUT /v1/search/fuzzy` (+`POST`, the errors, `GET`), every context and `all`, special characters, the 20-object limits and scans |
 | Job validation (`validation.toml`, against a server without `-dev`) | `PUT /v1/jobs` (invalid jobs: the nested frame, the order, `ShutdownDelay`), `PUT /v1/job/:id/plan` (invalid), `PUT /v1/validate/job` (valid, invalid) |
+| Limits on a job (`job-limits.toml`, against a server without `-dev`; ronin does not have them yet, so not replayed) | `job_max_count` at `PUT /v1/job/:id/plan`, `PUT /v1/validate/job`, `PUT /v1/jobs` and `PUT /v1/job/:id/scale`; IDs and names of 128 to 4096 bytes, 1001 groups, `PUT /v1/job/:id/dispatch` with an `IdPrefixTemplate` of 1024 bytes |
 
 ## Open items (Phase 1)
 

@@ -1,13 +1,14 @@
 #!/bin/sh
 # Builds the broken snapshot archives snapshot.toml restores (jobs HTTP API
 # plan H16, Task 75) from the 2.0.7 capture snapshot, and the variable body
-# over 1 MiB that variables.toml writes (H23, Task 114). The output is
+# over 1 MiB that variables.toml writes (H23, Task 114), and the job of 1001
+# groups of job-limits.toml (request limits plan, Task 1). The output is
 # reproducible: gzip without a name or time, tar entries as the capture's.
 #   fixtures/api/files/make.sh
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 python3 -I - "$ROOT/fixtures/wire/rpc/nomad-2.0.7/snapshot.snap" "$ROOT/fixtures/api/files" <<'PY'
-import gzip, io, sys, tarfile
+import gzip, io, json, sys, tarfile
 
 src, out = sys.argv[1], sys.argv[2]
 with tarfile.open(src, "r:gz") as t:
@@ -41,4 +42,9 @@ write("no-sums.snap", archive([(m, d) for m, d in members if m.name != "SHA256SU
 # A variable body of 1 MiB + 1 byte, one item filling it.
 head, tail = b'{"Items":{"x":"', b'"}}'
 write("var-over-1mib.json", head + b"a" * (1024 * 1024 + 1 - len(head) - len(tail)) + tail)
+# A job of 1001 groups, with as little in each as registers.
+task = {"Name": "t", "Driver": "raw_exec"}
+groups = [{"Name": f"g{n}", "Tasks": [task]} for n in range(1001)]
+job = {"ID": "groups-1001", "Name": "groups-1001", "Datacenters": ["*"], "TaskGroups": groups}
+write("groups-1001.json", json.dumps({"Job": job}, separators=(",", ":")).encode())
 PY
