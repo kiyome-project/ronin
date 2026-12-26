@@ -2347,7 +2347,8 @@ fn the_node_id_is_created_once() {
 }
 
 // req: RFT-002, RFT-003 (a server whose node ID is gone beside its raft.db
-// takes no new one: it would vote as another server with the old log)
+// takes no new one: it would vote as another server with the old log. Before
+// the first snapshot that log is all there is of a lone server's state)
 #[test]
 fn a_lost_node_id_is_not_replaced() {
     let dir = tempfile::tempdir().unwrap();
@@ -2358,10 +2359,12 @@ fn a_lost_node_id_is_not_replaced() {
     assert_eq!(
         format!("{err:#}"),
         format!(
-            "{} is missing, but {} is there: this server has lost its ID. Put the lost node-id \
-             back, or delete the whole server directory to start as a new server",
+            "{} is missing, but {db} is there: this server has lost its ID. If this was the only \
+             server of its group, first copy {db} elsewhere: it may hold the only copy of the \
+             state, or of the last writes. Put the lost node-id back, or delete the whole server \
+             directory to start as a new server",
             server.join("node-id").display(),
-            server.join("raft.db").display()
+            db = server.join("raft.db").display()
         )
     );
     assert!(!server.join("node-id").exists());

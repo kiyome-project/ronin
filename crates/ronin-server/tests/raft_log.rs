@@ -20,7 +20,7 @@ use indexmap::IndexMap;
 use kiyome_core::{Clock, Env, Sleep, Supervisor};
 use kiyome_raft::log_store::RedbLogStore;
 use kiyome_raft::openraft::storage::{RaftLogReader, RaftLogStorage};
-use kiyome_raft::openraft::{EntryPayload, ServerState, Vote};
+use kiyome_raft::openraft::{BasicNode, EntryPayload, ServerState, Vote};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_fsm::Limits;
 use ronin_server::applier::PlanResult;
@@ -273,13 +273,16 @@ async fn a_purged_log_without_its_snapshot_is_refused_clearly() {
     s.stop().await;
     std::fs::remove_dir_all(dir.path().join("server/snapshots")).unwrap();
     let why = s.refused().await.to_string();
-    assert_eq!(
-        why,
+    let log = format!(
         "raft log: the log is purged beyond the state machine (log purged up to index 10, \
-         state machine at index none): the entries between them are gone. \
-         Put the lost snapshot back, or delete the whole server directory to start as a new \
-         server"
+         state machine at index none): the entries between them are gone. If this was the only \
+         server of its group, first copy {} elsewhere: it may hold the only copy of the state, \
+         or of the last writes. ",
+        dir.path().join("server/raft.db").display()
     );
+    let back = "Put the lost snapshot back, or delete the whole server directory to start as a \
+                new server";
+    assert_eq!(why, format!("{log}{back}"));
     for ext in ["snap", "json.unreadable"] {
         let file = format!("server/snapshots/{:020}.{ext}", 1);
         std::fs::write(dir.path().join(file), b"x").unwrap();
@@ -300,7 +303,7 @@ async fn assert_lost(s: &Server, snapshots: bool) {
         " If this was the only server of its group, first copy {} elsewhere: ",
         s.dir.join("server/snapshots").display()
     );
-    let back = "Put the lost file back, or delete the whole server directory";
+    let back = "Put the lost raft.db back, or delete the whole server directory";
     for _ in 0..2 {
         let why = s.refused().await;
         assert!(
@@ -308,8 +311,15 @@ async fn assert_lost(s: &Server, snapshots: bool) {
             "{why:?}"
         );
         let why = why.to_string();
-        let missing = format!("{} is missing or empty", db.display());
+        let missing = format!(
+            "{} is missing or empty, but this server was in a Raft group: it has forgotten its \
+             vote and the entries it confirmed. An older copy of the file does not do, nor one \
+             without the `node-id` it ran with. ",
+            db.display()
+        );
         assert!(why.starts_with(&missing), "{why}");
+        let copy = format!("copy {}", db.display());
+        assert!(!why.contains(&copy), "there is nothing in it: {why}");
         let (kept, lost) = (why.find(&keep), why.find(back));
         assert_eq!(kept.is_some(), snapshots, "{why}");
         assert!(lost > kept, "{why}");
@@ -373,9 +383,10 @@ async fn a_group_file_without_raft_db_is_refused() {
     assert_lost(&s, false).await;
 }
 
-// req: RFT-002 (raft safety Q1: beside a raft.db without a vote or a log the
-// group file is a crashed bootstrap's: a bootstrapper founds another group;
-// any other server knows none, and still knows none once it voted)
+// req: RFT-002, RFT-004 (raft safety Q1: beside a raft.db without a log the
+// group file is a bootstrap's that stored no membership: a bootstrapper founds
+// another group; any other server knows none, also with a vote stored, and the
+// group that vote is of takes it in)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_group_file_without_its_log_is_ignored() {
     let dir = tempfile::tempdir().unwrap();
@@ -399,11 +410,29 @@ async fn a_group_file_without_its_log_is_ignored() {
     .unwrap();
     s.reopen().await;
     assert_eq!(s.log.group().get(), None);
-    let voted = vote_as((&s.addr, 2), None, Vote::new(1, 9)).await.unwrap();
+    let voted = vote_as((&s.addr, 2), None, Vote::new(1, 1)).await.unwrap();
     assert!(voted.vote_granted, "{voted:?}");
     s.reopen().await;
     assert_eq!(s.log.group().get(), None, "a stored vote revives no ID");
     assert!(!group_file(dir.path()).exists());
+    // A founder that crashed after that vote stopped its start.
+    std::fs::write(
+        group_file(dir.path()),
+        format!("{}\n", ronin_rpc::group_hex(&old)),
+    )
+    .unwrap();
+    s.reopen().await;
+    assert_eq!(s.log.group().get(), None);
+    assert!(!group_file(dir.path()).exists());
+    let other = tempfile::tempdir().unwrap();
+    let x = single(other.path()).await;
+    let theirs = x.log.group().get().unwrap();
+    let node = BasicNode::new(&s.addr);
+    x.raft().add_learner(2, node, true).await.unwrap();
+    stored(dir.path(), &theirs).await;
+    assert_eq!(s.log.group().get(), Some(theirs));
+    s.reopen().await;
+    assert_eq!(s.log.group().get(), Some(theirs), "a log makes it count");
 
     // One that cannot be deleted stops the start: it would count later.
     let dir = tempfile::tempdir().unwrap();

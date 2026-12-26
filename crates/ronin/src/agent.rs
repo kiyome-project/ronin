@@ -160,7 +160,7 @@ pub fn read_or_create_node_id(dir: &Path) -> anyhow::Result<Uuid> {
                 "{} is missing, but {} is there: this server has lost its ID. {}",
                 file.display(),
                 db.display(),
-                way_out(&server, "node-id")
+                way_out(&server, Some("node-id"))
             );
             let id = Uuid::new_v4();
             std::fs::create_dir_all(&server)

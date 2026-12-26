@@ -31,8 +31,9 @@
 //!   log ([`RaftLog::propose_group`]), and every server takes the first one
 //!   it applies. It is never overwritten. Only a founder whose start openraft
 //!   refuses forgets the one it made (raft hardening plan Q6). The file counts
-//!   only with an initialized log: beside an empty `raft.db` it is a crashed bootstrap's
-//!   and is deleted, and without `raft.db` the server does not start.
+//!   only with a log or a snapshot: whoever joined the group has its membership
+//!   there. Without one, even beside a stored vote, it is that of a bootstrap that
+//!   started no group, and is deleted. Without `raft.db` the server does not start.
 //! - **Purge (raft safety plan Q11).** openraft purges the log while the
 //!   snapshot that covers it is still being installed. [`durable::pair`]
 //!   holds the purge back until that snapshot is stored, so an install that
@@ -316,8 +317,7 @@ pub enum OpenError {
     #[error(
         "raft log store {0}: {1}. The file may still be good: another agent may run on this \
          directory, the disk or the access rights may be at fault, or another ronin version may \
-         read it. If it is damaged, first copy it elsewhere: it may hold the only copy of the \
-         last writes. An older copy of it does not do: it has forgotten votes. {2}"
+         read it. Put no older copy in its place: it has forgotten votes. {2}"
     )]
     Store(
         PathBuf,
@@ -338,7 +338,8 @@ pub enum OpenError {
     /// [`way_out`].
     #[error(
         "{0} is missing or empty, but this server was in a Raft group: it has forgotten its vote \
-         and the entries it confirmed. {1}"
+         and the entries it confirmed. An older copy of the file does not do, nor one without the \
+         `node-id` it ran with. {1}"
     )]
     LostLog(PathBuf, String),
     /// openraft's configuration.
@@ -353,11 +354,22 @@ pub enum OpenError {
 }
 
 /// What to do about a server whose directory `server` has `lost` something
-/// it cannot start without. Its snapshots, or the archive of a restore no
-/// snapshot covers yet, may be the group's last copy of the state, so keeping
-/// them comes first.
+/// it cannot start without, or whose `raft.db` cannot be read (`None`). Its
+/// log, its snapshots, or the archive of a restore no snapshot covers yet, may
+/// be the group's last copy of the state, so keeping them comes first.
 #[must_use]
-pub fn way_out(server: &Path, lost: &str) -> String {
+pub fn way_out(server: &Path, lost: Option<&str>) -> String {
+    let db = server.join("raft.db");
+    // A lost one can be there, but empty.
+    let log = if lost != Some("raft.db") && db.exists() {
+        format!(
+            "If this was the only server of its group, first copy {} elsewhere: it may hold the \
+             only copy of the state, or of the last writes. ",
+            db.display()
+        )
+    } else {
+        String::new()
+    };
     let snapshots = server.join("snapshots");
     let keep = if pairs(&snapshots).is_ok_and(|p| !p.is_empty()) {
         format!(
@@ -398,9 +410,12 @@ pub fn way_out(server: &Path, lost: &str) -> String {
     } else {
         ""
     };
+    let start = lost.map_or("If the file is damaged,".into(), |lost| {
+        format!("Put the lost {lost} back, or")
+    });
     format!(
-        "{keep}{archives}{damaged}{rename}Put the lost {lost} back, or delete the whole server directory to start as a new \
-         server"
+        "{log}{keep}{archives}{damaged}{rename}{start} delete the whole server directory to start \
+         as a new server"
     )
 }
 
@@ -497,8 +512,7 @@ impl GroupFile {
         let id = Uuid::new_v4().into_bytes();
         if let Err(e) = self.write(&id).and_then(|()| may()) {
             // One that stays is overwritten by the next ID, or deleted at the
-            // next start. But if a vote is stored before that start, it reads
-            // as this server's group.
+            // next start.
             let _ = self.delete();
             return Err(e);
         }
@@ -518,8 +532,8 @@ impl GroupFile {
         self.group.clear();
         self.delete().map_err(|e| {
             io::Error::other(format!(
-                "this server started no Raft group, but cannot delete its ID in {}: {e}; unless \
-                 the server joins a group first, delete that file before the next start",
+                "this server started no Raft group, but cannot delete its ID in {}: {e}; the next \
+                 start tries again",
                 self.dir.join("raft-group").display()
             ))
         })
@@ -552,7 +566,7 @@ impl GroupFile {
 fn unpaired(e: StartError<u64>, server: &Path) -> OpenError {
     match e {
         StartError::Purged { .. } | StartError::NoSnapshot { .. } => {
-            OpenError::LostSnapshot(Box::new(e), way_out(server, "snapshot"))
+            OpenError::LostSnapshot(Box::new(e), way_out(server, Some("snapshot")))
         }
         e @ StartError::Storage(_) => Box::new(e).into(),
     }
@@ -560,13 +574,13 @@ fn unpaired(e: StartError<u64>, server: &Path) -> OpenError {
 
 /// Why the log store in `server` cannot be read.
 fn unreadable(e: impl Into<Box<dyn std::error::Error + Send + Sync>>, server: &Path) -> OpenError {
-    OpenError::Store(server.join("raft.db"), e.into(), way_out(server, "raft.db"))
+    OpenError::Store(server.join("raft.db"), e.into(), way_out(server, None))
 }
 
 /// Whether `store` holds a vote or a log, as openraft's `is_initialized`
 /// asks, and its last log ID, which is also the purged one. A vote alone
-/// counts: a fresh follower can crash between storing its first snapshot and
-/// purging.
+/// counts beside a snapshot: a fresh follower can crash between storing its
+/// first one and purging.
 async fn initialized(
     store: &mut RedbLogStore<TypeConfig>,
 ) -> Result<(bool, Option<LogId<u64>>), StartError<u64>> {
@@ -868,16 +882,11 @@ impl RaftLog {
         // No crash leaves this: `raft.db` is synced below, before any group
         // is stored. Checked before the store creates the file.
         if group.try_exists()? && !db.try_exists()? {
-            return Err(OpenError::LostLog(db, way_out(&dir, "file")));
+            return Err(OpenError::LostLog(db, way_out(&dir, Some("raft.db"))));
         }
         let mut store = RedbLogStore::open(&db).map_err(|e| unreadable(e, &dir))?;
         let read = initialized(&mut store).await;
         let (initialized, last_log) = read.map_err(|e| unreadable(e, &dir))?;
-        let groups = if initialized {
-            GroupFile::open(&dir)?
-        } else {
-            GroupFile::new(&dir)
-        };
         let mut state = StateStore::new();
         node_pools::bootstrap(&mut state);
         let (lead, leadership) = watch::channel(None);
@@ -891,21 +900,23 @@ impl RaftLog {
             leadership.clone(),
             Arc::clone(&deps.events),
         )?
-        .with_limits(deps.limits)
-        .with_group(groups.clone());
+        .with_limits(deps.limits);
         let applied = machine.applied_state().await.map_err(StartError::from);
         let (applied, _) = applied.map_err(Box::new)?;
-        if !initialized {
-            if applied.is_some() {
-                return Err(OpenError::LostLog(db, way_out(&dir, "file")));
-            }
-            // A crashed bootstrap's (raft safety plan Q1): it would count
-            // again once a vote is stored.
+        if !initialized && applied.is_some() {
+            return Err(OpenError::LostLog(db, way_out(&dir, Some("raft.db"))));
+        }
+        let groups = if last_log.is_some() || applied.is_some() {
+            GroupFile::open(&dir)?
+        } else {
+            // Of a bootstrap that stored no membership (raft safety plan Q1,
+            // raft hardening plan Q6): it would count once a log is stored.
             match std::fs::remove_file(&group) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
+                _ => GroupFile::new(&dir),
             }
-        }
+        };
+        machine = machine.with_group(groups.clone());
         let archives = Archives::open(&dir, deps.limits)?;
         let noted = note_named(&mut store, &archives).await;
         noted.map_err(|e| unreadable(e, &dir))?;
@@ -2250,7 +2261,7 @@ mod tests {
         let why = unpaired(uncovered, &server).to_string();
         let start = "raft log: no stored snapshot covers the state machine";
         assert!(why.starts_with(start), "{why}");
-        assert!(why.ends_with(&way_out(&server, "snapshot")), "{why}");
+        assert!(why.ends_with(&way_out(&server, Some("snapshot"))), "{why}");
 
         std::fs::create_dir(&server).unwrap();
         let db = server.join("raft.db");
@@ -2267,10 +2278,16 @@ mod tests {
             let why = why.to_string();
             let start = format!("raft log store {}: ", db.display());
             assert!(why.starts_with(&start), "{why}");
-            let (copy, delete) = (why.find("first copy it elsewhere"), why.find("delete"));
-            assert_ne!(copy, None, "{why}");
-            assert!(copy < delete, "{why}");
-            assert!(why.ends_with(&way_out(&server, "raft.db")), "{why}");
+            let end = format!(
+                "The file may still be good: another agent may run on this directory, the disk or \
+                 the access rights may be at fault, or another ronin version may read it. Put no \
+                 older copy in its place: it has forgotten votes. If this was the only server of \
+                 its group, first copy {} elsewhere: it may hold the only copy of the state, or \
+                 of the last writes. If the file is damaged, delete the whole server directory to \
+                 start as a new server",
+                db.display()
+            );
+            assert!(why.ends_with(&end), "{why}");
             assert!(db.exists());
         }
     }
