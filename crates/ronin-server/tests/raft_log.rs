@@ -1351,7 +1351,8 @@ async fn a_lost_snapshot_does_not_cost_the_archive() {
     // It may be whole, and the last copy of the state.
     let keep = format!(
         "{}a `<hash>.damaged` file in it whose SHA-256 is its name is the archive: rename it back \
-         to `<hash>.snap` for a ronin version that reads it. Any other is damaged. Put the lost ",
+         to `<hash>.snap` for a ronin version that reads it. Any other `.damaged` file is \
+         damaged. Put the lost ",
         keep_archives(dir.path())
     );
     assert!(why.contains(&keep), "{why}");

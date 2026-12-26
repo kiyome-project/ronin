@@ -359,7 +359,8 @@ pub fn way_out(server: &Path, lost: &str) -> String {
         format!(
             "If this was the only server of its group, first copy {} elsewhere: a \
              `<hash>.damaged` file in it whose SHA-256 is its name is the archive: rename it back \
-             to `<hash>.snap` for a ronin version that reads it. Any other is damaged. ",
+             to `<hash>.snap` for a ronin version that reads it. Any other `.damaged` file is \
+             damaged. ",
             restores.display()
         )
     } else {
