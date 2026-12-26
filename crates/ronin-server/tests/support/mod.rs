@@ -66,7 +66,7 @@ pub struct Server {
     pub addr: String,
     pub serving: Serving,
     pub policy: (u64, u64),
-    /// The limits it reads snapshot archives within.
+    /// The limits it reads the archives of clients within.
     pub limits: Limits,
     pub log: Arc<RaftLog>,
     pub leadership: watch::Receiver<Leadership>,

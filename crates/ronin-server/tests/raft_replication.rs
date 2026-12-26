@@ -328,11 +328,10 @@ async fn a_follower_that_installs_a_snapshot_has_the_autopilot_configuration() {
     assert_identical(&servers, &[0, 1, 2]);
 }
 
-// req: SNAP-001 (a follower reads a leader's snapshot within its own
-// limits: over them, the install fails and halts that follower, and the
-// other two keep committing)
+// req: SNAP-001, RFT-003 (request limits Q7: the limits a server has for the
+// archives of clients do not count for a leader's snapshot, nor for its own)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_peer_snapshot_over_the_limits_is_refused() {
+async fn a_snapshot_over_the_limits_of_a_client_is_read() {
     let dirs = dirs();
     let mut servers = group(&dirs, (4, 0)).await;
     let l = leader(&servers, &[0, 1, 2]).await;
@@ -359,31 +358,17 @@ async fn a_peer_snapshot_over_the_limits_is_refused() {
     settle(&servers, &running).await;
 
     servers[lag].limits = Limits {
-        state_bin: 1024,
-        ..Limits::DEFAULT
+        state_bin: 0,
+        small_member: 0,
     };
     servers[lag].reopen().await;
-    let halted = tokio::time::timeout(WAIT, servers[lag].log.halted())
-        .await
-        .unwrap();
-    assert!(
-        halted.contains("state.bin is larger than the limit of 1024 bytes"),
-        "{halted}"
-    );
-    assert!(servers[lag].log.reader().snapshot().eval("e19").is_none());
+    settle(&servers, &[0, 1, 2]).await;
+    assert!(servers[lag].log.reader().snapshot().eval("e19").is_some());
 
-    let l = leader(&servers, &running).await;
-    servers[l].log.write(eval_write("after")).await.unwrap();
-    settle(&servers, &running).await;
-    assert_identical(&servers, &running);
-    assert!(
-        servers[running[1]]
-            .log
-            .reader()
-            .snapshot()
-            .eval("after")
-            .is_some()
-    );
+    // It opens again from what it got.
+    servers[lag].reopen().await;
+    settle(&servers, &[0, 1, 2]).await;
+    assert_identical(&servers, &[0, 1, 2]);
 }
 
 /// Node 2 applies `entry` of leader 9, then gets a snapshot it cannot read

@@ -18,7 +18,7 @@
 use std::io::Write;
 use std::sync::Arc;
 
-use kiyome_codec::{Budget, Value};
+use kiyome_codec::{Budget, Options, Value};
 use ronin_structs::autopilot::AutopilotConfig;
 use ronin_structs::variable::Variable;
 use ronin_structs::{
@@ -55,13 +55,38 @@ const HEADER: u8 = 0x80;
 /// The most decoded elements (kiyome-codec budget units) a restore spends
 /// across one whole `state.bin` (SNAP-001; restore caps, plan R2a Q13).
 ///
-/// Calibrated with `measure_restore_elements` in ronin-server's snapshot
+/// Calibrated in ronin-server's snapshot
 /// tests, 2026-12-22: the recorded Nomad 2.0.7 capture (59 050 bytes) takes
 /// 4 303 elements; a ronin save of 10 000 jobs with 3 allocations each, made
 /// from the capture's largest job and allocation (251 335 599 bytes), takes
 /// 19 070 007. Ten times the larger, rounded up to a power of two: 2^28.
-/// It bounds decoded elements, not memory.
+/// It bounds decoded elements, not memory ([`restore_budget`]).
 pub const MAX_RESTORE_ELEMENTS: u64 = 1 << 28;
+
+/// The bytes of memory that any restore may take, as kiyome-codec charges them.
+const MIN_RESTORE_BYTES: u64 = 256 << 20;
+
+/// The bytes that a restore may take for each byte of its `state.bin`, if that
+/// is more than [`MIN_RESTORE_BYTES`].
+///
+/// Calibrated with `measure_restore_charges` in ronin-server's snapshot tests,
+/// 2026-12-26: a job with 3 allocations is charged 2.1 bytes for each of its
+/// own, an evaluation whose group was not placed 7 to 11, and one of 1000
+/// groups with short names that were placed 11.4. A little over twice the last.
+const RESTORE_BYTES_PER_BYTE: u64 = 24;
+
+/// The budget for restoring a `state.bin` of `len` bytes that a client sent, in
+/// decoded elements and in bytes of memory (SNAP-001, ARC-6). The heap that the
+/// restore takes can be twice the bytes.
+#[must_use]
+pub fn restore_budget(len: usize) -> Budget {
+    let len = u64::try_from(len).unwrap_or(u64::MAX);
+    let bytes = len.saturating_mul(RESTORE_BYTES_PER_BYTE);
+    let mut limits = Options::default();
+    limits.max_elements = Some(MAX_RESTORE_ELEMENTS);
+    limits.max_bytes = Some(bytes.max(MIN_RESTORE_BYTES));
+    Budget::with_options(limits)
+}
 
 /// The fewest bytes a record of `state.bin` takes, for the record budget
 /// (restore hardening R2): a record is a type byte and a map with at least
@@ -105,6 +130,13 @@ pub enum SnapshotError {
     #[error("snapshot exceeds {limit} decoded elements")]
     Budget {
         /// The budget, in decoded elements.
+        limit: u64,
+    },
+    /// `state.bin` decodes into more bytes than its budget
+    /// ([`restore_budget`]).
+    #[error("snapshot takes more than the limit of {limit} bytes in memory")]
+    Bytes {
+        /// The budget, in bytes.
         limit: u64,
     },
     /// `state.bin` holds more records than its length allows
@@ -162,19 +194,19 @@ pub(crate) enum Record {
 /// The records of `state.bin`, in file order, all decoded within one
 /// budget. A failed decode keeps its charge, and the first error ends the
 /// records, so no record is decoded twice.
-pub(crate) struct Records<'a> {
+pub(crate) struct Records<'a, 'b> {
     input: &'a [u8],
     offset: usize,
     record: usize,
     /// [`Record::RaftPart`] was read: nothing may follow it.
     ended: bool,
-    budget: Budget,
+    budget: &'b mut Budget,
 }
 
-impl<'a> Records<'a> {
+impl<'a, 'b> Records<'a, 'b> {
     /// Reads past the header, charging it to `budget`.
-    pub(crate) fn new(input: &'a [u8], mut budget: Budget) -> Result<Self, SnapshotError> {
-        let (_, used) = kiyome_codec::from_slice_partial_budget::<Value>(input, &mut budget)
+    pub(crate) fn new(input: &'a [u8], budget: &'b mut Budget) -> Result<Self, SnapshotError> {
+        let (_, used) = kiyome_codec::from_slice_partial_budget::<Value>(input, budget)
             .map_err(|e| over_budget(e, SnapshotError::Header))?;
         Ok(Self {
             input,
@@ -221,7 +253,7 @@ impl<'a> Records<'a> {
     }
 }
 
-impl Iterator for Records<'_> {
+impl Iterator for Records<'_, '_> {
     type Item = Result<Record, SnapshotError>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -237,7 +269,7 @@ impl Iterator for Records<'_> {
             self.offset = self.input.len();
             return Some(Err(err));
         }
-        let item = match Self::decode(kind, body, &mut self.budget) {
+        let item = match Self::decode(kind, body, self.budget) {
             Ok((rec, used)) => {
                 self.offset += 1 + used;
                 self.ended = matches!(rec, Record::RaftPart(_));
@@ -284,13 +316,14 @@ pub fn without_content(e: kiyome_codec::Error) -> kiyome_codec::Error {
     kiyome_codec::Error::Message(format!("{}{expected}", what.trim_end()))
 }
 
-/// [`SnapshotError::Budget`] for a budget error, else `other(e)`.
+/// [`SnapshotError::Budget`] or [`SnapshotError::Bytes`] for a budget error, else `other(e)`.
 fn over_budget(
     e: kiyome_codec::Error,
     other: impl FnOnce(kiyome_codec::Error) -> SnapshotError,
 ) -> SnapshotError {
     match e {
         kiyome_codec::Error::Budget { limit } => SnapshotError::Budget { limit },
+        kiyome_codec::Error::ByteBudget { limit } => SnapshotError::Bytes { limit },
         e => other(e),
     }
 }

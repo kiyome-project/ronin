@@ -95,22 +95,22 @@ kiyome_raft::openraft::declare_raft_types!(
         SnapshotData = ArchiveBuf,
 );
 
+/// The limits for the archives that this server or its leader wrote, or that a
+/// server of the group accepted before: none (request limits plan Q7). Refused,
+/// they would stop this server for good.
+pub(super) const UNLIMITED: Limits = Limits {
+    state_bin: u64::MAX,
+    small_member: u64::MAX,
+};
+
 /// A snapshot archive in memory, as openraft reads and writes it. A write
-/// that would take it past its cap fails, so a leader cannot make a
-/// follower buffer more than the follower's [`Limits`] allow.
-#[derive(Debug)]
-pub struct ArchiveBuf {
-    bytes: Cursor<Vec<u8>>,
-    cap: u64,
-}
+/// behind its end fails, so it takes no more memory than was sent.
+#[derive(Debug, Default)]
+pub struct ArchiveBuf(Cursor<Vec<u8>>);
 
 impl From<Vec<u8>> for ArchiveBuf {
-    /// The archive `bytes`, not capped.
     fn from(bytes: Vec<u8>) -> Self {
-        Self {
-            bytes: Cursor::new(bytes),
-            cap: u64::MAX,
-        }
+        Self(Cursor::new(bytes))
     }
 }
 
@@ -118,34 +118,14 @@ impl ArchiveBuf {
     /// The archive.
     #[must_use]
     pub fn get_ref(&self) -> &[u8] {
-        self.bytes.get_ref()
+        self.0.get_ref()
     }
 
     /// The archive, taken out.
     #[must_use]
     pub fn into_inner(self) -> Vec<u8> {
-        self.bytes.into_inner()
+        self.0.into_inner()
     }
-
-    /// An empty buffer for an archive whose members fit `limits`.
-    fn receiving(limits: Limits) -> Self {
-        Self {
-            bytes: Cursor::default(),
-            cap: largest_archive(limits),
-        }
-    }
-}
-
-/// The most bytes of an archive whose members fit `limits`: their sizes,
-/// plus 1/8192 of them for gzip's stored blocks and 64 KiB for tar headers
-/// and padding.
-pub(super) fn largest_archive(limits: Limits) -> u64 {
-    let members = limits
-        .state_bin
-        .saturating_add(limits.small_member.saturating_mul(2));
-    members
-        .saturating_add(members / 8192)
-        .saturating_add(64 * 1024)
 }
 
 impl AsyncRead for ArchiveBuf {
@@ -154,17 +134,17 @@ impl AsyncRead for ArchiveBuf {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().bytes).poll_read(cx, buf)
+        Pin::new(&mut self.get_mut().0).poll_read(cx, buf)
     }
 }
 
 impl AsyncSeek for ArchiveBuf {
     fn start_seek(self: Pin<&mut Self>, position: io::SeekFrom) -> io::Result<()> {
-        Pin::new(&mut self.get_mut().bytes).start_seek(position)
+        Pin::new(&mut self.get_mut().0).start_seek(position)
     }
 
     fn poll_complete(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<u64>> {
-        Pin::new(&mut self.get_mut().bytes).poll_complete(cx)
+        Pin::new(&mut self.get_mut().0).poll_complete(cx)
     }
 }
 
@@ -174,17 +154,12 @@ impl AsyncWrite for ArchiveBuf {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        let this = self.get_mut();
-        let end = u64::try_from(buf.len())
-            .ok()
-            .and_then(|len| this.bytes.position().checked_add(len));
-        if end.is_none_or(|end| end > this.cap) {
-            return Poll::Ready(Err(io::Error::other(format!(
-                "snapshot from leader exceeds {} bytes",
-                this.cap
-            ))));
+        let archive = &mut self.get_mut().0;
+        let end = u64::try_from(archive.get_ref().len()).unwrap_or(u64::MAX);
+        if archive.position() > end {
+            return Poll::Ready(Err(io::Error::other("snapshot from leader has a gap")));
         }
-        Pin::new(&mut this.bytes).poll_write(cx, buf)
+        Pin::new(archive).poll_write(cx, buf)
     }
 
     // In memory: nothing to flush or close.
@@ -320,8 +295,6 @@ pub struct Machine {
     events: Arc<EventBroker>,
     /// Follows the halt, for those that wait on it.
     halts: watch::Sender<Option<String>>,
-    /// What a snapshot from the leader must fit.
-    limits: Limits,
     /// Where an applied group entry goes; `None` ignores it.
     group: Option<GroupFile>,
     /// What an applied restore entry names; `None` halts on one.
@@ -386,7 +359,6 @@ impl Machine {
             leadership,
             events,
             halts: watch::Sender::new(None),
-            limits: Limits::DEFAULT,
             group: None,
             archives: None,
         };
@@ -395,10 +367,7 @@ impl Machine {
         let mut unread = Vec::new();
         for &n in pairs.iter().rev() {
             let pair = read_pair(&lock(&machine.files), n);
-            // Its own pairs, kept within the limits it had: a lower limit
-            // must not drop them.
-            loaded = pair
-                .and_then(|(meta, data)| machine.install(&meta, &data, Limits::DEFAULT).map(drop));
+            loaded = pair.and_then(|(meta, data)| machine.install(&meta, &data).map(drop));
             match &loaded {
                 Ok(()) => {
                     used = n;
@@ -429,14 +398,6 @@ impl Machine {
         Ok(machine)
     }
 
-    /// The machine, reading snapshots from the leader within `limits`
-    /// instead of [`Limits::DEFAULT`].
-    #[must_use]
-    pub const fn with_limits(mut self, limits: Limits) -> Self {
-        self.limits = limits;
-        self
-    }
-
     /// The machine, taking the Raft group ID of the first group entry it
     /// applies into `group` (raft safety plan Q1).
     #[must_use]
@@ -451,7 +412,7 @@ impl Machine {
     /// # Errors
     /// When their directory cannot be created.
     pub fn with_archives(mut self, server_dir: &Path) -> io::Result<Self> {
-        self.archives = Some(Archives::open(server_dir, self.limits)?);
+        self.archives = Some(Archives::open(server_dir, Limits::DEFAULT)?);
         Ok(self)
     }
 
@@ -645,20 +606,19 @@ impl Machine {
 
     /// Replaces the state with the archive `data` that `meta` describes,
     /// at the archive's index, and clears a halt; returns the number to
-    /// keep it under. The archive is read within `limits`. A refused
-    /// snapshot changes nothing.
+    /// keep it under. The archive is read without limits ([`UNLIMITED`]).
+    /// A refused snapshot changes nothing.
     fn install(
         &self,
         meta: &SnapshotMeta<u64, BasicNode>,
         data: &[u8],
-        limits: Limits,
     ) -> Result<u64, MachineError> {
         let base = base_of(&meta.snapshot_id)
             .ok_or_else(|| MachineError::SnapshotId(meta.snapshot_id.clone()))?;
         let archive =
-            archive::read_archive_with_limits(data, limits).map_err(ArchiveStateError::from)?;
+            archive::read_archive_with_limits(data, UNLIMITED).map_err(ArchiveStateError::from)?;
         let mut decoded =
-            StateStore::decode_snapshot(&archive.state_bin).map_err(ArchiveStateError::from)?;
+            StateStore::decode_accepted(&archive.state_bin).map_err(ArchiveStateError::from)?;
         if !decoded.is_whole() {
             set_defaults(&mut decoded, FRESH);
         }
@@ -939,7 +899,7 @@ impl RaftStateMachine<TypeConfig> for Machine {
     }
 
     async fn begin_receiving_snapshot(&mut self) -> Result<Box<ArchiveBuf>, StorageError<u64>> {
-        Ok(Box::new(ArchiveBuf::receiving(self.limits)))
+        Ok(Box::default())
     }
 
     async fn install_snapshot(
@@ -950,7 +910,7 @@ impl RaftStateMachine<TypeConfig> for Machine {
         let _halts = HaltOnPanic(self, "the snapshot install");
         let data = snapshot.into_inner();
         // As in `build_snapshot`: each may take long.
-        let installed = blocking(|| self.install(meta, &data, self.limits));
+        let installed = blocking(|| self.install(meta, &data));
         let n = installed.map_err(|e| read_error(&e))?;
         // Entries this server proposed may be in the snapshot or gone: their
         // writers learn no outcome here.
@@ -1034,8 +994,7 @@ mod tests {
         archives.take(&id).expect("it is staged");
 
         hold().unwrap();
-        let limits = Limits::DEFAULT;
-        machine.install(&newer(), &archive, limits).unwrap();
+        machine.install(&newer(), &archive).unwrap();
         fs::remove_file(&file).unwrap();
         assert!(archives.take(&id).is_err());
 
@@ -1087,7 +1046,7 @@ mod tests {
         while lock(&machine.inner).next_snapshot == started {
             std::thread::yield_now();
         }
-        let n = machine.install(&newer, &archive, Limits::DEFAULT).unwrap();
+        let n = machine.install(&newer, &archive).unwrap();
         fs::write(path(&files, n, "snap"), &archive).unwrap();
         fs::write(path(&files, n, "json"), serde_json::to_vec(&newer).unwrap()).unwrap();
         drop(files);

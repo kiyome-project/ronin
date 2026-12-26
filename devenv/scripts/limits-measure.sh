@@ -294,6 +294,7 @@ def honest_save():
             out += b"\x04" + alloc.replace(b"features", name).replace(id_of(alloc), uuid(10_000 + 3 * n + a))
     snap = archive(bytes(out))
     print(f"\n(e) state.bin {len(out)} bytes, archive {len(snap)} bytes\n", flush=True)
+    del out  # so that a small container has its memory for the agent
     with Agent() as agent:
         if measure(agent, "(e) restore, 10 000 jobs with 3 allocations each", "PUT", "/v1/operator/snapshot", snap, True) is None:
             return

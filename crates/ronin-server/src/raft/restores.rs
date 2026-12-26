@@ -56,7 +56,7 @@ use uuid::Uuid;
 use super::entry::ArchiveId;
 use super::listener::REPLY_WRITE_DEADLINE;
 use super::log::{SPREAD_WAIT, stderr};
-use super::machine::{largest_archive, lock};
+use super::machine::{UNLIMITED, lock};
 use crate::log::RESTORE_PANICKED;
 use crate::snapshot::{NO_SPACE, RestoreError};
 
@@ -183,20 +183,14 @@ impl Archives {
     /// until that one is applied.
     ///
     /// # Errors
-    /// Those of [`Archives::hold`], and when it is not the archive `id`.
-    /// Nothing is read of one larger than any archive within the default
-    /// limits.
+    /// Those of [`Archives::hold`] but for the limits, which it was held within
+    /// by the server that accepted it, and when it is not the archive `id`.
     pub(crate) fn fetch(
         &self,
         id: &ArchiveId,
         entry: Option<u64>,
         archive: impl Read,
     ) -> Result<(), RestoreError> {
-        let limit = largest_archive(Limits::DEFAULT);
-        if id.size > limit {
-            let member = "archive";
-            return Err(refused(ArchiveError::TooLarge { member, limit }));
-        }
         self.keep(archive, Some((id, entry))).map(drop)
     }
 
@@ -238,7 +232,7 @@ impl Archives {
         // One that another server took is read as `take` will: no server
         // refuses it for its own limits.
         let (cap, limits) = match want {
-            Some((id, _)) => (id.size, Limits::DEFAULT),
+            Some((id, _)) => (id.size, UNLIMITED),
             None => (largest_archive(self.limits), self.limits),
         };
         let (id, archive) = read(archive, write, cap, limits)?;
@@ -251,7 +245,11 @@ impl Archives {
         if index > u64::MAX / 2 {
             return Err(RestoreError::Index(index));
         }
-        let state = decode(&archive)?;
+        let state = match want {
+            Some(_) => StateStore::decode_accepted(&archive.state_bin),
+            None => StateStore::decode_snapshot(&archive.state_bin),
+        };
+        let state = state.map_err(ArchiveStateError::from)?;
         file.sync_all().map_err(failed)?;
         {
             // Under one lock: a sync between the two would not cover the name,
@@ -710,12 +708,6 @@ fn failed(e: io::Error) -> RestoreError {
     refused(e.into())
 }
 
-/// The state in `archive`.
-fn decode(archive: &Archive) -> Result<Decoded, RestoreError> {
-    let state = StateStore::decode_snapshot(&archive.state_bin);
-    Ok(state.map_err(ArchiveStateError::from)?)
-}
-
 /// Reads `file`, and notes whether the last read of it failed.
 struct Noted<'a>(&'a File, &'a mut bool);
 
@@ -729,12 +721,24 @@ impl Read for Noted<'_> {
 
 /// The index and the state in `file`, which must be the archive `id`.
 fn read_as(id: &ArchiveId, file: impl Read) -> Result<(u64, Decoded), RestoreError> {
-    // It was within the limits this server had when it took it.
-    let (found, archive) = read(file, |_| Ok(()), id.size, Limits::DEFAULT)?;
+    let (found, archive) = read(file, |_| Ok(()), id.size, UNLIMITED)?;
     if found != *id {
         return Err(refused(ArchiveError::Checksum("archive")));
     }
-    Ok((archive.meta.index, decode(&archive)?))
+    let state = StateStore::decode_accepted(&archive.state_bin);
+    Ok((archive.meta.index, state.map_err(ArchiveStateError::from)?))
+}
+
+/// The most bytes of an archive whose members fit `limits`: their sizes,
+/// plus 1/8192 of them for gzip's stored blocks and 64 KiB for tar headers
+/// and padding.
+fn largest_archive(limits: Limits) -> u64 {
+    let members = limits
+        .state_bin
+        .saturating_add(limits.small_member.saturating_mul(2));
+    members
+        .saturating_add(members / 8192)
+        .saturating_add(64 * 1024)
 }
 
 /// Reads all of `from`, at most `cap` bytes, as an archive within `limits`,
@@ -914,15 +918,11 @@ mod tests {
         assert!(archives.has(&id));
         assert!(lock(&archives.staging).held.is_some());
 
-        // No archive is that large: it is refused before anything is read.
-        let limit = largest_archive(Limits::DEFAULT);
-        let read = |size| {
-            let refused = archives.fetch(&ArchiveId { size, ..id }, None, Cut);
-            refused.unwrap_err().to_string()
-        };
-        let large = format!("snapshot archive is larger than the limit of {limit} bytes");
-        assert_eq!(read(limit + 1), large);
-        assert_ne!(read(limit), large);
+        // One that no disk has room for is refused before anything is read.
+        let size = u64::MAX;
+        let refused = archives.fetch(&ArchiveId { size, ..id }, None, Cut);
+        let refused = refused.unwrap_err();
+        assert!(matches!(refused, RestoreError::NoSpace { .. }), "{refused}");
     }
 
     // req: SNAP-001 (raft restore Q4: a state decoded for an entry that is
@@ -1525,6 +1525,31 @@ mod tests {
             "snapshot state.bin is larger than the limit of 4096 bytes"
         );
         assert_eq!(count(&archives), 1, "the first one");
+    }
+
+    // req: SNAP-001, FSM-2 (request limits Q7: an archive that would take too
+    // much is refused when a client sends it, before it is in the log; one that
+    // another server accepted is taken, and read again for its entry)
+    #[test]
+    fn an_archive_once_accepted_is_accepted_by_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let archives = Archives::open(dir.path(), LIMITS).unwrap();
+        let meta = SnapshotMeta::new(1, 5, 0, Configuration::default(), 1);
+        // A record in 3 bytes.
+        let sent = write_archive(Vec::new(), &meta, &[0x80, 120, 0x80], 0).unwrap();
+        let refused = archives.hold(Box::new(io::Cursor::new(sent.clone())));
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "snapshot state.bin holds more records than the limit of 0"
+        );
+        assert_eq!(count(&archives), 0);
+        let id = ArchiveId {
+            sha256: Sha256::digest(&sent).into(),
+            size: u64::try_from(sent.len()).unwrap(),
+        };
+        archives.fetch(&id, None, sent.as_slice()).unwrap();
+        assert!(archives.unstage().is_some());
+        assert_eq!(archives.take(&id).unwrap().0, 5, "from its file");
     }
 
     // req: SNAP-001 (raft restore Q3: only files ronin named are deleted,

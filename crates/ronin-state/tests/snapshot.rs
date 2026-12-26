@@ -141,6 +141,8 @@ fn empty_record_bomb_is_refused() {
         StateStore::decode_snapshot(&bin),
         Err(SnapshotError::TooManyRecords(4))
     ));
+    // What a server wrote or accepted has no such limit (request limits Q7).
+    StateStore::decode_accepted(&bin).unwrap();
 }
 
 /// The `state.bin` of every snapshot archive under `fixtures/`.
@@ -173,14 +175,64 @@ fn fixture_state_bins() -> Vec<(std::path::PathBuf, Vec<u8>)> {
 #[test]
 fn a_restore_over_the_element_budget_is_refused() {
     let (_, bin) = &fixture_state_bins()[0];
-    let err = StateStore::decode_snapshot_with_budget(bin, 10).unwrap_err();
+    let decode = |elements| {
+        let mut budget = kiyome_codec::Budget::new(elements);
+        StateStore::decode_snapshot_with_budget(bin, &mut budget)
+    };
+    let err = decode(10).unwrap_err();
     assert!(matches!(err, SnapshotError::Budget { limit: 10 }), "{err}");
     assert_eq!(err.to_string(), "snapshot exceeds 10 decoded elements");
     // The header is charged too.
-    assert!(matches!(
-        StateStore::decode_snapshot_with_budget(bin, 0),
-        Err(SnapshotError::Budget { limit: 0 })
-    ));
+    assert!(matches!(decode(0), Err(SnapshotError::Budget { limit: 0 })));
+}
+
+// req: SNAP-001, ARC-6 (request limits Q8: a state.bin may take 256 MiB of
+// memory, or 24 times its size if that is more)
+#[test]
+fn the_budget_of_a_restore_follows_its_size() {
+    let budget = |len: usize| {
+        let budget = ronin_state::restore_budget(len);
+        assert_eq!(budget.remaining(), ronin_state::MAX_RESTORE_ELEMENTS);
+        budget.remaining_bytes()
+    };
+    assert_eq!(budget(0), 256 << 20);
+    let most = (256 << 20) / 24;
+    assert_eq!(budget(most), 256 << 20);
+    assert_eq!(budget(most + 1), (256 << 20) + 8);
+    assert_eq!(budget(4 << 30), 96 << 30);
+}
+
+// req: SNAP-001, ARC-6 (request limits Q7, Q8: a job of empty tasks, a byte
+// each, is refused before it takes its memory; one that is in the log or in a
+// server's own snapshot already is decoded)
+#[test]
+fn a_restore_over_the_byte_budget_is_refused() {
+    // A little over 256 MiB: 400 KB here.
+    let tasks = (256 << 20) / size_of::<ronin_structs::Task>() + 1;
+    let mut bin = vec![0x80, 1];
+    bin.extend(b"\x82\xa2ID\xa1j\xaaTaskGroups\x91\x81\xa5Tasks\xdd");
+    bin.extend(u32::try_from(tasks).unwrap().to_be_bytes());
+    bin.resize(bin.len() + tasks, 0x80);
+    let err = StateStore::decode_snapshot(&bin).map(drop).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "snapshot takes more than the limit of 268435456 bytes in memory"
+    );
+    StateStore::decode_accepted(&bin).unwrap();
+}
+
+// req: SNAP-001, ARC-6 (request limits, Task 6: the budget of bytes does not
+// see into what serde buffers: no record may hold such a type)
+#[test]
+fn no_record_has_a_type_the_byte_budget_misses() {
+    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/../ronin-structs/src");
+    for file in std::fs::read_dir(src).unwrap() {
+        let path = file.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for word in ["flatten", "untagged", "tag = "] {
+            assert!(!text.contains(word), "{word} in {}", path.display());
+        }
+    }
 }
 
 // req: SNAP-001 (the element cap leaves room for every recorded snapshot)
@@ -193,8 +245,7 @@ fn the_fixture_corpus_decodes_within_the_budget() {
         bins.iter().map(|b| &b.0).collect::<Vec<_>>()
     );
     for (path, bin) in &bins {
-        StateStore::decode_snapshot_with_budget(bin, ronin_state::MAX_RESTORE_ELEMENTS)
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        StateStore::decode_snapshot(bin).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }
 }
 

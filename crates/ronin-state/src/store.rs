@@ -13,9 +13,7 @@ use ronin_structs::{
 use ronin_structs::autopilot::AutopilotConfig;
 use ronin_structs::variable::Variable;
 
-use crate::snapshot::{
-    MAX_RESTORE_ELEMENTS, MIN_RECORD_BYTES, RaftPart, Record, Records, SnapshotError,
-};
+use crate::snapshot::{MIN_RECORD_BYTES, RaftPart, Record, Records, SnapshotError, restore_budget};
 use crate::state::{Data, Index, NsKey};
 use crate::table::Table;
 use crate::watch::WatchKey;
@@ -179,7 +177,7 @@ impl StateStore {
         self.install(index, Self::decode_snapshot(state_bin)?)
     }
 
-    /// Decodes the `state.bin` of a snapshot without a store, so that a
+    /// Decodes the `state.bin` that a client sent, without a store, so that a
     /// caller can do it off its locks (H16 review minor). Record types the
     /// store does not model are kept and written back by
     /// [`StateExt::write_snapshot`](crate::StateExt::write_snapshot). Table
@@ -190,30 +188,46 @@ impl StateStore {
     /// [`SnapshotError::Header`] or [`SnapshotError::Record`] for malformed
     /// input; [`SnapshotError::AfterLast`] for a record after the one that
     /// ends a Raft snapshot; [`SnapshotError::TooManyRecords`] for more records than its
-    /// length allows (restore hardening R2); [`SnapshotError::Budget`] for
-    /// more than [`MAX_RESTORE_ELEMENTS`] decoded elements.
+    /// length allows (restore hardening R2); [`SnapshotError::Budget`] or
+    /// [`SnapshotError::Bytes`] over its [`restore_budget`].
     pub fn decode_snapshot(state_bin: &[u8]) -> Result<Decoded, SnapshotError> {
-        Self::decode_snapshot_with_budget(state_bin, MAX_RESTORE_ELEMENTS)
+        Self::decode_snapshot_with_budget(state_bin, &mut restore_budget(state_bin.len()))
     }
 
-    /// [`StateStore::decode_snapshot`] within a budget of `elements`
-    /// decoded elements across the whole `state.bin`.
+    /// [`StateStore::decode_snapshot`], charging `budget` instead.
     ///
     /// # Errors
-    /// As [`StateStore::decode_snapshot`], and [`SnapshotError::Budget`]
-    /// over the budget.
+    /// As [`StateStore::decode_snapshot`].
     pub fn decode_snapshot_with_budget(
         state_bin: &[u8],
-        elements: u64,
+        budget: &mut Budget,
+    ) -> Result<Decoded, SnapshotError> {
+        Self::decode(state_bin, budget, state_bin.len() / MIN_RECORD_BYTES)
+    }
+
+    /// [`StateStore::decode_snapshot`] without a limit, for what a server of
+    /// this group wrote itself or accepted from a client before: refused, it
+    /// would stop this one for good (request limits plan Q7).
+    ///
+    /// # Errors
+    /// As [`StateStore::decode_snapshot`], but for the limits.
+    pub fn decode_accepted(state_bin: &[u8]) -> Result<Decoded, SnapshotError> {
+        Self::decode(state_bin, &mut Budget::new(u64::MAX), usize::MAX)
+    }
+
+    /// Decodes `state_bin` within `budget` and up to `max_records` records.
+    fn decode(
+        state_bin: &[u8],
+        budget: &mut Budget,
+        max_records: usize,
     ) -> Result<Decoded, SnapshotError> {
         let mut scratch = StateStore::new();
         let mut txn = scratch.next_txn();
         let mut last = Last::default();
-        let budget = state_bin.len() / MIN_RECORD_BYTES;
-        for (n, rec) in Records::new(state_bin, Budget::new(elements))?.enumerate() {
+        for (n, rec) in Records::new(state_bin, budget)?.enumerate() {
             let rec = rec?;
-            if n >= budget {
-                return Err(SnapshotError::TooManyRecords(budget));
+            if n >= max_records {
+                return Err(SnapshotError::TooManyRecords(max_records));
             }
             txn.apply(rec, &mut last);
         }

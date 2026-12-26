@@ -303,7 +303,7 @@ pub struct LogDeps {
     pub ids: Arc<dyn IdGen>,
     /// Where commits' events go.
     pub events: Arc<EventBroker>,
-    /// What a restored archive may hold.
+    /// What an archive that a client sends may hold.
     pub limits: Limits,
 }
 
@@ -900,8 +900,7 @@ impl RaftLog {
             deps.leader.clone(),
             leadership.clone(),
             Arc::clone(&deps.events),
-        )?
-        .with_limits(deps.limits);
+        )?;
         let applied = machine.applied_state().await.map_err(StartError::from);
         let (applied, _) = applied.map_err(Box::new)?;
         if !initialized && applied.is_some() {

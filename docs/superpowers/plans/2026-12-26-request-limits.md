@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Task 1 done 2026-12-26. It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
+**Status:** Tasks 1 and 6 done 2026-12-26; Task 6 came before Task 2. It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
 
 **Measured** (Task 1, 2026-12-26, tree of b812903, release build, one dev agent in a container with 4 GiB and no swap, a fresh agent for each series or request; `MEMORY=4g ./dev devenv/scripts/limits-measure.sh`). MB are 10^6 bytes of resident size: before the request, and the kernel's high-water mark during it (`VmHWM`, reset before each request). An idle agent takes 15 MB. No run was killed by its limit.
 
@@ -33,6 +33,32 @@
 | a group of one such task (one record) | 1.5 KB | 2.5 KB | |
 | an `evaluate` of a job of 1000 groups, all its evaluations | 703 KB | 1.8 MB | 3.9 MB |
 | a dispatched child of a parent of 1000 tasks (662 KB encoded), two records | 1.3 MB | 2.7 MB | 1.4 MB |
+
+**After Task 6** (2026-12-26, the same script and container):
+
+| | Request | Sent | Before | Peak | Time |
+|---|---|---|---|---|---|
+| (a) | restore, one job with 100 000 empty tasks | 605 B | 16 | 88 | 0.03 s |
+| (a) | the same with 300 000 | 795 B | 16 | 229 | 0.11 s |
+| (a) | the same with 1 000 000: refused | 1.5 KB | 15 | 285, then 17 at rest | 0.13 s |
+| (e) | restore, 10 000 jobs with 3 allocations each, `state.bin` of 286 MB | 2.6 MB | 15 | 932, then 647 at rest | 0.75 s |
+| (e) | the same again, over that state | 2.6 MB | 648 | 1563 | 0.8 s |
+
+In a container of 1 GiB the first restore of (e) passes (peak 931) and the second kills the agent. Task 1 had the first one killed there too, but the script held the save beside the agent; it lets it go now.
+
+What the codec charges for the saves of Task 1 (kiyome-crates v0.16.0), and for shapes made in a test:
+
+| Save | `state.bin` | Charged | Times |
+|---|---|---|---|
+| (d) 100 jobs, 1000 minimal groups of one task | 301 MB | 431 MB | 1.4 |
+| (d) 100 jobs, one group of 1000 minimal tasks | 132 MB | 229 MB | 1.7 |
+| (d) 200 children of a parent of 1000 tasks | 266 MB | 462 MB | 1.7 |
+| (e) 10 000 jobs with 3 allocations each | 286 MB | 589 MB | 2.1 |
+| (d) a job of 1000 groups evaluated 200 times | 141 MB | 597 MB | 4.2 |
+| the 2.0.7 capture | 59 KB | 130 KB | 2.2 |
+| jobs with 10, 100 or 1000 variables in `Env` and `Meta` | | | 3.1, 4.8, 5.1 |
+| nothing but evaluations of one group, placed; not placed | | | 3.6; 7.2 to 11.3 |
+| nothing but evaluations of 1000 groups with short names, not placed; placed | | | 5.2 to 5.9; 10.9 to 11.4 |
 
 The objects of (d) are averages over 100 jobs of 1000 tasks or groups (`Count` 0), 200 evaluates and 200 dispatches, without a node. "In memory" is the growth at rest of a fresh agent that restored the save, so it may hold some freed memory too.
 
@@ -90,8 +116,10 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
   - *After Task 1:* the values stand; the answer to connection 101 is recorded above. Whether the reference counts loopback was not tried. A save took 1.0 times its `state.bin` on top (an archive that compresses badly adds its own size), so one at a time is right. **Open:** the budget counts the bytes of an answer, but building a list takes 10 to 16 times that, and glibc keeps the memory for each of its arenas: 25 lists of 35 MB one after the other left an agent at 1237 MB instead of 207 MB, and at 549 MB with `MALLOC_ARENA_MAX=1`. Task 4 or 5 has to say what bounds it.
 - **Q7. The own snapshot has no limit when it is read:** a server that wrote it can read it. An archive that a client uploads keeps `Limits::DEFAULT`.
   - *After Task 1:* stands; nothing measured speaks against it.
-- **Q8. The restore's budget in bytes** (what kiyome-codec charges; the heap may be twice that) is the larger of 256 MiB and eight times `state.bin`, provided the measurement of an honest save (Task 1) stays below half of it; else the factor is raised to twice the measured one.
+  - *After Task 6:* wider. No limit holds either for a leader's snapshot, for an archive taken from another server, nor for one read again for its entry: a client's archive is checked once, by the server it is sent to, before anything is proposed. That covers all limits, not only the new one: a state of many small records could be written as a snapshot and not be read again, since it had more than one record for each 16 bytes. A leader's snapshot is no longer capped as it arrives, but a part that begins behind the end is refused, so it takes no more memory than was sent.
+- **Q8. The restore's budget in bytes** (what kiyome-codec charges; the heap may be twice that) is the larger of 256 MiB and 24 times `state.bin` (before Task 6: eight times), provided the measurement of an honest save (Task 1) stays below half of it; else the factor is raised to twice the measured one.
   - *After Task 1:* stands. The worst honest ratio at rest is 2.6 times `state.bin`, for the state heavy in evaluations; the save of 10 000 jobs takes 2.2 times, and 3.2 times at the peak with `state.bin` itself. The codec charges no more than the heap, so at most about 2.6 times, below half of eight. It was not measured with the codec, whose version is not pinned yet. The 1 000 000 empty tasks take 707 MB, so at least 353 MB are charged and 256 MiB refuses them.
+  - *After Task 6:* changed from eight times to 24. The codec charges more than the heap takes where a type has many small maps (an entry twice, the first one of a map six times): 4.2 times `state.bin` for the state heavy in evaluations, and up to 11.4 times for a state of nothing but evaluations. Eight times would refuse such a save; 24 is a little over twice the worst one. It costs a larger product for a crafted archive with a large `state.bin`: up to 48 times it on the heap instead of 16. Small archives stay at 256 MiB.
 
 ## Review Focus
 
@@ -169,10 +197,10 @@ Needs kiyome-crates v0.16.0, which has the budget in bytes: `Options::max_bytes`
 
 **Files:** Modify `Cargo.toml`, `Cargo.lock`, `ronin-state/src/{snapshot,store}.rs`, `ronin-server/src/raft/machine.rs`, `ronin-scheduler/src/constraint.rs`, `ronin-fsm/tests/archive.rs`, `docs/protocol/{http-api,snapshot}.md`.
 
-- [ ] **Step 1: Pin v0.16.0.** `constraint.rs` compiles a job's pattern with `bexpr::compile` and a size of 256 KiB; `regular_expressions_match_as_recorded` asserts that nothing is refused, and `a_gzip_bomb_is_refused` wants `Unexpected` alone; the five differences leave `http-api.md`. Texts of decoding errors are cut at 1 KiB there: compare the documented ones.
-- [ ] **Step 2: Failing tests.** The archive of 1 000 000 empty tasks from Task 1 is refused, and the server's resident size stays below 600 MB (in the measuring container; before the budget it is 722 MB, so 1 GiB would prove nothing); an honest save of 10 000 jobs with 3 allocations each restores; a machine whose own snapshot is over the limits it takes from clients opens again (with small limits as a parameter).
-- [ ] **Step 3:** Charge the restore in bytes (Q8), beside the budget of elements, read the own snapshot without a limit (Q7), and let a follower install what its leader sends.
-- [ ] **Step 4:** Repeat the measurements (a) and (e) of Task 1, add them to the table; gates; commit.
+- [x] **Step 1: Pin v0.16.0.** `constraint.rs` compiles a job's pattern with `bexpr::compile` and a size of 256 KiB; `regular_expressions_match_as_recorded` asserts that nothing is refused, and `a_gzip_bomb_is_refused` wants `Unexpected` alone; the five differences leave `http-api.md`. Texts of decoding errors are cut at 1 KiB there: compare the documented ones.
+- [x] **Step 2: Failing tests.** The archive of 1 000 000 empty tasks from Task 1 is refused, and the server's resident size stays below 600 MB (in the measuring container; before the budget it is 722 MB, so 1 GiB would prove nothing); an honest save of 10 000 jobs with 3 allocations each restores; a machine whose own snapshot is over the limits it takes from clients opens again (with small limits as a parameter).
+- [x] **Step 3:** Charge the restore in bytes (Q8), beside the budget of elements, read the own snapshot without a limit (Q7), and let a follower install what its leader sends.
+- [x] **Step 4:** Repeat the measurements (a) and (e) of Task 1, add them to the table; gates; commit.
 
 ## Done when
 

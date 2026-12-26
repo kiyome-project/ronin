@@ -22,7 +22,7 @@ use kiyome_raft::openraft::{
 };
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use proptest::prelude::*;
-use ronin_fsm::{Configuration, Limits, SnapshotMeta as ArchiveMeta};
+use ronin_fsm::{Configuration, SnapshotMeta as ArchiveMeta, write_archive};
 use ronin_server::commit::{Applied, CommitError, VarOp, Write};
 use ronin_server::deployments::DeploymentWrites;
 use ronin_server::events::{BUFFER_FRAMES, EventBroker};
@@ -605,31 +605,57 @@ fn a_large_snapshot_leaves_the_runtime_its_thread() {
     assert_eq!(reader.snapshot().evals().count(), 50_000);
 }
 
-// req: SNAP-001 (a snapshot from the leader is buffered within the
-// receiver's limits: its members, 1/8192 of them for gzip and 64 KiB)
+// req: SNAP-001 (a snapshot from the leader takes no more memory than the
+// leader sent: a part that begins behind the end is refused)
 #[tokio::test]
-async fn a_received_snapshot_is_buffered_within_the_limits() {
+async fn a_received_snapshot_has_no_gaps() {
     let dir = tempfile::tempdir().unwrap();
-    let limits = Limits {
-        state_bin: 65_536,
-        small_member: 1024,
-    };
-    let mut machine = open(dir.path()).machine.with_limits(limits);
-    let cap = 65_536 + 2 * 1024 + 8 + 65_536;
+    let mut machine = open(dir.path()).machine;
     let mut buffer = machine.begin_receiving_snapshot().await.unwrap();
-    buffer.write_all(&vec![1; cap]).await.unwrap();
+    buffer.write_all(&[1; 32]).await.unwrap();
     buffer.flush().await.unwrap();
-    let err = buffer.write_all(&[1]).await.unwrap_err();
-    assert_eq!(err.to_string(), "snapshot from leader exceeds 133128 bytes");
-
-    // A chunk sent again overwrites; a seek past the cap allocates nothing.
+    // A chunk sent again overwrites.
     buffer.seek(SeekFrom::Start(0)).await.unwrap();
     buffer.write_all(&[2; 16]).await.unwrap();
-    buffer.seek(SeekFrom::Start(u64::MAX - 1)).await.unwrap();
-    assert!(buffer.write_all(&[1; 4]).await.is_err());
-    let bytes = buffer.get_ref();
-    assert_eq!(bytes.len(), cap);
-    assert_eq!(bytes[..17], [[2; 16].as_slice(), &[1]].concat());
+    for from in [33, u64::MAX - 1] {
+        buffer.seek(SeekFrom::Start(from)).await.unwrap();
+        let err = buffer.write_all(&[3; 4]).await.unwrap_err();
+        assert_eq!(err.to_string(), "snapshot from leader has a gap");
+    }
+    buffer.seek(SeekFrom::Start(32)).await.unwrap();
+    buffer.write_all(&[3; 4]).await.unwrap();
+    let want = [[2; 16].as_slice(), &[1; 16], &[3; 4]].concat();
+    assert_eq!(buffer.get_ref(), want);
+}
+
+// req: SNAP-001, RFT-003 (request limits Q7: a leader's snapshot is installed,
+// and the own one opened, also when a client could not restore it)
+#[tokio::test]
+async fn a_machine_reads_what_a_client_may_not_send() {
+    // Two records in 5 bytes.
+    let dense = [0x80, 120, 0x80, 120, 0x80];
+    StateStore::decode_snapshot(&dense).unwrap_err();
+    let archive_meta = ArchiveMeta::new(1, 5, 0, Configuration::default(), 1);
+    let archive = write_archive(Vec::new(), &archive_meta, &dense, 0).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut f = open(dir.path());
+    let (meta, _) = sent_snapshot(5, 4, "1-2-1");
+    let data = Box::new(ArchiveBuf::from(archive));
+    f.machine.install_snapshot(&meta, data).await.unwrap();
+    let records = |f: &Fixture| f.machine.reader().snapshot().opaque_records().count();
+    assert_eq!(records(&f), 2);
+
+    let mut f = open(dir.path());
+    assert_eq!((state_index(&f), records(&f)), (5, 2), "the leader's");
+    f.machine
+        .apply([write_at(5, &eval_write("e1"), 0, None)])
+        .await
+        .unwrap();
+    let built = snapshot_of(&mut f.machine).await.meta;
+    let mut f = open(dir.path());
+    assert_eq!((state_index(&f), records(&f)), (6, 2), "its own");
+    let newest = f.machine.get_current_snapshot().await.unwrap().unwrap();
+    assert_eq!(newest.meta, built);
 }
 
 // req: STS-3 (index rule: a snapshot install sets base and the index)
