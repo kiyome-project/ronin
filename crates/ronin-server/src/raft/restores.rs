@@ -631,11 +631,11 @@ fn note(
     from: String,
     why: Option<String>,
 ) -> Option<String> {
-    let last = failed.take();
-    let why = why?;
     fn kind(why: &str) -> &str {
         why.split_once(NO_SPACE).map_or(why, |(before, _)| before)
     }
+    let last = failed.take();
+    let why = why?;
     let said = last.is_some_and(|l| (l.id, &l.from, kind(&l.why)) == (id, &from, kind(&why)));
     let hash = hex(&id.sha256);
     let line = format!("raft: cannot take the archive {hash} of a restore from {from}: {why}");
