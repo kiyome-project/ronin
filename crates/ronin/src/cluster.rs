@@ -77,7 +77,7 @@ use ronin_http::raft::RaftCluster;
 use ronin_rpc::{ElectRequest, METHOD_ELECT, encode};
 use ronin_server::Leadership;
 use ronin_server::log::Log as _;
-use ronin_server::raft::{RaftLog, TypeConfig};
+use ronin_server::raft::{RaftLog, StageError, TypeConfig};
 use ronin_server::worker::BoxFuture;
 use ronin_structs::autopilot::AutopilotConfig;
 use tokio::sync::watch;
@@ -685,20 +685,23 @@ async fn stage(log: &Arc<RaftLog>, plan: &mut Reconcile, me: u64, reported: &mut
 /// Has server `id` at `addr` take the archive of every restore that `log`,
 /// the leader's, still names: it would otherwise look for them at a leader it
 /// may not find in the membership it has read by then (raft restore plan
-/// Q5). `None` if it has not after [`STAGE_WAIT`]: it goes on, and is not asked
-/// again for those it has `taken`.
+/// Q5). `None` if it says that it is at it still, or has not answered after
+/// [`STAGE_WAIT`]: it goes on, and is not asked again for those it has `taken`.
 async fn staged(log: &RaftLog, id: u64, addr: &str, taken: &Taken) -> Option<anyhow::Result<()>> {
     let all = async {
         for archive in log.named_archives() {
             let one = (id, addr.to_owned(), archive.sha256);
             if !lock(taken).contains(&one) {
-                log.stage(archive, id, addr).await?;
-                lock(taken).insert(one);
+                match log.stage(archive, id, addr).await {
+                    Ok(()) => lock(taken).insert(one),
+                    Err(StageError::Taking(_)) => return None,
+                    Err(e) => return Some(Err(e.into())),
+                };
             }
         }
-        Ok(())
+        Some(Ok(()))
     };
-    tokio::time::timeout(STAGE_WAIT, all).await.ok()
+    tokio::time::timeout(STAGE_WAIT, all).await.ok().flatten()
 }
 
 /// Ends the joint configuration of `raft` on its last set.
@@ -829,6 +832,7 @@ mod tests {
     use crate::rpc::forward_pool;
     use kiyome_rpc::{Reply, Router, SessionConfig, serve_session};
     use ronin_rpc::{METHOD_STAGE, StageRequest, decode};
+    use ronin_server::raft::log::STILL_TAKING;
 
     /// The cluster of [`lone_log`]'s log, with no gossip; it is `self`.
     fn lone_cluster(log: &Arc<RaftLog>) -> RaftCluster {
@@ -916,14 +920,17 @@ mod tests {
                     *staged = Some(request.archive.sha256);
                 }
             });
-            decoding.await.unwrap();
+            // Its turn, shorter than a tick waits.
+            let decoded = tokio::time::timeout(STAGE_WAIT * 3 / 4, decoding).await;
+            decoded.map_err(|_| STILL_TAKING)?.unwrap();
             Ok(encode(&())?)
         }
     }
 
     // req: SNAP-001, RFT-004 (raft hardening Q2: a server decodes an archive
     // whenever it is asked for one whose state it does not keep, and keeps one
-    // state; it is added all the same when the log names two archives)
+    // state; it is added all the same when the log names two archives. Q4: one
+    // that says it is still at it is waited for, not reported as a failure)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_server_that_decodes_slowly_is_added() {
         let dir = tempfile::tempdir().unwrap();
@@ -961,6 +968,7 @@ mod tests {
             if plan.add == add {
                 break;
             }
+            assert_eq!(r.failed, BTreeSet::from([(2, TAKING)]));
             ticks += 1;
             assert!(ticks < 8, "it is never through");
         }

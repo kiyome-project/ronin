@@ -162,7 +162,7 @@ impl Router for Methods {
                 if !is_for(req.node, req.group, log) {
                     return Err(ERR_NOT_OURS.into());
                 }
-                log.pull(req.archive, &req.from).await?;
+                log.pull_turn(req.archive, &req.from).await?;
                 Ok(Body::new(encode(&())?))
             }
             METHOD_RESTORE => {

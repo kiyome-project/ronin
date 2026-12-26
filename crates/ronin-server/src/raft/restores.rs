@@ -497,15 +497,36 @@ impl Pulls {
     /// state staged. One that is here is decoded for that, and taken again if
     /// it is damaged. Goes on when its caller goes away.
     ///
+    /// One that is here waits behind another pull for `patience` at most: then
+    /// it is decoded beside it, which can cost more memory, or its state again if
+    /// that pull ends before the restore is applied.
+    ///
     /// # Errors
     /// Why it is not here, or cannot be read.
-    pub(crate) async fn pull(&self, id: ArchiveId, from: &str) -> Result<(), String> {
+    pub(crate) async fn pull(
+        &self,
+        id: ArchiveId,
+        from: &str,
+        patience: Duration,
+    ) -> Result<(), String> {
         // Without a turn, which a pull of another archive may have for long.
         if self.archives.has(&id) && self.archives.staged(&id) {
             tokio::spawn(self.archives.clone().expire());
             return Ok(());
         }
-        let turn = Arc::clone(&self.turn).lock_owned().await;
+        let turn = Arc::clone(&self.turn).lock_owned();
+        tokio::pin!(turn);
+        let turn = if let Ok(turn) = tokio::time::timeout(patience, turn.as_mut()).await {
+            turn
+        } else {
+            if self.archives.has(&id) {
+                let staged = self.stage(id).await;
+                if staged.is_ok() || self.archives.has(&id) {
+                    return staged;
+                }
+            }
+            turn.await
+        };
         let pulled = self.begin(turn, (id, None), from).await;
         pulled.unwrap_or_else(|_| Err(RESTORE_PANICKED.into()))
     }
@@ -551,15 +572,24 @@ impl Pulls {
         if entry.is_some() {
             return Ok(());
         }
-        let archives = self.archives.clone();
-        let staged = on_a_thread(move || archives.stage(&id)).await;
-        match staged {
+        match self.stage(id).await {
             Err(why) if !self.archives.has(&id) => {
                 let fetched = self.fetch(id, entry, from.clone()).await;
                 fetched.map_err(|e| format!("{why}; taking it again from {from} failed: {e}"))
             }
             staged => staged,
         }
+    }
+
+    /// [`Archives::stage`]; goes on when its caller goes away.
+    async fn stage(&self, id: ArchiveId) -> Result<(), String> {
+        let archives = self.archives.clone();
+        on_a_thread(move || {
+            let staged = archives.stage(&id);
+            tokio::spawn(archives.expire());
+            staged
+        })
+        .await
     }
 
     async fn fetch(&self, id: ArchiveId, entry: Option<u64>, from: String) -> Result<(), String> {
@@ -1198,21 +1228,24 @@ mod tests {
         pulls.start(id, 7, closed);
         assert!(pulls.turn.lock().await.is_none());
         assert!(!staged());
-        pulls.pull(id, closed).await.unwrap();
+        pulls.pull(id, closed, Duration::MAX).await.unwrap();
         assert!(staged());
         // It is not decoded again, for which it would need its file.
         let file = archives.path(&id.sha256);
         fs::write(&file, vec![0; sent.len()]).unwrap();
-        pulls.pull(id, closed).await.unwrap();
+        pulls.pull(id, closed, Duration::MAX).await.unwrap();
 
         drop(archives.unstage());
-        pulls.pull(id, &source(&sent).await).await.unwrap();
+        pulls
+            .pull(id, &source(&sent).await, Duration::MAX)
+            .await
+            .unwrap();
         assert_eq!((staged(), archives.has(&id)), (true, true));
         assert_eq!(fs::read(&file).unwrap(), sent);
         assert!(archives.damaged(&id.sha256).exists());
 
         damage(&archives, &id);
-        let why = pulls.pull(id, closed).await.unwrap_err();
+        let why = pulls.pull(id, closed, Duration::MAX).await.unwrap_err();
         let sum = "snapshot archive does not match its SHA-256 checksum; taking it again from \
                    127.0.0.1:1 failed: ";
         assert!(why.starts_with(sum), "{why}");
@@ -1223,11 +1256,68 @@ mod tests {
         fs::create_dir(&file).unwrap();
         let size = fs::metadata(&file).unwrap().len();
         let from = source(&sent).await;
-        let why = pulls.pull(ArchiveId { size, ..id }, &from).await;
+        let why = pulls
+            .pull(ArchiveId { size, ..id }, &from, Duration::MAX)
+            .await;
         let why = why.unwrap_err();
         assert!(why.contains("Is a directory"), "{why}");
         assert!(!why.contains("taking it again"), "{why}");
         assert!(file.is_dir());
+    }
+
+    // req: SNAP-001, RFT-002 (raft hardening Q4: while another pull has the turn,
+    // an archive that is here is decoded without it after a while; one that is
+    // damaged, or not here, still waits for the turn)
+    #[tokio::test(start_paused = true)]
+    async fn a_held_archive_waits_for_a_turn_only_so_long() {
+        let dir = tempfile::tempdir().unwrap();
+        let archives = Archives::open(dir.path(), LIMITS).unwrap();
+        let sent = archive(5);
+        let id = archives
+            .hold(Box::new(io::Cursor::new(sent.clone())))
+            .unwrap();
+        drop(archives.unstage());
+        let pulls = Pulls::new(archives.clone(), Group::default());
+        let patience = Duration::from_secs(10);
+        let turn = Arc::clone(&pulls.turn).lock_owned().await;
+        let begun = Instant::now();
+        // Port 1 is closed: it is not asked for what is here.
+        let pull = async |id| {
+            let pulled = pulls.pull(id, "127.0.0.1:1", patience);
+            let pulled = tokio::time::timeout(patience * 2, pulled).await;
+            pulled.expect("it needs no turn")
+        };
+        pull(id).await.unwrap();
+        assert_eq!(begun.elapsed(), patience);
+        assert!(archives.staged(&id));
+
+        // One that cannot be read is not taken again.
+        drop(archives.unstage());
+        let file = archives.path(&id.sha256);
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        let size = fs::metadata(&file).unwrap().len();
+        let unread = pull(ArchiveId { size, ..id }).await.unwrap_err();
+        assert!(unread.contains("Is a directory"), "{unread}");
+        fs::remove_dir(&file).unwrap();
+
+        drop(turn);
+        for damaged in [false, true] {
+            if damaged {
+                drop(archives.unstage());
+                fs::write(&file, vec![0; sent.len()]).unwrap();
+            }
+            let turn = Arc::clone(&pulls.turn).lock_owned().await;
+            let (pulls, from) = (pulls.clone(), source(&sent).await);
+            let pull = tokio::spawn(async move { pulls.pull(id, &from, patience).await });
+            tokio::time::sleep(patience * 2).await;
+            assert_eq!(archives.damaged(&id.sha256).exists(), damaged);
+            assert!(!archives.has(&id));
+            assert!(!pull.is_finished(), "beside the pull that runs");
+            drop(turn);
+            pull.await.unwrap().unwrap();
+            assert_eq!((archives.has(&id), archives.staged(&id)), (true, true));
+        }
     }
 
     // req: SNAP-001 (raft restore Q4: a state taken for a restore that is never
@@ -1243,7 +1333,10 @@ mod tests {
             size: u64::try_from(sent.len()).unwrap(),
         };
         let pulls = Pulls::new(archives.clone(), Group::default());
-        pulls.pull(id, &source(&sent).await).await.unwrap();
+        pulls
+            .pull(id, &source(&sent).await, Duration::MAX)
+            .await
+            .unwrap();
         let staged = || lock(&archives.staging).held.is_some();
         assert!(staged());
 

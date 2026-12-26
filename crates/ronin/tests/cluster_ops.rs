@@ -1398,6 +1398,44 @@ async fn a_restore_through_a_follower_reaches_every_server() {
     stop_all(agents).await;
 }
 
+// req: SNAP-001, WIRE-004, RFT-002 (raft hardening, Task 3: two archives restored
+// at the same time through two servers: both are answered, one after the other is
+// restored on every server, and the later one stays whole)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_restores_through_two_servers() {
+    let (_dirs, agents) = three().await;
+    let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
+    voters(&agents[leader], 3).await;
+    register(&agents[leader], "own").await;
+    let (head, own) = snapshot(&agents[leader], "GET", "", b"").await;
+    assert_eq!(status(&head), 200, "{head}");
+    let followers = [(leader + 1) % 3, (leader + 2) % 3];
+    // Through both followers, then through the leader and a follower.
+    for [one, two] in [followers, [leader, followers[0]]] {
+        register(&agents[leader], "before").await;
+        let captured = captured();
+        let both = async {
+            tokio::join!(
+                put_snapshot(&agents[one], &captured),
+                put_snapshot(&agents[two], &own),
+            )
+        };
+        let both = tokio::time::timeout(Duration::from_secs(20), both).await;
+        let ok = (200, String::new());
+        assert_eq!(both.expect("both are answered"), (ok.clone(), ok));
+        same_state(&agents, leader).await;
+        let jobs = json_at(&agents[leader], "/v1/jobs").await;
+        let jobs = jobs.as_array().unwrap().iter();
+        let jobs: Vec<_> = jobs.map(|j| j["ID"].as_str().unwrap()).collect();
+        let captured = ["capture", "features", "features2"];
+        assert!(jobs == captured || jobs == ["own"], "{jobs:?}");
+        for agent in &agents {
+            assert_eq!(archives(agent), 2);
+        }
+    }
+    stop_all(agents).await;
+}
+
 /// The exchanges of the probe `snapshot-followers`.
 fn probed() -> Vec<serde_json::Value> {
     let path = concat!(

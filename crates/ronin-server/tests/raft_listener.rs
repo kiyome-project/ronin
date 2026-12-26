@@ -25,6 +25,7 @@ use ronin_rpc::{
     SESSION_BYTE, decode, encode, group_hex,
 };
 use ronin_server::log::{Log, LogError};
+use ronin_server::raft::log::{STAGE_TURN, STILL_TAKING};
 use ronin_server::raft::{
     ArchiveId, Entry, GROUP_KIND, RpcLimits, StageError, TypeConfig, serve_raft, serve_raft_with,
     serve_rpc_with,
@@ -1145,7 +1146,7 @@ async fn a_pull_that_breaks_off_starts_again() {
     let (addr, stop, task) = limited(&s, broken.clone(), RpcLimits::default()).await;
     let pull = tokio::spawn({
         let (log, addr) = (Arc::clone(&s.log), addr.clone());
-        async move { log.pull(id, &addr).await }
+        async move { log.pull_turn(id, &addr).await }
     });
     tokio::time::timeout(WAIT, broken.asked.notified())
         .await
@@ -1163,7 +1164,7 @@ async fn a_pull_that_breaks_off_starts_again() {
     let whole = Parts::new(&archive, 5000, usize::MAX);
     let (from, stop, task) = limited(&s, whole.clone(), RpcLimits::default()).await;
     // Only a repeat from the same address waits, for 5 s.
-    let pulled = tokio::time::timeout(Duration::from_secs(3), s.log.pull(id, &from)).await;
+    let pulled = tokio::time::timeout(Duration::from_secs(3), s.log.pull_turn(id, &from)).await;
     pulled.expect("at once").unwrap();
     assert_eq!(whole.offsets.lock().unwrap()[..3], [0, 5000, 10_000]);
     assert_eq!(restores(dir.path()), [name_of(&archive)]);
@@ -1171,7 +1172,7 @@ async fn a_pull_that_breaks_off_starts_again() {
     assert_eq!(id_of(&std::fs::read(file).unwrap()), id);
     stop.cancel();
     task.await.unwrap();
-    s.log.pull(id, &from).await.expect("it is here");
+    s.log.pull_turn(id, &from).await.expect("it is here");
 }
 
 // req: SNAP-001, WIRE-004 (raft restore Q5: a second request for an archive
@@ -1191,7 +1192,7 @@ async fn a_pull_outlives_its_caller_and_is_joined() {
     let (addr, _stop, _task) = limited(&s, source.clone(), RpcLimits::default()).await;
     let pull = || {
         let (log, addr) = (Arc::clone(&s.log), addr.clone());
-        tokio::spawn(async move { log.pull(id, &addr).await })
+        tokio::spawn(async move { log.pull_turn(id, &addr).await })
     };
     let gone = pull();
     tokio::time::timeout(WAIT, source.parts.asked.notified())
@@ -1201,7 +1202,7 @@ async fn a_pull_outlives_its_caller_and_is_joined() {
     assert!(gone.await.unwrap_err().is_cancelled());
     let joined = pull();
     // One of another archive waits for its turn, too; it is given up.
-    let other = s.log.pull(id_of(b"other"), &addr);
+    let other = s.log.pull_turn(id_of(b"other"), &addr);
     let other = tokio::time::timeout(Duration::from_millis(200), other).await;
     assert!(other.is_err() && !joined.is_finished());
     source.open.notify_one();
@@ -1213,6 +1214,53 @@ async fn a_pull_outlives_its_caller_and_is_joined() {
         1,
         "{offsets:?}"
     );
+}
+
+// req: SNAP-001, RFT-002 (raft hardening Q4: a server that takes longer than its
+// turn says so, and goes on: asked again it joins that pull, and what it has
+// decoded by then is not decoded, or taken, again)
+#[tokio::test]
+async fn a_stage_answers_within_its_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(2, dir.path(), default_policy()).await;
+    let archive = [captured(), vec![7; 100]].concat();
+    let id = id_of(&archive);
+    let source = Holds {
+        parts: Parts::new(&archive, 5000, usize::MAX),
+        open: Arc::default(),
+    };
+    let (addr, _stop, _task) = limited(&s, source.clone(), RpcLimits::default()).await;
+    let turn = || {
+        let (log, addr) = (Arc::clone(&s.log), addr.clone());
+        tokio::spawn(async move { log.pull_turn(id, &addr).await })
+    };
+    let mut asked = turn();
+    tokio::time::timeout(WAIT, source.parts.asked.notified())
+        .await
+        .expect("it asks");
+    for _ in 0..2 {
+        tokio::task::yield_now().await;
+        tokio::time::pause();
+        tokio::time::advance(STAGE_TURN / 2).await;
+        assert!(!asked.is_finished());
+        tokio::time::advance(STAGE_TURN / 2).await;
+        tokio::time::resume();
+        let answer = tokio::time::timeout(Duration::from_secs(2), asked).await;
+        let answer = answer.expect("its turn is over").unwrap();
+        assert_eq!(answer, Err(STILL_TAKING.to_owned()));
+        asked = turn();
+    }
+    source.open.notify_one();
+    let taken = tokio::time::timeout(WAIT, asked).await.expect("it ends");
+    taken.unwrap().unwrap();
+    // It is staged: it need not read its file for the next one.
+    let file = dir.path().join("server/restores").join(name_of(&archive));
+    std::fs::write(file, vec![0; archive.len()]).unwrap();
+    turn().await.unwrap().unwrap();
+    let offsets = source.parts.offsets.lock().unwrap().clone();
+    let once: Vec<_> = (0..=archive.len()).step_by(5000).collect();
+    assert_eq!(offsets[..once.len()], once);
+    assert_eq!(offsets[once.len()..], [archive.len()], "the end");
 }
 
 /// [`Parts`] whose first answer waits until `open`.
@@ -1249,9 +1297,9 @@ async fn a_wrong_archive_is_not_kept() {
         sha256,
         ..id_of(&longer)
     };
-    let why = s.log.pull(other, &addr).await.unwrap_err();
+    let why = s.log.pull_turn(other, &addr).await.unwrap_err();
     assert_eq!(why, "snapshot archive does not match its SHA-256 checksum");
-    let why = s.log.pull(id, &addr).await.unwrap_err();
+    let why = s.log.pull_turn(id, &addr).await.unwrap_err();
     let limit = format!(
         "snapshot archive is larger than the limit of {} bytes",
         id.size
@@ -1260,7 +1308,7 @@ async fn a_wrong_archive_is_not_kept() {
     assert_eq!(restores(dir.path()), [""; 0]);
 
     let start = tokio::time::Instant::now();
-    assert_eq!(s.log.pull(id, &addr).await.unwrap_err(), limit);
+    assert_eq!(s.log.pull_turn(id, &addr).await.unwrap_err(), limit);
     assert!(start.elapsed() > Duration::from_secs(4), "{start:?}");
 }
 

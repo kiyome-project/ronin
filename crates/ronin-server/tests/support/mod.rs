@@ -96,7 +96,7 @@ impl Router for ArchiveMethods {
             METHOD_STAGE => {
                 let req: StageRequest = decode(&body)?;
                 assert_eq!(req.node, self.0.node());
-                self.0.pull(req.archive, &req.from).await?;
+                self.0.pull_turn(req.archive, &req.from).await?;
                 ronin_rpc::encode(&())
             }
             _ => return Err(unknown_method(&method)),

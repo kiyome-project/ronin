@@ -1355,6 +1355,17 @@ fn last_index(s: &Server) -> Option<u64> {
     s.raft().metrics().borrow().last_log_index
 }
 
+/// Waits until each of `servers` applied the log's entry `index`.
+async fn caught_up(servers: &[Server], index: Option<u64>) {
+    for s in servers {
+        s.raft()
+            .wait(Some(WAIT))
+            .applied_index_at_least(index, "the server catches up")
+            .await
+            .unwrap();
+    }
+}
+
 fn terms(servers: &[Server]) -> Vec<u64> {
     let term = |s: &Server| s.raft().metrics().borrow().current_term;
     servers.iter().map(term).collect()
@@ -1415,6 +1426,75 @@ async fn writes_around_a_restore_agree_everywhere() {
     assert!(after >= 40, "{after}");
 }
 
+// req: SNAP-001, RFT-003 (raft hardening, Task 3: a restore that is applied while
+// a server builds a Raft snapshot of the state before it, and purges its log,
+// leaves every server with one state, also after its start)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_while_a_raft_snapshot_is_built() {
+    let dirs = dirs();
+    let mut servers = group(&dirs, (5, 5)).await;
+    for s in &servers {
+        s.serve_archives().await;
+    }
+    settle(&servers, &[0, 1, 2]).await;
+    let (l, _) = led(&servers).await;
+    let log = Arc::clone(&servers[l].log);
+    let done = CancellationToken::new();
+    let writers: Vec<_> = (0..4)
+        .map(|w| {
+            let (log, done) = (Arc::clone(&log), done.clone());
+            tokio::spawn(async move {
+                let mut n = 0;
+                while !done.is_cancelled() {
+                    let id = format!("w{w}-{n}");
+                    log.write(eval_write(&id)).await.unwrap();
+                    n += 1;
+                }
+            })
+        })
+        .collect();
+    let mut beside = 0;
+    for _ in 0..3 {
+        // Building this takes longer than a restore.
+        let large = write_of(8 << 20, servers[l].now());
+        let (large, _) = log.write(large).await.unwrap();
+        for s in &servers {
+            s.raft().trigger().snapshot().await.unwrap();
+        }
+        let index = restoring(&log, &captured()).await.unwrap().unwrap();
+        let built = servers[l].raft().metrics().borrow().snapshot;
+        beside += usize::from(built.is_none_or(|id| id.index < large));
+        let raft = servers[l].raft();
+        raft.wait(Some(WAIT))
+            .metrics(
+                |m| m.snapshot.is_some_and(|id| id.index > index),
+                "a snapshot after the restore",
+            )
+            .await
+            .unwrap();
+    }
+    assert!(beside > 0, "each snapshot was done before the restore");
+    done.cancel();
+    for w in writers {
+        w.await.unwrap();
+    }
+    drop(log);
+    settle(&servers, &[0, 1, 2]).await;
+    assert_identical(&servers, &[0, 1, 2]);
+    assert!(restored(&servers[l]));
+    let state = servers[l].log.reader().snapshot();
+    assert!(state.eval("large").is_none(), "of before the restore");
+    let (state, last) = (servers[l].state(), last_index(&servers[l]));
+    for s in &mut servers {
+        s.reopen().await;
+        s.serve_archives().await;
+    }
+    caught_up(&servers, last).await;
+    for s in &servers {
+        assert_eq!(s.state(), state, "node {}", s.node);
+    }
+}
+
 // req: SNAP-001, RFT-002 (raft restore, Review Focus: the leader dies with the
 // restore's entry on no follower, on one, on two: all servers are restored, or
 // none is)
@@ -1445,7 +1525,9 @@ async fn a_leader_lost_after_proposing_leaves_all_or_nothing() {
         servers[new].serve_archives().await;
         servers[l].reopen().await;
         servers[new].log.write(eval_write("after")).await.unwrap();
-        settle(&servers, &[0, 1, 2]).await;
+        // Not `settle`: the old leader leads on in its term until it hears of
+        // the new one.
+        caught_up(&servers, last_index(&servers[new])).await;
         assert_identical(&servers, &[0, 1, 2]);
         assert_eq!(restored(&servers[l]), followers > 0, "{followers}");
         // Once it is proposed the caller learns that it is restored, or that
@@ -1481,7 +1563,7 @@ async fn a_restore_survives_a_crash_at_every_step() {
             let addr = servers[l].addr.clone();
             servers[victim]
                 .log
-                .pull(id_of(&archive), &addr)
+                .pull_turn(id_of(&archive), &addr)
                 .await
                 .unwrap();
             servers[victim].stop().await;
@@ -1546,6 +1628,15 @@ async fn a_restore_without_a_majority_is_answered() {
     }
     settle(&servers, &[0, 1, 2]).await;
     let (l, rest) = led(&servers).await;
+    // Until then the majority counts as lost, and nothing is proposed.
+    let back = async {
+        let old = |ago| ago >= Duration::from_secs(1);
+        while servers[l].log.confirmed().is_none_or(old) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let back = tokio::time::timeout(WAIT, back).await;
+    back.expect("the majority is back");
     for i in rest {
         servers[i].raft().shutdown().await.unwrap();
     }

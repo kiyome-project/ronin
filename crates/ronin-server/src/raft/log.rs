@@ -66,8 +66,12 @@
 //!   member that runs a ronin from before restore entries, which one would
 //!   halt, nothing is proposed. Once it is, the caller is answered as a
 //!   writer is: at the latest when the majority is lost, while the restore
-//!   goes on and may still be applied. A lead that is lost says no more: the
-//!   next leader's log may have the entry, or its snapshot what it did.
+//!   goes on and may still be applied. One that was answered while it waited for
+//!   the outbox is not proposed any more (raft hardening plan Q5). A lead that is
+//!   lost says no more: the next leader's log may have the entry, or its snapshot
+//!   what it did. A member answers after [`STAGE_TURN`] at the latest and goes on;
+//!   the leader asks it again, and does not wait long for one that vanished (raft
+//!   hardening plan Q4).
 //! - **Restore through another server (raft restore plan Q8).** That one
 //!   takes the upload ([`Log::hold`]) and refuses a bad archive itself, then
 //!   asks the leader for [`RaftLog::commit_restore`], which has the leader pull
@@ -161,9 +165,20 @@ pub const MAX_ENTRY: usize = 16 << 20;
 /// a request of its own, which may have more (`rpc.md` §1, "Large entries").
 const MAX_FRAME: u32 = (16 << 20) + (1 << 10);
 
-/// How long one [`RaftLog::stage`] may take, the other server's pull and
-/// decoding included (provisional).
-const STAGE_TIMEOUT: Duration = Duration::from_mins(11);
+/// How long a server that is asked to take an archive has for its answer
+/// ([`RaftLog::pull_turn`]), and how long a restore of an archive that the leader
+/// holds waits behind the pull of another one (raft hardening plan Q4,
+/// provisional).
+pub const STAGE_TURN: Duration = Duration::from_secs(10);
+
+/// What a server answers that has not taken the archive within [`STAGE_TURN`]
+/// (provisional).
+pub const STILL_TAKING: &str = "still taking the archive";
+
+/// How long one [`RaftLog::stage`] may take (raft hardening plan Q4,
+/// provisional): longer than [`STAGE_TURN`], so only a server that is gone
+/// needs it.
+const STAGE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long a restore waits for a majority of the voters to hold its archive
 /// (raft restore plan Q7, provisional).
@@ -638,6 +653,9 @@ pub enum StageError {
     /// one would halt it.
     #[error("server {0} cannot take part in a restore")]
     UnknownMethod(String),
+    /// The server at this address is not done, and goes on: ask it again.
+    #[error("server {0} is still taking the archive")]
+    Taking(String),
     /// Any other failure.
     #[error("server {addr} does not hold the archive {archive}: {why}")]
     Failed {
@@ -973,13 +991,15 @@ impl RaftLog {
 
     /// Takes the archive `id` from the server at `from`, unless this one
     /// holds it undamaged; it is decoded either way. It joins a pull that runs,
-    /// and tries itself if that one fails; the pull goes on when the caller goes
-    /// away.
+    /// and tries itself if that one fails. The pull goes on when the caller goes
+    /// away, and after [`STAGE_TURN`]: ask again then.
     ///
     /// # Errors
-    /// Why this server does not hold it.
-    pub async fn pull(&self, id: ArchiveId, from: &str) -> Result<(), String> {
-        self.pulls.pull(id, from).await
+    /// Why this server does not hold it; [`STILL_TAKING`] after [`STAGE_TURN`].
+    pub async fn pull_turn(&self, id: ArchiveId, from: &str) -> Result<(), String> {
+        let pulled = self.pulls.pull(id, from, Duration::MAX);
+        let pulled = tokio::time::timeout(STAGE_TURN, pulled).await;
+        pulled.unwrap_or_else(|_| Err(STILL_TAKING.into()))
     }
 
     /// For the RPC listener.
@@ -988,11 +1008,11 @@ impl RaftLog {
     }
 
     /// Has server `node` at `addr` pull the archive `id` from this one, and
-    /// waits until it holds it, decoded. The other server goes on when this
-    /// call is given up.
+    /// waits until it holds it, decoded, or its turn is over. The other server
+    /// goes on after that, and when this call is given up.
     ///
     /// # Errors
-    /// [`StageError`] when it does not hold it.
+    /// [`StageError`] when it does not hold it, or not yet.
     pub async fn stage(&self, id: ArchiveId, node: u64, addr: &str) -> Result<(), StageError> {
         let failed = |why| StageError::Failed {
             addr: addr.to_owned(),
@@ -1010,6 +1030,9 @@ impl RaftLog {
             Ok(_) => Ok(()),
             Err(CallError::Remote(why)) if why == unknown_method(METHOD_STAGE).text => {
                 Err(StageError::UnknownMethod(addr.to_owned()))
+            }
+            Err(CallError::Remote(why)) if why == STILL_TAKING => {
+                Err(StageError::Taking(addr.to_owned()))
             }
             Err(e) => Err(failed(e.to_string())),
         }
@@ -1327,7 +1350,8 @@ impl RaftLog {
             why,
         };
         // Also decodes one that is here: at the apply, writes would wait.
-        self.pull(id, from).await.map_err(lacks)?;
+        let pulled = self.pulls.pull(id, from, STAGE_TURN).await;
+        pulled.map_err(lacks)?;
         self.commit_one(id, one).await
     }
 
@@ -1342,10 +1366,15 @@ impl RaftLog {
             return Err(e);
         }
         let log = Arc::clone(&self);
+        let answered = CancellationToken::new();
+        let gone = answered.clone();
         let restore = tokio::spawn(async move {
             let _one = one;
-            let _turn = log.restoring.lock().await;
-            let restored = log.propose_restore(&id).await;
+            let restored = tokio::select! {
+                biased;
+                () = gone.cancelled() => Err(RestoreError::MajorityLost),
+                _turn = log.restoring.lock() => log.propose_restore(&id).await,
+            };
             // Applied, it is taken already; otherwise it only takes memory.
             drop(log.pulls.archives.unstage());
             restored
@@ -1353,7 +1382,12 @@ impl RaftLog {
         tokio::select! {
             biased;
             restored = restore => restored.map_err(|_| LogError::Halted(RESTORE_PANICKED.into()))?,
-            () = self.majority_lost() => Err(RestoreError::MajorityLost),
+            () = self.majority_lost() => {
+                // One that still waits for its turn is not proposed any more
+                // (raft hardening plan Q5).
+                answered.cancel();
+                Err(RestoreError::MajorityLost)
+            }
         }
     }
 
@@ -1408,7 +1442,7 @@ impl RaftLog {
                 Some(Ok(())) => drop(holding.insert(node)),
                 Some(Err(old @ StageError::UnknownMethod(_))) => return Err(old.into()),
                 // The server says why itself, if it did not take it.
-                Some(Err(StageError::Failed { .. })) | None => {}
+                Some(Err(StageError::Taking(_) | StageError::Failed { .. })) | None => {}
             }
         }
     }
@@ -1621,7 +1655,8 @@ mod tests {
 
     use kiyome_core::{Env, RandomIdGen, SystemClock};
     use kiyome_raft::openraft::raft::VoteRequest;
-    use kiyome_raft::openraft::{Membership, StoredMembership};
+    use kiyome_raft::openraft::{ChangeMembers, Membership, StoredMembership};
+    use kiyome_rpc::{Reply, Router, SessionConfig, serve_session};
     use kiyome_testkit::SeededRng;
     use ronin_structs::Evaluation;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1629,6 +1664,9 @@ mod tests {
     use super::*;
     use crate::LeaderConfig;
     use crate::deployments::DeploymentWrites;
+
+    /// How long a test waits for what is about to happen.
+    const WAIT: Duration = Duration::from_secs(20);
 
     // req: SEC-004 (raft restore Task 6: a refused change is told and stops
     // nothing; procfs refuses it even to root)
@@ -1699,6 +1737,179 @@ mod tests {
         RaftLog::open(config, deps).await.unwrap()
     }
 
+    /// Raft node 2 on `dir`, which leads its group alone, changed by `change`
+    /// before anybody else has it.
+    async fn lead(dir: &Path, change: impl FnOnce(&mut RaftLog)) -> Arc<RaftLog> {
+        let (mut log, mut leadership) = open(dir, true).await;
+        let leads = leadership.wait_for(Option::is_some);
+        drop(tokio::time::timeout(WAIT, leads).await.unwrap().unwrap());
+        // The heartbeats hold the log now and then.
+        let mut own = loop {
+            match Arc::try_unwrap(log) {
+                Ok(own) => break own,
+                Err(shared) => log = shared,
+            }
+            tokio::task::yield_now().await;
+        };
+        change(&mut own);
+        Arc::new_cyclic(|this| RaftLog {
+            this: this.clone(),
+            ..own
+        })
+    }
+
+    /// An archive of the state of `log`.
+    fn archive_of(log: &RaftLog) -> io::Cursor<Vec<u8>> {
+        let state = log.reader().snapshot();
+        let meta = ronin_fsm::SnapshotMeta::new(1, 1, 0, ronin_fsm::Configuration::default(), 1);
+        io::Cursor::new(crate::snapshot::save(&state, &meta, 0).unwrap())
+    }
+
+    // req: SNAP-001, API-003 (raft hardening Q5: a restore whose caller was told
+    // that the majority is lost while it waited for the outbox is not proposed
+    // once the majority is back)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_restore_that_was_answered_is_not_proposed() {
+        let dir = tempfile::tempdir().unwrap();
+        let confirm = watch::Sender::new(Some(Confirmed::Alone));
+        let log = lead(dir.path(), |own| own.confirmed = confirm.subscribe()).await;
+        let turn = log.restoring.lock().await;
+        let restore = tokio::spawn({
+            let (log, archive) = (Arc::clone(&log), archive_of(&log));
+            async move { log.restore(Box::new(archive)).await }
+        });
+        let ago = Instant::now().checked_sub(QUORUM_LOST).unwrap();
+        confirm.send_replace(Some(Confirmed::At(ago)));
+        let answer = tokio::time::timeout(WAIT, restore).await.unwrap().unwrap();
+        assert!(
+            matches!(answer, Err(RestoreError::MajorityLost)),
+            "{answer:?}"
+        );
+        confirm.send_replace(Some(Confirmed::Alone));
+        let at = || {
+            let logged = log.raft.metrics().borrow().last_log_index;
+            (logged, log.reader().snapshot().index())
+        };
+        let before = at();
+        drop(turn);
+        // The next one has its turn once this one has ended.
+        let next = tokio::time::timeout(WAIT, log.one_restore.lock()).await;
+        drop(next.unwrap());
+        assert_eq!(at(), before);
+        assert!(log.pulls.archives.unstage().is_none(), "its state stays");
+        log.shutdown().await;
+    }
+
+    /// Answers [`METHOD_STAGE`] with [`STILL_TAKING`] every first time, and
+    /// that it holds the archive every second.
+    #[derive(Clone, Default)]
+    struct Slow(Arc<AtomicU64>);
+
+    impl Router for Slow {
+        fn call(
+            &self,
+            method: String,
+            _: Vec<u8>,
+            _: std::net::SocketAddr,
+        ) -> impl Future<Output = Reply> + Send {
+            assert_eq!(method, METHOD_STAGE);
+            std::future::ready(match self.0.fetch_add(1, Ordering::Relaxed) % 2 {
+                0 => Err(STILL_TAKING.into()),
+                _ => Ok(ronin_rpc::encode(&()).unwrap()),
+            })
+        }
+    }
+
+    // req: SNAP-001, RFT-002 (raft hardening Q4: a member that vanishes while it
+    // is asked to take an archive is asked again soon after it is back, and one
+    // that is still at it until it is done)
+    #[tokio::test]
+    async fn a_member_that_vanishes_is_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = lead(dir.path(), |_| ()).await;
+        let member = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = member.local_addr().unwrap().to_string();
+        let (vanishes, gone) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut mute, mut vanishes) = (Vec::new(), Some(vanishes));
+            loop {
+                let (mut io, peer) = member.accept().await.unwrap();
+                let byte = tokio::io::AsyncReadExt::read_u8(&mut io).await.unwrap();
+                // Its Raft never answers, nor does the first session.
+                if byte == ronin_rpc::SESSION_BYTE {
+                    let Some(vanishes) = vanishes.take() else {
+                        let (io, config) = (Box::new(io), SessionConfig::default());
+                        tokio::spawn(serve_session(io, peer, Slow::default(), config));
+                        continue;
+                    };
+                    vanishes.send(()).unwrap();
+                }
+                mute.push(io);
+            }
+        });
+        let add = BTreeMap::from([(3, BasicNode::new(&addr))]);
+        let raft = log.raft.clone();
+        // It never commits: both voters must hold the archive.
+        let adding = tokio::spawn(async move {
+            let add = ChangeMembers::AddVoters(add);
+            raft.change_membership(add, true).await
+        });
+        let voters = |m: &RaftMetrics<_, _>| m.membership_config.voter_ids().count() == 2;
+        let added = log.raft.wait(Some(WAIT));
+        added.metrics(voters, "two voters").await.unwrap();
+        let id = ArchiveId {
+            sha256: [7; 32],
+            size: 1,
+        };
+        let spreading = Arc::clone(&log);
+        let spreading = tokio::spawn(async move { spreading.spread(id).await });
+        let asked = tokio::time::timeout(WAIT, gone).await;
+        asked.expect("it is asked").unwrap();
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(20)).await;
+        tokio::time::resume();
+        // 25 s in all: it is asked twice more, each time a second later.
+        let spread = tokio::time::timeout(Duration::from_secs(5), spreading).await;
+        spread.expect("it is asked again").unwrap().unwrap();
+        let taking = log.stage(id, 3, &addr).await.unwrap_err();
+        let want = format!("server {addr} is still taking the archive");
+        assert_eq!(taking.to_string(), want);
+        adding.abort();
+        log.shutdown().await;
+    }
+
+    // req: SNAP-001, RFT-002 (raft hardening Q4: a restore of an archive that the
+    // leader holds does not wait for the end of a slow pull of another one)
+    #[tokio::test]
+    async fn a_restore_waits_behind_another_pull_for_a_turn_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = lead(dir.path(), |_| ()).await;
+        let id = log.hold(Box::new(archive_of(&log))).await.unwrap();
+        drop(log.pulls.archives.unstage());
+        // It takes the connection and never answers.
+        let mute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other = ArchiveId {
+            sha256: [7; 32],
+            size: 1,
+        };
+        let from = mute.local_addr().unwrap().to_string();
+        log.pulls.start(other, 99, &from);
+        let restore = Arc::clone(&log);
+        // Port 1 is closed: it is not asked for what is here.
+        let restore = tokio::spawn(async move { restore.commit_restore(id, "127.0.0.1:1").await });
+        tokio::time::pause();
+        tokio::task::yield_now().await;
+        tokio::time::advance(STAGE_TURN / 2).await;
+        assert!(!restore.is_finished(), "it does not wait for its turn");
+        tokio::time::advance(STAGE_TURN / 2).await;
+        tokio::time::resume();
+        let restored = tokio::time::timeout(Duration::from_secs(10), restore).await;
+        let index = restored.expect("it waits for the other one").unwrap();
+        assert_eq!(index.unwrap(), log.reader().snapshot().index());
+        drop(mute);
+        log.shutdown().await;
+    }
+
     /// The leadership and the halt that [`follow_leadership`] leaves behind
     /// when the metrics of a leader end with `running_state`.
     async fn ended_with(running_state: Result<(), Fatal<u64>>) -> (Leadership, Option<String>) {
@@ -1739,27 +1950,14 @@ mod tests {
     async fn a_full_disk_stops_a_restore_and_no_write() {
         static LOOKS: AtomicU64 = AtomicU64::new(0);
         let dir = tempfile::tempdir().unwrap();
-        let (mut log, mut leadership) = open(dir.path(), true).await;
-        let leads = leadership.wait_for(Option::is_some);
-        let leads = tokio::time::timeout(Duration::from_secs(20), leads).await;
-        drop(leads.unwrap().unwrap());
-        // Its own archives, whose disk is full from the second look on. The
-        // heartbeats hold the log now and then.
-        let mut own = loop {
-            match Arc::try_unwrap(log) {
-                Ok(own) => break own,
-                Err(shared) => log = shared,
-            }
-            tokio::task::yield_now().await;
-        };
-        own.pulls.archives.free = |_| match LOOKS.fetch_add(1, Ordering::Relaxed) {
-            0 => Ok(u64::MAX),
-            _ => Ok(0),
-        };
-        let log = Arc::new_cyclic(|this| RaftLog {
-            this: this.clone(),
-            ..own
+        // Its own archives, whose disk is full from the second look on.
+        let log = lead(dir.path(), |own| {
+            own.pulls.archives.free = |_| match LOOKS.fetch_add(1, Ordering::Relaxed) {
+                0 => Ok(u64::MAX),
+                _ => Ok(0),
+            };
         });
+        let log = log.await;
         let write = |id: &str| {
             let eval = Evaluation {
                 id: id.into(),
@@ -1771,10 +1969,7 @@ mod tests {
             }))
         };
         let (index, _) = write("before").await.unwrap();
-        let state = log.reader().snapshot();
-        let meta = ronin_fsm::SnapshotMeta::new(1, 1, 0, ronin_fsm::Configuration::default(), 1);
-        let archive = crate::snapshot::save(&state, &meta, 0).unwrap();
-        let upload = io::Cursor::new(archive).chain(io::repeat(0).take(20 << 20));
+        let upload = archive_of(&log).chain(io::repeat(0).take(20 << 20));
         let full = log.restore(Box::new(upload)).await.unwrap_err();
         assert!(
             matches!(full, RestoreError::NoSpace { free: 0, .. }),
