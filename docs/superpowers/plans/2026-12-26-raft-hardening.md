@@ -101,6 +101,10 @@ The Global Constraints of `2026-12-23-raft-safety.md` bind this plan word for wo
 - Consumes: `Pulls::pull`, which goes on without its caller.
 - Produces: `RaftLog::pull_turn(&self, id: ArchiveId, from: &str) -> Result<(), String>`, which answers `still taking the archive` after `pub const STAGE_TURN: Duration = Duration::from_secs(10)`; `STAGE_TIMEOUT = 20 s`.
 
+- [ ] **Step 0: First commit, left by the review of Task 5:**
+  - The worker runs the scheduler on a thread of the runtime (`crates/ronin-server/src/scheduler.rs`, `plan`), and a job's `regexp` constraint can keep it busy as a filter could. Run it inside `blocking(…)`. Failing test first: on a runtime with one worker thread, another task goes on while an evaluation with a slow pattern is scheduled.
+  - `http-api.md`, where slow filters are described: a `regexp` constraint has no time limit; what it holds is its worker, not Raft. A dry run (`PUT /v1/job/:id/plan`) holds a blocking thread. (A budget for the pattern needs a function kiyome-bexpr does not offer yet.)
+  - `ronin-http`: the comments on `TURNS` and `FILTER_WAIT` say that a turn covers a parse too; `regular_expressions_match_as_recorded` also asserts that 2.0.7 answered 200 with matches where ronin refuses; the invisible U+00A0 in `filter-regexes.toml` is written `\\u00a0`, if the recorded request stays the same.
 - [ ] **Step 1: Failing test** `a_stage_answers_within_its_turn`: with a server that sends an archive's parts slower than `STAGE_TURN` (paused tokio time or a stub listener), the first call answers `still taking the archive`, a later one `Ok`, and the sender saw each offset once.
 - [ ] **Step 2: Failing test** `a_member_that_vanishes_is_asked_again`: a member whose listener accepts and never answers, then comes back at the same address; `spread` gets its answer within 25 s, not 11 min (paused time).
 - [ ] **Step 3: Failing test** `a_restore_that_was_answered_is_not_proposed`: hold the `restoring` turn, begin a restore, take the majority away until it answers `MajorityLost`, bring the majority back, free the turn: the state's index stays, and no entry of kind 39 is in the log.
@@ -126,7 +130,7 @@ The Global Constraints of `2026-12-23-raft-safety.md` bind this plan word for wo
 
 ### Task 5: kiyome-crates v0.15.0, and no filter costs a server its threads
 
-Added 2026-12-27, once v0.15.0 was tagged. It runs before Task 3.
+Added 2026-12-26, once v0.15.0 was tagged. It runs before Task 3.
 
 A crafted `?filter=` keeps `kiyome_bexpr::parse` busy for up to 43 s (measured in kiyome-crates): under `(?i)` it folds each wide class before it checks a size. The lists and the evaluations parse within a filter's turn, whose 10 s do not cover parsing; `GET /v1/vars` parses on a thread of the runtime, which can cost a leader its lead.
 
