@@ -15,6 +15,9 @@ use ronin_fsm::archive::{SnapshotMeta, write_archive};
 use ronin_state::Snapshot;
 use ronin_state::StateExt;
 
+/// How [`RestoreError::NoSpace`] begins; numbers that change follow.
+pub(crate) const NO_SPACE: &str = "not enough disk space";
+
 /// The snapshot archive of `state` with `meta` (its `Size` set) and tar
 /// entry time `mtime` (unix seconds). Record kinds ronin does not model are
 /// written back as they were restored (plan Q106).
@@ -56,7 +59,8 @@ pub enum RestoreError {
     /// The archive would leave the other files of the server, its Raft log
     /// above all, too little room.
     #[error(
-        "not enough disk space in {}: {} MiB free, {} MiB must stay free",
+        "{} in {}: {} MiB free, {} MiB must stay free",
+        NO_SPACE,
         .dir.display(),
         .free >> 20,
         DISK_RESERVE >> 20

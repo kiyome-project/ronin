@@ -58,7 +58,7 @@ use super::listener::REPLY_WRITE_DEADLINE;
 use super::log::{SPREAD_WAIT, stderr};
 use super::machine::{largest_archive, lock};
 use crate::log::RESTORE_PANICKED;
-use crate::snapshot::RestoreError;
+use crate::snapshot::{NO_SPACE, RestoreError};
 
 /// A decoded archive.
 #[derive(Debug)]
@@ -623,8 +623,8 @@ async fn on_a_thread(
 }
 
 /// Notes in `failed` that a pull of `id` from `from` ended, `why` if it
-/// failed; the line that says so, once for the same failure in a row, whatever
-/// the numbers in it: the free space of a full disk changes with each try.
+/// failed; the line that says so, once for the same failure in a row. A disk
+/// that stays full is one failure, though its free space changes.
 fn note(
     failed: &mut Option<Failure>,
     id: ArchiveId,
@@ -633,7 +633,9 @@ fn note(
 ) -> Option<String> {
     let last = failed.take();
     let why = why?;
-    let kind = |why: &str| why.replace(|c: char| c.is_ascii_digit(), "");
+    fn kind(why: &str) -> &str {
+        why.split_once(NO_SPACE).map_or(why, |(before, _)| before)
+    }
     let said = last.is_some_and(|l| (l.id, &l.from, kind(&l.why)) == (id, &from, kind(&why)));
     let hash = hex(&id.sha256);
     let line = format!("raft: cannot take the archive {hash} of a restore from {from}: {why}");
@@ -1468,7 +1470,10 @@ mod tests {
         };
         assert_eq!(note(id, "a:1", Some(&full(511))), line("a:1", &full(511)));
         assert_eq!(note(id, "a:1", Some(&full(498))), None);
-        assert_eq!(note(id, "a:1", Some("gone")), line("a:1", "gone"));
+        // Another number elsewhere is another failure.
+        for why in ["index 7", "index 8"] {
+            assert_eq!(note(id, "a:1", Some(why)), line("a:1", why));
+        }
     }
 
     // req: SNAP-001 (raft restore Q4: the state decoded on arrival is used
