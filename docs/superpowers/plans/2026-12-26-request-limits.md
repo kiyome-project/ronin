@@ -40,7 +40,7 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 - **Q5. A parent's children:** the encoded size of the parent × its children that are not dead stays within 1 GiB. A dispatch over it is refused (429); a periodic launch over it is skipped with one line on stderr per parent until a launch succeeds again; a forced one is refused. A count alone would hit honest queues: a job of 2 KB may have 500 000 children, one of 1 MB may have 1000.
 - **Q6. Answers:** 1 GiB for all HTTP answers held at once. A read without room gets 503; the answer of a write goes out uncharged, as on the RPC side; an answer larger than the whole budget passes when nothing else is held. A connection on which nothing could be written for 30 s is closed. At most 100 connections per client address (`limits.http_max_conns_per_client`, documented, 0 for none), loopback included. One snapshot save is built at a time.
 - **Q7. The own snapshot has no limit when it is read:** a server that wrote it can read it. An archive that a client uploads keeps `Limits::DEFAULT`.
-- **Q8. The restore's budget in bytes** (what kiyome-codec charges; the heap may be twice that) is the larger of 1 GiB and eight times `state.bin`, provided the measurement of an honest save (Task 1) stays below half of it; else the factor is raised to twice the measured one.
+- **Q8. The restore's budget in bytes** (what kiyome-codec charges; the heap may be twice that) is the larger of 256 MiB and eight times `state.bin`, provided the measurement of an honest save (Task 1) stays below half of it; else the factor is raised to twice the measured one.
 
 ## Review Focus
 
@@ -124,5 +124,5 @@ Needs kiyome-crates v0.16.0, which has the budget in bytes: `Options::max_bytes`
 ## Done when
 
 - All tasks and the final review are clean, and ci is green.
-- The six measurements are repeated on the final tree, and no request of 2 MB raises a server by more than 1 GiB.
+- The six measurements are repeated on the final tree, and no request of 2 MB raises a server by more than 1 GiB, a restore excepted: it is bounded by Q8, so by the size of its `state.bin`, which gzip can make far larger than the archive. `http-api.md` says so.
 - `http-api.md`, "Limits", names every limit with its value, its answer, and whether it is Nomad's or ronin's own.
