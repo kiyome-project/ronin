@@ -20,11 +20,8 @@ mod support;
 
 use support::{once_closed, own_ports};
 
-/// With this seed an agent's or a pool's first push/pull is due 29.9 s after
-/// its start: one that falls into a leave shows the server failed, not left
-/// (kiyome-gossip 0.14.0, `gossip.md`, Reconcile).
 fn rng() -> Arc<dyn kiyome_core::Rng> {
-    Arc::new(kiyome_core::SystemRng::with_seed(8))
+    Arc::new(kiyome_core::SystemRng::with_seed(1))
 }
 
 fn dev() -> AgentArgs {

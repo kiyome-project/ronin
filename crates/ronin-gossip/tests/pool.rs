@@ -10,12 +10,11 @@
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use kiyome_core::{Env, RandomIdGen, SystemClock, SystemRng};
+use kiyome_core::Env;
 use kiyome_gossip::{
     Framing, MemberlistConfig, Pool, PoolConfig, SerfConfig, SerfTimings, Timings, TokioTransport,
     Vsn,
@@ -371,21 +370,8 @@ async fn pools_with_the_same_key_merge() {
 // req: WIRE-003
 #[tokio::test]
 async fn a_leaving_member_shows_left() {
-    // A push/pull while b leaves tells a the time of the leave, but not that b
-    // leaves. a then drops the leave itself as old and reports b failed
-    // (kiyome-gossip 0.14.0; serf does the same). With this seed each pool's
-    // first one is due 29.9 s after its start.
-    let quiet = async |node| {
-        let env = Env::new(
-            Arc::new(SystemClock::new()),
-            Arc::new(SystemRng::with_seed(8)),
-            Arc::new(RandomIdGen),
-        );
-        let started = ServerPool::start(config(node, None), env, CancellationToken::new());
-        started.await.unwrap().0
-    };
-    let a = quiet("a").await;
-    let b = quiet("b").await;
+    let a = start("a", None).await;
+    let b = start("b", None).await;
     b.join(&[a.local_addr().to_string()]).await.unwrap();
     within_5s("a lists b", || a.servers().len() == 2).await;
     b.leave().await.unwrap();

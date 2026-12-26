@@ -1,7 +1,8 @@
 #!/bin/sh
 # Mutation testing on the critical crates (docs/spec/08-testing.md §3, COV-8): the
 # [crates.*] of coverage.toml that contain code. Fails if the mutation score is below 85 %.
-# Extra arguments go to cargo-mutants.
+# Extra arguments go to cargo-mutants. With --shard the score is not checked: it is one of all
+# shards together.
 set -eu
 
 crates=""
@@ -29,5 +30,8 @@ env -u CARGO_TARGET_DIR cargo mutants "$@" || status=$?
 case $status in
     0 | 2 | 3) ;;
     *) echo "cargo mutants failed with exit code $status" >&2; exit "$status" ;;
+esac
+case " $* " in
+    *" --shard "* | *" --shard="*) exit 0 ;;
 esac
 cargo xtask mutation-score --outcomes mutants.out/outcomes.json --min 85
