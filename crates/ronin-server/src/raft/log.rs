@@ -136,7 +136,7 @@ use super::listener::Heard;
 use super::machine::{
     Machine, MachineError, Outcome, TypeConfig, Waiters, pairs, unread, write_atomic,
 };
-use super::restores::{self, Archives, PART, Pulls, hex};
+use super::restores::{self, Archives, Need, PART, Pulls, hex};
 use crate::applier::Ticket;
 use crate::commit::{self, Applied, CommitError, Write};
 use crate::events::EventBroker;
@@ -1077,7 +1077,7 @@ impl RaftLog {
     /// # Errors
     /// Why this server does not hold it; [`STILL_TAKING`] after [`STAGE_TURN`].
     pub async fn pull_turn(&self, id: ArchiveId, from: &str) -> Result<(), String> {
-        let pulled = self.pulls.pull(id, from, Duration::MAX);
+        let pulled = self.pulls.pull(id, from, Need::Leader, Duration::MAX);
         let pulled = tokio::time::timeout(STAGE_TURN, pulled).await;
         pulled.unwrap_or_else(|_| Err(STILL_TAKING.into()))
     }
@@ -1429,8 +1429,9 @@ impl RaftLog {
             archive: hex(&id.sha256),
             why,
         };
-        // Also decodes one that is here: at the apply, writes would wait.
-        let pulled = self.pulls.pull(id, from, STAGE_TURN).await;
+        // Also decodes one that is here: at the apply, writes would wait, and
+        // a refusal would halt.
+        let pulled = self.pulls.pull(id, from, Need::Client, STAGE_TURN).await;
         pulled.map_err(lacks)?;
         self.commit_one(id, one).await
     }

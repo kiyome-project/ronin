@@ -60,6 +60,28 @@ use super::machine::{UNLIMITED, lock};
 use crate::log::RESTORE_PANICKED;
 use crate::snapshot::{NO_SPACE, RestoreError};
 
+/// What an archive is taken for (request limits plan Q7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Need {
+    /// A restore that a client asks this server for, which leads: the limits of
+    /// an upload hold, also for an archive that is here. Refused, it halts
+    /// nobody: no log names it for this restore yet.
+    Client,
+    /// A restore that the leader may propose; it held the limits.
+    Leader,
+    /// The log's entry at this index.
+    Entry(u64),
+}
+
+impl Need {
+    fn entry(self) -> Option<u64> {
+        match self {
+            Self::Entry(index) => Some(index),
+            Self::Client | Self::Leader => None,
+        }
+    }
+}
+
 /// A decoded archive.
 #[derive(Debug)]
 pub(crate) struct Staged {
@@ -178,26 +200,25 @@ impl Archives {
     }
 
     /// Keeps the archive `id` that `archive` reads from another server, as
-    /// [`Archives::hold`] does; never writes more than its size. With the
-    /// index of the log's `entry` that needs it, its state is staged only
-    /// until that one is applied.
+    /// [`Archives::hold`] does; never writes more than its size. For an entry
+    /// of the log its state is staged only until that one is applied.
     ///
     /// # Errors
-    /// Those of [`Archives::hold`] but for the limits, which it was held within
-    /// by the server that accepted it, and when it is not the archive `id`.
+    /// Those of [`Archives::hold`], the limits only for [`Need::Client`], and
+    /// when it is not the archive `id`.
     pub(crate) fn fetch(
         &self,
         id: &ArchiveId,
-        entry: Option<u64>,
+        need: Need,
         archive: impl Read,
     ) -> Result<(), RestoreError> {
-        self.keep(archive, Some((id, entry))).map(drop)
+        self.keep(archive, Some((id, need))).map(drop)
     }
 
     fn keep(
         &self,
         archive: impl Read,
-        want: Option<(&ArchiveId, Option<u64>)>,
+        want: Option<(&ArchiveId, Need)>,
     ) -> Result<ArchiveId, RestoreError> {
         self.room(want.map_or(0, |(id, _)| id.size))?;
         // At most one state beside the one in use.
@@ -215,7 +236,7 @@ impl Archives {
     fn receive(
         &self,
         archive: impl Read,
-        want: Option<(&ArchiveId, Option<u64>)>,
+        want: Option<(&ArchiveId, Need)>,
         tmp: &Path,
     ) -> Result<ArchiveId, RestoreError> {
         let mut file = File::create_new(tmp).map_err(failed)?;
@@ -229,13 +250,9 @@ impl Archives {
             }
             Ok(())
         };
-        // One that another server took is read as `take` will: no server
-        // refuses it for its own limits.
-        let (cap, limits) = match want {
-            Some((id, _)) => (id.size, UNLIMITED),
-            None => (largest_archive(self.limits), self.limits),
-        };
-        let (id, archive) = read(archive, write, cap, limits)?;
+        let limits = self.limits_for(want.map_or(Need::Client, |(_, need)| need));
+        let size = want.map_or(u64::MAX, |(id, _)| id.size);
+        let (id, archive) = read(archive, write, size, limits)?;
         if want.is_some_and(|(want, _)| *want != id) {
             return Err(refused(ArchiveError::Checksum("archive")));
         }
@@ -245,11 +262,7 @@ impl Archives {
         if index > u64::MAX / 2 {
             return Err(RestoreError::Index(index));
         }
-        let state = match want {
-            Some(_) => StateStore::decode_accepted(&archive.state_bin),
-            None => StateStore::decode_snapshot(&archive.state_bin),
-        };
-        let state = state.map_err(ArchiveStateError::from)?;
+        let state = decoded(&archive, limits)?;
         file.sync_all().map_err(failed)?;
         {
             // Under one lock: a sync between the two would not cover the name,
@@ -259,7 +272,7 @@ impl Archives {
             fs::rename(tmp, self.path(&id.sha256)).map_err(failed)?;
         }
         self.sync().map_err(failed)?;
-        let entry = want.and_then(|(_, entry)| entry);
+        let entry = want.and_then(|(_, need)| need.entry());
         let mut staging = lock(&self.staging);
         // One that is applied already takes no state any more.
         if entry.is_none() || entry > staging.applied {
@@ -272,6 +285,12 @@ impl Archives {
             });
         }
         Ok(id)
+    }
+
+    /// The limits an archive is read within, if any: no server refuses for its
+    /// own ones what another accepted.
+    fn limits_for(&self, need: Need) -> Option<Limits> {
+        (need == Need::Client).then_some(self.limits)
     }
 
     /// Fails unless `size` bytes more leave [`DISK_RESERVE`] free. A look that
@@ -325,11 +344,23 @@ impl Archives {
         if let Some(staged) = staged {
             return Ok((staged.index, staged.state));
         }
+        self.decode(id, None)
+    }
+
+    /// [`Archives::take`] from the file, within `limits` if there are any: over
+    /// them it keeps its name.
+    fn decode(
+        &self,
+        id: &ArchiveId,
+        limits: Option<Limits>,
+    ) -> Result<(u64, Decoded), RestoreError> {
         let file = File::open(self.path(&id.sha256)).map_err(failed)?;
         let mut unread = false;
-        let taken = read_as(id, Noted(&file, &mut unread));
+        let taken = read_as(id, Noted(&file, &mut unread), limits);
         if let Err(why) = &taken
             && !unread
+            // It may be refused for a limit, damaged or not.
+            && (limits.is_none() || is_other(id, &file))
         {
             self.set_aside(id, &file, why);
         }
@@ -346,17 +377,18 @@ impl Archives {
 
     /// Has the state of the archive `id`, which this server holds, staged for a
     /// restore that may be proposed: applying it then decodes nothing. Blocks
-    /// for as long as decoding the file takes, if it is not staged.
+    /// for as long as decoding the file takes, if it is not staged. For
+    /// [`Need::Client`] it is decoded anew: a staged one may be over the limits.
     ///
     /// # Errors
-    /// Those of [`Archives::take`].
-    fn stage(&self, id: &ArchiveId) -> Result<(), RestoreError> {
-        if self.staged(id) {
+    /// Those of [`Archives::take`], and the limits for [`Need::Client`].
+    fn stage(&self, id: &ArchiveId, need: Need) -> Result<(), RestoreError> {
+        if need != Need::Client && self.staged(id) {
             return Ok(());
         }
         // At most one state beside the one in use.
         drop(self.unstage());
-        let (index, state) = self.take(id)?;
+        let (index, state) = self.decode(id, self.limits_for(need))?;
         lock(&self.staging).held = Some(Staged {
             id: *id,
             entry: None,
@@ -493,7 +525,8 @@ impl Pulls {
     /// Takes the archive `id` from the server at `from`, unless it is here
     /// already, or once a pull that runs has ended without it, and has its
     /// state staged. One that is here is decoded for that, and taken again if
-    /// it is damaged. Goes on when its caller goes away.
+    /// it is damaged. Goes on when its caller goes away. `need` says which
+    /// limits hold.
     ///
     /// One that is here waits behind another pull for `patience` at most: then
     /// it is decoded beside it, which can cost more memory, or its state again if
@@ -505,10 +538,11 @@ impl Pulls {
         &self,
         id: ArchiveId,
         from: &str,
+        need: Need,
         patience: Duration,
     ) -> Result<(), String> {
         // Without a turn, which a pull of another archive may have for long.
-        if self.archives.has(&id) && self.archives.staged(&id) {
+        if need != Need::Client && self.archives.has(&id) && self.archives.staged(&id) {
             tokio::spawn(self.archives.clone().expire());
             return Ok(());
         }
@@ -518,14 +552,14 @@ impl Pulls {
             turn
         } else {
             if self.archives.has(&id) {
-                let staged = self.stage(id).await;
+                let staged = self.stage(id, need).await;
                 if staged.is_ok() || self.archives.has(&id) {
                     return staged;
                 }
             }
             turn.await
         };
-        let pulled = self.begin(turn, (id, None), from).await;
+        let pulled = self.begin(turn, (id, need), from).await;
         pulled.unwrap_or_else(|_| Err(RESTORE_PANICKED.into()))
     }
 
@@ -533,7 +567,7 @@ impl Pulls {
     /// runs.
     pub(crate) fn start(&self, id: ArchiveId, entry: u64, from: &str) {
         if let Ok(turn) = Arc::clone(&self.turn).try_lock_owned() {
-            drop(self.begin(turn, (id, Some(entry)), from));
+            drop(self.begin(turn, (id, Need::Entry(entry)), from));
         }
     }
 
@@ -541,7 +575,7 @@ impl Pulls {
     fn begin(
         &self,
         mut failed: OwnedMutexGuard<Option<Failure>>,
-        (id, entry): (ArchiveId, Option<u64>),
+        (id, need): (ArchiveId, Need),
         from: &str,
     ) -> JoinHandle<Result<(), String>> {
         let (this, from) = (self.clone(), from.to_owned());
@@ -549,7 +583,7 @@ impl Pulls {
             if let Some(f) = failed.as_ref().filter(|f| f.id == id && f.from == from) {
                 tokio::time::sleep(PULL_PAUSE.saturating_sub(f.at.elapsed())).await;
             }
-            let pulled = this.take(id, entry, from.clone()).await;
+            let pulled = this.take(id, need, from.clone()).await;
             if let Some(line) = note(&mut failed, id, from, pulled.clone().err()) {
                 stderr(&line);
             }
@@ -558,18 +592,18 @@ impl Pulls {
     }
 
     /// Stages the archive `id` if it is here, and takes it from the server at
-    /// `from` if it is not, or damaged. For the log's `entry` it need only be
+    /// `from` if it is not, or damaged. For an entry of the log it need only be
     /// here.
-    async fn take(&self, id: ArchiveId, entry: Option<u64>, from: String) -> Result<(), String> {
+    async fn take(&self, id: ArchiveId, need: Need, from: String) -> Result<(), String> {
         if !self.archives.has(&id) {
-            return self.fetch(id, entry, from).await;
+            return self.fetch(id, need, from).await;
         }
-        if entry.is_some() {
+        if need.entry().is_some() {
             return Ok(());
         }
-        match self.stage(id).await {
+        match self.stage(id, need).await {
             Err(why) if !self.archives.has(&id) => {
-                let fetched = self.fetch(id, entry, from.clone()).await;
+                let fetched = self.fetch(id, need, from.clone()).await;
                 fetched.map_err(|e| format!("{why}; taking it again from {from} failed: {e}"))
             }
             staged => staged,
@@ -577,17 +611,17 @@ impl Pulls {
     }
 
     /// [`Archives::stage`]; goes on when its caller goes away.
-    async fn stage(&self, id: ArchiveId) -> Result<(), String> {
+    async fn stage(&self, id: ArchiveId, need: Need) -> Result<(), String> {
         let archives = self.archives.clone();
         on_a_thread(move || {
-            let staged = archives.stage(&id);
+            let staged = archives.stage(&id, need);
             tokio::spawn(archives.expire());
             staged
         })
         .await
     }
 
-    async fn fetch(&self, id: ArchiveId, entry: Option<u64>, from: String) -> Result<(), String> {
+    async fn fetch(&self, id: ArchiveId, need: Need, from: String) -> Result<(), String> {
         let parts = Parts {
             runtime: Handle::current(),
             pool: Arc::clone(&self.pool),
@@ -601,8 +635,8 @@ impl Pulls {
         };
         let archives = self.archives.clone();
         on_a_thread(move || {
-            let fetched = archives.fetch(&id, entry, parts);
-            if entry.is_none() {
+            let fetched = archives.fetch(&id, need, parts);
+            if need.entry().is_none() {
                 tokio::spawn(archives.expire());
             }
             fetched
@@ -720,13 +754,41 @@ impl Read for Noted<'_> {
 }
 
 /// The index and the state in `file`, which must be the archive `id`.
-fn read_as(id: &ArchiveId, file: impl Read) -> Result<(u64, Decoded), RestoreError> {
-    let (found, archive) = read(file, |_| Ok(()), id.size, UNLIMITED)?;
+fn read_as(
+    id: &ArchiveId,
+    file: impl Read,
+    limits: Option<Limits>,
+) -> Result<(u64, Decoded), RestoreError> {
+    let (found, archive) = read(file, |_| Ok(()), id.size, limits)?;
     if found != *id {
         return Err(refused(ArchiveError::Checksum("archive")));
     }
-    let state = StateStore::decode_accepted(&archive.state_bin);
-    Ok((archive.meta.index, state.map_err(ArchiveStateError::from)?))
+    Ok((archive.meta.index, decoded(&archive, limits)?))
+}
+
+/// The state of `archive`, which was read within `limits`.
+fn decoded(archive: &Archive, limits: Option<Limits>) -> Result<Decoded, RestoreError> {
+    let state = match limits {
+        Some(_) => StateStore::decode_snapshot(&archive.state_bin),
+        None => StateStore::decode_accepted(&archive.state_bin),
+    };
+    Ok(state.map_err(ArchiveStateError::from)?)
+}
+
+/// Whether `file` is not the archive `id`; one that cannot be read may be.
+fn is_other(id: &ArchiveId, mut file: &File) -> bool {
+    let mut whole = Tee {
+        from: file,
+        to: |_: &[u8]| Ok(()),
+        cap: u64::MAX,
+        hash: Sha256::new(),
+        size: 0,
+        failed: None,
+    };
+    let hashed = file
+        .rewind()
+        .and_then(|()| io::copy(&mut whole, &mut io::sink()));
+    hashed.is_ok() && <[u8; 32]>::from(whole.hash.finalize()) != id.sha256
 }
 
 /// The most bytes of an archive whose members fit `limits`: their sizes,
@@ -741,18 +803,20 @@ fn largest_archive(limits: Limits) -> u64 {
         .saturating_add(64 * 1024)
 }
 
-/// Reads all of `from`, at most `cap` bytes, as an archive within `limits`,
-/// and hands it to `to`. It stops at the first thing that is wrong.
+/// Reads all of `from`, at most `size` bytes, as an archive within `limits`, if
+/// there are any, and hands it to `to`. It stops at the first thing that is
+/// wrong.
 fn read(
     from: impl Read,
     to: impl FnMut(&[u8]) -> Result<(), RestoreError>,
-    cap: u64,
-    limits: Limits,
+    size: u64,
+    limits: Option<Limits>,
 ) -> Result<(ArchiveId, Archive), RestoreError> {
+    let limits = limits.unwrap_or(UNLIMITED);
     let mut copy = Tee {
         from,
         to,
-        cap,
+        cap: size.min(largest_archive(limits)),
         hash: Sha256::new(),
         size: 0,
         failed: None,
@@ -910,17 +974,19 @@ mod tests {
                 ),
             ),
         ] {
-            let refused = archives.fetch(&want, None, sent.as_slice()).unwrap_err();
+            let refused = archives
+                .fetch(&want, Need::Leader, sent.as_slice())
+                .unwrap_err();
             assert_eq!(refused.to_string(), why);
             assert_eq!(count(&archives), 0);
         }
-        archives.fetch(&id, None, sent.as_slice()).unwrap();
+        archives.fetch(&id, Need::Leader, sent.as_slice()).unwrap();
         assert!(archives.has(&id));
         assert!(lock(&archives.staging).held.is_some());
 
         // One that no disk has room for is refused before anything is read.
         let size = u64::MAX;
-        let refused = archives.fetch(&ArchiveId { size, ..id }, None, Cut);
+        let refused = archives.fetch(&ArchiveId { size, ..id }, Need::Leader, Cut);
         let refused = refused.unwrap_err();
         assert!(matches!(refused, RestoreError::NoSpace { .. }), "{refused}");
     }
@@ -936,20 +1002,20 @@ mod tests {
             sha256: Sha256::digest(&sent).into(),
             size: u64::try_from(sent.len()).unwrap(),
         };
-        let fetch = |entry| archives.fetch(&id, entry, sent.as_slice()).unwrap();
+        let fetch = |need| archives.fetch(&id, need, sent.as_slice()).unwrap();
         let staged = || lock(&archives.staging).held.is_some();
-        fetch(Some(7));
+        fetch(Need::Entry(7));
         assert!(staged());
         assert!(archives.applied(6).is_none());
         assert!(staged());
         assert!(archives.applied(7).is_some());
         assert!(!staged());
-        fetch(Some(7));
+        fetch(Need::Entry(7));
         assert!(!staged(), "applied while it arrived");
-        fetch(Some(8));
+        fetch(Need::Entry(8));
         assert!(staged());
         // One that no entry names yet.
-        fetch(None);
+        fetch(Need::Leader);
         assert!(archives.applied(8).is_none());
         assert!(staged());
     }
@@ -966,13 +1032,13 @@ mod tests {
                 .unwrap()
         };
         let [one, two] = [1, 2].map(hold);
-        archives.stage(&one).unwrap();
+        archives.stage(&one, Need::Leader).unwrap();
         for id in [one, two] {
             fs::remove_file(archives.path(&id.sha256)).unwrap();
         }
-        archives.stage(&one).unwrap();
+        archives.stage(&one, Need::Leader).unwrap();
         assert_eq!(archives.take(&one).unwrap().0, 1, "without its file");
-        assert!(archives.stage(&two).is_err());
+        assert!(archives.stage(&two, Need::Leader).is_err());
     }
 
     /// Serves [`METHOD_ARCHIVE`] with all of one archive.
@@ -1044,7 +1110,7 @@ mod tests {
                 assert_eq!(aside, path.with_extension("damaged"));
                 assert!(!*lock(&archives.renamed), "the new name is synced");
 
-                archives.fetch(&id, None, sent.as_slice()).unwrap();
+                archives.fetch(&id, Need::Leader, sent.as_slice()).unwrap();
                 assert!(archives.has(&id));
                 drop(archives.unstage());
                 assert_eq!(archives.take(&id).unwrap().0, 5);
@@ -1193,7 +1259,7 @@ mod tests {
         let fetch = |archives: &Archives, size| {
             let sha256 = [7; 32];
             let sent = Counted(io::repeat(0), &read);
-            let refused = archives.fetch(&ArchiveId { sha256, size }, None, sent);
+            let refused = archives.fetch(&ArchiveId { sha256, size }, Need::Leader, sent);
             refused.unwrap_err()
         };
         let refused = fetch(&archives, 1001);
@@ -1238,17 +1304,23 @@ mod tests {
         assert!(!staged());
         let tasks = || Handle::current().metrics().num_alive_tasks();
         let before = tasks();
-        pulls.pull(id, closed, Duration::MAX).await.unwrap();
+        pulls
+            .pull(id, closed, Need::Leader, Duration::MAX)
+            .await
+            .unwrap();
         assert!(staged());
         assert_eq!(tasks(), before + 1, "it expires once");
         // It is not decoded again, for which it would need its file.
         let file = archives.path(&id.sha256);
         fs::write(&file, vec![0; sent.len()]).unwrap();
-        pulls.pull(id, closed, Duration::MAX).await.unwrap();
+        pulls
+            .pull(id, closed, Need::Leader, Duration::MAX)
+            .await
+            .unwrap();
 
         drop(archives.unstage());
         pulls
-            .pull(id, &source(&sent).await, Duration::MAX)
+            .pull(id, &source(&sent).await, Need::Leader, Duration::MAX)
             .await
             .unwrap();
         assert_eq!((staged(), archives.has(&id)), (true, true));
@@ -1256,7 +1328,10 @@ mod tests {
         assert!(archives.damaged(&id.sha256).exists());
 
         damage(&archives, &id);
-        let why = pulls.pull(id, closed, Duration::MAX).await.unwrap_err();
+        let why = pulls
+            .pull(id, closed, Need::Leader, Duration::MAX)
+            .await
+            .unwrap_err();
         let sum = "snapshot archive does not match its SHA-256 checksum; taking it again from \
                    127.0.0.1:1 failed: ";
         assert!(why.starts_with(sum), "{why}");
@@ -1268,7 +1343,7 @@ mod tests {
         let size = fs::metadata(&file).unwrap().len();
         let from = source(&sent).await;
         let why = pulls
-            .pull(ArchiveId { size, ..id }, &from, Duration::MAX)
+            .pull(ArchiveId { size, ..id }, &from, Need::Leader, Duration::MAX)
             .await;
         let why = why.unwrap_err();
         assert!(why.contains("Is a directory"), "{why}");
@@ -1294,7 +1369,7 @@ mod tests {
         let begun = Instant::now();
         // Port 1 is closed: it is not asked for what is here.
         let pull = async |id| {
-            let pulled = pulls.pull(id, "127.0.0.1:1", patience);
+            let pulled = pulls.pull(id, "127.0.0.1:1", Need::Leader, patience);
             let pulled = tokio::time::timeout(patience * 2, pulled).await;
             pulled.expect("it needs no turn")
         };
@@ -1320,7 +1395,8 @@ mod tests {
             }
             let turn = Arc::clone(&pulls.turn).lock_owned().await;
             let (pulls, from) = (pulls.clone(), source(&sent).await);
-            let pull = tokio::spawn(async move { pulls.pull(id, &from, patience).await });
+            let pull =
+                tokio::spawn(async move { pulls.pull(id, &from, Need::Leader, patience).await });
             tokio::time::sleep(patience * 2).await;
             assert_eq!(archives.damaged(&id.sha256).exists(), damaged);
             assert!(!archives.has(&id));
@@ -1329,6 +1405,55 @@ mod tests {
             pull.await.unwrap().unwrap();
             assert_eq!((archives.has(&id), archives.staged(&id)), (true, true));
         }
+    }
+
+    // req: SNAP-001, FSM-2 (request limits Q7: an archive that a leader takes for
+    // a client is within the limits of an upload, wherever it is; refused, one
+    // that is here stays, unless it is damaged)
+    #[tokio::test]
+    async fn an_archive_for_a_client_is_within_the_limits_wherever_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let archives = Archives::open(dir.path(), LIMITS).unwrap();
+        let meta = SnapshotMeta::new(1, 5, 0, Configuration::default(), 1);
+        // A record in 3 bytes.
+        let over = write_archive(Vec::new(), &meta, &[0x80, 120, 0x80], 0).unwrap();
+        let id_of = |sent: &[u8]| ArchiveId {
+            sha256: Sha256::digest(sent).into(),
+            size: u64::try_from(sent.len()).unwrap(),
+        };
+        let id = id_of(&over);
+        let pulls = Pulls::new(archives.clone(), Group::default());
+        let limit = "snapshot state.bin holds more records than the limit of 0";
+        let refused = async |from: &str, patience| {
+            let pulled = pulls.pull(id, from, Need::Client, patience).await;
+            assert_eq!(pulled.unwrap_err(), limit);
+        };
+        refused(&source(&over).await, Duration::MAX).await;
+        assert_eq!(count(&archives), 0);
+
+        // Port 1 is closed: it is not asked for what is here.
+        let closed = "127.0.0.1:1";
+        archives.fetch(&id, Need::Leader, over.as_slice()).unwrap();
+        assert!(archives.staged(&id));
+        refused(closed, Duration::MAX).await;
+        assert_eq!((archives.has(&id), archives.staged(&id)), (true, false));
+        let turn = Arc::clone(&pulls.turn).lock_owned().await;
+        refused(closed, Duration::ZERO).await;
+        drop(turn);
+        assert_eq!((archives.has(&id), count(&archives)), (true, 1));
+
+        // As long as the other one, which has its place.
+        let mut good = archive(5);
+        good.resize(good.len().max(over.len()), 7);
+        let id = id_of(&good);
+        let mut other = over;
+        other.resize(good.len(), 7);
+        fs::write(archives.path(&id.sha256), other).unwrap();
+        let from = source(&good).await;
+        let pulled = pulls.pull(id, &from, Need::Client, Duration::MAX).await;
+        pulled.unwrap();
+        assert!(archives.damaged(&id.sha256).exists());
+        assert_eq!((archives.has(&id), archives.staged(&id)), (true, true));
     }
 
     // req: SNAP-001 (raft restore Q4: a state taken for a restore that is never
@@ -1345,7 +1470,7 @@ mod tests {
         };
         let pulls = Pulls::new(archives.clone(), Group::default());
         pulls
-            .pull(id, &source(&sent).await, Duration::MAX)
+            .pull(id, &source(&sent).await, Need::Leader, Duration::MAX)
             .await
             .unwrap();
         let staged = || lock(&archives.staging).held.is_some();
@@ -1359,13 +1484,15 @@ mod tests {
         assert_eq!(archives.take(&id).unwrap().0, 5);
 
         // One that came later, or for an entry, is not what expired.
-        archives.fetch(&id, None, sent.as_slice()).unwrap();
+        archives.fetch(&id, Need::Leader, sent.as_slice()).unwrap();
         let first = tokio::spawn(archives.clone().expire());
         tokio::time::sleep(SPREAD_WAIT).await;
-        archives.fetch(&id, None, sent.as_slice()).unwrap();
+        archives.fetch(&id, Need::Leader, sent.as_slice()).unwrap();
         first.await.unwrap();
         assert!(staged());
-        archives.fetch(&id, Some(7), sent.as_slice()).unwrap();
+        archives
+            .fetch(&id, Need::Entry(7), sent.as_slice())
+            .unwrap();
         archives.clone().expire().await;
         assert!(staged());
     }
@@ -1553,7 +1680,7 @@ mod tests {
             sha256: Sha256::digest(&sent).into(),
             size: u64::try_from(sent.len()).unwrap(),
         };
-        archives.fetch(&id, None, sent.as_slice()).unwrap();
+        archives.fetch(&id, Need::Leader, sent.as_slice()).unwrap();
         assert!(archives.unstage().is_some());
         assert_eq!(archives.take(&id).unwrap().0, 5, "from its file");
     }

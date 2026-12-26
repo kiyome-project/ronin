@@ -938,6 +938,7 @@ mod tests {
     use kiyome_raft::openraft::CommittedLeaderId;
     use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 
+    use super::super::restores::Need;
     use super::*;
     use crate::events::BUFFER_FRAMES;
     use crate::{Leader, LeaderConfig};
@@ -999,7 +1000,9 @@ mod tests {
         assert!(archives.take(&id).is_err());
 
         // One that arrives later for an entry the snapshot covers.
-        archives.fetch(&id, Some(5), archive.as_slice()).unwrap();
+        archives
+            .fetch(&id, Need::Entry(5), archive.as_slice())
+            .unwrap();
         fs::remove_file(&file).unwrap();
         assert!(archives.take(&id).is_err());
     }
@@ -1017,7 +1020,9 @@ mod tests {
         let id = archives
             .hold(Box::new(Cursor::new(archive.clone())))
             .unwrap();
-        archives.fetch(&id, Some(1), archive.as_slice()).unwrap();
+        archives
+            .fetch(&id, Need::Entry(1), archive.as_slice())
+            .unwrap();
         fs::remove_file(archives.path(&id.sha256)).unwrap();
         let blank = kiyome_raft::openraft::Entry {
             log_id: LogId::new(CommittedLeaderId::new(1, 9), 1),

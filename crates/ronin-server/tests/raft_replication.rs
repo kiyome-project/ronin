@@ -2095,6 +2095,37 @@ async fn an_archive_the_leader_has_is_decoded_before_the_proposal() {
     assert_eq!(std::fs::read(file).unwrap(), captured());
 }
 
+// req: SNAP-001, FSM-2 (request limits Q7: a restore that a client asks for is
+// within its limits also when the leader holds the archive, decoded or not:
+// nothing is proposed yet, so the refusal halts nobody; the file may be named by
+// the log and stays)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_archive_the_leader_has_is_within_the_limits_of_a_client() {
+    let dirs = dirs();
+    let mut servers = [single(dirs[0].path()).await];
+    servers[0].limits = Limits {
+        state_bin: 0,
+        small_member: 1 << 20,
+    };
+    servers[0].reopen().await;
+    leader(&servers, &[0]).await;
+    let log = &servers[0].log;
+    put_archive(dirs[0].path(), &captured());
+    let before = last_index(&servers[0]);
+    let id = id_of(&captured());
+    for held in ["not decoded", "decoded"] {
+        let refused = Arc::clone(log).commit_restore(id, "127.0.0.1:1").await;
+        let why = refused.unwrap_err().to_string();
+        let limit = "state.bin is larger than the limit of 0 bytes";
+        assert!(why.ends_with(limit), "{held}: {why}");
+        assert_eq!(last_index(&servers[0]), before);
+        assert_eq!(restores(dirs[0].path()), [name_of(&captured())]);
+        // As a member it takes what another server accepted, and has it decoded.
+        log.pull_turn(id, "127.0.0.1:2").await.unwrap();
+    }
+    log.write(eval_write("after")).await.unwrap();
+}
+
 // req: SNAP-001, FSM-2 (raft hardening Q2: a follower whose archive is damaged
 // finds it before a restore that names it is in its log, and takes it again: no
 // server halts)

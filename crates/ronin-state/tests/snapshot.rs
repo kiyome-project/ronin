@@ -9,6 +9,7 @@
 )] // test-only
 
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Waker};
 
@@ -225,9 +226,11 @@ fn a_restore_over_the_byte_budget_is_refused() {
 // see into what serde buffers: no record may hold such a type)
 #[test]
 fn no_record_has_a_type_the_byte_budget_misses() {
-    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/../ronin-structs/src");
-    for file in std::fs::read_dir(src).unwrap() {
-        let path = file.unwrap().path();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let structs = std::fs::read_dir(root.join("../ronin-structs/src")).unwrap();
+    let structs = structs.map(|file| file.unwrap().path());
+    // The record of a Raft snapshot is declared here.
+    for path in structs.chain([root.join("src/snapshot.rs")]) {
         let text = std::fs::read_to_string(&path).unwrap();
         for word in ["flatten", "untagged", "tag = "] {
             assert!(!text.contains(word), "{word} in {}", path.display());
