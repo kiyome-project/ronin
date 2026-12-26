@@ -313,8 +313,8 @@ async fn assert_lost(s: &Server, snapshots: bool) {
         let why = why.to_string();
         let missing = format!(
             "{} is missing or empty, but this server was in a Raft group: it has forgotten its \
-             vote and the entries it confirmed. An older copy of the file does not do, nor one \
-             without the `node-id` it ran with. ",
+             vote and the entries it confirmed. In a group of several servers, an older copy of \
+             the file does not do. A copy is of use only beside the `node-id` it ran with. ",
             db.display()
         );
         assert!(why.starts_with(&missing), "{why}");

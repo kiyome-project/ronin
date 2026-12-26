@@ -317,7 +317,8 @@ pub enum OpenError {
     #[error(
         "raft log store {0}: {1}. The file may still be good: another agent may run on this \
          directory, the disk or the access rights may be at fault, or another ronin version may \
-         read it. Put no older copy in its place: it has forgotten votes. {2}"
+         read it. In a group of several servers, put no older copy in its place: it has \
+         forgotten votes. {2}"
     )]
     Store(
         PathBuf,
@@ -338,8 +339,8 @@ pub enum OpenError {
     /// [`way_out`].
     #[error(
         "{0} is missing or empty, but this server was in a Raft group: it has forgotten its vote \
-         and the entries it confirmed. An older copy of the file does not do, nor one without the \
-         `node-id` it ran with. {1}"
+         and the entries it confirmed. In a group of several servers, an older copy of the file \
+         does not do. A copy is of use only beside the `node-id` it ran with. {1}"
     )]
     LostLog(PathBuf, String),
     /// openraft's configuration.
@@ -2280,11 +2281,11 @@ mod tests {
             assert!(why.starts_with(&start), "{why}");
             let end = format!(
                 "The file may still be good: another agent may run on this directory, the disk or \
-                 the access rights may be at fault, or another ronin version may read it. Put no \
-                 older copy in its place: it has forgotten votes. If this was the only server of \
-                 its group, first copy {} elsewhere: it may hold the only copy of the state, or \
-                 of the last writes. If the file is damaged, delete the whole server directory to \
-                 start as a new server",
+                 the access rights may be at fault, or another ronin version may read it. In a \
+                 group of several servers, put no older copy in its place: it has forgotten \
+                 votes. If this was the only server of its group, first copy {} elsewhere: it may \
+                 hold the only copy of the state, or of the last writes. If the file is damaged, \
+                 delete the whole server directory to start as a new server",
                 db.display()
             );
             assert!(why.ends_with(&end), "{why}");

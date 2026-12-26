@@ -1060,8 +1060,16 @@ async fn a_damaged_archive_halts_the_machine() {
         let mut next = open(&dir.path().join("snapshots"));
         next.machine = next.machine.with_archives(dir.path()).unwrap();
         let reason = halts_at_the_restore(&mut next, &id).await;
-        assert!(reason.contains("No such file"), "{reason}");
-        assert!(reason.contains(&aside), "{reason}");
+        assert_eq!(
+            reason,
+            format!(
+                "log entry 2: restoring {}: snapshot archive: No such file or directory (os error \
+                 2) (a damaged file of it is kept as {}); in a group, copy this file from another \
+                 server, or delete this server's data and let it join again",
+                file.display(),
+                file.with_extension("damaged").display()
+            )
+        );
     }
 }
 

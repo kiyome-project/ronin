@@ -623,7 +623,8 @@ async fn on_a_thread(
 }
 
 /// Notes in `failed` that a pull of `id` from `from` ended, `why` if it
-/// failed; the line that says so, once for the same failure in a row.
+/// failed; the line that says so, once for the same failure in a row, whatever
+/// the numbers in it: the free space of a full disk changes with each try.
 fn note(
     failed: &mut Option<Failure>,
     id: ArchiveId,
@@ -632,7 +633,8 @@ fn note(
 ) -> Option<String> {
     let last = failed.take();
     let why = why?;
-    let said = last.is_some_and(|l| (l.id, &l.from, &l.why) == (id, &from, &why));
+    let kind = |why: &str| why.replace(|c: char| c.is_ascii_digit(), "");
+    let said = last.is_some_and(|l| (l.id, &l.from, kind(&l.why)) == (id, &from, kind(&why)));
     let hash = hex(&id.sha256);
     let line = format!("raft: cannot take the archive {hash} of a restore from {from}: {why}");
     *failed = Some(Failure {
@@ -1459,6 +1461,14 @@ mod tests {
         assert_eq!(note(id, "b:1", Some("gone")), line("b:1", "gone"));
         let sha256 = [0xcd; 32];
         assert!(note(ArchiveId { sha256, ..id }, "b:1", Some("gone")).is_some());
+        // The free space changes from one try to the next.
+        let full = |mib: u64| {
+            let (dir, free) = ("restores".into(), mib << 20);
+            RestoreError::NoSpace { dir, free }.to_string()
+        };
+        assert_eq!(note(id, "a:1", Some(&full(511))), line("a:1", &full(511)));
+        assert_eq!(note(id, "a:1", Some(&full(498))), None);
+        assert_eq!(note(id, "a:1", Some("gone")), line("a:1", "gone"));
     }
 
     // req: SNAP-001 (raft restore Q4: the state decoded on arrival is used

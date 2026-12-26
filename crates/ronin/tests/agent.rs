@@ -2454,6 +2454,30 @@ fn a_lost_node_id_is_not_replaced() {
     assert!(!server.join("node-id").exists());
 }
 
+// req: RFT-002, RFT-003 (raft hardening plan, final review: a lone server that
+// lost only its node ID comes back with its state once the old UUID is written
+// into the file by hand, as gossip.md, "Lost Raft state", says)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_noted_node_id_brings_a_lone_server_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (args, ports) = (server(dir.path()), own_ports());
+    let start = || Agent::start(&args, ports, rng());
+    let agent = start().await.unwrap();
+    call(agent.http_addr, "PUT", "/v1/jobs", &register_body()).await;
+    let members = json_at(&agent, "/v1/agent/members").await;
+    let id = members["Members"][0]["Tags"]["id"].as_str().unwrap();
+    agent.stop().await.unwrap();
+    let file = dir.path().join("server/node-id");
+    std::fs::remove_file(&file).unwrap();
+    let why = start().await.unwrap_err().to_string();
+    assert!(why.contains("this server has lost its ID"), "{why}");
+    std::fs::write(&file, format!("{id}\n")).unwrap();
+    let again = once_closed(start).await;
+    let job = call(again.http_addr, "GET", "/v1/job/fixture-jobs", "").await;
+    assert_eq!(job["ID"], "fixture-jobs");
+    again.stop().await.unwrap();
+}
+
 // req: RFT-003 (a taken RPC port fails a server's start, naming it; a
 // server runs until its shutdown)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
