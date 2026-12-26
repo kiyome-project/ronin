@@ -2,7 +2,18 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** planned 2026-12-26. It follows R2e (`2026-12-25-raft-restore.md`).
+**Status:** Tasks 1 to 5 done 2026-12-26, in the order 1, 2, 5, 3, 4. It follows R2e (`2026-12-25-raft-restore.md`).
+
+Exit criteria of Phase 1 (`docs/spec/11-roadmap.md`), checked 2026-12-26:
+
+| Criterion | State | Evidence, and what is missing |
+|---|---|---|
+| `compat-api` ≥ 80 % for covered routes | open | 14 of the 25 recorded scenarios are replayed, and all 14 pass. Of the other 11, `filter-regexes` waits for kiyome-crates v0.16.0 (12 of its 17 filters agree); the rest were recorded with a client on the reference, which ronin has only in Phase 2. Whether they count as "covered" is not decided. |
+| SNAP-001 | holds | The recorded 2.0.7 snapshot restores, on one server and through any server of a group (`ronin-http/tests/snapshot.rs`, `forward.rs`, `ronin-server/tests/raft_replication.rs`). |
+| SCH-004 | holds, provisional | 11 scenarios at parity, no deviations (`docs/protocol/scheduler.md`); 200 runs instead of 1000 for the random ones. |
+| Coverage gates | hold | `./dev cov`, in ci on every push. |
+
+The scope of Phase 1 also names the jobspec: HCL2 (JS-001, JS-002, JS-005) is not begun. A study of 2026-12-26 found that one client can exhaust a server's memory with small requests; limits against that come next, before HCL2.
 
 **Goal:** no failure left open by R2e's final review stops a server without a word, fills the disk of its Raft log, or keeps a restore or a bootstrap hanging.
 
@@ -25,7 +36,7 @@ The Global Constraints of `2026-12-23-raft-safety.md` bind this plan word for wo
 
 **Out, and why:**
 - *Everything else on R2e's list:* known limits, each documented. None loses an acknowledged write or stops a server that runs within its limits. Phase 5 (chaos, performance) takes them up, or an earlier need does.
-- *After this plan:* the HCL2 jobspec (JS-001, JS-002, JS-005), the largest part of Phase 1's scope still missing.
+- *After this plan:* limits on what a client's request can grow to (see the Status line), then the HCL2 jobspec (JS-001, JS-002, JS-005), the largest part of Phase 1's scope still missing.
 
 ## Decisions (provisional)
 

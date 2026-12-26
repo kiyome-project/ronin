@@ -4,6 +4,8 @@
 
 **Status:** done 2026-12-26. It follows R2d (`2026-12-24-raft-liveness.md`). Three tasks were added while it ran: Task 6 (a Raft snapshot keeps the autopilot configuration), Task 7 (kiyome-crates v0.14.0, and a filter costs no leader its lead) and Task 8 (tests that failed now and then). They ran before Task 5, the last one. R2f, a later plan, takes what R2d listed for R2e and this plan does not, and what this plan leaves open. Each point was checked against the code on 2026-12-26.
 
+R2f (`2026-12-26-raft-hardening.md`) took from this list, 2026-12-26: the first three groups below down to "Restores and bootstrap" without the point on `LEFT_OUT`; the ways out of refused starts; both points on kiyome-crates v0.15.0; and of the tests the two restores at once and the restore during a Raft snapshot. The scheduler runs off the runtime's threads now, but a `regexp` constraint still has no limit in time. R2f also took what this list did not name: archive files were read on a runtime thread. The rest is open.
+
 Can stop a server (final review):
 - a damaged archive counts as held, since only its name and size are looked at: rename away a file that fails when it is staged or applied, so that it is pulled again;
 - an upload or a pull can fill the disk that `raft.db` is on, a pull again every 5 s: compare the free space first; a full disk has no test;
