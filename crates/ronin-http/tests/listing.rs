@@ -17,7 +17,10 @@ use axum::response::Response;
 use common::{get, json_of, send, text};
 use ronin_http::Api;
 use ronin_http::evals::ERR_BROKER_ENABLED;
-use ronin_http::listing::{ERR_FILTER_SLOW, FILTER_WAIT, ListQuery, Listing, list_page};
+use ronin_http::listing::{
+    ERR_BAD_FILTER, ERR_FILTER_SLOW, FILTER_WAIT, ListQuery, Listing, list_page,
+};
+use ronin_http::variables::ERR_FILTER_PARSE;
 use ronin_server::commit::Write;
 use ronin_server::log::{LocalLog, Log as _};
 use ronin_state::StateStore;
@@ -924,13 +927,14 @@ async fn a_filter_waits_for_its_turn() {
         assert_eq!(started.elapsed(), FILTER_WAIT);
     }
     assert_eq!(log.reader().snapshot().evals().count(), 2);
+    // Parsed, not evaluated.
     let started = tokio::time::Instant::now();
-    for uri in [
-        "/v1/evaluations",
-        "/v1/evaluations/count?filter=",
-        // Parsed, not evaluated.
-        "/v1/vars?filter=Path+is+empty",
-    ] {
+    let r = get(api.clone(), "/v1/vars?filter=Path+is+empty").await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(text(r).await, ERR_FILTER_SLOW);
+    assert_eq!(started.elapsed(), FILTER_WAIT);
+    let started = tokio::time::Instant::now();
+    for uri in ["/v1/evaluations", "/v1/evaluations/count?filter="] {
         assert_eq!(get(api.clone(), uri).await.status(), StatusCode::OK);
     }
     assert_eq!(started.elapsed(), std::time::Duration::ZERO);
@@ -957,7 +961,102 @@ async fn a_filter_waits_for_its_turn() {
     assert_eq!(started.elapsed(), std::time::Duration::ZERO);
     assert_eq!(log.reader().snapshot().evals().count(), 0);
     drop(held);
+    // A blocking read of the variables waits without a turn.
+    let blocks = tokio::spawn(get(api, "/v1/vars?index=99&filter=Path+is+empty"));
+    tokio::task::yield_now().await;
     assert_eq!(all_turns(&query).await.len(), turns);
+    assert!(!blocks.is_finished());
+}
+
+// req: API-005, ARC-6 (raft hardening, Task 5: a filter of 60 KiB that would
+// take a minute to parse is refused at once, on every route that parses one)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_filter_that_takes_long_to_parse_is_refused() {
+    let (api, _, _) = slow_to_filter(1).await;
+    // For `(?i)` each character of each set is looked up.
+    let filter = format!("Name matches `(?i)[{}]`", r"\p{Any}".repeat(8500));
+    for (method, uri, status, lead) in [
+        ("GET", "/v1/jobs", 400, ERR_BAD_FILTER),
+        ("GET", "/v1/evaluations/count", 400, ERR_BAD_FILTER),
+        ("DELETE", "/v1/evaluations", 500, ERR_BAD_FILTER),
+        ("GET", "/v1/vars", 400, ERR_FILTER_PARSE),
+    ] {
+        let (query, body) = match method {
+            "GET" => (format!("?filter={}", q(&filter)), json!({})),
+            _ => (String::new(), json!({"Filter": filter})),
+        };
+        let (api, target) = (api.clone(), format!("{uri}{query}"));
+        let answer = tokio::spawn(async move { send(api, method, &target, &body).await });
+        let r = common::soon(answer).await.unwrap();
+        assert_eq!(r.status(), status, "{method} {uri}");
+        let answer = text(r).await;
+        assert!(answer.starts_with(lead), "{method} {uri}: {answer}");
+        assert!(answer.contains("too many wide classes"), "{answer}");
+    }
+}
+
+// req: API-005 (raft hardening, Task 5: a regular expression matches as in the
+// reference, recorded `filter-regexes`; ronin refuses five that are valid there)
+#[tokio::test]
+async fn regular_expressions_match_as_recorded() {
+    let (api, _) = common::writable_api_with_pools();
+    let names = |list: &Value| -> Vec<String> {
+        let pools = list.as_array().unwrap().iter();
+        pools
+            .map(|p| p["Name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let mut refused = Vec::new();
+    for step in common::recording("filter-regexes")["steps"]
+        .as_array()
+        .unwrap()
+    {
+        let (name, request) = (step["name"].as_str().unwrap(), &step["request"]);
+        let (method, uri) = (&request["method"], &request["path"]);
+        let (method, uri) = (method.as_str().unwrap(), uri.as_str().unwrap());
+        let r = send(api.clone(), method, uri, &request["body"]).await;
+        if r.status() == StatusCode::BAD_REQUEST {
+            assert!(text(r).await.starts_with(ERR_BAD_FILTER), "{name}");
+            refused.push(name.to_owned());
+            continue;
+        }
+        assert_eq!(r.status(), StatusCode::OK, "{name}");
+        if method == "GET" {
+            let want = names(&step["response"]["body"]);
+            assert_eq!(names(&json_of(r).await), want, "{name}");
+        }
+    }
+    let differ = [
+        "octal",
+        "negated-property",
+        "repeat-after-flags",
+        "flag-twice",
+        "group-name-twice",
+    ];
+    assert_eq!(refused, differ);
+}
+
+// req: API-005, RFT-002 (raft hardening, Task 5: a filter is parsed off the
+// runtime's threads, also for the variables, which do not evaluate it)
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_filter_is_parsed_beside_other_requests() {
+    let (api, _, _) = slow_to_filter(1).await;
+    // Nearly the most work a filter may be.
+    let filter = q(&format!("Name matches `(?i){}`", r"\p{Any}".repeat(15)));
+    for uri in ["/v1/jobs", "/v1/vars"] {
+        let (begin, started) = tokio::sync::oneshot::channel();
+        let (slow, target) = (api.clone(), format!("{uri}?filter={filter}"));
+        let slow = tokio::spawn(async move {
+            begin.send(()).unwrap();
+            get(slow, &target).await
+        });
+        started.await.unwrap();
+        // It needs the one worker thread, on which the other one began.
+        let other = tokio::spawn(get(api.clone(), "/v1/status/leader"));
+        assert_eq!(other.await.unwrap().status(), StatusCode::OK);
+        assert!(!slow.is_finished(), "{uri} kept the other one waiting");
+        assert_eq!(slow.await.unwrap().status(), StatusCode::OK);
+    }
 }
 
 // req: API-003, API-005 (raft restore, Task 7: a request that waited for its

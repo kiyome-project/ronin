@@ -1,0 +1,924 @@
+{
+  "scenario": "filter-regexes",
+  "steps": [
+    {
+      "name": "pool-digit",
+      "request": {
+        "body": {
+          "Description": "5",
+          "Name": "digit"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:1>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-digit-arabic",
+      "request": {
+        "body": {
+          "Description": "٣",
+          "Name": "digit-arabic"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:2>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-a",
+      "request": {
+        "body": {
+          "Description": "a",
+          "Name": "a"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:3>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-a-upper",
+      "request": {
+        "body": {
+          "Description": "A",
+          "Name": "a-upper"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:4>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-b",
+      "request": {
+        "body": {
+          "Description": "b",
+          "Name": "b"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:5>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-e-acute",
+      "request": {
+        "body": {
+          "Description": "é",
+          "Name": "e-acute"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:6>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-e-acute-a",
+      "request": {
+        "body": {
+          "Description": "éa",
+          "Name": "e-acute-a"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:7>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-bracket",
+      "request": {
+        "body": {
+          "Description": "[",
+          "Name": "bracket"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:8>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-ampersand",
+      "request": {
+        "body": {
+          "Description": "&",
+          "Name": "ampersand"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:9>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-space",
+      "request": {
+        "body": {
+          "Description": "a b",
+          "Name": "space"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:10>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-space-no-break",
+      "request": {
+        "body": {
+          "Description": "a b",
+          "Name": "space-no-break"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:11>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-dot",
+      "request": {
+        "body": {
+          "Description": "a.b",
+          "Name": "dot"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:12>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-no-dot",
+      "request": {
+        "body": {
+          "Description": "axb",
+          "Name": "no-dot"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:13>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "pool-a-a",
+      "request": {
+        "body": {
+          "Description": "aa",
+          "Name": "a-a"
+        },
+        "method": "PUT",
+        "path": "/v1/node/pools"
+      },
+      "response": {
+        "body": {
+          "raw": ""
+        },
+        "headers": {
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "digit",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5Cd%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:1>",
+            "Description": "5",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:1>",
+            "Name": "digit",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "word",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5Cw%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:3>",
+            "Description": "a",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:3>",
+            "Name": "a",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:4>",
+            "Description": "A",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:4>",
+            "Name": "a-upper",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:5>",
+            "Description": "b",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:5>",
+            "Name": "b",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:1>",
+            "Description": "5",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:1>",
+            "Name": "digit",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "not-word",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5CW%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:9>",
+            "Description": "&",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:9>",
+            "Name": "ampersand",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:8>",
+            "Description": "[",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:8>",
+            "Name": "bracket",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:2>",
+            "Description": "٣",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:2>",
+            "Name": "digit-arabic",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:6>",
+            "Description": "é",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:6>",
+            "Name": "e-acute",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "space",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5Ea%5Csb%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:10>",
+            "Description": "a b",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:10>",
+            "Name": "space",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "not-space",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5Ea%5CSb%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:12>",
+            "Description": "a.b",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:12>",
+            "Name": "dot",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:13>",
+            "Description": "axb",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:13>",
+            "Name": "no-dot",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:11>",
+            "Description": "a b",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:11>",
+            "Name": "space-no-break",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "boundary",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%C3%A9%5Cba%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:7>",
+            "Description": "éa",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:7>",
+            "Name": "e-acute-a",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "not-boundary",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5CB%C3%A9%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:6>",
+            "Description": "é",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:6>",
+            "Name": "e-acute",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "letter",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5CpL%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:3>",
+            "Description": "a",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:3>",
+            "Name": "a",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:4>",
+            "Description": "A",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:4>",
+            "Name": "a-upper",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:5>",
+            "Description": "b",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:5>",
+            "Name": "b",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:6>",
+            "Description": "é",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:6>",
+            "Name": "e-acute",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "any-case",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%28%3Fi%29%5E%C3%89%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:6>",
+            "Description": "é",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:6>",
+            "Name": "e-acute",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "class-bracket",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5B%5Ba%5D%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:3>",
+            "Description": "a",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:3>",
+            "Name": "a",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:8>",
+            "Description": "[",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:8>",
+            "Name": "bracket",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "class-ampersands",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5Ba%26%26b%5D%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:3>",
+            "Description": "a",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:3>",
+            "Name": "a",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:9>",
+            "Description": "&",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:9>",
+            "Name": "ampersand",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:5>",
+            "Description": "b",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:5>",
+            "Name": "b",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "literal",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5CQa.b%5CE%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:12>",
+            "Description": "a.b",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:12>",
+            "Name": "dot",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "octal",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5C101%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:4>",
+            "Description": "A",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:4>",
+            "Name": "a-upper",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "negated-property",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%5Cp%7B%5EL%7D%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:9>",
+            "Description": "&",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:9>",
+            "Name": "ampersand",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:8>",
+            "Description": "[",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:8>",
+            "Name": "bracket",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:1>",
+            "Description": "5",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:1>",
+            "Name": "digit",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:2>",
+            "Description": "٣",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:2>",
+            "Name": "digit-arabic",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "repeat-after-flags",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5Ea%28%3Fi%29%2A%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:3>",
+            "Description": "a",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:3>",
+            "Name": "a",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          },
+          {
+            "CreateIndex": "<index:14>",
+            "Description": "aa",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:14>",
+            "Name": "a-a",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "flag-twice",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%28%3Fii%29%C3%89%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:6>",
+            "Description": "é",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:6>",
+            "Name": "e-acute",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "group-name-twice",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/node/pools?filter=Description%20matches%20%60%5E%28%3FP%3Cx%3Ea%29%28%3FP%3Cx%3Ea%29%24%60"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<index:14>",
+            "Description": "aa",
+            "Hash": "<volatile>",
+            "Meta": null,
+            "ModifyIndex": "<index:14>",
+            "Name": "a-a",
+            "NodeIdentityTTL": 86400000000000,
+            "SchedulerConfiguration": null
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "<index:14>"
+        },
+        "status": 200
+      }
+    }
+  ]
+}

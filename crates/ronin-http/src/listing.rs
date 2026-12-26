@@ -29,8 +29,9 @@
 //!
 //! A filter can take long: many slow regular expressions over many long texts.
 //! So that clients cannot keep the server from its other work, Raft's heartbeats
-//! first, a request evaluates its filter only in its [`Turn`], off the runtime's
-//! threads, for at most [`FILTER_WAIT`] (raft restore plan, Task 7).
+//! first, a request parses and evaluates its filter only in its [`Turn`], off the
+//! runtime's threads, for at most [`FILTER_WAIT`] (raft restore plan, Task 7). The
+//! parse is limited by its work, not by time (raft hardening plan, Task 5).
 
 use std::num::NonZero;
 use std::sync::LazyLock;
@@ -53,6 +54,10 @@ use crate::response::{ApiError, json_read};
 /// 400: the filter does not parse or evaluate (provisional text, plan
 /// Q33); the reason follows after `": "`.
 pub const ERR_BAD_FILTER: &str = "invalid filter expression";
+
+/// The compiled size limit of each regular expression of a filter, in bytes:
+/// what `kiyome_bexpr::parse` has.
+const REGEX_SIZE: usize = 256 * 1024;
 
 /// How long a request may take to evaluate its filter once, the wait for its
 /// [`Turn`] included (provisional, not in the reference).
@@ -180,8 +185,8 @@ static TURNS: LazyLock<Semaphore> = LazyLock::new(|| {
     Semaphore::new((cores / 2).max(1))
 });
 
-/// A request's turn to evaluate its filter once; the next request's when it is
-/// dropped.
+/// A request's turn to parse and evaluate its filter once; the next request's
+/// when it is dropped.
 #[derive(Debug)]
 pub struct Turn {
     until: Instant,
@@ -225,6 +230,19 @@ fn too_slow() -> ApiError {
     ApiError::BadRequest(ERR_FILTER_SLOW.to_owned())
 }
 
+/// The filter `source` of a client whose request has its turn; every one is
+/// parsed here, off the runtime's threads.
+///
+/// # Errors
+/// `bad` of what [`filter::parse_limited`] fails with.
+pub(crate) fn parse(
+    _: &Turn,
+    source: &str,
+    bad: fn(filter::FilterError) -> ApiError,
+) -> Result<Filter, ApiError> {
+    runtime::blocking(|| filter::parse_limited(source, REGEX_SIZE)).map_err(bad)
+}
+
 /// A list request while it is answered once.
 #[derive(Debug)]
 pub struct Listing<'a> {
@@ -260,7 +278,7 @@ impl<'a> Listing<'a> {
         let Some((filter, turn)) = &self.filter else {
             return Ok(None);
         };
-        let filter = filter::parse(filter).map_err(bad_filter)?;
+        let filter = parse(turn, filter, bad_filter)?;
         Ok(Some((filter.with_fields(fields), turn)))
     }
 }

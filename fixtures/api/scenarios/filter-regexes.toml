@@ -1,0 +1,214 @@
+# Regular expressions in a filter: how the reference reads `matches` (raft
+# hardening plan, Task 5; http-api.md, "A regular expression in a filter").
+# `filter`: https://developer.hashicorp.com/nomad/api-docs#filtering; pools:
+# https://developer.hashicorp.com/nomad/api-docs/node-pools
+# Each pool holds one text as its Description, so an answer names the texts
+# that match. The steps from `octal` on are answered otherwise by ronin, which
+# refuses the expression, so compat-api does not replay this scenario;
+# crates/ronin-http/tests/listing.rs compares every step.
+name = "filter-regexes"
+description = "matches: ASCII classes on other text, brackets, literal text, and what ronin refuses"
+
+[normalize]
+headers = ["content-type", "x-nomad-index"]
+index_keys = ["x-nomad-index", "Index", "CreateIndex", "ModifyIndex"]
+# The reference hashes a pool in a way not visible from outside.
+volatile_keys = ["Hash"]
+addresses = true
+
+[[step]]
+name = "pool-digit"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "digit", "Description": "5"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-digit-arabic"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "digit-arabic", "Description": "٣"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-a"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "a", "Description": "a"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-a-upper"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "a-upper", "Description": "A"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-b"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "b", "Description": "b"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-e-acute"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "e-acute", "Description": "é"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-e-acute-a"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "e-acute-a", "Description": "éa"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-bracket"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "bracket", "Description": "["}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-ampersand"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "ampersand", "Description": "&"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-space"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "space", "Description": "a b"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-space-no-break"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "space-no-break", "Description": "a b"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-dot"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "dot", "Description": "a.b"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-no-dot"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "no-dot", "Description": "axb"}'
+expect_status = 200
+raw = true
+
+[[step]]
+name = "pool-a-a"
+method = "PUT"
+path = "/v1/node/pools"
+body = '{"Name": "a-a", "Description": "aa"}'
+expect_status = 200
+raw = true
+
+# ^\d$
+[[step]]
+name = "digit"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5Cd%24%60"
+
+# ^\w$
+[[step]]
+name = "word"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5Cw%24%60"
+
+# ^\W$
+[[step]]
+name = "not-word"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5CW%24%60"
+
+# ^a\sb$
+[[step]]
+name = "space"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5Ea%5Csb%24%60"
+
+# ^a\Sb$
+[[step]]
+name = "not-space"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5Ea%5CSb%24%60"
+
+# ^é\ba$
+[[step]]
+name = "boundary"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%C3%A9%5Cba%24%60"
+
+# ^\Bé$
+[[step]]
+name = "not-boundary"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5CB%C3%A9%24%60"
+
+# ^\pL$
+[[step]]
+name = "letter"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5CpL%24%60"
+
+# (?i)^É$
+[[step]]
+name = "any-case"
+path = "/v1/node/pools?filter=Description%20matches%20%60%28%3Fi%29%5E%C3%89%24%60"
+
+# ^[[a]$
+[[step]]
+name = "class-bracket"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5B%5Ba%5D%24%60"
+
+# ^[a&&b]$
+[[step]]
+name = "class-ampersands"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5Ba%26%26b%5D%24%60"
+
+# ^\Qa.b\E$
+[[step]]
+name = "literal"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5CQa.b%5CE%24%60"
+
+# ^\101$
+[[step]]
+name = "octal"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5C101%24%60"
+
+# ^\p{^L}$
+[[step]]
+name = "negated-property"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%5Cp%7B%5EL%7D%24%60"
+
+# ^a(?i)*$
+[[step]]
+name = "repeat-after-flags"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5Ea%28%3Fi%29%2A%24%60"
+
+# ^(?ii)É$
+[[step]]
+name = "flag-twice"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%28%3Fii%29%C3%89%24%60"
+
+# ^(?P<x>a)(?P<x>a)$
+[[step]]
+name = "group-name-twice"
+path = "/v1/node/pools?filter=Description%20matches%20%60%5E%28%3FP%3Cx%3Ea%29%28%3FP%3Cx%3Ea%29%24%60"

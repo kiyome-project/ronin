@@ -43,7 +43,8 @@ use crate::allocs::stub;
 use crate::blocking::{BlockingQuery, blocking, blocking_list};
 use crate::jobs::NAMESPACE_ANY;
 use crate::listing::{
-    ERR_BAD_FILTER, ListQuery, Turn, count_matching, index_key, json_list, list_page, uuid_prefix,
+    ERR_BAD_FILTER, ListQuery, Turn, count_matching, index_key, json_list, list_page, parse,
+    uuid_prefix,
 };
 use crate::query::{Query, Related, go_bool_param};
 use crate::reads::read_index;
@@ -343,7 +344,7 @@ fn matched_ids(
     turn: &Turn,
 ) -> Result<Vec<String>, ApiError> {
     let bad = |e: filter::FilterError| ApiError::Refused(format!("{ERR_BAD_FILTER}: {e}"));
-    let filter = filter::parse(source).map_err(bad)?;
+    let filter = parse(turn, source, bad)?;
     let mut evals: Vec<&Evaluation> = state.evals().map(AsRef::as_ref).collect();
     evals.sort_by(|a, b| (a.create_index, &a.id).cmp(&(b.create_index, &b.id)));
     let mut ids = Vec::new();

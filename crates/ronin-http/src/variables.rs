@@ -34,7 +34,7 @@ use ronin_server::variables::{
 };
 use ronin_state::Table;
 use ronin_structs::duration::parse_go;
-use ronin_structs::filter::{self, Expr};
+use ronin_structs::filter::Expr;
 use ronin_structs::go::quote;
 use ronin_structs::variable::{Items, Variable, VariableLock};
 use serde::Deserialize;
@@ -42,7 +42,7 @@ use serde::Deserialize;
 use crate::Api;
 use crate::blocking::{BlockingQuery, blocking, blocking_list};
 use crate::conventions::redirect_to;
-use crate::listing::{Key, ListQuery, json_list, list_page};
+use crate::listing::{Key, ListQuery, Turn, json_list, list_page, parse};
 use crate::query::Query;
 use crate::response::{ApiError, HEADER_INDEX, Scope, TEXT_PLAIN, json_read, json_write};
 use crate::writes::refused;
@@ -89,7 +89,8 @@ fn unreadable(selector: &[String]) -> ApiError {
 /// `GET /v1/vars`: the variables' metadata (module docs).
 ///
 /// # Errors
-/// [`ApiError::BadRequest`] for a filter, `index` or `wait` (module docs).
+/// [`ApiError::BadRequest`] for a filter, `index` or `wait` (module docs), or
+/// when the filter gets no [`Turn`] in time.
 pub async fn list(
     State(api): State<Api>,
     Query(scope): Query<Scope>,
@@ -97,13 +98,15 @@ pub async fn list(
     Query(l): Query<ListQuery>,
     Query(b): Query<BlockingQuery>,
 ) -> Result<Response, ApiError> {
-    let filter = l
-        .filter
-        .as_deref()
-        .filter(|f| !f.is_empty())
-        .map(filter::parse)
-        .transpose()
-        .map_err(|e| ApiError::BadRequest(format!("{ERR_FILTER_PARSE}: {e}")))?;
+    let selector = match l.filter.as_deref() {
+        None | Some("") => None,
+        // The turn ends here: the read below may wait for minutes.
+        Some(source) => {
+            let bad = |e| ApiError::BadRequest(format!("{ERR_FILTER_PARSE}: {e}"));
+            let filter = parse(&Turn::take().await?, source, bad)?;
+            Some(first_selector(filter.expr()).to_vec())
+        }
+    };
     let namespace = (scope.namespace != ALL_NAMESPACES).then_some(scope.namespace.as_str());
     // The filter is not evaluated (`unreadable`).
     let paging = ListQuery { filter: None, ..l };
@@ -118,8 +121,8 @@ pub async fn list(
             })
             .collect();
         let (page, next) = list_page(items, l, &[])?;
-        if let (Some(f), false) = (&filter, page.is_empty()) {
-            return Err(unreadable(first_selector(f.expr())));
+        if let (Some(selector), false) = (&selector, page.is_empty()) {
+            return Err(unreadable(selector));
         }
         json_list(index(state), api.known_leader(), &page, next.as_deref())
     })
