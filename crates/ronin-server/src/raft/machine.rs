@@ -509,7 +509,18 @@ impl Machine {
             .ok_or("this server keeps no archives")?;
         archives.name(index, id);
         let path = archives.path(&id.sha256);
-        let taken = tokio::task::spawn_blocking(move || archives.take(&id)).await;
+        let damaged = archives.damaged(&id.sha256);
+        let taken = tokio::task::spawn_blocking(move || {
+            archives.take(&id).map_err(|e| {
+                if damaged.exists() {
+                    let damaged = damaged.display();
+                    format!("{e} (a damaged file of it is kept as {damaged})")
+                } else {
+                    e.to_string()
+                }
+            })
+        })
+        .await;
         let why = match taken {
             Ok(Ok(state)) => return Ok(state),
             Ok(Err(e)) => format!(

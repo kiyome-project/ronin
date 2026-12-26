@@ -2500,6 +2500,7 @@ dependencies = [
  "ronin-scheduler",
  "ronin-state",
  "ronin-structs",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

@@ -45,6 +45,7 @@ Versions are the latest stable releases from crates.io/npm as of **2026-10-15**.
 | Archives | tar / flate2 / zip | 0.4.46 / 1.1.10 / 9.0.3 |
 | Cloud storage (artifacts) | object_store | 0.14.2 |
 | Consul / Vault | in-house thin clients on reqwest (ADR-007) | — |
+| Disk space (Raft restores) | rustix (`fs`) | 1.1.6 |
 | Misc | regex / globset / semver / ipnet / url / bytes / rand / dashmap / moka / backon / governor | 1.13.1 / 0.4.20 / 1.0.28 / 2.12.2 / 2.5.8 / 1.12.1 / 0.10.3 / 6.2.1 / 0.12.16 / 1.6.0 / 0.10.4 |
 | OpenAPI | utoipa | 6.0.0 |
 | systemd | sd-notify | 0.5.0 |

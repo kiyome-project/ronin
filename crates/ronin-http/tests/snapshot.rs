@@ -664,6 +664,14 @@ async fn a_restore_the_group_does_not_take_says_why() {
             "failed to restore from snapshot: no majority of the servers took the archive",
         ),
         (
+            RestoreError::NoSpace {
+                dir: "/data/server/restores".into(),
+                free: (101 << 20) - 1,
+            },
+            "failed to restore from snapshot: not enough disk space in /data/server/restores: \
+             100 MiB free, 512 MiB must stay free",
+        ),
+        (
             old.into(),
             "failed to restore from snapshot: server 10.0.0.2:4647 cannot take part in a restore",
         ),

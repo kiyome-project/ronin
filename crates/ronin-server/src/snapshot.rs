@@ -4,9 +4,12 @@
 //! `docs/protocol/snapshot.md` describes. Restoring goes through the log
 //! ([`crate::log::Log::restore`]), which owns the store.
 
+use std::path::PathBuf;
+
 use ronin_fsm::ArchiveStateError;
 
 use crate::log::LogError;
+use crate::raft::DISK_RESERVE;
 use crate::raft::log::StageError;
 use ronin_fsm::archive::{SnapshotMeta, write_archive};
 use ronin_state::Snapshot;
@@ -50,6 +53,20 @@ pub enum RestoreError {
     /// The archive's index leaves the servers no room to count on.
     #[error("snapshot archive: its index {0} is out of range")]
     Index(u64),
+    /// The archive would leave the other files of the server, its Raft log
+    /// above all, too little room.
+    #[error(
+        "not enough disk space in {}: {} MiB free, {} MiB must stay free",
+        .dir.display(),
+        .free >> 20,
+        DISK_RESERVE >> 20
+    )]
+    NoSpace {
+        /// Where the archives are kept.
+        dir: PathBuf,
+        /// The bytes free there.
+        free: u64,
+    },
     /// Too few servers took the archive in time.
     #[error("no majority of the servers took the archive")]
     NoMajority,

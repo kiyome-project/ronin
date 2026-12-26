@@ -620,9 +620,13 @@ mod tests {
     async fn archives_stay_in_their_group() {
         let dir = tempfile::tempdir().unwrap();
         let log = lone_log(dir.path()).await;
-        let sha256 = [7; 32];
-        let restores = dir.path().join("server/restores");
-        std::fs::write(restores.join("07".repeat(32) + ".snap"), b"abc").unwrap();
+        let snap = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/wire/rpc/nomad-2.0.7/snapshot.snap"
+        );
+        let bytes = std::fs::read(snap).unwrap();
+        let upload = Box::new(std::io::Cursor::new(bytes.clone()));
+        let ArchiveId { sha256, size } = log.hold(upload).await.unwrap();
         let methods = Methods {
             log: Some(Arc::clone(&log)),
             ..Methods::default()
@@ -649,14 +653,18 @@ mod tests {
             if archive {
                 let part = part.unwrap();
                 assert_eq!(part.charged(), part.len(), "{case}");
-                assert_eq!(decode(&part), Ok(ArchivePart(b"bc".to_vec())), "{case}");
+                assert_eq!(
+                    decode(&part),
+                    Ok(ArchivePart(bytes[1..].to_vec())),
+                    "{case}"
+                );
             } else {
                 assert_eq!(part.unwrap_err().text, ERR_NOT_OURS, "{case}");
             }
             let req = StageRequest {
                 node,
                 group,
-                archive: ArchiveId { sha256, size: 3 },
+                archive: ArchiveId { sha256, size },
                 from: "127.0.0.1:1".into(),
             };
             let staged = call(&methods, METHOD_STAGE, encode(&req).unwrap()).await;
@@ -670,7 +678,10 @@ mod tests {
         let lacking = StageRequest {
             node: NODE,
             group: ours,
-            archive: ArchiveId { sha256, size: 4 },
+            archive: ArchiveId {
+                sha256,
+                size: size + 1,
+            },
             from: "127.0.0.1:1".into(),
         };
         let lacking = encode(&lacking).unwrap();

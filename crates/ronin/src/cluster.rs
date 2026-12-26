@@ -115,6 +115,9 @@ fn say(line: &impl AsRef<str>) {
     let _ = writeln!(std::io::stderr().lock(), "{}", line.as_ref());
 }
 
+/// See [`Reported::taken`].
+type Taken = Arc<Mutex<BTreeSet<(u64, String, [u8; 32])>>>;
+
 /// What one tick remembers for the next: the names warned about, the
 /// peers whose change failed and was reported, and the change still under
 /// way. Its lines name a server as gossip does now, one that gossip does not
@@ -133,6 +136,10 @@ struct Reported {
     /// Per change: at the server itself one may fail each tick while another
     /// succeeds.
     failed: BTreeSet<(u64, &'static str)>,
+    /// The archives a server that is to be added said it holds: its ID, its
+    /// address and the hash. Asked again it would decode each of several anew,
+    /// and never be through within [`STAGE_WAIT`].
+    taken: Taken,
     /// The joint configuration the last tick saw committed.
     joint: Option<LogId<u64>>,
     /// The term it leads, if any.
@@ -246,6 +253,7 @@ impl Reported {
             self.term = term;
             self.pending = None;
             self.failed.clear();
+            self.taken = Taken::default();
         }
     }
 
@@ -387,9 +395,9 @@ pub async fn run_cluster(
     }
 }
 
-/// `hold`, also when a panic poisoned it.
-fn lock(hold: &Mutex<HoldBack>) -> MutexGuard<'_, HoldBack> {
-    hold.lock().unwrap_or_else(PoisonError::into_inner)
+/// `m` locked, also when a panic poisoned it.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// [`run_cluster`]'s ticks: once a second, the announcement, then the
@@ -644,13 +652,15 @@ async fn stage(log: &Arc<RaftLog>, plan: &mut Reconcile, me: u64, reported: &mut
     for (id, node) in plan.add.iter().chain(&plan.readdress) {
         if *id != me {
             let (log, id, addr) = (Arc::clone(log), *id, node.addr.clone());
-            asked.spawn(async move { (id, staged(&log, id, &addr).await) });
+            let taken = Arc::clone(&reported.taken);
+            asked.spawn(async move { (id, staged(&log, id, &addr, &taken).await) });
         }
     }
     let mut lacking = BTreeSet::new();
     for (id, staged) in asked.join_all().await {
         if let Some(Ok(())) = staged {
             reported.report(id, TAKING, Ok(()));
+            lock(&reported.taken).retain(|(server, ..)| *server != id);
         } else {
             lacking.insert(id);
         }
@@ -667,11 +677,16 @@ async fn stage(log: &Arc<RaftLog>, plan: &mut Reconcile, me: u64, reported: &mut
 /// Has server `id` at `addr` take the archive of every restore that `log`,
 /// the leader's, still names: it would otherwise look for them at a leader it
 /// may not find in the membership it has read by then (raft restore plan
-/// Q5). `None` if it has not after [`STAGE_WAIT`]: it goes on.
-async fn staged(log: &RaftLog, id: u64, addr: &str) -> Option<anyhow::Result<()>> {
+/// Q5). `None` if it has not after [`STAGE_WAIT`]: it goes on, and is not asked
+/// again for those it has `taken`.
+async fn staged(log: &RaftLog, id: u64, addr: &str, taken: &Taken) -> Option<anyhow::Result<()>> {
     let all = async {
         for archive in log.named_archives() {
-            log.stage(archive, id, addr).await?;
+            let one = (id, addr.to_owned(), archive.sha256);
+            if !lock(taken).contains(&one) {
+                log.stage(archive, id, addr).await?;
+                lock(taken).insert(one);
+            }
         }
         Ok(())
     };
@@ -804,6 +819,8 @@ mod tests {
     use super::*;
     use crate::agent::{NODE, lone_log, test_log};
     use crate::rpc::forward_pool;
+    use kiyome_rpc::{Reply, Router, SessionConfig, serve_session};
+    use ronin_rpc::{METHOD_STAGE, StageRequest, decode};
 
     /// The cluster of [`lone_log`]'s log, with no gossip; it is `self`.
     fn lone_cluster(log: &Arc<RaftLog>) -> RaftCluster {
@@ -866,6 +883,76 @@ mod tests {
         let mut own = plan.clone();
         stage(&log, &mut own, 2, &mut Reported::default()).await;
         assert_eq!(own.add, plan.add[..1]);
+        log.shutdown().await;
+    }
+
+    /// A server that takes longer than [`STAGE_WAIT`] to decode an archive, one
+    /// at a time also when nobody waits, and keeps the last one's state.
+    #[derive(Clone, Default)]
+    struct SlowToStage(Arc<tokio::sync::Mutex<Option<[u8; 32]>>>);
+
+    impl Router for SlowToStage {
+        async fn call(&self, method: String, body: Vec<u8>, _: std::net::SocketAddr) -> Reply {
+            assert_eq!(method, METHOD_STAGE);
+            let request: StageRequest = decode(&body)?;
+            let staged = Arc::clone(&self.0);
+            let decoding = tokio::spawn(async move {
+                let mut staged = staged.lock().await;
+                if *staged != Some(request.archive.sha256) {
+                    tokio::time::sleep(STAGE_WAIT * 5 / 4).await;
+                    *staged = Some(request.archive.sha256);
+                }
+            });
+            decoding.await.unwrap();
+            Ok(encode(&())?)
+        }
+    }
+
+    // req: SNAP-001, RFT-004 (raft hardening Q2: a server decodes an archive
+    // whenever it is asked for one whose state it does not keep, and keeps one
+    // state; it is added all the same when the log names two archives)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_that_decodes_slowly_is_added() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = lone_log(dir.path()).await;
+        let snap = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/wire/rpc/nomad-2.0.7/snapshot.snap"
+        );
+        let one = std::fs::read(snap).unwrap();
+        let two = [&one[..], &[0]].concat();
+        for archive in [one, two] {
+            let archive = std::io::Cursor::new(archive);
+            log.restore(Box::new(archive)).await.unwrap();
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let server = SlowToStage::default();
+            loop {
+                let (mut io, peer) = listener.accept().await.unwrap();
+                let _ = tokio::io::AsyncReadExt::read_u8(&mut io).await;
+                let config = SessionConfig::default();
+                tokio::spawn(serve_session(Box::new(io), peer, server.clone(), config));
+            }
+        });
+        let add = vec![(2, BasicNode::new(addr))];
+        let mut r = Reported::default();
+        let mut ticks = 0;
+        loop {
+            let mut plan = Reconcile {
+                add: add.clone(),
+                ..Reconcile::default()
+            };
+            stage(&log, &mut plan, NODE, &mut r).await;
+            if plan.add == add {
+                break;
+            }
+            ticks += 1;
+            assert!(ticks < 8, "it is never through");
+        }
+        // Should it be asked again, all of them count anew.
+        assert_eq!(lock(&r.taken).len(), 0);
         log.shutdown().await;
     }
 

@@ -21,4 +21,6 @@ pub use listener::{
     refusal, serve_raft, serve_raft_with, serve_rpc, serve_rpc_with,
 };
 pub use log::{LogDeps, OpenError, RaftLog, RaftLogConfig, StageError, way_out};
+pub(crate) use restores::DISK_RESERVE;
+
 pub use machine::{ArchiveBuf, Machine, MachineError, Outcome, TypeConfig, Waiters, write_atomic};

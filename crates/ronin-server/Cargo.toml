@@ -22,6 +22,7 @@ ronin-rpc.workspace = true
 ronin-scheduler.workspace = true
 ronin-state.workspace = true
 ronin-structs.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

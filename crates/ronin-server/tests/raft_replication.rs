@@ -1937,33 +1937,98 @@ async fn a_leader_restores_what_a_follower_took() {
     }
 }
 
-// req: SNAP-001, FSM-2 (raft restore Q4, Q8: a leader that has the archive
-// decodes it before it proposes the restore, not while it applies it and
-// writes wait: so one that is damaged meanwhile is refused, and halts nobody)
+/// Puts [`captured`] where the server over `dir` keeps it, with one byte
+/// changed.
+fn put_damaged(dir: &Path) {
+    let mut damaged = captured();
+    *damaged.last_mut().unwrap() ^= 1;
+    let file = dir.join("server/restores").join(name_of(&captured()));
+    std::fs::write(file, damaged).unwrap();
+}
+
+/// What `restores` lists once a damaged [`captured`] was taken again.
+fn set_aside_and_taken() -> [String; 2] {
+    let name = name_of(&captured());
+    [name.replace(".snap", ".damaged"), name]
+}
+
+// req: SNAP-001, FSM-2 (raft restore Q4, Q8; raft hardening Q2: a leader that
+// has the archive decodes it before it proposes the restore, not while it
+// applies it and writes wait: one that is damaged is refused at once if no
+// other server is there to send it, halts nobody, and is taken from one that is)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_archive_the_leader_has_is_decoded_before_the_proposal() {
     let dirs = dirs();
     let servers = archive_group(&dirs).await;
-    let (l, [f, _]) = led(&servers).await;
-    for dir in &dirs {
-        put_archive(dir.path(), &captured());
+    let (l, [f, o]) = led(&servers).await;
+    for i in [f, o] {
+        put_archive(dirs[i].path(), &captured());
     }
-    let name = name_of(&captured());
-    let mut damaged = captured();
-    *damaged.last_mut().unwrap() ^= 1;
-    std::fs::write(dirs[l].path().join("server/restores").join(&name), damaged).unwrap();
+    put_damaged(dirs[l].path());
     let before = last_index(&servers[l]);
-    let log = Arc::clone(&servers[l].log);
-    let refused = log.commit_restore(id_of(&captured()), &servers[f].addr);
-    let why = refused.await.unwrap_err().to_string();
+    let restore = |from: usize| {
+        let (log, from) = (Arc::clone(&servers[l].log), servers[from].addr.clone());
+        async move { log.commit_restore(id_of(&captured()), &from).await }
+    };
+    let refused = tokio::time::timeout(Duration::from_secs(3), restore(l)).await;
+    let why = refused.expect("at once").unwrap_err().to_string();
+    let [aside, name] = set_aside_and_taken();
     let lacks = format!(
         "server {} does not hold the archive {}: ",
         servers[l].addr,
         name.trim_end_matches(".snap")
     );
     assert!(why.starts_with(&lacks), "{why}");
+    let again = format!("; taking it again from {} failed: ", servers[l].addr);
+    assert!(why.contains(&again), "{why}");
     assert_eq!(last_index(&servers[l]), before);
-    servers[l].log.write(eval_write("after")).await.unwrap();
+    assert_eq!(restores(dirs[l].path()), [aside]);
+    servers[l].log.write(eval_write("before")).await.unwrap();
+
+    put_damaged(dirs[l].path());
+    restore(f).await.unwrap();
+    assert_eq!(restores(dirs[l].path()), set_aside_and_taken());
+    settle(&servers, &[0, 1, 2]).await;
+    assert_identical(&servers, &[0, 1, 2]);
+    assert!(restored(&servers[l]));
+    // An upload is written anew, whatever is there.
+    put_damaged(dirs[l].path());
+    restoring(&servers[l].log, &captured())
+        .await
+        .unwrap()
+        .unwrap();
+    let file = dirs[l].path().join("server/restores").join(name);
+    assert_eq!(std::fs::read(file).unwrap(), captured());
+}
+
+// req: SNAP-001, FSM-2 (raft hardening Q2: a follower whose archive is damaged
+// finds it before a restore that names it is in its log, and takes it again: no
+// server halts)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_damaged_archive_is_pulled_again() {
+    let dirs = dirs();
+    let servers = archive_group(&dirs).await;
+    let (l, [f, _]) = led(&servers).await;
+    // One it took for a restore that was never proposed, and one of a restore
+    // it applied.
+    for again in [false, true] {
+        let (written, _) = servers[l].log.write(eval_write("before")).await.unwrap();
+        settle(&servers, &[0, 1, 2]).await;
+        put_damaged(dirs[f].path());
+        let index = restoring(&servers[l].log, &captured()).await.unwrap();
+        assert!(index.unwrap() > written);
+        settle(&servers, &[0, 1, 2]).await;
+        assert_identical(&servers, &[0, 1, 2]);
+        for s in &servers {
+            let halted = tokio::time::timeout(Duration::ZERO, s.log.halted()).await;
+            assert!(halted.is_err(), "{again}: {halted:?}");
+            assert!(restored(s) && s.log.reader().snapshot().eval("before").is_none());
+        }
+        assert_eq!(restores(dirs[f].path()), set_aside_and_taken());
+        let good = dirs[f].path().join("server/restores");
+        let good = std::fs::read(good.join(name_of(&captured()))).unwrap();
+        assert_eq!(good, captured());
+    }
 }
 
 // req: SNAP-002, RFT-002 (raft restore Q6: the leader's index has every write

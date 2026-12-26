@@ -1051,6 +1051,17 @@ async fn a_damaged_archive_halts_the_machine() {
         let reason = halts_at_the_restore(&mut f, &id).await;
         let want = format!("log entry 2: restoring {}: ", file.display());
         assert!(reason.starts_with(&want), "{reason}");
+        // It lost its name (raft hardening Q2), which the next start says too.
+        let aside = format!(
+            " (a damaged file of it is kept as {}); in a group, copy this file",
+            file.with_extension("damaged").display()
+        );
+        assert!(reason.contains(&aside), "{reason}");
+        let mut next = open(&dir.path().join("snapshots"));
+        next.machine = next.machine.with_archives(dir.path()).unwrap();
+        let reason = halts_at_the_restore(&mut next, &id).await;
+        assert!(reason.contains("No such file"), "{reason}");
+        assert!(reason.contains(&aside), "{reason}");
     }
 }
 

@@ -355,6 +355,15 @@ pub fn way_out(server: &Path, lost: &str) -> String {
     } else {
         String::new()
     };
+    let damaged = if restores::damaged(&restores).is_ok_and(|d| !d.is_empty()) {
+        format!(
+            "A `<hash>.damaged` file in {} is no copy of the state: its archive is a file \
+             elsewhere with that SHA-256 hash. ",
+            restores.display()
+        )
+    } else {
+        String::new()
+    };
     let rename = if unread(&snapshots).is_ok_and(|n| !n.is_empty()) {
         "A snapshot that did not read has its `<n>.json` renamed to `<n>.json.unreadable`: rename \
          it back once its `<n>.snap` is put back, or for a ronin version that reads it. "
@@ -362,7 +371,7 @@ pub fn way_out(server: &Path, lost: &str) -> String {
         ""
     };
     format!(
-        "{keep}{archives}{rename}Put the lost {lost} back, or delete the whole server directory to start as a new \
+        "{keep}{archives}{damaged}{rename}Put the lost {lost} back, or delete the whole server directory to start as a new \
          server"
     )
 }
@@ -961,8 +970,9 @@ impl RaftLog {
     }
 
     /// Takes the archive `id` from the server at `from`, unless this one
-    /// holds it. It joins a pull that runs, and tries itself if that one
-    /// fails; the pull goes on when the caller goes away.
+    /// holds it undamaged; it is decoded either way. It joins a pull that runs,
+    /// and tries itself if that one fails; the pull goes on when the caller goes
+    /// away.
     ///
     /// # Errors
     /// Why this server does not hold it.
@@ -976,8 +986,8 @@ impl RaftLog {
     }
 
     /// Has server `node` at `addr` pull the archive `id` from this one, and
-    /// waits until it holds it. The other server goes on when this call is
-    /// given up.
+    /// waits until it holds it, decoded. The other server goes on when this
+    /// call is given up.
     ///
     /// # Errors
     /// [`StageError`] when it does not hold it.
@@ -1314,13 +1324,8 @@ impl RaftLog {
             archive: hex(&id.sha256),
             why,
         };
+        // Also decodes one that is here: at the apply, writes would wait.
         self.pull(id, from).await.map_err(lacks)?;
-        // One that was here is not decoded yet: at the apply, writes would wait.
-        let archives = self.pulls.archives.clone();
-        let stage = move || archives.stage(&id).map_err(|e| e.to_string());
-        let panicked = Err(RESTORE_PANICKED.into());
-        let staged = task::spawn_blocking(stage).await;
-        staged.unwrap_or(panicked).map_err(lacks)?;
         self.commit_one(id, one).await
     }
 
@@ -1616,6 +1621,8 @@ mod tests {
     use kiyome_raft::openraft::raft::VoteRequest;
     use kiyome_raft::openraft::{Membership, StoredMembership};
     use kiyome_testkit::SeededRng;
+    use ronin_structs::Evaluation;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
     use crate::LeaderConfig;
@@ -1722,6 +1729,60 @@ mod tests {
     #[tokio::test]
     async fn a_raft_that_was_shut_down_halts_nothing() {
         assert_eq!(ended_with(Err(Fatal::Stopped)).await, (None, None));
+    }
+
+    // req: SNAP-001, RFT-003 (raft hardening Q3: a disk that fills up while an
+    // upload arrives stops that restore, not the log)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_full_disk_stops_a_restore_and_no_write() {
+        static LOOKS: AtomicU64 = AtomicU64::new(0);
+        let dir = tempfile::tempdir().unwrap();
+        let (mut log, mut leadership) = open(dir.path(), true).await;
+        let leads = leadership.wait_for(Option::is_some);
+        let leads = tokio::time::timeout(Duration::from_secs(20), leads).await;
+        drop(leads.unwrap().unwrap());
+        // Its own archives, whose disk is full from the second look on. The
+        // heartbeats hold the log now and then.
+        let mut own = loop {
+            match Arc::try_unwrap(log) {
+                Ok(own) => break own,
+                Err(shared) => log = shared,
+            }
+            tokio::task::yield_now().await;
+        };
+        own.pulls.archives.free = |_| match LOOKS.fetch_add(1, Ordering::Relaxed) {
+            0 => Ok(u64::MAX),
+            _ => Ok(0),
+        };
+        let log = Arc::new_cyclic(|this| RaftLog {
+            this: this.clone(),
+            ..own
+        });
+        let write = |id: &str| {
+            let eval = Evaluation {
+                id: id.into(),
+                ..Evaluation::default()
+            };
+            log.write(Write::Deployments(DeploymentWrites {
+                evals: vec![Arc::new(eval)],
+                ..DeploymentWrites::default()
+            }))
+        };
+        let (index, _) = write("before").await.unwrap();
+        let state = log.reader().snapshot();
+        let meta = ronin_fsm::SnapshotMeta::new(1, 1, 0, ronin_fsm::Configuration::default(), 1);
+        let archive = crate::snapshot::save(&state, &meta, 0).unwrap();
+        let upload = io::Cursor::new(archive).chain(io::repeat(0).take(20 << 20));
+        let full = log.restore(Box::new(upload)).await.unwrap_err();
+        assert!(
+            matches!(full, RestoreError::NoSpace { free: 0, .. }),
+            "{full:?}"
+        );
+        assert_eq!(LOOKS.load(Ordering::Relaxed), 2);
+        let restores = dir.path().join("server/restores");
+        assert_eq!(restores.read_dir().unwrap().count(), 0);
+        assert_eq!(write("after").await.unwrap().0, index + 1);
+        log.shutdown().await;
     }
 
     // req: RFT-002 (raft hardening Q1: openraft itself ends its metrics so: a

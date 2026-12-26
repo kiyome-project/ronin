@@ -20,11 +20,21 @@
 //! A server that lacks an archive takes it in parts from one that has it
 //! ([`Pulls`]). It counts only once its size and its hash are those it was
 //! asked for by.
+//!
+//! [`Archives::has`] looks at a file's name and size only. Whoever reads the
+//! file and finds that it is not its archive renames it to `<sha256>.damaged`
+//! (raft hardening plan Q2), so that the archive is taken again; a start
+//! deletes it when it would delete the archive. A server that is asked to
+//! take an archive it holds decodes it for that ([`Pulls::pull`]): what is
+//! wrong shows before a restore is in the log, not when it is applied, which
+//! halts. An archive is refused before it leaves less than [`DISK_RESERVE`]
+//! free (Q3).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, Cursor, Read, Seek as _, SeekFrom, Write};
+use std::io::{self, Cursor, Read, Seek as _, SeekFrom, Write as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -83,6 +93,8 @@ pub(crate) struct Archives {
     named: Arc<Mutex<BTreeMap<u64, ArchiveId>>>,
     /// Whether a file may have got its name without `dir` being synced since.
     renamed: Arc<Mutex<bool>>,
+    /// The bytes free on the file system of a directory; tests replace it.
+    pub(super) free: fn(&Path) -> io::Result<u64>,
 }
 
 impl Archives {
@@ -97,6 +109,7 @@ impl Archives {
             named: Arc::default(),
             // By a server that crashed.
             renamed: Arc::new(Mutex::new(true)),
+            free: free_space,
         })
     }
 
@@ -113,13 +126,16 @@ impl Archives {
             .collect()
     }
 
-    /// Deletes what interrupted uploads left, and the archives that are not
-    /// named by the log. Those stay on a server that did not start from a
-    /// `snapshot` (module docs); returns what to tell the operator then.
+    /// Deletes what interrupted uploads left, and the archives, damaged ones
+    /// too, that are not named by the log. Those stay on a server that did not
+    /// start from a `snapshot` (module docs); returns what to tell the operator
+    /// then.
     pub(crate) fn tidy(&self, snapshot: bool) -> io::Result<Option<String>> {
         let named = self.named(0);
-        let named: Vec<_> = named.iter().map(|id| self.path(&id.sha256)).collect();
+        let of = |id: &ArchiveId| [self.path(&id.sha256), self.damaged(&id.sha256)];
+        let named: Vec<_> = named.iter().flat_map(of).collect();
         let mut unnamed = kept(&self.dir)?;
+        unnamed.extend(damaged(&self.dir)?);
         unnamed.retain(|path| !named.contains(path));
         let mut line = None;
         if !snapshot && !unnamed.is_empty() {
@@ -141,6 +157,11 @@ impl Archives {
     /// Where the archive `sha256` is kept.
     pub(crate) fn path(&self, sha256: &[u8; 32]) -> PathBuf {
         self.dir.join(hex(sha256) + ".snap")
+    }
+
+    /// What a file of [`Archives::path`] that is not its archive is renamed to.
+    pub(super) fn damaged(&self, sha256: &[u8; 32]) -> PathBuf {
+        self.path(sha256).with_extension(DAMAGED)
     }
 
     /// Reads, checks and decodes `archive`, and keeps it, on disk for good;
@@ -202,14 +223,25 @@ impl Archives {
         want: Option<(&ArchiveId, Option<u64>)>,
         tmp: &Path,
     ) -> Result<ArchiveId, RestoreError> {
+        self.room(want.map_or(0, |(id, _)| id.size))?;
         let mut file = File::create_new(tmp).map_err(failed)?;
+        let mut unlooked = 0;
+        let write = |part: &[u8]| {
+            file.write_all(part).map_err(failed)?;
+            unlooked += part.len();
+            if unlooked >= LOOK_EVERY {
+                unlooked = 0;
+                self.room(0)?;
+            }
+            Ok(())
+        };
         // One that another server took is read as `take` will: no server
         // refuses it for its own limits.
         let (cap, limits) = match want {
             Some((id, _)) => (id.size, Limits::DEFAULT),
             None => (largest_archive(self.limits), self.limits),
         };
-        let (id, archive) = read(archive, &mut file, cap, limits)?;
+        let (id, archive) = read(archive, write, cap, limits)?;
         if want.is_some_and(|(want, _)| *want != id) {
             return Err(refused(ArchiveError::Checksum("archive")));
         }
@@ -244,6 +276,18 @@ impl Archives {
         Ok(id)
     }
 
+    /// Fails unless `size` bytes more leave [`DISK_RESERVE`] free. A look that
+    /// fails refuses nothing: the write then says what is wrong.
+    fn room(&self, size: u64) -> Result<(), RestoreError> {
+        match (self.free)(&self.dir) {
+            Ok(free) if free < DISK_RESERVE.saturating_add(size) => Err(RestoreError::NoSpace {
+                dir: self.dir.clone(),
+                free,
+            }),
+            _ => Ok(()),
+        }
+    }
+
     /// Syncs the directory if a file got its name since the last time.
     fn sync(&self) -> io::Result<()> {
         let mut renamed = lock(&self.renamed);
@@ -273,7 +317,8 @@ impl Archives {
     }
 
     /// The index and the state of the archive `id`: the staged one, or its
-    /// file decoded, which blocks for as long as that takes.
+    /// file decoded, which blocks for as long as that takes. A file that is not
+    /// the archive `id` loses its name; one that cannot be read may be good.
     ///
     /// # Errors
     /// [`RestoreError`] when the file is missing or not the archive `id`.
@@ -283,24 +328,36 @@ impl Archives {
             return Ok((staged.index, staged.state));
         }
         let file = File::open(self.path(&id.sha256)).map_err(failed)?;
-        // It was within the limits this server had when it took it.
-        let (found, archive) = read(file, io::sink(), id.size, Limits::DEFAULT)?;
-        if found != *id {
-            return Err(refused(ArchiveError::Checksum("archive")));
+        let mut unread = false;
+        let taken = read_as(id, Noted(&file, &mut unread));
+        if let Err(why) = &taken
+            && !unread
+        {
+            self.set_aside(id, &file, why);
         }
-        Ok((archive.meta.index, decode(&archive)?))
+        taken
+    }
+
+    /// Whether the state of the archive `id` is staged; it is kept for
+    /// [`UNNAMED_FOR`] from now.
+    fn staged(&self, id: &ArchiveId) -> bool {
+        let mut staging = lock(&self.staging);
+        let staged = staging.held.as_mut().filter(|s| s.id == *id);
+        staged.map(|s| s.since = Instant::now()).is_some()
     }
 
     /// Has the state of the archive `id`, which this server holds, staged for a
-    /// restore that is about to be proposed: applying it then decodes nothing.
-    /// Blocks for as long as decoding the file takes, if it is not staged.
+    /// restore that may be proposed: applying it then decodes nothing. Blocks
+    /// for as long as decoding the file takes, if it is not staged.
     ///
     /// # Errors
     /// Those of [`Archives::take`].
-    pub(crate) fn stage(&self, id: &ArchiveId) -> Result<(), RestoreError> {
+    fn stage(&self, id: &ArchiveId) -> Result<(), RestoreError> {
+        if self.staged(id) {
+            return Ok(());
+        }
         // At most one state beside the one in use.
-        let other = lock(&self.staging).held.take_if(|s| s.id != *id);
-        drop(other);
+        drop(self.unstage());
         let (index, state) = self.take(id)?;
         lock(&self.staging).held = Some(Staged {
             id: *id,
@@ -310,6 +367,30 @@ impl Archives {
             since: Instant::now(),
         });
         Ok(())
+    }
+
+    /// Renames `file`, which is not its archive `id`, `why` says how, to
+    /// [`Archives::damaged`], unless another one has its name by now.
+    fn set_aside(&self, id: &ArchiveId, file: &File, why: &RestoreError) {
+        let (path, aside) = (self.path(&id.sha256), self.damaged(&id.sha256));
+        let named = || Ok::<_, io::Error>((file.metadata()?, fs::metadata(&path)?));
+        let moved = {
+            // As in `receive`, whose rename cannot come between.
+            let mut renamed = lock(&self.renamed);
+            if !named().is_ok_and(|(a, b)| (a.dev(), a.ino()) == (b.dev(), b.ino())) {
+                return;
+            }
+            *renamed = true;
+            fs::rename(&path, &aside)
+        };
+        let now = match moved.and_then(|()| self.sync()) {
+            Ok(()) => format!("it is {} now", aside.display()),
+            Err(e) => format!("renaming it failed: {e}"),
+        };
+        stderr(&format!(
+            "raft: {} is damaged: {why}; {now}",
+            path.display()
+        ));
     }
 
     /// Takes the staged state away, for the caller to drop; its file stays.
@@ -346,6 +427,23 @@ pub(crate) fn hex(sha256: &[u8; 32]) -> String {
         let _ = write!(hex, "{byte:02x}");
     }
     hex
+}
+
+/// The bytes that must stay free where the archives are (provisional): the
+/// Raft log is on the same disk, and halts once it cannot be written.
+pub(crate) const DISK_RESERVE: u64 = 512 << 20;
+
+/// After how many bytes of an arriving archive the free space is looked at
+/// again.
+const LOOK_EVERY: usize = 16 << 20;
+
+/// What the name of a file that is not its archive ends in from then on.
+const DAMAGED: &str = "damaged";
+
+/// The bytes that anyone but root can still write to the disk of `dir`.
+fn free_space(dir: &Path) -> io::Result<u64> {
+    let disk = rustix::fs::statvfs(dir)?;
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
 }
 
 /// The most bytes of an archive one [`METHOD_ARCHIVE`] answer carries.
@@ -395,14 +493,16 @@ impl Pulls {
     }
 
     /// Takes the archive `id` from the server at `from`, unless it is here
-    /// already, or once a pull that runs has ended without it. Goes on when
-    /// its caller goes away.
+    /// already, or once a pull that runs has ended without it, and has its
+    /// state staged. One that is here is decoded for that, and taken again if
+    /// it is damaged. Goes on when its caller goes away.
     ///
     /// # Errors
-    /// Why it is not here.
+    /// Why it is not here, or cannot be read.
     pub(crate) async fn pull(&self, id: ArchiveId, from: &str) -> Result<(), String> {
         // Without a turn, which a pull of another archive may have for long.
-        if self.archives.has(&id) {
+        if self.archives.has(&id) && self.archives.staged(&id) {
+            tokio::spawn(self.archives.clone().expire());
             return Ok(());
         }
         let turn = Arc::clone(&self.turn).lock_owned().await;
@@ -430,10 +530,7 @@ impl Pulls {
             if let Some(f) = failed.as_ref().filter(|f| f.id == id && f.from == from) {
                 tokio::time::sleep(PULL_PAUSE.saturating_sub(f.at.elapsed())).await;
             }
-            if this.archives.has(&id) {
-                return Ok(());
-            }
-            let pulled = this.fetch(id, entry, from.clone()).await;
+            let pulled = this.take(id, entry, from.clone()).await;
             if entry.is_none() {
                 tokio::spawn(this.archives.expire());
             }
@@ -442,6 +539,27 @@ impl Pulls {
             }
             pulled
         })
+    }
+
+    /// Stages the archive `id` if it is here, and takes it from the server at
+    /// `from` if it is not, or damaged. For the log's `entry` it need only be
+    /// here.
+    async fn take(&self, id: ArchiveId, entry: Option<u64>, from: String) -> Result<(), String> {
+        if !self.archives.has(&id) {
+            return self.fetch(id, entry, from).await;
+        }
+        if entry.is_some() {
+            return Ok(());
+        }
+        let archives = self.archives.clone();
+        let staged = on_a_thread(move || archives.stage(&id)).await;
+        match staged {
+            Err(why) if !self.archives.has(&id) => {
+                let fetched = self.fetch(id, entry, from.clone()).await;
+                fetched.map_err(|e| format!("{why}; taking it again from {from} failed: {e}"))
+            }
+            staged => staged,
+        }
     }
 
     async fn fetch(&self, id: ArchiveId, entry: Option<u64>, from: String) -> Result<(), String> {
@@ -457,11 +575,17 @@ impl Pulls {
             part: Cursor::default(),
         };
         let archives = self.archives.clone();
-        let fetch = move || archives.fetch(&id, entry, parts).map_err(|e| e.to_string());
-        let panicked = Err(RESTORE_PANICKED.into());
-        let fetched = tokio::task::spawn_blocking(fetch).await;
-        fetched.unwrap_or(panicked)
+        on_a_thread(move || archives.fetch(&id, entry, parts)).await
     }
+}
+
+/// Runs `f`, which blocks, on a thread that may.
+async fn on_a_thread(
+    f: impl FnOnce() -> Result<(), RestoreError> + Send + 'static,
+) -> Result<(), String> {
+    let panicked = Err(RESTORE_PANICKED.into());
+    let ended = tokio::task::spawn_blocking(move || f().map_err(|e| e.to_string())).await;
+    ended.unwrap_or(panicked)
 }
 
 /// Notes in `failed` that a pull of `id` from `from` ended, `why` if it
@@ -518,6 +642,11 @@ pub(crate) fn kept(dir: &Path) -> io::Result<Vec<PathBuf>> {
     files(dir, 64, "snap")
 }
 
+/// The files in `dir`, a server's `restores`, that were not their archive.
+pub(crate) fn damaged(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    files(dir, 64, DAMAGED)
+}
+
 /// The files in `dir` that ronin named: `digits` hex digits and `extension`.
 /// Others are the operator's.
 fn files(dir: &Path, digits: usize, extension: &str) -> io::Result<Vec<PathBuf>> {
@@ -549,11 +678,32 @@ fn decode(archive: &Archive) -> Result<Decoded, RestoreError> {
     Ok(state.map_err(ArchiveStateError::from)?)
 }
 
+/// Reads `file`, and notes whether the last read of it failed.
+struct Noted<'a>(&'a File, &'a mut bool);
+
+impl Read for Noted<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.0.read(buf);
+        *self.1 = n.is_err();
+        n
+    }
+}
+
+/// The index and the state in `file`, which must be the archive `id`.
+fn read_as(id: &ArchiveId, file: impl Read) -> Result<(u64, Decoded), RestoreError> {
+    // It was within the limits this server had when it took it.
+    let (found, archive) = read(file, |_| Ok(()), id.size, Limits::DEFAULT)?;
+    if found != *id {
+        return Err(refused(ArchiveError::Checksum("archive")));
+    }
+    Ok((archive.meta.index, decode(&archive)?))
+}
+
 /// Reads all of `from`, at most `cap` bytes, as an archive within `limits`,
-/// and copies it to `to`. It stops at the first thing that is wrong.
+/// and hands it to `to`. It stops at the first thing that is wrong.
 fn read(
     from: impl Read,
-    to: impl Write,
+    to: impl FnMut(&[u8]) -> Result<(), RestoreError>,
     cap: u64,
     limits: Limits,
 ) -> Result<(ArchiveId, Archive), RestoreError> {
@@ -572,7 +722,7 @@ fn read(
     });
     // The archive reader takes any error for a broken gzip stream.
     if let Some(e) = copy.failed {
-        return Err(refused(e));
+        return Err(e);
     }
     let id = ArchiveId {
         sha256: copy.hash.finalize().into(),
@@ -581,7 +731,7 @@ fn read(
     Ok((id, archive.map_err(refused)?))
 }
 
-/// Reads `from`, and hashes and copies to `to` what it read, up to `cap`
+/// Reads `from`, and hashes and hands to `to` what it read, up to `cap`
 /// bytes.
 struct Tee<R, W> {
     from: R,
@@ -590,21 +740,21 @@ struct Tee<R, W> {
     hash: Sha256,
     size: u64,
     /// Why it stopped, unless reading `from` failed.
-    failed: Option<ArchiveError>,
+    failed: Option<RestoreError>,
 }
 
-impl<R: Read, W: Write> Read for Tee<R, W> {
+impl<R: Read, W: FnMut(&[u8]) -> Result<(), RestoreError>> Read for Tee<R, W> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.from.read(buf)?;
         let read = buf.get(..n).unwrap_or_default();
         self.size += u64::try_from(n).unwrap_or(u64::MAX);
         let copied = if self.size > self.cap {
-            Err(ArchiveError::TooLarge {
+            Err(refused(ArchiveError::TooLarge {
                 member: "archive",
                 limit: self.cap,
-            })
+            }))
         } else {
-            self.to.write_all(read).map_err(ArchiveError::Io)
+            (self.to)(read)
         };
         if let Err(e) = copied {
             self.failed = Some(e);
@@ -805,6 +955,273 @@ mod tests {
         }
     }
 
+    /// The address of a server that hands out the archive `sent`.
+    async fn source(sent: &[u8]) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let source = Source(Arc::new(sent.to_vec()));
+        tokio::spawn(async move {
+            let (mut io, peer) = listener.accept().await.unwrap();
+            tokio::io::AsyncReadExt::read_u8(&mut io).await.unwrap();
+            serve_session(Box::new(io), peer, source, SessionConfig::default()).await
+        });
+        addr
+    }
+
+    /// Changes one byte in the file of the archive `id`, whose state is not
+    /// staged any more.
+    fn damage(archives: &Archives, id: &ArchiveId) {
+        let path = archives.path(&id.sha256);
+        let mut bytes = fs::read(&path).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(path, bytes).unwrap();
+        drop(archives.unstage());
+    }
+
+    // req: SNAP-001, FSM-2 (raft hardening Q2: a file that is not its archive
+    // loses the name, so that the archive is taken again)
+    #[test]
+    fn a_damaged_archive_is_set_aside() {
+        // The last byte of the first is of its gzip stream, not so that of the
+        // second.
+        for sent in [archive(5), [archive(5), vec![7; 100]].concat()] {
+            for how in ["changed", "longer", "shorter", "no archive"] {
+                let dir = tempfile::tempdir().unwrap();
+                let archives = Archives::open(dir.path(), LIMITS).unwrap();
+                let id = archives
+                    .hold(Box::new(io::Cursor::new(sent.clone())))
+                    .unwrap();
+                let (path, aside) = (archives.path(&id.sha256), archives.damaged(&id.sha256));
+                damage(&archives, &id);
+                match how {
+                    "changed" => {}
+                    "longer" => fs::write(&path, [&sent[..], &[0]].concat()).unwrap(),
+                    "shorter" => fs::write(&path, &sent[..sent.len() - 1]).unwrap(),
+                    _ => fs::write(&path, vec![0; sent.len()]).unwrap(),
+                }
+                let bytes = fs::read(&path).unwrap();
+                assert!(archives.take(&id).is_err(), "{how}");
+                assert!(!archives.has(&id), "{how}");
+                assert_eq!(fs::read(&aside).unwrap(), bytes, "{how}");
+                assert_eq!(aside, path.with_extension("damaged"));
+                assert!(!*lock(&archives.renamed), "the new name is synced");
+
+                archives.fetch(&id, None, sent.as_slice()).unwrap();
+                assert!(archives.has(&id));
+                drop(archives.unstage());
+                assert_eq!(archives.take(&id).unwrap().0, 5);
+                assert_eq!(count(&archives), 2, "{how}");
+            }
+        }
+    }
+
+    // req: SNAP-001 (raft hardening Q2: a file that cannot be read may be good,
+    // and so may one that took the place of the damaged one)
+    #[test]
+    fn an_unreadable_file_is_not_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let archives = Archives::open(dir.path(), LIMITS).unwrap();
+        let hold = || {
+            archives
+                .hold(Box::new(io::Cursor::new(archive(5))))
+                .unwrap()
+        };
+        let id = hold();
+        drop(archives.unstage());
+        let (path, aside) = (archives.path(&id.sha256), archives.damaged(&id.sha256));
+        fs::remove_file(&path).unwrap();
+        // Opens, but does not read, not even for root.
+        fs::create_dir(&path).unwrap();
+        assert!(archives.take(&id).is_err());
+        assert_eq!((path.exists(), aside.exists()), (true, false));
+        fs::remove_dir(&path).unwrap();
+        assert!(archives.take(&id).is_err());
+        assert!(!aside.exists());
+
+        hold();
+        let old = File::open(&path).unwrap();
+        hold();
+        let why = RestoreError::Index(0);
+        archives.set_aside(&id, &old, &why);
+        assert_eq!((archives.has(&id), aside.exists()), (true, false));
+        // One that cannot be renamed stays as well.
+        fs::create_dir(&aside).unwrap();
+        archives.set_aside(&id, &File::open(&path).unwrap(), &why);
+        assert!(archives.has(&id));
+        fs::remove_dir(&aside).unwrap();
+        archives.set_aside(&id, &File::open(&path).unwrap(), &why);
+        assert_eq!((archives.has(&id), aside.exists()), (false, true));
+    }
+
+    // req: SNAP-001 (raft hardening Q2: a start deletes a damaged file when it
+    // would delete the archive)
+    #[test]
+    fn damaged_files_go_with_unnamed_archives() {
+        let dir = tempfile::tempdir().unwrap();
+        let archives = Archives::open(dir.path(), LIMITS).unwrap();
+        let [named, unnamed] = [1, 2].map(|n| {
+            let id = archives
+                .hold(Box::new(io::Cursor::new(archive(n))))
+                .unwrap();
+            damage(&archives, &id);
+            assert!(archives.take(&id).is_err());
+            id
+        });
+        let there = || [named, unnamed].map(|id| archives.damaged(&id.sha256).exists());
+        let operators = archives.dir.join("backup.damaged");
+        fs::write(&operators, b"x").unwrap();
+        archives.name(3, named);
+        assert!(archives.tidy(false).unwrap().is_some());
+        assert_eq!(there(), [true, true]);
+        assert_eq!(archives.tidy(true).unwrap(), None);
+        assert_eq!(there(), [true, false]);
+        assert_eq!(archives.tidy(false).unwrap(), None);
+        // Another entry took its place in the log.
+        archives.name(3, unnamed);
+        archives.tidy(true).unwrap();
+        assert_eq!(there(), [false, false]);
+        assert!(operators.exists());
+    }
+
+    /// Counts what is read of an archive.
+    struct Counted<'a, R>(R, &'a AtomicUsize);
+
+    impl<R: Read> Read for Counted<'_, R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.fetch_add(n, Ordering::Relaxed);
+            Ok(n)
+        }
+    }
+
+    // req: SNAP-001, RFT-003 (raft hardening Q3: an upload leaves the Raft log
+    // its room on the disk, and no file)
+    #[test]
+    fn an_upload_stops_before_the_disk_is_full() {
+        /// How often there was a look, and how many of them find room.
+        static LOOKS: AtomicUsize = AtomicUsize::new(0);
+        static ROOM: AtomicUsize = AtomicUsize::new(usize::MAX);
+        static READ: AtomicUsize = AtomicUsize::new(0);
+        let dir = tempfile::tempdir().unwrap();
+        let limits = Limits {
+            state_bin: 64 << 20,
+            ..LIMITS
+        };
+        let mut archives = Archives::open(dir.path(), limits).unwrap();
+        archives.free = |_| {
+            let look = LOOKS.fetch_add(1, Ordering::Relaxed);
+            let full = look >= ROOM.load(Ordering::Relaxed);
+            Ok(DISK_RESERVE - u64::from(full))
+        };
+        let hold = |room| {
+            for (count, to) in [(&LOOKS, 0), (&READ, 0), (&ROOM, room)] {
+                count.store(to, Ordering::Relaxed);
+            }
+            let upload = io::Cursor::new(archive(5)).chain(io::repeat(0).take(40 << 20));
+            archives.hold(Box::new(Counted(upload, &READ)))
+        };
+        let counts = || (LOOKS.load(Ordering::Relaxed), READ.load(Ordering::Relaxed));
+        for room in [0, 1, 2] {
+            let refused = hold(room).unwrap_err();
+            let text = format!(
+                "not enough disk space in {}: 511 MiB free, 512 MiB must stay free",
+                archives.dir.display()
+            );
+            assert_eq!(refused.to_string(), text);
+            let refused = format!("{refused:?}");
+            assert!(refused.contains("free: 536870911 "), "{refused}");
+            assert_eq!(count(&archives), 0);
+            let (looks, read) = counts();
+            assert_eq!(looks, room + 1);
+            // It stops at once: but for a buffer or two.
+            let until = room * (16 << 20);
+            assert!(
+                (until..until + (1 << 20) * room.min(1) + 1).contains(&read),
+                "{read}"
+            );
+        }
+        hold(usize::MAX).unwrap();
+        assert_eq!(counts().0, 3);
+    }
+
+    // req: SNAP-001, RFT-003 (raft hardening Q3: the size of an archive another
+    // server has is known; a look at the disk that fails refuses nothing)
+    #[test]
+    fn a_pull_that_cannot_fit_reads_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut archives = Archives::open(dir.path(), LIMITS).unwrap();
+        archives.free = |_| Ok(DISK_RESERVE + 1000);
+        let read = AtomicUsize::new(0);
+        let fetch = |archives: &Archives, size| {
+            let sha256 = [7; 32];
+            let sent = Counted(io::repeat(0), &read);
+            let refused = archives.fetch(&ArchiveId { sha256, size }, None, sent);
+            refused.unwrap_err()
+        };
+        let refused = fetch(&archives, 1001);
+        assert!(matches!(refused, RestoreError::NoSpace { .. }), "{refused}");
+        assert_eq!(read.load(Ordering::Relaxed), 0);
+        assert_eq!(count(&archives), 0);
+        assert!(matches!(fetch(&archives, 1000), RestoreError::Archive(_)));
+        assert_ne!(read.load(Ordering::Relaxed), 0);
+        archives.free = |_| Err(io::ErrorKind::Unsupported.into());
+        assert!(matches!(fetch(&archives, 1001), RestoreError::Archive(_)));
+
+        assert!(free_space(dir.path()).unwrap() > 1 << 20);
+        assert!(free_space(&dir.path().join("none")).is_err());
+    }
+
+    // req: SNAP-001, FSM-2 (raft hardening Q2: a server that is asked to take
+    // an archive it holds decodes it, once, and takes a damaged one again)
+    #[tokio::test]
+    async fn a_held_archive_is_checked_when_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let archives = Archives::open(dir.path(), LIMITS).unwrap();
+        let sent = [archive(5), vec![7; 100]].concat();
+        let id = archives
+            .hold(Box::new(io::Cursor::new(sent.clone())))
+            .unwrap();
+        let pulls = Pulls::new(archives.clone(), Group::default());
+        let staged = || lock(&archives.staging).held.is_some();
+        // Port 1 is closed: it is not asked for what is here.
+        let closed = "127.0.0.1:1";
+        drop(archives.unstage());
+        // An entry of the log needs only the file.
+        pulls.start(id, 7, closed);
+        assert!(pulls.turn.lock().await.is_none());
+        assert!(!staged());
+        pulls.pull(id, closed).await.unwrap();
+        assert!(staged());
+        // It is not decoded again, for which it would need its file.
+        let file = archives.path(&id.sha256);
+        fs::write(&file, vec![0; sent.len()]).unwrap();
+        pulls.pull(id, closed).await.unwrap();
+
+        drop(archives.unstage());
+        pulls.pull(id, &source(&sent).await).await.unwrap();
+        assert_eq!((staged(), archives.has(&id)), (true, true));
+        assert_eq!(fs::read(&file).unwrap(), sent);
+        assert!(archives.damaged(&id.sha256).exists());
+
+        damage(&archives, &id);
+        let why = pulls.pull(id, closed).await.unwrap_err();
+        let sum = "snapshot archive does not match its SHA-256 checksum; taking it again from \
+                   127.0.0.1:1 failed: ";
+        assert!(why.starts_with(sum), "{why}");
+        assert!(why.contains("refused"), "{why}");
+        assert!(!archives.has(&id));
+
+        // One that cannot be read stays, and is not taken again.
+        fs::create_dir(&file).unwrap();
+        let size = fs::metadata(&file).unwrap().len();
+        let from = source(&sent).await;
+        let why = pulls.pull(ArchiveId { size, ..id }, &from).await;
+        let why = why.unwrap_err();
+        assert!(why.contains("Is a directory"), "{why}");
+        assert!(!why.contains("taking it again"), "{why}");
+        assert!(file.is_dir());
+    }
+
     // req: SNAP-001 (raft restore Q4: a state taken for a restore that is never
     // proposed, or whose entry is never applied here, does not stay in memory;
     // the restore, should it still come, reads the file)
@@ -817,16 +1234,8 @@ mod tests {
             sha256: Sha256::digest(&sent).into(),
             size: u64::try_from(sent.len()).unwrap(),
         };
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
-        let source = Source(Arc::new(sent.clone()));
-        tokio::spawn(async move {
-            let (mut io, peer) = listener.accept().await.unwrap();
-            tokio::io::AsyncReadExt::read_u8(&mut io).await.unwrap();
-            serve_session(Box::new(io), peer, source, SessionConfig::default()).await
-        });
         let pulls = Pulls::new(archives.clone(), Group::default());
-        pulls.pull(id, &addr).await.unwrap();
+        pulls.pull(id, &source(&sent).await).await.unwrap();
         let staged = || lock(&archives.staging).held.is_some();
         assert!(staged());
 

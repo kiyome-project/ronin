@@ -1339,7 +1339,17 @@ async fn a_lost_snapshot_does_not_cost_the_archive() {
         assert_eq!(restores(dir.path()), [name_of(&captured())]);
         let why = why.to_string();
         assert!(why.contains(&keep_archives(dir.path())), "{why}");
+        assert!(!why.contains(".damaged"), "{why}");
     }
+    let file = dir
+        .path()
+        .join("server/restores")
+        .join(name_of(&captured()));
+    let aside = file.with_extension("damaged");
+    std::fs::rename(file, aside).unwrap();
+    let why = s.refused().await.to_string();
+    assert!(!why.contains(&keep_archives(dir.path())), "{why}");
+    assert!(why.contains(".damaged` file in "), "{why}");
 }
 
 // req: FSM-2, SNAP-001 (a log that halts while an archive arrives does not

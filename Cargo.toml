@@ -53,6 +53,7 @@ indexmap = { version = "2.14.2", features = ["serde"] }
 jiff = { version = "0.2.38", features = ["serde"] }
 regex = "1.13.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "gzip"] }
+rustix = { version = "1.1.6", features = ["fs"] }
 semver = "1.0.28"
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = "1.0.154"
