@@ -694,6 +694,8 @@ async fn staged(log: &RaftLog, id: u64, addr: &str, taken: &Taken) -> Option<any
             if !lock(taken).contains(&one) {
                 match log.stage(archive, id, addr).await {
                     Ok(()) => lock(taken).insert(one),
+                    // Never within STAGE_WAIT, far below STAGE_TURN: a guard
+                    // should either change.
                     Err(StageError::Taking(_)) => return None,
                     Err(e) => return Some(Err(e.into())),
                 };

@@ -552,9 +552,6 @@ impl Pulls {
                 tokio::time::sleep(PULL_PAUSE.saturating_sub(f.at.elapsed())).await;
             }
             let pulled = this.take(id, entry, from.clone()).await;
-            if entry.is_none() {
-                tokio::spawn(this.archives.expire());
-            }
             if let Some(line) = note(&mut failed, id, from, pulled.clone().err()) {
                 stderr(&line);
             }
@@ -605,7 +602,14 @@ impl Pulls {
             part: Cursor::default(),
         };
         let archives = self.archives.clone();
-        on_a_thread(move || archives.fetch(&id, entry, parts)).await
+        on_a_thread(move || {
+            let fetched = archives.fetch(&id, entry, parts);
+            if entry.is_none() {
+                tokio::spawn(archives.expire());
+            }
+            fetched
+        })
+        .await
     }
 }
 
@@ -1228,8 +1232,11 @@ mod tests {
         pulls.start(id, 7, closed);
         assert!(pulls.turn.lock().await.is_none());
         assert!(!staged());
+        let tasks = || Handle::current().metrics().num_alive_tasks();
+        let before = tasks();
         pulls.pull(id, closed, Duration::MAX).await.unwrap();
         assert!(staged());
+        assert_eq!(tasks(), before + 1, "it expires once");
         // It is not decoded again, for which it would need its file.
         let file = archives.path(&id.sha256);
         fs::write(&file, vec![0; sent.len()]).unwrap();

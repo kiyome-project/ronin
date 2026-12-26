@@ -1426,6 +1426,21 @@ async fn writes_around_a_restore_agree_everywhere() {
     assert!(after >= 40, "{after}");
 }
 
+/// The log index of the newest Raft snapshot that the server over `dir` stored,
+/// and how far its state's index is above that of the log; zeros without one.
+fn newest_snapshot(dir: &Path) -> (u64, u64) {
+    let files = std::fs::read_dir(dir.join("server/snapshots")).unwrap();
+    let metas = files.map(|f| f.unwrap().path());
+    let newest = metas.filter(|f| f.extension().is_some_and(|e| e == "json"));
+    let Some(newest) = newest.max() else {
+        return (0, 0);
+    };
+    let meta = std::fs::read(newest).unwrap();
+    let meta: SnapshotMeta<u64, BasicNode> = serde_json::from_slice(&meta).unwrap();
+    let (base, _) = meta.snapshot_id.split_once('-').unwrap();
+    (meta.last_log_id.unwrap().index, base.parse().unwrap())
+}
+
 // req: SNAP-001, RFT-003 (raft hardening, Task 3: a restore that is applied while
 // a server builds a Raft snapshot of the state before it, and purges its log,
 // leaves every server with one state, also after its start)
@@ -1453,27 +1468,30 @@ async fn a_restore_while_a_raft_snapshot_is_built() {
             })
         })
         .collect();
-    let mut beside = 0;
-    for _ in 0..3 {
-        // Building this takes longer than a restore.
+    let (mut rounds, mut beside) = (0, 0);
+    while rounds < 3 || beside == 0 {
+        assert!(rounds < 20, "no snapshot was built beside a restore");
+        rounds += 1;
+        // Building this takes long, and the writers have it built again and again.
         let large = write_of(8 << 20, servers[l].now());
-        let (large, _) = log.write(large).await.unwrap();
+        log.write(large).await.unwrap();
         for s in &servers {
             s.raft().trigger().snapshot().await.unwrap();
         }
         let index = restoring(&log, &captured()).await.unwrap().unwrap();
-        let built = servers[l].raft().metrics().borrow().snapshot;
-        beside += usize::from(built.is_none_or(|id| id.index < large));
-        let raft = servers[l].raft();
-        raft.wait(Some(WAIT))
-            .metrics(
-                |m| m.snapshot.is_some_and(|id| id.index > index),
-                "a snapshot after the restore",
-            )
-            .await
-            .unwrap();
+        let (stored, _) = newest_snapshot(dirs[l].path());
+        let newer = async |than| {
+            let wait = servers[l].raft().wait(Some(WAIT));
+            let newer = |m: &RaftMetrics<_, _>| m.snapshot.is_some_and(|id| id.index > than);
+            let m = wait.metrics(newer, "a newer snapshot").await.unwrap();
+            m.snapshot.unwrap().index
+        };
+        // Not stored when the restore was applied, but of the state before it.
+        let next = newer(stored).await;
+        newer(index).await;
+        let (_, base) = newest_snapshot(dirs[l].path());
+        beside += usize::from(next + base < index);
     }
-    assert!(beside > 0, "each snapshot was done before the restore");
     done.cancel();
     for w in writers {
         w.await.unwrap();
