@@ -11,7 +11,7 @@
 
 use std::io::{SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 use kiyome_core::{Clock, Env, Sleep};
@@ -1215,12 +1215,31 @@ async fn a_build_behind_an_apply_that_panics_stores_nothing() {
     });
     let asks = tokio::time::timeout(Duration::from_secs(20), asks).await;
     asks.expect("the entry is committed").unwrap();
+    let thread = Arc::new(OnceLock::new());
     let behind = tokio::spawn({
-        let mut machine = f.machine.clone();
-        async move { machine.build_snapshot().await.map(drop) }
+        let (mut machine, thread) = (f.machine.clone(), Arc::clone(&thread));
+        async move {
+            thread
+                .set(std::fs::read_link("/proc/thread-self").unwrap())
+                .unwrap();
+            machine.build_snapshot().await.map(drop)
+        }
     });
-    // It waits for the machine by then; if not, it finds it halted.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // From there on its thread sleeps only to wait for the machine.
+    let waits = || {
+        let status = thread
+            .get()
+            .map(|t| Path::new("/proc").join(t).join("status"));
+        status.is_some_and(|s| std::fs::read_to_string(s).unwrap().contains("\nState:\tS"))
+    };
+    let begun = std::time::Instant::now();
+    while !waits() {
+        assert!(
+            begun.elapsed() < Duration::from_secs(20),
+            "it does not wait"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     go.send(()).unwrap();
     assert!(apply.await.unwrap_err().is_panic());
     let built = behind.await.unwrap();

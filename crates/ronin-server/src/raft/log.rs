@@ -357,8 +357,9 @@ pub fn way_out(server: &Path, lost: &str) -> String {
     };
     let damaged = if restores::damaged(&restores).is_ok_and(|d| !d.is_empty()) {
         format!(
-            "A `<hash>.damaged` file in {} is no copy of the state: its archive is a file \
-             elsewhere with that SHA-256 hash. ",
+            "If this was the only server of its group, first copy {} elsewhere: a \
+             `<hash>.damaged` file in it whose SHA-256 is its name is the archive: rename it back \
+             to `<hash>.snap` for a ronin version that reads it. Any other is damaged. ",
             restores.display()
         )
     } else {

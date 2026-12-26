@@ -648,6 +648,14 @@ async fn reconcile(
 /// Has the servers `plan` adds, but for leader `me`, take the archives of
 /// `log` ([`staged`]), all at once, and drops those from it that lack one.
 async fn stage(log: &Arc<RaftLog>, plan: &mut Reconcile, me: u64, reported: &mut Reported) {
+    let joins = |id| {
+        plan.add
+            .iter()
+            .chain(&plan.readdress)
+            .any(|(n, _)| *n == id)
+    };
+    // One that is gone may delete, once it starts again, what it said it holds.
+    lock(&reported.taken).retain(|(server, ..)| joins(*server));
     let mut asked = JoinSet::new();
     for (id, node) in plan.add.iter().chain(&plan.readdress) {
         if *id != me {
@@ -865,6 +873,10 @@ mod tests {
         );
         let archive = std::fs::File::open(snap).unwrap();
         log.restore(Box::new(archive)).await.unwrap();
+        // One that is no longer to be added or moved may have deleted what it
+        // took; the others keep it also after a failure.
+        let holds = |id| (id, String::new(), [0; 32]);
+        *lock(&r.taken) = [2, 4, 5].map(holds).into();
         let begun = Instant::now();
         stage(&log, &mut staged, NODE, &mut r).await;
         let took = begun.elapsed();
@@ -874,6 +886,7 @@ mod tests {
             ..plan.clone()
         };
         assert_eq!(staged, moved);
+        assert_eq!(*lock(&r.taken), [2, 4].map(holds).into());
         assert_eq!(r.failed, BTreeSet::from([2, 3, 4].map(|id| (id, TAKING))));
         for asked in &mute {
             let asked = tokio::time::timeout(STAGE_WAIT, asked.accept()).await;

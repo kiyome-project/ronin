@@ -205,6 +205,7 @@ impl Archives {
         archive: impl Read,
         want: Option<(&ArchiveId, Option<u64>)>,
     ) -> Result<ArchiveId, RestoreError> {
+        self.room(want.map_or(0, |(id, _)| id.size))?;
         // At most one state beside the one in use.
         drop(self.unstage());
         let tmp = self.dir.join(format!("{}.tmp", Uuid::new_v4().simple()));
@@ -223,7 +224,6 @@ impl Archives {
         want: Option<(&ArchiveId, Option<u64>)>,
         tmp: &Path,
     ) -> Result<ArchiveId, RestoreError> {
-        self.room(want.map_or(0, |(id, _)| id.size))?;
         let mut file = File::create_new(tmp).map_err(failed)?;
         let mut unlooked = 0;
         let write = |part: &[u8]| {
@@ -1166,6 +1166,14 @@ mod tests {
         assert_ne!(read.load(Ordering::Relaxed), 0);
         archives.free = |_| Err(io::ErrorKind::Unsupported.into());
         assert!(matches!(fetch(&archives, 1001), RestoreError::Archive(_)));
+
+        // Refused before it is read, it costs no state staged for another.
+        let hold = |archives: &Archives, sent| archives.hold(Box::new(io::Cursor::new(sent)));
+        hold(&archives, archive(5)).unwrap();
+        archives.free = |_| Ok(DISK_RESERVE - 1);
+        fetch(&archives, 1);
+        hold(&archives, archive(6)).unwrap_err();
+        assert_eq!(archives.unstage().map(|s| s.index), Some(5));
 
         assert!(free_space(dir.path()).unwrap() > 1 << 20);
         assert!(free_space(&dir.path().join("none")).is_err());

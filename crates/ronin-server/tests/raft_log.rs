@@ -1348,8 +1348,13 @@ async fn a_lost_snapshot_does_not_cost_the_archive() {
     let aside = file.with_extension("damaged");
     std::fs::rename(file, aside).unwrap();
     let why = s.refused().await.to_string();
-    assert!(!why.contains(&keep_archives(dir.path())), "{why}");
-    assert!(why.contains(".damaged` file in "), "{why}");
+    // It may be whole, and the last copy of the state.
+    let keep = format!(
+        "{}a `<hash>.damaged` file in it whose SHA-256 is its name is the archive: rename it back \
+         to `<hash>.snap` for a ronin version that reads it. Any other is damaged. Put the lost ",
+        keep_archives(dir.path())
+    );
+    assert!(why.contains(&keep), "{why}");
 }
 
 // req: FSM-2, SNAP-001 (a log that halts while an archive arrives does not
