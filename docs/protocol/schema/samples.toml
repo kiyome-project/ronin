@@ -833,6 +833,18 @@
 "job-limits/task-4096-register" = "JobRegisterResponse"
 "job-limits/groups-1001-validate" = "-" # JobValidateResponse: not in the schema
 "job-limits/groups-1001-register" = "JobRegisterResponse"
+"job-limits/order-no-id-validate" = "-" # JobValidateResponse: not in the schema
+"job-limits/order-type-validate" = "-" # JobValidateResponse: not in the schema
+"job-limits/scale-service-register" = "JobRegisterResponse"
+"job-limits/scale-service-done" = "Evaluation"
+"job-limits/scale-service-50001" = "-" # recorder wrapper {raw}
+"job-limits/scale-sysbatch-register" = "JobRegisterResponse"
+"job-limits/scale-sysbatch-done" = "Evaluation"
+"job-limits/scale-sysbatch-50001" = "-" # recorder wrapper {raw}
+"job-limits/scale-system-register" = "JobRegisterResponse"
+"job-limits/scale-system-done" = "Evaluation"
+"job-limits/scale-system-50001" = "-" # recorder wrapper {raw}
+"job-limits/scale-system-2" = "-" # recorder wrapper {raw}
 "job-limits/dispatch-parent" = "JobRegisterResponse"
 "job-limits/dispatch-prefix-1024" = "-" # JobDispatchResponse: not in the schema
 

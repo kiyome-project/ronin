@@ -6,10 +6,12 @@
 # Recorded against a server without -dev and without a client
 # (`reference-server`), so nothing is placed. Each count is planned and
 # validated before it is registered; `sum` splits it over two groups.
-# The scaled job is a batch job: a service job's deployment blocks a scale.
+# The job `scale` is a batch job: a service job's deployment blocks a scale.
 # `order` puts the count beside the other items of a job.
-# ronin has no such limits yet, so compat-api does not replay this scenario
-# (it is not in the default list of devenv/scripts/compat-api.sh).
+# compat-api does not replay this scenario yet (it is not in the default list
+# of devenv/scripts/compat-api.sh). Three things keep it out: ronin has no such
+# limits; its plan answers no `CreatedEvals` when a placement fails; and it
+# stores no scaling events, which `scale-read` shows.
 name = "job-limits"
 description = "job_max_count at register, plan, validate and scale; long IDs and names; 1001 groups; a long dispatch prefix"
 profile = "reference-server"
@@ -18,8 +20,8 @@ profile = "reference-server"
 headers = ["content-type"]
 index_keys = ["Index", "EvalCreateIndex", "JobCreateIndex", "JobModifyIndex", "CreateIndex", "ModifyIndex"]
 time_keys = ["Time", "CreateTime", "ModifyTime"]
-# How long the reference took to look for a node.
-volatile_keys = ["AllocationTime"]
+# How long the reference took to look for a node; the index a worker saw.
+volatile_keys = ["AllocationTime", "SnapshotIndex"]
 addresses = true
 volatile_patterns = ['\d{10}-[0-9a-f]{8}']
 
@@ -394,6 +396,20 @@ body = '{"Job":{"ID":"order","Name":"order","Type":"system","Datacenters":["*"],
 expect_status = 200
 
 [[step]]
+name = "order-no-id-validate"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"","Name":"order","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"g","Count":50001,"Tasks":[{"Name":"t"}],"ShutdownDelay":-1}],"Priority":1000}}'
+expect_status = 200
+
+[[step]]
+name = "order-type-validate"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"order","Name":"order","Type":"bad","Datacenters":["*"],"TaskGroups":[{"Name":"g","Count":50001,"Tasks":[{"Name":"t"}],"ShutdownDelay":-1}],"Priority":1000}}'
+expect_status = 200
+
+[[step]]
 name = "scale-job-register"
 method = "PUT"
 path = "/v1/jobs"
@@ -449,6 +465,80 @@ raw = true
 name = "scale-read"
 path = "/v1/job/scale/scale"
 expect_status = 200
+
+[[step]]
+name = "scale-service-register"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job":{"ID":"scale-service","Name":"scale-service","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"g","Count":1,"Tasks":[{"Name":"t","Driver":"raw_exec","Config":{"command":"/bin/true"}}]}]}}'
+expect_status = 200
+capture = { e = "/EvalID" }
+
+[[step]]
+name = "scale-service-done"
+path = "/v1/evaluation/${e}"
+expect_status = 200
+wait = { pointer = "/Status", equals = "complete", attempts = 60, interval_ms = 250 }
+
+[[step]]
+name = "scale-service-50001"
+method = "PUT"
+path = "/v1/job/scale-service/scale"
+body = '{"Count":50001,"Target":{"Group":"g"},"Message":"m"}'
+expect_status = 500
+raw = true
+
+[[step]]
+name = "scale-sysbatch-register"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job":{"ID":"scale-sysbatch","Name":"scale-sysbatch","Type":"sysbatch","Datacenters":["*"],"TaskGroups":[{"Name":"g","Count":1,"Tasks":[{"Name":"t","Driver":"raw_exec","Config":{"command":"/bin/true"}}]}]}}'
+expect_status = 200
+capture = { e = "/EvalID" }
+
+[[step]]
+name = "scale-sysbatch-done"
+path = "/v1/evaluation/${e}"
+expect_status = 200
+wait = { pointer = "/Status", equals = "complete", attempts = 60, interval_ms = 250 }
+
+[[step]]
+name = "scale-sysbatch-50001"
+method = "PUT"
+path = "/v1/job/scale-sysbatch/scale"
+body = '{"Count":50001,"Target":{"Group":"g"},"Message":"m"}'
+expect_status = 500
+raw = true
+
+[[step]]
+name = "scale-system-register"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job":{"ID":"scale-system","Name":"scale-system","Type":"system","Datacenters":["*"],"TaskGroups":[{"Name":"g","Count":1,"Tasks":[{"Name":"t","Driver":"raw_exec","Config":{"command":"/bin/true"}}]}]}}'
+expect_status = 200
+capture = { e = "/EvalID" }
+
+[[step]]
+name = "scale-system-done"
+path = "/v1/evaluation/${e}"
+expect_status = 200
+wait = { pointer = "/Status", equals = "complete", attempts = 60, interval_ms = 250 }
+
+[[step]]
+name = "scale-system-50001"
+method = "PUT"
+path = "/v1/job/scale-system/scale"
+body = '{"Count":50001,"Target":{"Group":"g"},"Message":"m"}'
+expect_status = 400
+raw = true
+
+[[step]]
+name = "scale-system-2"
+method = "PUT"
+path = "/v1/job/scale-system/scale"
+body = '{"Count":2,"Target":{"Group":"g"},"Message":"m"}'
+expect_status = 400
+raw = true
 
 [[step]]
 name = "id-128-register"

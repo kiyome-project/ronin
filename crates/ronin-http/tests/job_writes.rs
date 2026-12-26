@@ -977,7 +977,9 @@ mod validation {
             .map(|e| e.unwrap().path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
             .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
-            // `job-limits`: ronin has none yet (request limits plan, Task 2).
+            // `job-limits`: ronin lacks the limits and the `system` count check
+            // it refuses with; its plans and `scale-read` differ too (request
+            // limits plan, "Recorded" and Task 2).
             .filter(|s| s != "validation" && s != "job-limits")
             .collect();
         scenarios.sort();

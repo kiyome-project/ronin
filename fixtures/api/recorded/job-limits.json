@@ -2923,6 +2923,102 @@
       }
     },
     {
+      "name": "order-no-id-validate",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "",
+            "Name": "order",
+            "Priority": 1000,
+            "TaskGroups": [
+              {
+                "Count": 50001,
+                "Name": "g",
+                "ShutdownDelay": -1,
+                "Tasks": [
+                  {
+                    "Name": "t"
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "5 errors occurred:\n\t* Missing job ID\n\t* ShutdownDelay must be a positive value\n\t* Task group g validation failed: 1 error occurred:\n\t* Task t validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n\n\t* job priority must be between [1, 100]\n\t* total count was greater than configured job_max_count: 50001 > 50000\n\n",
+          "ValidationErrors": [
+            "Missing job ID",
+            "ShutdownDelay must be a positive value",
+            "Task group g validation failed: 1 error occurred:\n\t* Task t validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n",
+            "job priority must be between [1, 100]",
+            "total count was greater than configured job_max_count: 50001 > 50000"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "order-type-validate",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "order",
+            "Name": "order",
+            "Priority": 1000,
+            "TaskGroups": [
+              {
+                "Count": 50001,
+                "Name": "g",
+                "ShutdownDelay": -1,
+                "Tasks": [
+                  {
+                    "Name": "t"
+                  }
+                ]
+              }
+            ],
+            "Type": "bad"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "5 errors occurred:\n\t* Invalid job type: \"bad\"\n\t* ShutdownDelay must be a positive value\n\t* Task group g validation failed: 1 error occurred:\n\t* Task t validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n\n\t* job priority must be between [1, 100]\n\t* total count was greater than configured job_max_count: 50001 > 50000\n\n",
+          "ValidationErrors": [
+            "Invalid job type: \"bad\"",
+            "ShutdownDelay must be a positive value",
+            "Task group g validation failed: 1 error occurred:\n\t* Task t validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n",
+            "job priority must be between [1, 100]",
+            "total count was greater than configured job_max_count: 50001 > 50000"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
       "name": "scale-job-register",
       "request": {
         "body": {
@@ -3077,7 +3173,7 @@
             "a": 1,
             "b": 1
           },
-          "SnapshotIndex": 26,
+          "SnapshotIndex": "<volatile>",
           "Status": "complete",
           "TriggeredBy": "job-register",
           "Type": "batch"
@@ -3258,7 +3354,7 @@
             "a": 49999,
             "b": 1
           },
-          "SnapshotIndex": 30,
+          "SnapshotIndex": "<volatile>",
           "Status": "complete",
           "TriggeredBy": "job-scaling",
           "Type": "batch"
@@ -3343,6 +3439,387 @@
       }
     },
     {
+      "name": "scale-service-register",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "scale-service",
+            "Name": "scale-service",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "command": "/bin/true"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t"
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:13>",
+          "EvalID": "<uuid:19>",
+          "Index": "<index:13>",
+          "JobModifyIndex": "<index:13>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "scale-service-done",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/<uuid:19>"
+      },
+      "response": {
+        "body": {
+          "BlockedEval": "<uuid:20>",
+          "CreateIndex": "<index:13>",
+          "CreateTime": "<time>",
+          "DeploymentID": "<uuid:21>",
+          "FailedTGAllocs": {
+            "g": {
+              "AllocationTime": "<volatile>",
+              "ClassExhausted": null,
+              "ClassFiltered": null,
+              "CoalescedFailures": 0,
+              "ConstraintFiltered": null,
+              "DimensionExhausted": null,
+              "NodePool": "default",
+              "NodesAvailable": {},
+              "NodesEvaluated": 0,
+              "NodesExhausted": 0,
+              "NodesFiltered": 0,
+              "NodesInPool": 0,
+              "QuotaExhausted": null,
+              "ResourcesExhausted": null,
+              "ScoreMetaData": null,
+              "Scores": null
+            }
+          },
+          "ID": "<uuid:19>",
+          "JobID": "scale-service",
+          "JobModifyIndex": "<index:13>",
+          "ModifyIndex": "<index:14>",
+          "ModifyTime": "<time>",
+          "Namespace": "default",
+          "PlanAnnotations": {
+            "DesiredTGUpdates": {
+              "g": {
+                "Canary": 0,
+                "DestructiveUpdate": 0,
+                "Disconnect": 0,
+                "Ignore": 0,
+                "InPlaceUpdate": 0,
+                "Migrate": 0,
+                "Place": 1,
+                "Preemptions": 0,
+                "Reconnect": 0,
+                "RescheduleLater": 0,
+                "RescheduleNow": 0,
+                "Stop": 0
+              }
+            },
+            "PreemptedAllocs": null
+          },
+          "Priority": 50,
+          "QueuedAllocations": {
+            "g": 1
+          },
+          "SnapshotIndex": "<volatile>",
+          "Status": "complete",
+          "TriggeredBy": "job-register",
+          "Type": "service"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "scale-service-50001",
+      "request": {
+        "body": {
+          "Count": 50001,
+          "Message": "m",
+          "Target": {
+            "Group": "g"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/job/scale-service/scale"
+      },
+      "response": {
+        "body": {
+          "raw": "total count was greater than configured job_max_count: 50001 > 50000"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 500
+      }
+    },
+    {
+      "name": "scale-sysbatch-register",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "scale-sysbatch",
+            "Name": "scale-sysbatch",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "command": "/bin/true"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t"
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:15>",
+          "EvalID": "<uuid:22>",
+          "Index": "<index:15>",
+          "JobModifyIndex": "<index:15>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "scale-sysbatch-done",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/<uuid:22>"
+      },
+      "response": {
+        "body": {
+          "CreateIndex": "<index:15>",
+          "CreateTime": "<time>",
+          "ID": "<uuid:22>",
+          "JobID": "scale-sysbatch",
+          "JobModifyIndex": "<index:15>",
+          "ModifyIndex": "<index:16>",
+          "ModifyTime": "<time>",
+          "Namespace": "default",
+          "PlanAnnotations": {
+            "DesiredTGUpdates": {},
+            "PreemptedAllocs": null
+          },
+          "Priority": 50,
+          "QueuedAllocations": {
+            "g": 0
+          },
+          "SnapshotIndex": "<volatile>",
+          "Status": "complete",
+          "TriggeredBy": "job-register",
+          "Type": "sysbatch"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "scale-sysbatch-50001",
+      "request": {
+        "body": {
+          "Count": 50001,
+          "Message": "m",
+          "Target": {
+            "Group": "g"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/job/scale-sysbatch/scale"
+      },
+      "response": {
+        "body": {
+          "raw": "total count was greater than configured job_max_count: 50001 > 50000"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 500
+      }
+    },
+    {
+      "name": "scale-system-register",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "scale-system",
+            "Name": "scale-system",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "command": "/bin/true"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t"
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:17>",
+          "EvalID": "<uuid:23>",
+          "Index": "<index:17>",
+          "JobModifyIndex": "<index:17>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "scale-system-done",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/<uuid:23>"
+      },
+      "response": {
+        "body": {
+          "CreateIndex": "<index:17>",
+          "CreateTime": "<time>",
+          "ID": "<uuid:23>",
+          "JobID": "scale-system",
+          "JobModifyIndex": "<index:17>",
+          "ModifyIndex": "<index:18>",
+          "ModifyTime": "<time>",
+          "Namespace": "default",
+          "PlanAnnotations": {
+            "DesiredTGUpdates": {},
+            "PreemptedAllocs": null
+          },
+          "Priority": 50,
+          "QueuedAllocations": {
+            "g": 0
+          },
+          "SnapshotIndex": "<volatile>",
+          "Status": "complete",
+          "TriggeredBy": "job-register",
+          "Type": "system"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "scale-system-50001",
+      "request": {
+        "body": {
+          "Count": 50001,
+          "Message": "m",
+          "Target": {
+            "Group": "g"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/job/scale-system/scale"
+      },
+      "response": {
+        "body": {
+          "raw": "jobs of type \"system\" can only be scaled between 0 and 1"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 400
+      }
+    },
+    {
+      "name": "scale-system-2",
+      "request": {
+        "body": {
+          "Count": 2,
+          "Message": "m",
+          "Target": {
+            "Group": "g"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/job/scale-system/scale"
+      },
+      "response": {
+        "body": {
+          "raw": "jobs of type \"system\" can only be scaled between 0 and 1"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 400
+      }
+    },
+    {
       "name": "id-128-register",
       "request": {
         "body": {
@@ -3375,10 +3852,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:13>",
-          "EvalID": "<uuid:19>",
-          "Index": "<index:13>",
-          "JobModifyIndex": "<index:13>",
+          "EvalCreateIndex": "<index:19>",
+          "EvalID": "<uuid:24>",
+          "Index": "<index:19>",
+          "JobModifyIndex": "<index:19>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -3423,10 +3900,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:14>",
-          "EvalID": "<uuid:20>",
-          "Index": "<index:14>",
-          "JobModifyIndex": "<index:14>",
+          "EvalCreateIndex": "<index:20>",
+          "EvalID": "<uuid:25>",
+          "Index": "<index:20>",
+          "JobModifyIndex": "<index:20>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -3513,11 +3990,11 @@
                   "Scores": null
                 }
               },
-              "ID": "<uuid:21>",
+              "ID": "<uuid:26>",
               "JobID": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
               "ModifyTime": "<time>",
               "Namespace": "default",
-              "PreviousEval": "<uuid:22>",
+              "PreviousEval": "<uuid:27>",
               "Priority": 50,
               "Status": "blocked",
               "StatusDescription": "created to place remaining allocations",
@@ -3634,10 +4111,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:15>",
-          "EvalID": "<uuid:23>",
-          "Index": "<index:15>",
-          "JobModifyIndex": "<index:15>",
+          "EvalCreateIndex": "<index:21>",
+          "EvalID": "<uuid:28>",
+          "Index": "<index:21>",
+          "JobModifyIndex": "<index:21>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -3682,10 +4159,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:16>",
-          "EvalID": "<uuid:24>",
-          "Index": "<index:16>",
-          "JobModifyIndex": "<index:16>",
+          "EvalCreateIndex": "<index:22>",
+          "EvalID": "<uuid:29>",
+          "Index": "<index:22>",
+          "JobModifyIndex": "<index:22>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -3730,10 +4207,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:17>",
-          "EvalID": "<uuid:25>",
-          "Index": "<index:17>",
-          "JobModifyIndex": "<index:17>",
+          "EvalCreateIndex": "<index:23>",
+          "EvalID": "<uuid:30>",
+          "Index": "<index:23>",
+          "JobModifyIndex": "<index:23>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -3820,11 +4297,11 @@
                   "Scores": null
                 }
               },
-              "ID": "<uuid:26>",
+              "ID": "<uuid:31>",
               "JobID": "group-4096",
               "ModifyTime": "<time>",
               "Namespace": "default",
-              "PreviousEval": "<uuid:27>",
+              "PreviousEval": "<uuid:32>",
               "Priority": 50,
               "Status": "blocked",
               "StatusDescription": "created to place remaining allocations",
@@ -3941,10 +4418,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:18>",
-          "EvalID": "<uuid:28>",
-          "Index": "<index:18>",
-          "JobModifyIndex": "<index:18>",
+          "EvalCreateIndex": "<index:24>",
+          "EvalID": "<uuid:33>",
+          "Index": "<index:24>",
+          "JobModifyIndex": "<index:24>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -3989,10 +4466,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:19>",
-          "EvalID": "<uuid:29>",
-          "Index": "<index:19>",
-          "JobModifyIndex": "<index:19>",
+          "EvalCreateIndex": "<index:25>",
+          "EvalID": "<uuid:34>",
+          "Index": "<index:25>",
+          "JobModifyIndex": "<index:25>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -4037,10 +4514,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:20>",
-          "EvalID": "<uuid:30>",
-          "Index": "<index:20>",
-          "JobModifyIndex": "<index:20>",
+          "EvalCreateIndex": "<index:26>",
+          "EvalID": "<uuid:35>",
+          "Index": "<index:26>",
+          "JobModifyIndex": "<index:26>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -4127,11 +4604,11 @@
                   "Scores": null
                 }
               },
-              "ID": "<uuid:31>",
+              "ID": "<uuid:36>",
               "JobID": "task-4096",
               "ModifyTime": "<time>",
               "Namespace": "default",
-              "PreviousEval": "<uuid:32>",
+              "PreviousEval": "<uuid:37>",
               "Priority": 50,
               "Status": "blocked",
               "StatusDescription": "created to place remaining allocations",
@@ -4248,10 +4725,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:21>",
-          "EvalID": "<uuid:33>",
-          "Index": "<index:21>",
-          "JobModifyIndex": "<index:21>",
+          "EvalCreateIndex": "<index:27>",
+          "EvalID": "<uuid:38>",
+          "Index": "<index:27>",
+          "JobModifyIndex": "<index:27>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -4296,10 +4773,10 @@
       },
       "response": {
         "body": {
-          "EvalCreateIndex": "<index:22>",
-          "EvalID": "<uuid:34>",
-          "Index": "<index:22>",
-          "JobModifyIndex": "<index:22>",
+          "EvalCreateIndex": "<index:28>",
+          "EvalID": "<uuid:39>",
+          "Index": "<index:28>",
+          "JobModifyIndex": "<index:28>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -4347,8 +4824,8 @@
         "body": {
           "EvalCreateIndex": 0,
           "EvalID": "",
-          "Index": "<index:23>",
-          "JobModifyIndex": "<index:23>",
+          "Index": "<index:29>",
+          "JobModifyIndex": "<index:29>",
           "KnownLeader": false,
           "LastContact": 0,
           "NextToken": "",
@@ -4372,10 +4849,10 @@
       "response": {
         "body": {
           "DispatchedJobID": "parent/dispatch-pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp-<volatile>",
-          "EvalCreateIndex": "<index:24>",
-          "EvalID": "<uuid:35>",
-          "Index": "<index:24>",
-          "JobCreateIndex": "<index:24>"
+          "EvalCreateIndex": "<index:30>",
+          "EvalID": "<uuid:40>",
+          "Index": "<index:30>",
+          "JobCreateIndex": "<index:30>"
         },
         "headers": {
           "content-type": "application/json"

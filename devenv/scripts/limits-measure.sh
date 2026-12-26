@@ -56,6 +56,9 @@ class Agent:
                 return int(line.split()[1]) * 1024 / MB
         return None
 
+    def rest(self):
+        return self.mem() or sys.exit("the agent died between two requests")
+
     def ask(self, method, path, body=None):
         """(status, answer); the status is None when the agent died of it."""
         c = http.client.HTTPConnection("127.0.0.1", 4646, timeout=900)
@@ -89,24 +92,25 @@ def row(*cells):
     print("| " + " | ".join(str(c) for c in cells) + " |", flush=True)
 
 
-def measure(agent, what, method, path, body):
-    """One request: a row of the table. Returns the answer, None to stop the series."""
-    rest = agent.mem()
+def measure(agent, what, method, path, body, need_ok=False):
+    """One request: a row of the table. Returns the answer, None to stop:
+    the agent died, went over STOP_MB, or did not answer 200 with need_ok."""
+    rest = agent.rest()
     with open(f"/proc/{agent.p.pid}/clear_refs", "w") as f:
         f.write("5")
     start = time.monotonic()
     status, answer = agent.ask(method, path, body)
     took = time.monotonic() - start
-    if status is None:
-        time.sleep(1)
+    peak = agent.mem("VmHWM")
+    time.sleep(1)
+    after = agent.mem()
+    if status is None or peak is None or after is None:
         killed = agent.p.poll()
         row(what, len(body or b""), f"{rest:.0f}", f"no answer (agent exit {killed})", "-", f"{took:.2f}", "-", "-")
         return None
-    peak = agent.mem("VmHWM")
-    time.sleep(1)
     text = answer[:90].decode("utf-8", "replace").replace("|", "\\|").replace("\n", " ") if status != 200 else ""
-    row(what, len(body or b""), f"{rest:.0f}", f"{peak:.0f}", f"{agent.mem():.0f}", f"{took:.2f}", len(answer), f"{status} {text}")
-    return answer if peak < STOP_MB else None
+    row(what, len(body or b""), f"{rest:.0f}", f"{peak:.0f}", f"{after:.0f}", f"{took:.2f}", len(answer), f"{status} {text}")
+    return answer if peak < STOP_MB and (status == 200 or not need_ok) else None
 
 
 def series(cases):
@@ -199,10 +203,10 @@ def restored(what, snap, objects, copies):
     """A save restored into a fresh agent: what its objects take at rest."""
     size = len(state_bin(snap))
     with Agent() as agent:
-        before = agent.mem()
-        if measure(agent, f"{what}: restore of its save", "PUT", "/v1/operator/snapshot", snap) is None:
+        before = agent.rest()
+        if measure(agent, f"{what}: restore of its save", "PUT", "/v1/operator/snapshot", snap, True) is None:
             return
-        held = (agent.mem() - before) * MB
+        held = (agent.rest() - before) * MB
         print(f"\n{what}: state.bin {size} bytes, at rest {held:.0f} bytes more, {held / size:.1f} times; "
               f"each of {objects} x {copies}: {size / objects / copies:.0f} bytes encoded, "
               f"{held / objects / copies:.0f} in memory\n", flush=True)
@@ -211,11 +215,11 @@ def restored(what, snap, objects, copies):
 def written(what, objects, copies, writes):
     """Makes `writes`, then saves and restores the state."""
     with Agent() as agent:
-        before = agent.mem()
+        before = agent.rest()
         for w in writes:
             agent.ok(*w)
         agent.settle()
-        print(f"\n{what}: the agent that took the writes grew from {before:.0f} to {agent.mem():.0f} MB\n", flush=True)
+        print(f"\n{what}: the agent that took the writes grew from {before:.0f} to {agent.rest():.0f} MB\n", flush=True)
         snap = agent.ok("GET", "/v1/operator/snapshot")
     restored(what, snap, objects, copies)
 
@@ -291,16 +295,16 @@ def honest_save():
     snap = archive(bytes(out))
     print(f"\n(e) state.bin {len(out)} bytes, archive {len(snap)} bytes\n", flush=True)
     with Agent() as agent:
-        if measure(agent, "(e) restore, 10 000 jobs with 3 allocations each", "PUT", "/v1/operator/snapshot", snap) is None:
+        if measure(agent, "(e) restore, 10 000 jobs with 3 allocations each", "PUT", "/v1/operator/snapshot", snap, True) is None:
             return
-        saved = measure(agent, "(f) save of that state", "GET", "/v1/operator/snapshot", None)
+        saved = measure(agent, "(f) save of that state", "GET", "/v1/operator/snapshot", None, True)
         if saved is None:
             return
         print(f"\n(f) state.bin saved: {len(state_bin(saved))} bytes\n", flush=True)
-        if measure(agent, "(e) the same restore over that state", "PUT", "/v1/operator/snapshot", snap) is None:
+        if measure(agent, "(e) the same restore over that state", "PUT", "/v1/operator/snapshot", snap, True) is None:
             return
         for path, count in (("jobs", 10_000), ("allocations", 30_000), ("allocations", 30_000)):
-            answer = measure(agent, f"list of its {path}", "GET", "/v1/" + path, None)
+            answer = measure(agent, f"list of its {path}", "GET", "/v1/" + path, None, True)
             assert answer is None or len(json.loads(answer)) == count, path
 
 
