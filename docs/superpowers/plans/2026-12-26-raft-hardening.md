@@ -8,9 +8,9 @@ Exit criteria of Phase 1 (`docs/spec/11-roadmap.md`), checked 2026-12-26:
 
 | Criterion | State | Evidence, and what is missing |
 |---|---|---|
-| `compat-api` ≥ 80 % for covered routes | open | 14 of the 25 recorded scenarios are replayed, and all 14 pass. Of the other 11, `filter-regexes` waits for kiyome-crates v0.16.0 (12 of its 17 filters agree); the rest were recorded with a client on the reference, which ronin has only in Phase 2. Whether they count as "covered" is not decided. |
+| `compat-api` ≥ 80 % for covered routes | open | 14 of the 25 recorded scenarios are replayed, and all 14 pass. Of the other 11, `filter-regexes` waits for kiyome-crates v0.16.0 (12 of its 17 filters agree); `agent` is recorded for its shape only, since hosts, addresses, IDs and the configuration differ by design; eight (`allocations`, `backlog-client`, `deployments`, `evaluations`, `jobs`, `lists`, `node_drain`, `nodes`) need a node or an allocation that runs, so a client, which ronin has only in Phase 2; `followups` reads an evaluation that shows the reference's one node, and does not wait until it is scheduled. All ten were tried against the dev agent on 2026-12-26, and none passes. Route tests of `ronin-http` compare steps of nine of them, all but `backlog-client`. Whether they count as "covered" is not decided. |
 | SNAP-001 | holds | The recorded 2.0.7 snapshot restores, on one server and through any server of a group (`ronin-http/tests/snapshot.rs`, `forward.rs`, `ronin-server/tests/raft_replication.rs`). |
-| SCH-004 | holds, provisional | 11 scenarios at parity, no deviations (`docs/protocol/scheduler.md`); 200 runs instead of 1000 for the random ones. |
+| SCH-004 | holds, provisional | 11 scenarios at parity, no deviations (`docs/protocol/scheduler.md`); 200 runs instead of 1000 for the random ones. What is missing is listed there, under "SCH-004 coverage": `reschedule` is not recorded, no recording settles the scores, and preemption, devices, host volumes, CSI and `spread` blocks are not covered. |
 | Coverage gates | hold | `./dev cov`, in ci on every push. |
 
 The scope of Phase 1 also names the jobspec: HCL2 (JS-001, JS-002, JS-005) is not begun. A study of 2026-12-26 found that one client can exhaust a server's memory with small requests; limits against that come next, before HCL2.
@@ -19,7 +19,7 @@ The scope of Phase 1 also names the jobspec: HCL2 (JS-001, JS-002, JS-005) is no
 
 **Architecture:** no new mechanism. Five defects are fixed where they are: the watcher of Raft's metrics, the archive store, the restore's course on the leader, and the founder's group ID. What is left of the R2d and R2e lists stays there, documented; it blocks nothing in Phase 1.
 
-**Tech Stack:** Rust, openraft 0.9.26 through `kiyome_raft::openraft`, kiyome-crates v0.14.0, rustix 1.1 (`fs`, new direct dependency, already in `Cargo.lock`).
+**Tech Stack:** Rust, openraft 0.9.26 through `kiyome_raft::openraft`, kiyome-crates v0.15.0 (since Task 5), rustix 1.1 (`fs`, new direct dependency, already in `Cargo.lock`).
 
 **Spec:** `docs/spec/05-server.md` RFT-002, RFT-004, FSM-2; `docs/spec/04-compatibility.md` SNAP-001; `docs/spec/08-testing.md` §6 (disk-full); `docs/protocol/rpc.md`, `gossip.md`, `http-api.md`.
 
@@ -165,6 +165,6 @@ A crafted `?filter=` keeps `kiyome_bexpr::parse` busy for up to 43 s (measured i
 
 ## Done when
 
-- The four tasks are reviewed, and the final review is clean.
+- The five tasks are reviewed, and the final review is clean.
 - `docs/superpowers/plans/2026-12-25-raft-restore.md` names in its Status line what this plan took off its list, and the reads on a runtime thread.
 - The exit criteria of Phase 1 (`docs/spec/11-roadmap.md`) are checked one by one with their evidence, and this plan's Status line says which ones hold and what is missing.
