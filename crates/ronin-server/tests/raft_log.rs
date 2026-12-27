@@ -19,6 +19,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use kiyome_core::{Clock, Env, Sleep, Supervisor};
 use kiyome_raft::log_store::RedbLogStore;
+use kiyome_raft::network::frame_len;
 use kiyome_raft::openraft::storage::{RaftLogReader, RaftLogStorage};
 use kiyome_raft::openraft::{BasicNode, EntryPayload, ServerState, Vote};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
@@ -31,7 +32,7 @@ use ronin_server::log::{Log, LogError};
 use ronin_server::plan_request::PlanRequest;
 use ronin_server::raft::log::{LEADER_WAIT, MAX_ENTRY};
 use ronin_server::raft::{
-    ArchiveId, Entry, OpenError, RESTORE_KIND, RaftLog, RaftLogConfig, TypeConfig,
+    ArchiveId, Entry, OpenError, RESTORE_KIND, RaftLog, RaftLogConfig, TypeConfig, encode,
 };
 use ronin_server::scheduler::{PlanSink, SchedulerProcessor};
 use ronin_server::snapshot::RestoreError;
@@ -861,6 +862,73 @@ async fn launches_over_the_limit_together_are_all_written() {
     assert_eq!(children(&state()), ids);
     assert_eq!(state().evals().count(), ids.len());
     l.s.log.write(eval_write("later")).await.unwrap();
+}
+
+// req: RFT-002, STS-4 (request limits plan, Task 3: a periodic job that just
+// fits the log has children that do not; its launches are skipped, a forced one
+// is refused, and the log and the schedule go on)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_launch_that_is_too_large_is_skipped() {
+    let l = leading().await;
+    // In a child it stands three times, in the job twice.
+    let id = "p".repeat(1000);
+    let write = |pad: usize| {
+        let Write::Register { mut job, .. } = wide_job(&id, 1) else {
+            panic!("not a job");
+        };
+        job.r#type = "batch".into();
+        job.meta = Some(IndexMap::from([("m".to_owned(), "m".repeat(pad))]));
+        job.periodic = Some(Box::new(PeriodicConfig {
+            enabled: true,
+            spec: "* * * * *".into(),
+            spec_type: "cron".into(),
+            prohibit_overlap: true,
+            ..Default::default()
+        }));
+        Write::Register {
+            job,
+            eval_id: None,
+            submission: Submission::Discarded,
+        }
+    };
+    let half = MAX_ENTRY / 2;
+    let len = frame_len(&encode(&write(half), l.s.now(), None).unwrap()).unwrap();
+    l.s.log.write(write(half + MAX_ENTRY - len)).await.unwrap();
+
+    let next = || {
+        let of = |leader: &ronin_server::Leader| leader.periodic().next_launch("default", &id);
+        l.s.handle.read(of).unwrap()
+    };
+    for _ in 0..2 {
+        let due = next();
+        until("the launch is due", || {
+            l.s.clock.advance(Duration::from_secs(1));
+            next() > due
+        })
+        .await;
+    }
+    let state = l.s.log.reader().snapshot();
+    let forced = l.s.handle.with(|leader| {
+        l.s.clock.advance(Duration::from_secs(1));
+        leader.force_periodic(&state, "default", &id).unwrap()
+    });
+    let write_forced = Write::Forced {
+        launch: forced.clone(),
+        eval_id: "forced".into(),
+    };
+    let refused = l.s.log.write(write_forced).await;
+    assert!(matches!(refused, Err(LogError::TooLarge(_))), "{refused:?}");
+    l.s.handle.with(|leader| leader.abandon_launch(&forced));
+
+    // A smaller one is launched at its next time: none that was skipped counts
+    // as running.
+    l.s.log.write(write(1)).await.unwrap();
+    until("it is launched", || {
+        assert!(!l.outbox.is_finished(), "the log halted");
+        l.s.clock.advance(Duration::from_secs(1));
+        l.s.log.reader().snapshot().children("default", &id).count() == 1
+    })
+    .await;
 }
 
 // req: RFT-002, STS-4 (raft liveness Q5: a collection over the limit is

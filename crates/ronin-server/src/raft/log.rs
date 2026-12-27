@@ -92,7 +92,9 @@
 //!   leadership moved on does not halt it, and neither does a plan or an
 //!   evaluation write over [`MAX_ENTRY`] (raft liveness plan Q5): the next
 //!   leader would compute it again. Its ticket fails, the worker nacks, and
-//!   the broker's delivery limit ends the evaluation as failed. Launches,
+//!   the broker's delivery limit ends the evaluation as failed. A periodic
+//!   launch over it is skipped, since a child is a little larger than its
+//!   parent, and the schedule goes on (request limits plan, Task 3). Launches,
 //!   collections and ended evaluations go in several entries
 //!   ([`commit::writes_of`]); drains and deployment writes are one each, and
 //!   halt the log over the limit. A Raft that ends, unless it is shut down,
@@ -124,6 +126,7 @@ use ronin_rpc::{
     RpcConnector, StageRequest, group_hex, group_id, pool_config, unknown_method,
 };
 use ronin_state::{StateReader, StateStore};
+use ronin_structs::Job;
 use tokio::sync::OwnedMutexGuard;
 use tokio::sync::watch;
 use tokio::task::{self, JoinHandle, JoinSet};
@@ -143,7 +146,7 @@ use crate::events::EventBroker;
 use crate::log::{Log, LogError, RESTORE_PANICKED, halt, halt_when_done, halted};
 use crate::snapshot::RestoreError;
 use crate::worker::BoxFuture;
-use crate::{Leader, LeaderHandle, Leadership, node_pools};
+use crate::{Launch, Leader, LeaderHandle, Leadership, node_pools};
 
 /// What a writer waiting on a log that shuts down is answered.
 pub const SHUT_DOWN: &str = "the log shut down";
@@ -1225,8 +1228,8 @@ impl RaftLog {
 
     /// Takes the leader's writes and commits them until `stop` is
     /// cancelled or the log halts, as `LocalLog::run_outbox` does; a write
-    /// that fails halts it, unless leadership moved on or it is a worker's
-    /// and too large (module docs).
+    /// that fails halts it, unless leadership moved on or it is a worker's or
+    /// a launch and too large (module docs).
     ///
     /// # Errors
     /// [`LogError::Halted`] once the log halted, or the write that failed.
@@ -1245,17 +1248,24 @@ impl RaftLog {
             let current = self.deps.leader.read(Leader::generation) == generation;
             let writes = commit::writes_of(outbox, &*self.deps.ids);
             for write in writes.into_iter().filter(|_| current) {
-                let worker = submitted(&write);
+                let droppable = droppable(&write);
                 match self.write(write).await {
-                    Ok(_) => {}
+                    Ok(_) => {
+                        if let Some((Dropped::Launch(_), what)) = droppable {
+                            named.remove(&what);
+                        }
+                    }
                     // The next leader writes its own.
                     Err(LogError::NotLeader(_)) => break,
                     Err(e) => {
-                        if let (LogError::TooLarge(_), Some((ticket, eval))) = (&e, worker) {
-                            if let Some(line) = unwritable(&mut named, eval, &e) {
+                        if let (LogError::TooLarge(_), Some((dropped, what))) = (&e, droppable) {
+                            if let Some(line) = unwritable(&mut named, what, &e) {
                                 stderr(&line);
                             }
-                            self.deps.leader.with(|l| l.failed(ticket));
+                            self.deps.leader.with(|l| match dropped {
+                                Dropped::Worker(ticket) => l.failed(ticket),
+                                Dropped::Launch(launch) => l.abandon_launch(&launch),
+                            });
                             continue;
                         }
                         self.halt(e.to_string());
@@ -1641,29 +1651,52 @@ async fn heartbeats(
     }
 }
 
-/// The ticket and the evaluation of a write a worker submitted and waits for.
-fn submitted(write: &Write) -> Option<(Ticket, String)> {
+/// A write of the outbox that the log drops when it is too large.
+enum Dropped {
+    /// A worker's, which waits for its ticket.
+    Worker(Ticket),
+    /// A periodic launch.
+    Launch(Launch),
+}
+
+/// `write` as one that may be dropped, and what a line calls it: the evaluation
+/// of a worker, or the job of a launch.
+fn droppable(write: &Write) -> Option<(Dropped, String)> {
+    let eval = |ticket: &Ticket, id: &str| (Dropped::Worker(*ticket), format!("evaluation {id}"));
     match write {
         Write::Plan(ticket, result) | Write::PlanJobOnce(ticket, result) => {
-            Some((*ticket, result.committed.eval_id.clone()))
+            Some(eval(ticket, &result.committed.eval_id))
         }
-        Write::Evals(ticket, writes) => Some((*ticket, writes.eval_id()?.to_owned())),
+        Write::Evals(ticket, writes) => Some(eval(ticket, writes.eval_id()?)),
+        // One each (`commit::writes_of`).
+        Write::Launches(launches) => {
+            let (launch, _) = launches.first()?;
+            let Job {
+                parent_id,
+                namespace,
+                ..
+            } = &*launch.child;
+            Some((
+                Dropped::Launch(launch.clone()),
+                format!("a launch of job {parent_id:?} in namespace {namespace:?}"),
+            ))
+        }
         _ => None,
     }
 }
 
-/// How many evaluations [`unwritable`] remembers; one more, and it forgets
-/// them all.
+/// How many names [`unwritable`] remembers; one more, and it forgets them all.
 const NAMED: usize = 1024;
 
-/// The line that names `eval`, a write of which is too large; none when it was
-/// `named` already: each delivery of it fails the same way.
-fn unwritable(named: &mut BTreeSet<String>, eval: String, why: &LogError) -> Option<String> {
+/// The line that says that a write of `what` is too large; none when it was
+/// `named` already: each delivery of an evaluation fails the same way, and each
+/// launch of a job.
+fn unwritable(named: &mut BTreeSet<String>, what: String, why: &LogError) -> Option<String> {
     if named.len() == NAMED {
         named.clear();
     }
-    let line = format!("raft: evaluation {eval} cannot be written: {why}");
-    named.insert(eval).then_some(line)
+    let line = format!("raft: {what} cannot be written: {why}");
+    named.insert(what).then_some(line)
 }
 
 /// Why openraft did not write an entry: the leader to go to, or the error.
@@ -2298,7 +2331,13 @@ mod tests {
     #[test]
     fn an_unwritable_evaluation_is_named_once() {
         let mut named = BTreeSet::new();
-        let mut line = |eval: &str| unwritable(&mut named, eval.into(), &LogError::TooLarge(9));
+        let mut line = |eval: &str| {
+            unwritable(
+                &mut named,
+                format!("evaluation {eval}"),
+                &LogError::TooLarge(9),
+            )
+        };
         let why = "the write is too large for the Raft log (9 bytes, at most 16777216)";
         let of = |eval| Some(format!("raft: evaluation {eval} cannot be written: {why}"));
         assert_eq!(line("e1"), of("e1"));
@@ -2310,6 +2349,25 @@ mod tests {
             assert!(line(&format!("other{i}")).is_some());
         }
         assert_eq!(line("e1"), of("e1"));
+    }
+
+    // req: RFT-002 (request limits plan, Task 3: a launch that is too large is
+    // named by its job)
+    #[test]
+    fn a_launch_is_named_by_its_job() {
+        let launch = Launch {
+            child: Arc::new(Job {
+                id: "p/periodic-1".into(),
+                parent_id: "p".into(),
+                namespace: "default".into(),
+                ..Job::default()
+            }),
+            launch_time: jiff::Timestamp::UNIX_EPOCH,
+            forced: false,
+        };
+        let (dropped, what) = droppable(&Write::Launches(vec![(launch, "e".into())])).unwrap();
+        assert!(matches!(dropped, Dropped::Launch(l) if l.child.id == "p/periodic-1"));
+        assert_eq!(what, "a launch of job \"p\" in namespace \"default\"");
     }
 
     // req: RFT-002 (raft restore Q7: a request that panics counts as one that
