@@ -1068,7 +1068,8 @@ async fn a_storage_error_halts_the_log_with_its_cause() {
             early = Some(reason);
             break;
         }
-        if s.log.write(eval_write(&format!("e{i}"))).await.is_err() {
+        let write = tokio::time::timeout(WAIT, s.log.write(eval_write(&format!("e{i}"))));
+        if write.await.expect("the write is answered").is_err() {
             break;
         }
     }

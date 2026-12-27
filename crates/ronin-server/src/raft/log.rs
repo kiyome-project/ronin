@@ -956,7 +956,9 @@ impl RaftLog {
         }
         let halt = watch::Sender::new(None);
         let (confirm, confirmed) = watch::channel(None);
-        let follow = follow_leadership(raft.metrics(), last_log, lead, confirm, halt.clone());
+        let (metrics, log_halt) = (raft.metrics(), halt.clone());
+        let told = waiters.clone();
+        let follow = follow_leadership(metrics, last_log, lead, confirm, log_halt, told);
         tokio::spawn(follow);
         let log = Arc::new_cyclic(|this| Self {
             raft,
@@ -1593,13 +1595,15 @@ async fn next_answer<T: 'static>(asked: &mut JoinSet<T>) -> Option<(task::Id, Op
 /// last entry in its log at the start; at `None` otherwise and once the Raft
 /// stops. It changes only when leadership does. Keeps
 /// `confirm` at what each report says of its majority. A Raft that stops on
-/// an error or a panic halts the log with it (raft hardening plan Q1).
+/// an error or a panic halts the log with it (raft hardening plan Q1), and
+/// answers `waiters`.
 async fn follow_leadership(
     mut metrics: watch::Receiver<RaftMetrics<u64, BasicNode>>,
     resumed: Option<LogId<u64>>,
     lead: watch::Sender<Leadership>,
     confirm: watch::Sender<Option<Confirmed>>,
     log_halt: watch::Sender<Option<String>>,
+    waiters: Waiters,
 ) {
     loop {
         let (leading, confirmed) = {
@@ -1619,7 +1623,17 @@ async fn follow_leadership(
             let ended = metrics.borrow().running_state.clone();
             match ended.err().unwrap_or(Fatal::Panicked) {
                 Fatal::Stopped => {}
-                e => halt(&log_halt, format!("raft: {e}")),
+                e => {
+                    let reason = format!("raft: {e}");
+                    halt(&log_halt, reason.clone());
+                    // openraft can lose a message sent while it ends, and never
+                    // answer it. Its queue closed before the metrics ended: a
+                    // later write is refused, an earlier one waits here. The
+                    // calls without a waiter (`propose_group`,
+                    // `is_initialized`, `with_raft_state`, `add_learner`,
+                    // `change_membership`) can wait until the agent ends.
+                    waiters.fail_all(&LogError::Halted(reason));
+                }
             }
             return;
         }
@@ -2033,8 +2047,11 @@ mod tests {
     }
 
     /// The leadership and the halt that [`follow_leadership`] leaves behind
-    /// when the metrics of a leader end with `running_state`.
-    async fn ended_with(running_state: Result<(), Fatal<u64>>) -> (Leadership, Option<String>) {
+    /// when the metrics of a leader end with `running_state`, and what a
+    /// writer that still waits is told.
+    async fn ended_with(
+        running_state: Result<(), Fatal<u64>>,
+    ) -> (Leadership, Option<String>, Option<Outcome>) {
         let vote = Vote::new_committed(1, 1);
         let metrics = RaftMetrics {
             running_state,
@@ -2048,22 +2065,28 @@ mod tests {
         let log_halt = watch::Sender::new(None);
         let metrics = watch::channel(metrics).1;
         let confirm = watch::Sender::new(None);
-        follow_leadership(metrics, None, lead, confirm, log_halt.clone()).await;
-        (*leadership.borrow(), log_halt.borrow().clone())
+        let waiters = Waiters::default();
+        let mut outcome = waiters.register().1;
+        let told = waiters.clone();
+        follow_leadership(metrics, None, lead, confirm, log_halt.clone(), told).await;
+        let halted = log_halt.borrow().clone();
+        (*leadership.borrow(), halted, outcome.try_recv().ok())
     }
 
     // req: RFT-002 (raft hardening Q1: metrics that end without an error are
-    // those of a Raft that panicked)
+    // those of a Raft that panicked; it may have lost a write without a word)
     #[tokio::test]
     async fn a_raft_that_panics_halts_the_log() {
-        let halted = Some("raft: panicked".into());
-        assert_eq!(ended_with(Ok(())).await, (None, halted));
+        let halted = String::from("raft: panicked");
+        let told = Some(Err(LogError::Halted(halted.clone())));
+        assert_eq!(ended_with(Ok(())).await, (None, Some(halted), told));
     }
 
-    // req: RFT-002 (raft hardening Q1: a graceful stop is no halt)
+    // req: RFT-002 (raft hardening Q1: a graceful stop is no halt; the shutdown
+    // answers the writers)
     #[tokio::test]
     async fn a_raft_that_was_shut_down_halts_nothing() {
-        assert_eq!(ended_with(Err(Fatal::Stopped)).await, (None, None));
+        assert_eq!(ended_with(Err(Fatal::Stopped)).await, (None, None, None));
     }
 
     // req: SNAP-001, RFT-003 (raft hardening Q3: a disk that fills up while an
