@@ -103,6 +103,7 @@ jobs:
   coverage:
     needs: image
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     container:
       image: ${{ needs.image.outputs.ref }}
       credentials:
