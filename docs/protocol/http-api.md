@@ -497,7 +497,7 @@ What a request may grow to. A limit whose reason begins with "Nomad's" is that o
 
 What stays unlimited:
 - *Within a body of 2 MiB:* lists of strings, maps such as `Meta`, `Env` and `Volumes`, and a task's `Config`. They take memory in proportion to what is sent, but that can be much more than was sent: a list or a `Config` of small objects such as `{"a":0}` takes about 90 times its text, and a request with one about 180 times at its peak: 2 MB of `Config` took 360 MB.
-- *A plan with `Diff`.* The diff of a new job names every field of every object, so it takes several times what the job does, and the answer has up to 88 MB. A job of 2 MB with 99 997 empty checks and a `Config` of small objects took 1.4 GB, the most that was found; without `Diff` it took under 0.5 GB. Up to half as many plans as the machine has cores run at once.
+- *A plan with `Diff`.* The diff names every field of every object that is new, gone or changed, so it takes several times what the job does. A job of 2 MB with 99 997 empty checks and a `Config` of small objects took 540 MB, with an answer of 88 MB, and one against another stored job of that size 840 MB, with an answer of 144 MB, the most that was found; without `Diff` it was under 400 MB. Up to half as many plans as the machine has cores run at once.
 - *The warnings of a registration:* one line for each task and each group that has services but no `ShutdownDelay`, so up to 11 000 lines, each with the names of its task and its group.
 - *The dead children of a job.* They do not count, and stay until the garbage collection takes them, 4 h after their end.
 - *The number of patterns in a job.* One with more than 100 of them makes its evaluations slower, for each node that is looked at.

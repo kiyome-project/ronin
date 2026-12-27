@@ -308,12 +308,19 @@ def config():
 
 def full_body():
     """The most that was found for a body of 2 MB: all the objects in lists that
-    a job may have, as empty checks, and the rest of the body in a Config."""
-    checks, config = [{}] * 99_997, {"l": [{"a": 0}] * 223_000}
-    body = job("f", [{"Name": "g", "Tasks": [{**task("t"), "Services": [{"Checks": checks}], "Config": config}]}])
+    a job may have, as empty checks, and the rest of the body in a Config. Then
+    the diff with a stored job that is as large as a registration may be."""
+    full = lambda checks, config: job("f", [{"Name": "g", "Tasks": [
+        {**task("t"), "Services": [{"Checks": checks}], "Config": {"l": config}}]}])
+    body = full([{}] * 99_997, [{"a": 0}] * 223_000)
     for what, path, more in (("validate", "/v1/validate/job", {}), ("plan", "/v1/job/f/plan", {}),
                              ("plan with Diff", "/v1/job/f/plan", {"Diff": True})):
         series([(f"{what}, 99997 empty Checks and a Config", "PUT", path, as_json({"Job": body, **more}))])
+    stored, other = full([{}] * 58_000, [{"a": 0}] * 239_000), full([{"Name": "x"}] * 99_997, [{"b": 0}] * 85_000)
+    with Agent() as agent:
+        measure(agent, "register 58000 empty Checks and a Config", "PUT", "/v1/jobs", as_json({"Job": stored}))
+        agent.settle()
+        measure(agent, "plan with Diff, 99997 other Checks and a Config", "PUT", "/v1/job/f/plan", as_json({"Job": other, "Diff": True}))
 
 
 def honest_save():
