@@ -1,12 +1,12 @@
 #!/bin/sh
 # What small requests cost a ronin agent in memory and time (request limits
-# plan, Tasks 1, 2, 3, 4 and 6). Each case runs against a fresh `ronin agent -dev` on
+# plan, Tasks 1 to 6). Each case runs against a fresh `ronin agent -dev` on
 # loopback, sizes going up; a series ends when the agent was killed or went
 # over 3 GiB. Prints a Markdown table.
 #   ./dev cargo build --release --locked --package ronin
 #   MEMORY=4g ./dev devenv/scripts/limits-measure.sh [CASE...]
 # Cases (default all): empty-tasks validate-update plan-count defaults
-# object-sizes children honest-save lists config
+# object-sizes children honest-save lists config full-body
 #
 # MB are 10^6 bytes. "Before" and "after" are VmRSS, "peak" is VmHWM, the
 # kernel's own high-water mark, reset before each request through clear_refs.
@@ -22,7 +22,7 @@ bin="${CARGO_TARGET_DIR:-target}/release/ronin"
     echo "limits-measure: no $bin: ./dev cargo build --release --locked --package ronin" >&2
     exit 1
 }
-[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save lists config
+[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save lists config full-body
 python3 -I - "$bin" "$@" <<'PY'
 import gzip, hashlib, http.client, io, json, subprocess, sys, tarfile, tempfile, time
 
@@ -306,6 +306,16 @@ def config():
         series([(f'{what}, a Config of 250000 objects {{"a":0}}', method, path, body)])
 
 
+def full_body():
+    """The most that was found for a body of 2 MB: all the objects in lists that
+    a job may have, as empty checks, and the rest of the body in a Config."""
+    checks, config = [{}] * 99_997, {"l": [{"a": 0}] * 223_000}
+    body = job("f", [{"Name": "g", "Tasks": [{**task("t"), "Services": [{"Checks": checks}], "Config": config}]}])
+    for what, path, more in (("validate", "/v1/validate/job", {}), ("plan", "/v1/job/f/plan", {}),
+                             ("plan with Diff", "/v1/job/f/plan", {"Diff": True})):
+        series([(f"{what}, 99997 empty Checks and a Config", "PUT", path, as_json({"Job": body, **more}))])
+
+
 def honest_save():
     """10 000 copies of the capture's job `features`, with 3 allocations each."""
     capture = list(records(state_bin(open(CAPTURE, "rb").read())))
@@ -345,7 +355,7 @@ def honest_save():
 
 ALL = {"empty-tasks": empty_tasks, "validate-update": validate_update, "plan-count": plan_count, "defaults": defaults,
        "object-sizes": object_sizes, "children": children, "honest-save": honest_save,
-       "lists": lists, "config": config}
+       "lists": lists, "config": config, "full-body": full_body}
 unknown = [c for c in CASES if c not in ALL]
 if unknown:
     sys.exit(f"no such case: {unknown}")
