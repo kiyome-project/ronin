@@ -1305,6 +1305,27 @@ async fn fuzzy_scans_twenty_objects() {
     );
 }
 
+// req: API-002 (request limits, Task 4: the 100 best matches are kept, also
+// when they are the last of many)
+#[tokio::test]
+async fn fuzzy_keeps_the_best_of_many() {
+    let group = |i: u32| TaskGroup {
+        name: format!("grp{i:03}"),
+        ..Default::default()
+    };
+    let mut store = StateStore::new();
+    at(&mut store, 5, |t| {
+        t.upsert_job(Job {
+            task_groups: Some((0..250).rev().map(group).collect()),
+            ..job("default", "many")
+        });
+    });
+    let (matches, truncations) = fuzzy_found(&api_of(&store), "", "grp", "jobs").await;
+    let hundred: Vec<String> = (0..100).map(|i| format!("grp{i:03}")).collect();
+    assert_eq!(ids_of(&matches, "groups"), hundred);
+    assert_eq!(truncations, json!({"groups": true, "jobs": false}));
+}
+
 // req: API-002 (the Scope of every kind of fuzzy match; Q140, recorded
 // `fuzzy-alp`, `fuzzy-grp`, `fuzzy-task`, `fuzzy-svc-run`, `fuzzy-sleep`,
 // `fuzzy-emp-node-pools`, `fuzzy-app-vars`, `fuzzy-app-namespaces`; the
