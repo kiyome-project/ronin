@@ -66,6 +66,12 @@ impl Answers {
         }
     }
 
+    /// The bytes that an answer with job diffs may take, with what is held
+    /// beside it while it is made: three quarters of the budget.
+    pub(crate) fn diffs(&self) -> usize {
+        self.size / 4 * 3
+    }
+
     /// The bytes that are free.
     #[must_use]
     pub fn free(&self) -> usize {
@@ -211,6 +217,11 @@ impl Text<'_> {
     pub(crate) fn raw(&mut self, bytes: &[u8]) -> Result<(), ApiError> {
         self.write_all(bytes)
             .map_err(|_| ApiError::Busy(ERR_NO_ROOM))
+    }
+
+    /// How many bytes were written.
+    pub(crate) fn len(&self) -> usize {
+        self.bytes.len()
     }
 
     /// What was written, charged with its size.

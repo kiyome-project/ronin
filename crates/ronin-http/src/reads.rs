@@ -8,14 +8,14 @@
 
 use axum::extract::{Path, State};
 use axum::response::Response;
-use ronin_scheduler::diff::job_diff;
+use ronin_scheduler::diff::job_diff_within;
 use ronin_server::dispatch::snappy_decode;
 use ronin_state::{Snapshot, Table};
 use ronin_structs::go::Bytes;
 use std::sync::Arc;
 
 use ronin_structs::{Allocation, Deployment, Evaluation, Job, JobListStub};
-use serde::{Deserialize, Serialize, Serializer};
+use serde::Deserialize;
 
 use crate::Api;
 use crate::allocs::Stubs;
@@ -23,7 +23,7 @@ use crate::blocking::{BlockingQuery, blocking, blocking_list, blocking_object};
 use crate::jobs::NAMESPACE_ANY;
 use crate::listing::{Key, ListQuery, json_list, list_stubs};
 use crate::query::{Diffs, Meta, Query, go_bool_param};
-use crate::response::{ApiError, default_namespace, json_read, namespace};
+use crate::response::{ApiError, default_namespace, json_read, json_text, namespace};
 
 /// The query parameters of the jobs reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -99,31 +99,57 @@ pub fn decoded_payload(job: &Job) -> Option<Job> {
     })
 }
 
-/// A [`JobVersionsResponse`](ronin_structs::JobVersionsResponse) of borrowed
-/// jobs, whose diffs are made while it is written.
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
-struct VersionsBody<'a> {
-    diffs: Option<JobDiffs<'a>>,
+/// 400: the diffs of a job's versions take more than a read
+/// may have (provisional text, not in the reference).
+pub const ERR_DIFFS_TOO_LARGE: &str = "the diffs of these job versions take more memory than one read may have; read the versions without diffs, or with a diff_version, which may take less";
+
+/// The [`JobVersionsResponse`](ronin_structs::JobVersionsResponse) of
+/// `versions`, with the diffs of these pairs, an old and a new version each. A
+/// diff is made, written and freed before the next: one can take several times
+/// its two jobs. Together with what is written it stays within the room that an
+/// answer with diffs may take.
+///
+/// # Errors
+/// [`ApiError::BadRequest`] ([`ERR_DIFFS_TOO_LARGE`]); as
+/// [`Answers::json`](crate::answers::Answers::json).
+fn versions_text(
+    api: &Api,
     index: u64,
-    known_leader: bool,
-    last_contact: i64,
-    next_token: &'static str,
-    versions: Vec<&'a Job>,
-}
-
-/// The diffs of these pairs, an old and a new version each. Each diff is freed
-/// before the next is made: one can take several times its two jobs.
-struct JobDiffs<'a>(Vec<(&'a Job, &'a Job)>);
-
-impl Serialize for JobDiffs<'_> {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(
-            self.0
-                .iter()
-                .map(|(old, new)| job_diff(Some(old), new, None)),
-        )
+    versions: &[&Job],
+    diffs: Option<&[(&Job, &Job)]>,
+) -> Result<Response, ApiError> {
+    let too_large = || ApiError::BadRequest(ERR_DIFFS_TOO_LARGE.to_owned());
+    let most = diffs.map_or(usize::MAX, |_| api.answers.diffs());
+    let known_leader = api.known_leader();
+    let mut text = api.answers.text()?;
+    text.raw(br#"{"Diffs":"#)?;
+    if let Some(diffs) = diffs {
+        let mut lead = b"[";
+        for (old, new) in diffs {
+            text.raw(lead)?;
+            lead = b",";
+            let room = most.saturating_sub(text.len());
+            text.json(&job_diff_within(old, new, room).ok_or_else(too_large)?)?;
+        }
+        text.raw(if diffs.is_empty() { b"[]" } else { b"]" })?;
+    } else {
+        text.raw(b"null")?;
     }
+    let rest = format!(
+        r#","Index":{index},"KnownLeader":{known_leader},"LastContact":0,"NextToken":"","Versions":"#
+    );
+    text.raw(rest.as_bytes())?;
+    let mut lead = b"[";
+    for version in versions {
+        text.raw(lead)?;
+        lead = b",";
+        text.json(version)?;
+        if text.len() > most {
+            return Err(too_large());
+        }
+    }
+    text.raw(b"]}")?;
+    Ok(json_text(index, known_leader, text.done()))
 }
 
 /// `GET /v1/job/:job_id/versions`: the stored versions, newest first, and
@@ -132,7 +158,8 @@ impl Serialize for JobDiffs<'_> {
 ///
 /// # Errors
 /// [`ApiError::NotFound`] when no version is stored; [`ApiError::Busy`] with
-/// `diffs` and without a turn ([`plan_turn`](crate::jobs::plan_turn)).
+/// `diffs` and without a turn ([`plan_turn`](crate::jobs::plan_turn));
+/// [`ApiError::BadRequest`] ([`ERR_DIFFS_TOO_LARGE`]).
 pub async fn versions(
     State(api): State<Api>,
     Path(job_id): Path<String>,
@@ -164,7 +191,7 @@ pub async fn versions(
             });
         }
         versions.reverse();
-        let diffs = q.diffs.then(|| match q.diff_version {
+        let diffs: Option<Vec<(&Job, &Job)>> = q.diffs.then(|| match q.diff_version {
             Some(base) => {
                 let base = versions.iter().find(|v| v.version == base);
                 base.map(|base| {
@@ -179,15 +206,7 @@ pub async fn versions(
                 .map(|(new, old)| (*old, *new))
                 .collect(),
         });
-        let body = VersionsBody {
-            diffs: diffs.map(JobDiffs),
-            index,
-            known_leader: api.known_leader(),
-            last_contact: 0,
-            next_token: "",
-            versions,
-        };
-        json_read(&api, index, &body)
+        versions_text(&api, index, &versions, diffs.as_deref())
     })
     .await
 }

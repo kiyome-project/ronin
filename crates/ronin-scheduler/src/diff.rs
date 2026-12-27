@@ -33,8 +33,12 @@
 //! (request limits plan, Task 2). The wire form stays text, and only the level
 //! that is compared is parsed: as `Value`s two jobs of 2 MB took 900 MB. The
 //! objects of the diff are text too ([`ObjectText`]).
+//!
+//! What a diff takes has no bound in the size of its jobs: each field `key[i]`
+//! repeats its key. So one can be made within a room ([`job_diff_within`]).
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -103,6 +107,44 @@ const SINGULAR: &[(&str, &str)] = &[
     ("ScalingPolicies", "ScalingPolicy"),
 ];
 
+/// The bytes a diff may still take; `None` once something had no room. Nothing
+/// is added to the diff from then on, and it is not to be used.
+struct Room(Cell<Option<usize>>);
+
+impl Room {
+    fn new(bytes: usize) -> Self {
+        Self(Cell::new(Some(bytes)))
+    }
+
+    fn is_full(&self) -> bool {
+        self.0.get().is_none()
+    }
+
+    /// Whether there is room for a field with these texts, or for an object with
+    /// its name: for their JSON, and beside it for the field itself while its
+    /// object is not text yet, or for the copy of the JSON in the object around
+    /// it, whichever is more. Only one of the two is there at a time.
+    fn take(&self, name: &str, old: &str, new: &str) -> bool {
+        // The struct, and what the allocator adds to its four texts.
+        let held = size_of::<FieldDiff>() + 96 + name.len() + old.len() + new.len();
+        let json = 72 + escaped(name) + escaped(old) + escaped(new);
+        let left = self.0.get();
+        self.0
+            .set(left.and_then(|left| left.checked_sub(json + json.max(held))));
+        !self.is_full()
+    }
+}
+
+/// How many bytes `text` has in JSON, without its quotes.
+fn escaped(text: &str) -> usize {
+    let bytes = text.bytes().map(|b| match b {
+        0..=0x1f => 6,
+        b'"' | b'\\' => 2,
+        _ => 1,
+    });
+    bytes.sum()
+}
+
 /// The fields and objects in which `old` and `new` (a job, group or task;
 /// `None` for an absent side) differ, leaving out `skip`.
 #[must_use]
@@ -111,7 +153,16 @@ pub fn diff_fields<T: Serialize>(
     new: Option<&T>,
     skip: &[&str],
 ) -> (Vec<FieldDiff>, Vec<ObjectText>) {
-    walk(wire(old).as_deref(), wire(new).as_deref(), skip, true)
+    fields_within(old, new, skip, &Room::new(usize::MAX))
+}
+
+fn fields_within<T: Serialize>(
+    old: Option<&T>,
+    new: Option<&T>,
+    skip: &[&str],
+    room: &Room,
+) -> (Vec<FieldDiff>, Vec<ObjectText>) {
+    walk(wire(old).as_deref(), wire(new).as_deref(), skip, true, room)
 }
 
 /// `Edited` when anything differs, otherwise `None`.
@@ -134,9 +185,28 @@ pub fn job_diff(
     new: &Job,
     updates: Option<&IndexMap<String, Option<DesiredUpdates>>>,
 ) -> JobDiff {
+    diff_in(&Room::new(usize::MAX), old, new, updates)
+}
+
+/// [`job_diff`] of two stored jobs, or `None` when it would take more than
+/// `bytes` with its JSON; it is given up as soon as it does. That does not count
+/// the wire forms of the jobs, which follow their size.
+#[must_use]
+pub fn job_diff_within(old: &Job, new: &Job, bytes: usize) -> Option<JobDiff> {
+    let room = Room::new(bytes);
+    let diff = diff_in(&room, Some(old), new, None);
+    (!room.is_full()).then_some(diff)
+}
+
+fn diff_in(
+    room: &Room,
+    old: Option<&Job>,
+    new: &Job,
+    updates: Option<&IndexMap<String, Option<DesiredUpdates>>>,
+) -> JobDiff {
     let mut skip = vec!["ID", "TaskGroups"];
     skip.extend(REGISTRATION_FIELDS);
-    let (fields, objects) = diff_fields(old, Some(new), &skip);
+    let (fields, objects) = fields_within(old, Some(new), &skip, room);
     let groups: Vec<TaskGroupDiff> = by_name(
         old.and_then(|j| j.task_groups.as_deref()),
         new.task_groups.as_deref(),
@@ -145,7 +215,7 @@ pub fn job_diff(
     .into_iter()
     .map(|(name, o, n)| {
         let planned = updates.and_then(|u| u.get(name)).and_then(Option::as_ref);
-        group_diff(name, o, n, planned)
+        group_diff(name, o, n, planned, room)
     })
     .collect();
     let groups_same = groups.iter().all(|g| g.r#type == DIFF_NONE);
@@ -168,8 +238,9 @@ fn group_diff(
     old: Option<&TaskGroup>,
     new: Option<&TaskGroup>,
     planned: Option<&DesiredUpdates>,
+    room: &Room,
 ) -> TaskGroupDiff {
-    let (mut fields, objects) = diff_fields(old, new, &["Name", "Tasks"]);
+    let (mut fields, objects) = fields_within(old, new, &["Name", "Tasks"], room);
     for f in fields.iter_mut().filter(|f| f.name == "Count") {
         let count = |v: &str| v.parse::<i64>().unwrap_or(0);
         f.annotations = match count(&f.new).cmp(&count(&f.old)) {
@@ -184,7 +255,7 @@ fn group_diff(
         |t| &t.name,
     )
     .into_iter()
-    .map(|(name, o, n)| task_diff(name, o, n))
+    .map(|(name, o, n)| task_diff(name, o, n, room))
     .collect();
     let mut r#type = side_type(old.is_some(), new.is_some(), &fields, &objects);
     if r#type == DIFF_NONE && tasks.iter().any(|t| t.r#type != DIFF_NONE) {
@@ -209,8 +280,8 @@ fn group_diff(
     }
 }
 
-fn task_diff(name: &str, old: Option<&Task>, new: Option<&Task>) -> TaskDiff {
-    let (fields, objects) = diff_fields(old, new, &["Name"]);
+fn task_diff(name: &str, old: Option<&Task>, new: Option<&Task>, room: &Room) -> TaskDiff {
+    let (fields, objects) = fields_within(old, new, &["Name"], room);
     let r#type = side_type(old.is_some(), new.is_some(), &fields, &objects);
     let forced = match r#type.as_str() {
         DIFF_ADDED => Some(FORCES_CREATE),
@@ -320,6 +391,7 @@ fn walk(
     new: Option<&RawValue>,
     skip: &[&str],
     top: bool,
+    room: &Room,
 ) -> (Vec<FieldDiff>, Vec<ObjectText>) {
     let (old, new) = (members(old), members(new));
     let mut keys: Vec<&String> = old.keys().chain(new.keys()).collect();
@@ -335,6 +407,7 @@ fn walk(
             top,
             &mut fields,
             &mut objects,
+            room,
         );
     }
     fields.sort_by(|a, b| a.name.cmp(&b.name));
@@ -343,6 +416,7 @@ fn walk(
 }
 
 /// Adds what `key` contributes on both sides.
+#[allow(clippy::too_many_arguments, reason = "one level of `walk`")]
 fn entry(
     key: &str,
     old: Option<&RawValue>,
@@ -350,6 +424,7 @@ fn entry(
     top: bool,
     fields: &mut Vec<FieldDiff>,
     objects: &mut Vec<ObjectText>,
+    room: &Room,
 ) {
     if FLAT_MAPS.contains(&key) {
         let (o, n) = (members(old), members(new));
@@ -362,49 +437,59 @@ fn entry(
                 &format!("{key}[{k}]"),
                 &text(o.get(k)),
                 &text(n.get(k)),
+                room,
             ));
         }
         return;
     }
     match (kind(old), kind(new)) {
         (Kind::Absent, Kind::Absent) => {}
-        (Kind::Scalar(o), Kind::Scalar(n)) => fields.extend(field(key, &o, &n)),
-        (Kind::Absent, Kind::Scalar(n)) => fields.extend(field(key, "", &n)),
-        (Kind::Scalar(o), Kind::Absent) => fields.extend(field(key, &o, "")),
+        (Kind::Scalar(o), Kind::Scalar(n)) => fields.extend(field(key, &o, &n, room)),
+        (Kind::Absent, Kind::Scalar(n)) => fields.extend(field(key, "", &n, room)),
+        (Kind::Scalar(o), Kind::Absent) => fields.extend(field(key, &o, "", room)),
         (o @ (Kind::Absent | Kind::Object), n @ (Kind::Absent | Kind::Object)) => {
             let present = |k: &Kind<'_>, v| matches!(k, Kind::Object).then_some(v).flatten();
-            objects.extend(object(key, present(&o, old), present(&n, new)));
+            objects.extend(object(key, present(&o, old), present(&n, new), room));
         }
         (o @ (Kind::Absent | Kind::Scalars(_)), n @ (Kind::Absent | Kind::Scalars(_))) => {
             let (o, n) = (scalars_of(o), scalars_of(n));
             if top {
-                objects.extend(scalar_set(key, &o, &n));
+                objects.extend(scalar_set(key, &o, &n, room));
             } else {
                 for i in 0..o.len().max(n.len()) {
+                    // The name of the next one may be long.
+                    if room.is_full() {
+                        break;
+                    }
                     let at = |l: &[String]| l.get(i).cloned().unwrap_or_default();
-                    fields.extend(field(&format!("{key}[{i}]"), &at(&o), &at(&n)));
+                    fields.extend(field(&format!("{key}[{i}]"), &at(&o), &at(&n), room));
                 }
             }
         }
         (o @ (Kind::Absent | Kind::Objects(_)), n @ (Kind::Absent | Kind::Objects(_))) => {
-            objects.extend(object_list(&singular(key), objects_of(&o), objects_of(&n)));
+            objects.extend(object_list(
+                &singular(key),
+                objects_of(&o),
+                objects_of(&n),
+                room,
+            ));
         }
         // The kinds differ: the old one goes, the new one comes.
         (_, _) => {
-            entry(key, old, None, top, fields, objects);
-            entry(key, None, new, top, fields, objects);
+            entry(key, old, None, top, fields, objects, room);
+            entry(key, None, new, top, fields, objects, room);
         }
     }
 }
 
-fn field(name: &str, old: &str, new: &str) -> Option<FieldDiff> {
+fn field(name: &str, old: &str, new: &str, room: &Room) -> Option<FieldDiff> {
     let kind = match (old.is_empty(), new.is_empty()) {
         _ if old == new => return None,
         (true, _) => DIFF_ADDED,
         (_, true) => DIFF_DELETED,
         _ => DIFF_EDITED,
     };
-    Some(FieldDiff {
+    room.take(name, old, new).then(|| FieldDiff {
         r#type: kind.to_owned(),
         name: name.to_owned(),
         old: old.to_owned(),
@@ -414,10 +499,15 @@ fn field(name: &str, old: &str, new: &str) -> Option<FieldDiff> {
 }
 
 /// The object `name` of `old` and `new`; `None` when unchanged.
-fn object(name: &str, old: Option<&RawValue>, new: Option<&RawValue>) -> Option<ObjectText> {
-    let (fields, objects) = walk(old, new, &[], false);
+fn object(
+    name: &str,
+    old: Option<&RawValue>,
+    new: Option<&RawValue>,
+    room: &Room,
+) -> Option<ObjectText> {
+    let (fields, objects) = walk(old, new, &[], false, room);
     let r#type = side_type(old.is_some(), new.is_some(), &fields, &objects);
-    (r#type != DIFF_NONE).then(|| {
+    (r#type != DIFF_NONE && room.take(name, "", "")).then(|| {
         ObjectDiff {
             r#type,
             name: name.to_owned(),
@@ -428,7 +518,7 @@ fn object(name: &str, old: Option<&RawValue>, new: Option<&RawValue>) -> Option<
     })
 }
 
-fn scalar_set(name: &str, old: &[String], new: &[String]) -> Option<ObjectText> {
+fn scalar_set(name: &str, old: &[String], new: &[String], room: &Room) -> Option<ObjectText> {
     // Empty values are absent.
     let present =
         |l: &[String]| -> Vec<String> { l.iter().filter(|v| !v.is_empty()).cloned().collect() };
@@ -438,17 +528,17 @@ fn scalar_set(name: &str, old: &[String], new: &[String]) -> Option<ObjectText> 
     let mut fields: Vec<FieldDiff> = new
         .iter()
         .filter(|v| !in_old.contains(v))
-        .filter_map(|v| field(name, "", v))
+        .filter_map(|v| field(name, "", v, room))
         .chain(
             old.iter()
                 .filter(|v| !in_new.contains(v))
-                .filter_map(|v| field(name, v, "")),
+                .filter_map(|v| field(name, v, "", room)),
         )
         .collect();
     fields.sort_by(|a, b| (&a.r#type, &a.old, &a.new).cmp(&(&b.r#type, &b.old, &b.new)));
     fields.dedup();
     let r#type = side_type(!old.is_empty(), !new.is_empty(), &fields, &[]);
-    (r#type != DIFF_NONE).then(|| {
+    (r#type != DIFF_NONE && room.take(name, "", "")).then(|| {
         ObjectDiff {
             r#type,
             name: name.to_owned(),
@@ -461,11 +551,11 @@ fn scalar_set(name: &str, old: &[String], new: &[String]) -> Option<ObjectText> 
 
 /// One object per element only one side has; equal ones match one to one, the
 /// first ones first.
-fn object_list(name: &str, old: &[&RawValue], new: &[&RawValue]) -> Vec<ObjectText> {
+fn object_list(name: &str, old: &[&RawValue], new: &[&RawValue], room: &Room) -> Vec<ObjectText> {
     if old.is_empty() || new.is_empty() {
         // Nothing can match, and the sorting takes long.
-        let old = old.iter().filter_map(|o| object(name, Some(o), None));
-        let new = new.iter().filter_map(|n| object(name, None, Some(n)));
+        let old = old.iter().filter_map(|o| object(name, Some(o), None, room));
+        let new = new.iter().filter_map(|n| object(name, None, Some(n), room));
         return old.chain(new).collect();
     }
     // Of each value: how many of `new` have no match yet, and how many have.
@@ -480,13 +570,13 @@ fn object_list(name: &str, old: &[&RawValue], new: &[&RawValue]) -> Vec<ObjectTe
                 *free -= 1;
                 *matched += 1;
             }
-            _ => out.extend(object(name, Some(o), None)),
+            _ => out.extend(object(name, Some(o), None, room)),
         }
     }
     for n in new {
         match counts.get_mut(&sorted(n)) {
             Some((_, matched)) if *matched > 0 => *matched -= 1,
-            _ => out.extend(object(name, None, Some(n))),
+            _ => out.extend(object(name, None, Some(n), room)),
         }
     }
     out

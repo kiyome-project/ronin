@@ -407,9 +407,10 @@ mod jobs {
     use indexmap::IndexMap;
     use ronin_scheduler::diff::{
         DIFF_ADDED, DIFF_DELETED, DIFF_EDITED, DIFF_NONE, REGISTRATION_FIELDS, job_diff,
+        job_diff_within,
     };
     use ronin_structs::{DesiredUpdates, Job, JobDiff, Resources, Task, TaskGroup};
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     fn task(name: &str, command: &str) -> Task {
         Task {
@@ -426,6 +427,82 @@ mod jobs {
             })),
             ..Default::default()
         }
+    }
+
+    /// A job whose task has this `Config`.
+    fn with_config(config: Value) -> Job {
+        let task = Task {
+            config: serde_json::from_value(config).unwrap(),
+            ..task("t", "")
+        };
+        with_groups(Some(vec![group("g", 1, Some(vec![task]))]))
+    }
+
+    /// `value` in `levels` objects.
+    fn deep(levels: usize, value: Value) -> Value {
+        (0..levels).fold(value, |inside, _| json!({"d": inside}))
+    }
+
+    // req: SCH-006, API-002 (request limits plan, "Done when": what a diff takes
+    // is counted while it is made, whatever its shape: no less than its JSON and a
+    // copy of it)
+    #[test]
+    fn a_diff_has_room_for_twice_its_json() {
+        let items = |item: Value| Value::Array(vec![item; 2000]);
+        let long = "k".repeat(500);
+        let odd = "\u{1}\"\\".repeat(20);
+        for (what, old, new) in [
+            (
+                "fields",
+                json!({"l": items(json!(0))}),
+                json!({"m": items(json!(0))}),
+            ),
+            (
+                "objects",
+                json!({"l": items(json!({"a": 0}))}),
+                json!({"l": items(json!({"b": 0}))}),
+            ),
+            (
+                "empty objects",
+                json!({"l": items(json!({"a": {}}))}),
+                json!({}),
+            ),
+            (
+                "long names",
+                json!({&long: items(json!(0))}),
+                json!({&long: items(json!({}))}),
+            ),
+            ("escaped", json!({&odd: items(json!(&odd))}), json!({})),
+            (
+                "deep",
+                deep(50, items(json!({"a": 0}))),
+                deep(50, items(json!({"b": 0}))),
+            ),
+        ] {
+            let (old, new) = (with_config(old), with_config(new));
+            let diff = job_diff(Some(&old), &new, None);
+            let json = serde_json::to_string(&diff).unwrap();
+            assert!(json.len() > 100_000, "{what}");
+            assert!(
+                job_diff_within(&old, &new, usize::MAX) == Some(diff),
+                "{what}"
+            );
+            // The job, its group and its task have some 400 bytes of their own.
+            let twice = 2 * (json.len() - 400);
+            assert!(job_diff_within(&old, &new, twice).is_none(), "{what}");
+            assert!(job_diff_within(&old, &new, 12 * twice).is_some(), "{what}");
+        }
+    }
+
+    // req: SCH-006, API-002 (the same: a diff that would be 100 000 times one long
+    // name is given up at once)
+    #[test]
+    fn a_diff_without_room_is_given_up() {
+        let list = json!({"k".repeat(1_000_000): vec![0; 100_000]});
+        let started = std::time::Instant::now();
+        let diff = job_diff_within(&with_config(json!({})), &with_config(list), 50_000_000);
+        assert!(diff.is_none());
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
     fn group(name: &str, count: i64, tasks: Option<Vec<Task>>) -> TaskGroup {

@@ -11,6 +11,8 @@ mod common;
 
 use axum::http::StatusCode;
 use common::{get, matches_recording, recorded_state, text};
+use ronin_http::reads::ERR_DIFFS_TOO_LARGE;
+use ronin_state::StateStore;
 use serde_json::Value;
 
 // req: API-002 (the recorded job)
@@ -128,6 +130,52 @@ async fn versions_with_diffs() {
         json(api, "/v1/job/fixture-jobs/versions?diffs=true").await["Diffs"],
         serde_json::json!([])
     );
+}
+
+// req: API-002 (request limits plan, "Done when": the versions with their diffs
+// have three quarters of the room of all answers; over it the read is refused,
+// and holds nothing any more)
+#[tokio::test]
+async fn versions_with_too_large_diffs_are_refused() {
+    use ronin_http::answers::Answers;
+    let config = |name: &str| serde_json::json!({name: vec![0; 1000]});
+    let mut store = StateStore::new();
+    let mut txn = store.txn(5).unwrap();
+    for version in 0..3 {
+        let name = if version % 2 == 0 { "l" } else { "m" };
+        let job = serde_json::json!({"ID": "f", "TaskGroups": [{"Name": "g", "Tasks": [
+            {"Name": "t", "Driver": "raw_exec", "Config": config(name)},
+        ]}]});
+        let mut job = ronin_jobspec::canonical::canonicalize(&job, "global").unwrap();
+        job.version = version;
+        txn.upsert_job_version(job);
+    }
+    txn.commit();
+    let read = async |size, query: &str| {
+        let answers = Answers::new(size);
+        let api = ronin_http::Api {
+            answers: answers.clone(),
+            ..common::api(&store)
+        };
+        let r = get(api, &format!("/v1/job/f/versions{query}")).await;
+        let (status, text) = (r.status(), text(r).await);
+        assert_eq!(answers.free(), size, "{query}");
+        (status, text)
+    };
+    let (all, by_one) = ("?diffs=true", "?diffs=true&diff_version=1");
+    let (status, whole) = read(8_000_000, all).await;
+    assert_eq!(status, StatusCode::OK);
+    // One diff has some 150 KB and takes 610 beside what is written: there is
+    // room for the first, not for the second.
+    assert!(whole.len() > 300_000, "{}", whole.len());
+    let refused = (StatusCode::BAD_REQUEST, ERR_DIFFS_TOO_LARGE.to_owned());
+    for query in [all, by_one] {
+        assert_eq!(read(900_000, query).await, refused, "{query}");
+    }
+    assert_eq!(read(900_000, "").await.0, StatusCode::OK);
+    // Version 0 is like version 2, and nothing is to be told of the third.
+    let (status, _) = read(1_000_000, "?diffs=true&diff_version=0").await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 // req: API-004 (a job is read in the query's namespace)
