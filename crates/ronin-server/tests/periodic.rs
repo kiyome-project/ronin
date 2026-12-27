@@ -1084,3 +1084,70 @@ fn a_forced_launch_without_room_is_refused() {
     d.tick(&full);
     assert_eq!(d.take_notices().len(), 1, "launched since");
 }
+
+// req: spec 05 §3, API-003 (a launch counts as on its way until its child is
+// committed or its parent stopped or gone, also when no timer ran between that
+// and the child's removal or the parent's return; another schedule keeps it)
+#[test]
+fn a_launch_does_not_count_after_its_commit() {
+    type Step<'a> = &'a dyn Fn(&mut Leader, &Job);
+    let p = job(
+        "report",
+        Some(PeriodicConfig {
+            prohibit_overlap: true,
+            ..cron("0 * * * *")
+        }),
+    );
+    let stopped = Job {
+        stop: true,
+        ..p.clone()
+    };
+    let later = job(
+        "report",
+        Some(PeriodicConfig {
+            prohibit_overlap: true,
+            ..cron("30 * * * *")
+        }),
+    );
+    let s = state(vec![p.clone()]);
+    let cases: [(&str, Step<'_>, usize); 4] = [
+        (
+            "the child came and went",
+            &|l, child| {
+                l.job_committed(child.clone(), 11);
+                l.job_removed("default", &child.id, 12);
+            },
+            1,
+        ),
+        (
+            "the parent was stopped and is back",
+            &|l, _| {
+                l.job_committed(stopped.clone(), 11);
+                l.job_committed(p.clone(), 12);
+            },
+            1,
+        ),
+        (
+            "the parent was removed and is back",
+            &|l, _| {
+                l.job_removed("default", "report", 11);
+                l.job_committed(p.clone(), 12);
+            },
+            1,
+        ),
+        (
+            "the schedule changed",
+            &|l, _| l.job_committed(later.clone(), 11),
+            0,
+        ),
+    ];
+    for (what, step, launches) in cases {
+        let (mut l, clock) = leader();
+        l.establish(&s);
+        let forced = l.force_periodic(&s, "default", "report").unwrap();
+        step(&mut l, &forced.child);
+        clock.advance(Duration::from_secs(3600));
+        l.tick_with(&s);
+        assert_eq!(l.take_outbox().launches.len(), launches, "{what}");
+    }
+}

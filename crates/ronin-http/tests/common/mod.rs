@@ -754,3 +754,40 @@ pub fn recorder_normalize(
     };
     walk.value(None, recording);
 }
+
+/// The job `id`, of the kind of `more`, over a store whose summary counts
+/// `short` children fewer than the most there is room for; one of them has the
+/// idempotency token `tok`.
+pub fn nearly_full(id: &str, more: &serde_json::Value, short: u64) -> StateStore {
+    let mut raw = serde_json::json!({"ID": id, "Name": id, "Type": "batch", "Datacenters": ["*"],
+        "TaskGroups": [{"Name": "g", "Tasks": [{"Name": "t", "Driver": "raw_exec"}]}]});
+    raw.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    let job = ronin_jobspec::canonical::canonicalize(&raw, "global").unwrap();
+    let mut store = StateStore::new();
+    let empty = store.reader().snapshot();
+    let size = ronin_server::dispatch::room_within(&empty, &job, 1, 0)
+        .unwrap_err()
+        .size;
+    let mut txn = store.txn(10).unwrap();
+    txn.upsert_job(ronin_structs::Job {
+        id: format!("{id}/dispatch-1-early"),
+        parent_id: id.into(),
+        dispatched: true,
+        dispatch_idempotency_token: "tok".into(),
+        ..job.clone()
+    });
+    txn.upsert_job_summary(ronin_structs::JobSummary {
+        job_id: id.into(),
+        namespace: "default".into(),
+        children: Some(Box::new(ronin_structs::JobChildrenSummary {
+            running: i64::try_from(ronin_server::dispatch::MAX_CHILDREN / size - short).unwrap(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    });
+    txn.upsert_job(job);
+    txn.commit();
+    store
+}

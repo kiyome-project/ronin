@@ -53,7 +53,7 @@
 //! child job (creating its evaluation). Each launch is asked for once; the
 //! writer retries a failed write.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -269,8 +269,10 @@ pub struct PeriodicDispatcher {
     tracked: HashMap<Key, Tracked>,
     queue: BTreeSet<(Timestamp, Key)>,
     launches: Vec<Launch>,
-    /// Launched children not in the state yet: child key → parent ID.
-    pending: HashMap<Key, String>,
+    /// Launched children not in the state yet: parent key → their IDs. One goes
+    /// when its commit, or its parent's stop or removal, is reported; the state
+    /// alone does not tell a child that came and went since the last look.
+    pending: HashMap<Key, HashSet<String>>,
     /// Lines for the operator.
     notices: Vec<String>,
 }
@@ -309,12 +311,18 @@ impl PeriodicDispatcher {
     }
 
     /// The job was registered or changed. A job that launches periodically
-    /// is (re)scheduled from now; any other stops being tracked.
+    /// is (re)scheduled from now; any other stops being tracked. A child is no
+    /// longer on its way, nor is one of a parent that stopped (its write skips
+    /// it).
     pub fn upsert(&mut self, job: Arc<Job>) {
         if !self.enabled {
             return;
         }
+        self.arrived(&job);
         let key = (job.namespace.clone(), job.id.clone());
+        if job.stop {
+            self.pending.remove(&key);
+        }
         // Same schedule: keep the next launch, even one that is due now.
         if let Some(tracked) = self.tracked.get_mut(&key)
             && tracked.job.periodic == job.periodic
@@ -324,7 +332,7 @@ impl PeriodicDispatcher {
             return;
         }
         let full = self.tracked.get(&key).is_some_and(|t| t.full);
-        self.remove(&key.0, &key.1);
+        self.untrack(&key);
         let Some(schedule) = schedule_of(&job) else {
             return;
         };
@@ -344,8 +352,21 @@ impl PeriodicDispatcher {
     /// The job was deregistered.
     pub fn remove(&mut self, namespace: &str, job_id: &str) {
         let key = (namespace.to_owned(), job_id.to_owned());
-        if let Some(Tracked { next: Some(at), .. }) = self.tracked.remove(&key) {
-            self.queue.remove(&(at, key));
+        self.pending.remove(&key);
+        self.untrack(&key);
+    }
+
+    fn untrack(&mut self, key: &Key) {
+        if let Some(Tracked { next: Some(at), .. }) = self.tracked.remove(key) {
+            self.queue.remove(&(at, key.clone()));
+        }
+    }
+
+    /// `child` is no longer on its way.
+    fn arrived(&mut self, child: &Job) {
+        let parent = (child.namespace.clone(), child.parent_id.clone());
+        if let Some(children) = self.pending.get_mut(&parent) {
+            children.remove(&child.id);
         }
     }
 
@@ -396,7 +417,7 @@ impl PeriodicDispatcher {
                 let overlap = job.periodic.as_deref().is_some_and(|p| p.prohibit_overlap)
                     && self.running_child(state, &job);
                 // Forced in the same second: that launch is this one.
-                if !overlap && !self.exists(state, &job.namespace, &child_id(&job, at)) {
+                if !overlap && !self.exists(state, &job, &child_id(&job, at)) {
                     match room_for_child(state, &job, self.on_the_way(&job)) {
                         Ok(()) => self.launch(&job, at, false),
                         Err(full) => self.skip(&key, &full),
@@ -437,7 +458,7 @@ impl PeriodicDispatcher {
         }
         let now = self.clock.now();
         let id = child_id(job, now);
-        if self.exists(state, namespace, &id) {
+        if self.exists(state, job, &id) {
             return Err(ForceError::Exists(id));
         }
         room_for_child(state, job, self.on_the_way(job))?;
@@ -479,14 +500,14 @@ impl PeriodicDispatcher {
             version: 0,
             ..parent.clone()
         });
-        self.pending.insert(
-            (child.namespace.clone(), child.id.clone()),
-            parent.id.clone(),
-        );
         let key = (parent.namespace.clone(), parent.id.clone());
         if let Some(tracked) = self.tracked.get_mut(&key) {
             tracked.full = false;
         }
+        self.pending
+            .entry(key)
+            .or_default()
+            .insert(child.id.clone());
         Launch {
             child,
             launch_time: at,
@@ -494,11 +515,10 @@ impl PeriodicDispatcher {
         }
     }
 
-    /// Forgets `launch` (forced, its write failed or was dropped): it no
+    /// Forgets `launch` (its write failed or was dropped): it no
     /// longer counts as on its way.
     pub fn abandon(&mut self, launch: &Launch) {
-        self.pending
-            .remove(&(launch.child.namespace.clone(), launch.child.id.clone()));
+        self.arrived(&launch.child);
     }
 
     /// Takes the launches collected so far.
@@ -514,23 +534,29 @@ impl PeriodicDispatcher {
     /// Forgets pending launches that reached the state, and those whose
     /// parent was stopped or purged (their writes skip them).
     fn prune(&mut self, state: &State) {
-        self.pending.retain(|(ns, id), parent| {
-            state.job(ns, id).is_none() && state.job(ns, parent).is_some_and(|p| !p.stop)
+        self.pending.retain(|(ns, parent), children| {
+            children.retain(|id| state.job(ns, id).is_none());
+            !children.is_empty() && state.job(ns, parent).is_some_and(|p| !p.stop)
         });
     }
 
-    /// Whether the child job exists or is on its way.
-    fn exists(&self, state: &State, namespace: &str, id: &str) -> bool {
-        state.job(namespace, id).is_some()
+    /// Whether the child `id` of `parent` exists or is on its way.
+    fn exists(&self, state: &State, parent: &Job, id: &str) -> bool {
+        state.job(&parent.namespace, id).is_some()
             || self
-                .pending
-                .contains_key(&(namespace.to_owned(), id.to_owned()))
+                .children_on_the_way(parent)
+                .is_some_and(|children| children.contains(id))
+    }
+
+    fn children_on_the_way(&self, parent: &Job) -> Option<&HashSet<String>> {
+        self.pending
+            .get(&(parent.namespace.clone(), parent.id.clone()))
     }
 
     /// How many children of `parent` are on their way.
     fn on_the_way(&self, parent: &Job) -> u64 {
-        let of = |((ns, _), p): (&Key, &String)| *ns == parent.namespace && *p == parent.id;
-        self.pending.iter().map(|child| u64::from(of(child))).sum()
+        self.children_on_the_way(parent)
+            .map_or(0, |children| children.len() as u64)
     }
 
     /// Whether a child of `parent` is on its way or not dead yet.

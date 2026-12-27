@@ -602,6 +602,27 @@ async fn the_leader_answers_a_forwarded_request() {
     assert_eq!(String::from_utf8(bad.body).unwrap(), "invalid HTTP method");
 }
 
+// req: WIRE-004, API-003 (request limits plan Q5: through a follower a dispatch
+// without room is the leader's 429 with its text)
+#[tokio::test]
+async fn a_dispatch_without_room_through_a_follower() {
+    let store = common::nearly_full("p", &serde_json::json!({"ParameterizedJob": {}}), 0);
+    let (leader, _, _) = common::leading_over(store);
+    let request = HttpRequest {
+        method: "POST".into(),
+        path_and_query: "/v1/job/p/dispatch".into(),
+        body: b"{}".to_vec(),
+        ..HttpRequest::default()
+    };
+    let f = leader_answers(Ok(Local::new(leader).answer(request).await));
+    let body = serde_json::json!({});
+    let r = common::send(api_with(&f), "POST", "/v1/job/p/dispatch", &body).await;
+    assert_eq!(forwarded(&f), 1);
+    assert_eq!(r.status(), 429);
+    let text = common::text(r).await;
+    assert!(text.contains("children that are not dead"), "{text}");
+}
+
 /// A forwarded `GET path`.
 fn get_req(path: &str) -> HttpRequest {
     HttpRequest {

@@ -16,15 +16,14 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use common::{
-    hold, json_of, leading_over, recording, send, text, writable_api, writable_api_with_pools,
+    hold, json_of, leading_over, nearly_full, recording, send, text, writable_api,
+    writable_api_with_pools,
 };
 use ronin_http::Api;
 use ronin_http::jobs::{ERR_PLANS_BUSY, PLAN_WAIT, plan_turn};
 use ronin_server::commit::{ERR_SCALE_DEPLOYMENT, Submission, Write};
-use ronin_server::dispatch::{MAX_CHILDREN, room_within};
 use ronin_server::log::{LocalLog, Log};
 use ronin_state::StateStore;
-use ronin_structs::{Job, JobChildrenSummary, JobSummary};
 use serde_json::{Value, json};
 
 /// Whether `got` is `want`, where a placeholder of the recording stands for
@@ -450,44 +449,12 @@ async fn a_stored_job_over_the_limits_still_works() {
     assert_eq!(read["Stop"], true);
 }
 
-/// The job `id`, of the kind of `more`, over a store whose summary counts
-/// `short` children fewer than the most there is room for; one of them has the
-/// idempotency token `tok`.
-fn nearly_full(id: &str, more: &Value, short: u64) -> StateStore {
-    let mut raw = json!({"ID": id, "Name": id, "Type": "batch", "Datacenters": ["*"],
-        "TaskGroups": [{"Name": "g", "Tasks": [{"Name": "t", "Driver": "raw_exec"}]}]});
-    raw.as_object_mut()
-        .unwrap()
-        .extend(more.as_object().unwrap().clone());
-    let job = ronin_jobspec::canonical::canonicalize(&raw, "global").unwrap();
-    let mut store = StateStore::new();
-    let empty = store.reader().snapshot();
-    let size = room_within(&empty, &job, 1, 0).unwrap_err().size;
-    let mut txn = store.txn(10).unwrap();
-    txn.upsert_job(Job {
-        id: format!("{id}/dispatch-1-early"),
-        parent_id: id.into(),
-        dispatched: true,
-        dispatch_idempotency_token: "tok".into(),
-        ..job.clone()
-    });
-    txn.upsert_job_summary(JobSummary {
-        job_id: id.into(),
-        namespace: "default".into(),
-        children: Some(Box::new(JobChildrenSummary {
-            running: i64::try_from(MAX_CHILDREN / size - short).unwrap(),
-            ..Default::default()
-        })),
-        ..Default::default()
-    });
-    txn.upsert_job(job);
-    txn.commit();
-    store
-}
-
 fn parameterized(short: u64) -> StateStore {
-    let config = json!({"ParameterizedJob": {"Payload": "forbidden"}});
-    nearly_full("p", &config, short)
+    nearly_full(
+        "p",
+        &json!({"ParameterizedJob": {"Payload": "forbidden"}}),
+        short,
+    )
 }
 
 /// Whether `text` is the refusal of a job without room for another child.

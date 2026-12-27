@@ -206,7 +206,7 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 
 **Interfaces:**
 - Consumes: `limits::MAX_NAME`; `State::children(ns, id)`.
-- Produces: `ronin_server::dispatch::room_for_child(state: &State, parent: &Job) -> Result<(), ChildrenFull>`, used by dispatch, launch and force.
+- Produces: `ronin_server::dispatch::room_for_child(state: &State, parent: &Job, on_the_way: u64) -> Result<(), ChildrenFull>`, used by dispatch, launch and force.
 
 - [ ] **Step 0: What Task 2's review left**, a commit of its own:
   - `http-api.md`, "Limits", and the comment in `ronin-scheduler/src/constraint.rs`: the 100 compiled patterns hold for each matcher, and a placement has two, so it can hold 2 GiB;
