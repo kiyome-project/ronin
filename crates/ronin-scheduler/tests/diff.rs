@@ -900,6 +900,33 @@ fn elements_match_in_any_order_of_their_members() {
     assert_eq!(objects.len(), 2);
 }
 
+// req: SCH-006 (a job restored from an archive keeps the order of its keys; in
+// another order it is no change, also where a value shows as JSON)
+#[test]
+fn values_shown_as_json_match_in_any_order_of_their_members() {
+    let task = |config: &str| -> Task {
+        serde_json::from_str(&format!(r#"{{"Config": {config}}}"#)).unwrap()
+    };
+    for (one, other) in [
+        (
+            r#"{"l": [[{"b": 1, "a": 2}]]}"#,
+            r#"{"l": [[{"a": 2, "b": 1}]]}"#,
+        ),
+        (
+            r#"{"Meta": {"k": {"b": 1, "a": 2}}}"#,
+            r#"{"Meta": {"k": {"a": 2, "b": 1}}}"#,
+        ),
+    ] {
+        let (one, other) = (task(one), task(other));
+        let texts = [&one, &other].map(|t| serde_json::to_string(t).unwrap());
+        assert_ne!(texts[0], texts[1]);
+        assert_eq!(diff_fields(Some(&one), Some(&other), &[]), (vec![], vec![]));
+        let (_, objects) = diff_fields(None, Some(&one), &[]);
+        let fields = objects[0].fields.as_ref().unwrap();
+        assert!(fields[0].new.contains(r#"{"a":2,"b":1}"#), "{fields:?}");
+    }
+}
+
 // req: SCH-006 (a job of the state may nest deeper than a JSON reader goes)
 #[test]
 fn deep_elements_match_too() {
@@ -911,6 +938,9 @@ fn deep_elements_match_too() {
     let (fields, objects) = diff_fields(Some(&one), Some(&both), &[]);
     assert!(fields.is_empty());
     assert_eq!(objects.len(), 2);
+    let deep_too = (0..200).fold(json!(2), |v, _| json!({"a": v}));
+    let (_, objects) = diff_fields(Some(&one), Some(&json!({"l": [deep_too]})), &[]);
+    assert_eq!(objects.len(), 2, "they differ");
     let (_, objects) = diff_fields(None, Some(&one), &[]);
     let text = serde_json::to_string(&objects).unwrap();
     assert_eq!(text.matches(r#""Name":"a""#).count(), 200);

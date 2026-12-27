@@ -288,6 +288,7 @@ fn kind(v: Option<&RawValue>) -> Kind<'_> {
 fn render(v: &RawValue) -> String {
     match v.get() {
         "null" => String::new(),
+        text if text.starts_with(['[', '{']) => sorted(v).into_owned(),
         text => serde_json::from_str(text).unwrap_or_else(|_| text.to_owned()),
     }
 }
@@ -299,7 +300,11 @@ fn members(v: Option<&RawValue>) -> BTreeMap<String, &RawValue> {
 }
 
 /// `v` with the members of each object in it sorted, so equal values have equal
-/// text. One too deep to read is a task's `Config`, which is sorted already.
+/// text.
+///
+/// shortcut: one of more than 128 levels, which `serde_json` does not read, keeps
+/// its order. A submitted job is sorted and has fewer; one restored from an archive
+/// may show a change that is none. To lift it, sort without recursion.
 fn sorted(v: &RawValue) -> Cow<'_, str> {
     let text = v.get();
     match serde_json::from_str::<Value>(text).map(|v| v.to_string()) {
