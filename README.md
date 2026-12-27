@@ -2,9 +2,24 @@
 
 A clean-room reimplementation of the Nomad workload orchestrator in Rust. The goal is compatibility with Nomad 2.0.x at the HTTP API, jobspec, CLI and client↔server wire level, with a server-rendered web UI built on Tabler and htmx 4.
 
-> **Status: Phase 0 (foundations).** The repository contains the dev environment, workspace, quality gates and tooling. No Nomad-compatible functionality exists yet: that work starts after the clean-room protocol documents and the legal sign-off ([OQ-01](docs/spec/12-decisions.md)).
+> **Status: Phase 1 (control plane), in development.** ronin runs as a single server or as a cluster, takes jobs and schedules them. It cannot run them yet: there is no client, so allocations stay queued. It is not ready for production.
 
 ronin is an independent project. It is not affiliated with or endorsed by HashiCorp or IBM. "Nomad" is a trademark of HashiCorp, used here only to describe compatibility.
+
+## What works, and what does not
+
+| Area | State |
+|---|---|
+| Servers | Raft cluster with a persistent log, leader forwarding, gossip membership, autopilot's dead-server cleanup, snapshot save and restore (also of Nomad 2.0.7 snapshots) |
+| Scheduling | Service, batch, system and sysbatch jobs; periodic and parameterized jobs; deployments; job plans |
+| HTTP API | Jobs, evaluations, allocations, nodes, deployments, variables, search, event stream, metrics and operator routes, with blocking queries and filters. [http-api.md](docs/protocol/http-api.md) has the details and the known differences |
+| CLI | `job`, `node`, `alloc status`, `eval`, `status`, `server`, `operator raft`. Job files in JSON only (`-json`) |
+| Next | HCL2 job files |
+| Not started | The client and task drivers (Phase 2); ACLs, workload identity and the web UI's pages (Phase 3); Consul, Vault, CSI and federation (Phase 4); agent configuration files |
+
+The [roadmap](docs/spec/11-roadmap.md) lists the phases and what each must prove. Compatibility is checked by replaying scenarios recorded against Nomad 2.0.7.
+
+**Security:** the agent has no ACLs and no TLS yet. Let only trusted clients reach its HTTP port (4646), and only the other servers its RPC port (4647).
 
 ## Getting started
 
@@ -12,9 +27,34 @@ The only prerequisite is [Podman](https://podman.io/) ≥ 6.1. On macOS or Windo
 
 ```sh
 ./dev image pull      # pull the dev image pinned in devenv/image.lock
+./dev shell           # shell inside the dev container
+```
+
+In that shell, build ronin, start a development agent and register a job:
+
+```sh
+cargo build -p ronin
+alias ronin="$CARGO_TARGET_DIR/debug/ronin"
+ronin agent -dev &
+
+cat > /tmp/hello.json <<'EOF'
+{"Job": {"ID": "hello", "Type": "service", "Datacenters": ["dc1"],
+  "TaskGroups": [{"Name": "web", "Count": 2,
+    "Tasks": [{"Name": "server", "Driver": "docker", "Config": {"image": "nginx:alpine"}}]}]}}
+EOF
+ronin job run -json -detach /tmp/hello.json
+ronin job status hello          # two allocations queued: there is no client to run them
+```
+
+`-dev` keeps everything in memory. A server that keeps its state runs with `-server -data-dir=<dir> -bootstrap-expect=<n>`, and finds the others with `-retry-join=<address>`; `ronin agent --help` lists all flags.
+
+## Development
+
+```sh
 ./dev test            # run all tests
 ./dev cov             # coverage with the CI gates
-./dev shell           # shell inside the dev container
+./dev compat-api      # replay the recorded HTTP API scenarios
+./dev compat-cli      # replay the recorded CLI scenarios
 ./dev --help          # all commands
 ```
 
@@ -23,13 +63,15 @@ The only prerequisite is [Podman](https://podman.io/) ≥ 6.1. On macOS or Windo
 | Path | Contents |
 |---|---|
 | [docs/spec/](docs/spec/README.md) | The specification: scope, architecture, compatibility, testing, roadmap |
+| [docs/protocol/](docs/protocol/) | How Nomad 2.0.7 behaves on the outside, and where ronin differs |
 | [docs/adr/](docs/adr/) | Architecture decision records |
 | `crates/` | The Cargo workspace (one crate per component, see [spec 03](docs/spec/03-architecture.md)) |
+| `fixtures/` | Scenarios and recordings of Nomad 2.0.7 for the API, the CLI and the scheduler |
 | `xtask/`, `xtask.toml` | Repository tooling: the shared `kiyome-xtask` gates (`cargo xtask layers`, `coverage-gate`, `exemptions`, `trace`, `similarity`, …) and ronin's own commands |
 | `devenv/` | Dev environment: pinned image digest and tool versions, compose profiles, scripts |
 | `dev` | The dev wrapper script, shared with kiyome-crates |
 
-Protocol-neutral crates (`kiyome-core`, `kiyome-codec`, …; `kiyome-raft` is added when ronin wires Raft), the dev image and `./dev` live in [kiyome-crates](https://github.com/kiyome-project/kiyome-crates) and are shared with unsu ([ADR-0016](docs/adr/0016-shared-crates.md)).
+Protocol-neutral crates (`kiyome-core`, `kiyome-codec`, `kiyome-raft`, `kiyome-gossip`, …), the dev image and `./dev` live in [kiyome-crates](https://github.com/kiyome-project/kiyome-crates) and are shared with unsu ([ADR-0016](docs/adr/0016-shared-crates.md)).
 
 ## Contributing
 
