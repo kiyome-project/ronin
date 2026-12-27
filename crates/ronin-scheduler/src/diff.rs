@@ -31,13 +31,15 @@
 //! A registration makes this diff while its log entry is applied, on every
 //! server and at each replay, so no list costs the square of its length
 //! (request limits plan, Task 2). The wire form stays text, and only the level
-//! that is compared is parsed: as `Value`s two jobs of 2 MB took 900 MB.
+//! that is compared is parsed: as `Value`s two jobs of 2 MB took 900 MB. The
+//! objects of the diff are text too ([`ObjectText`]).
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use indexmap::IndexMap;
+use ronin_structs::object_text::ObjectText;
 use ronin_structs::{
     DesiredUpdates, DiffType, FieldDiff, Job, JobDiff, ObjectDiff, Task, TaskDiff, TaskGroup,
     TaskGroupDiff,
@@ -108,13 +110,13 @@ pub fn diff_fields<T: Serialize>(
     old: Option<&T>,
     new: Option<&T>,
     skip: &[&str],
-) -> (Vec<FieldDiff>, Vec<ObjectDiff>) {
+) -> (Vec<FieldDiff>, Vec<ObjectText>) {
     walk(wire(old).as_deref(), wire(new).as_deref(), skip, true)
 }
 
 /// `Edited` when anything differs, otherwise `None`.
 #[must_use]
-pub fn diff_type(fields: &[FieldDiff], objects: &[ObjectDiff]) -> DiffType {
+pub fn diff_type(fields: &[FieldDiff], objects: &[ObjectText]) -> DiffType {
     if fields.is_empty() && objects.is_empty() {
         DIFF_NONE
     } else {
@@ -249,7 +251,7 @@ fn by_name<'a, T>(
 }
 
 /// `Added`, `Deleted` or the type of the contents.
-fn side_type(old: bool, new: bool, fields: &[FieldDiff], objects: &[ObjectDiff]) -> DiffType {
+fn side_type(old: bool, new: bool, fields: &[FieldDiff], objects: &[ObjectText]) -> DiffType {
     match (old, new) {
         (false, true) => DIFF_ADDED.to_owned(),
         (true, false) => DIFF_DELETED.to_owned(),
@@ -318,7 +320,7 @@ fn walk(
     new: Option<&RawValue>,
     skip: &[&str],
     top: bool,
-) -> (Vec<FieldDiff>, Vec<ObjectDiff>) {
+) -> (Vec<FieldDiff>, Vec<ObjectText>) {
     let (old, new) = (members(old), members(new));
     let mut keys: Vec<&String> = old.keys().chain(new.keys()).collect();
     keys.sort();
@@ -347,7 +349,7 @@ fn entry(
     new: Option<&RawValue>,
     top: bool,
     fields: &mut Vec<FieldDiff>,
-    objects: &mut Vec<ObjectDiff>,
+    objects: &mut Vec<ObjectText>,
 ) {
     if FLAT_MAPS.contains(&key) {
         let (o, n) = (members(old), members(new));
@@ -412,18 +414,21 @@ fn field(name: &str, old: &str, new: &str) -> Option<FieldDiff> {
 }
 
 /// The object `name` of `old` and `new`; `None` when unchanged.
-fn object(name: &str, old: Option<&RawValue>, new: Option<&RawValue>) -> Option<ObjectDiff> {
+fn object(name: &str, old: Option<&RawValue>, new: Option<&RawValue>) -> Option<ObjectText> {
     let (fields, objects) = walk(old, new, &[], false);
     let r#type = side_type(old.is_some(), new.is_some(), &fields, &objects);
-    (r#type != DIFF_NONE).then(|| ObjectDiff {
-        r#type,
-        name: name.to_owned(),
-        fields: non_empty(fields),
-        objects: non_empty(objects),
+    (r#type != DIFF_NONE).then(|| {
+        ObjectDiff {
+            r#type,
+            name: name.to_owned(),
+            fields: non_empty(fields),
+            objects: non_empty(objects),
+        }
+        .into()
     })
 }
 
-fn scalar_set(name: &str, old: &[String], new: &[String]) -> Option<ObjectDiff> {
+fn scalar_set(name: &str, old: &[String], new: &[String]) -> Option<ObjectText> {
     // Empty values are absent.
     let present =
         |l: &[String]| -> Vec<String> { l.iter().filter(|v| !v.is_empty()).cloned().collect() };
@@ -443,17 +448,20 @@ fn scalar_set(name: &str, old: &[String], new: &[String]) -> Option<ObjectDiff> 
     fields.sort_by(|a, b| (&a.r#type, &a.old, &a.new).cmp(&(&b.r#type, &b.old, &b.new)));
     fields.dedup();
     let r#type = side_type(!old.is_empty(), !new.is_empty(), &fields, &[]);
-    (r#type != DIFF_NONE).then(|| ObjectDiff {
-        r#type,
-        name: name.to_owned(),
-        fields: non_empty(fields),
-        objects: None,
+    (r#type != DIFF_NONE).then(|| {
+        ObjectDiff {
+            r#type,
+            name: name.to_owned(),
+            fields: non_empty(fields),
+            objects: None,
+        }
+        .into()
     })
 }
 
 /// One object per element only one side has; equal ones match one to one, the
 /// first ones first.
-fn object_list(name: &str, old: &[&RawValue], new: &[&RawValue]) -> Vec<ObjectDiff> {
+fn object_list(name: &str, old: &[&RawValue], new: &[&RawValue]) -> Vec<ObjectText> {
     if old.is_empty() || new.is_empty() {
         // Nothing can match, and the sorting takes long.
         let old = old.iter().filter_map(|o| object(name, Some(o), None));
@@ -494,13 +502,9 @@ fn singular(key: &str) -> String {
         )
 }
 
-/// By name, then type, then JSON text, which is made once for each object that
-/// shares its name and type.
-fn sort_objects(objects: &mut [ObjectDiff]) {
-    objects.sort_by(|a, b| (&a.name, &a.r#type).cmp(&(&b.name, &b.r#type)));
-    for run in objects.chunk_by_mut(|a, b| (&a.name, &a.r#type) == (&b.name, &b.r#type)) {
-        run.sort_by_cached_key(|o| serde_json::to_string(o).unwrap_or_default());
-    }
+/// By name, then type, then JSON text.
+fn sort_objects(objects: &mut [ObjectText]) {
+    objects.sort_by(|a, b| (&a.name, &a.r#type, a.json()).cmp(&(&b.name, &b.r#type, b.json())));
 }
 
 fn scalars_of(k: Kind<'_>) -> Vec<String> {

@@ -29,6 +29,7 @@ pub use kiyome_gotypes::duration;
 pub mod generated;
 
 pub mod numa;
+pub mod object_text;
 pub mod variable;
 
 pub use generated::*;

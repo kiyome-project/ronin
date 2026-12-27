@@ -369,6 +369,7 @@ async fn a_filter_stops_at_the_next_page() {
         per_page: Some(per_page),
         next_token: token.map(str::to_owned),
         reverse,
+        ..ListQuery::default()
     };
     let k = |key: &str| Some(key.to_owned());
     for (query, want) in [

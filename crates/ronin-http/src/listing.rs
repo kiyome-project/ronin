@@ -57,6 +57,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{Instant, timeout_at};
 
 use crate::answers::{Answers, Held};
+use crate::jobs::plan_turn;
 use crate::query::{Reverse, go_bool_param};
 use crate::response::{ApiError, json_text};
 
@@ -97,6 +98,11 @@ pub struct ListQuery {
     /// Lists in the opposite order.
     #[serde(deserialize_with = "go_bool_param::<Reverse, _>")]
     pub reverse: bool,
+    /// Whether the answer holds job diffs, which a route says, not the client:
+    /// it takes the turn of a plan, as it needs as much memory
+    /// ([`plan_turn`](crate::jobs::plan_turn)).
+    #[serde(skip)]
+    pub diffs: bool,
 }
 
 /// An item's position in its list. Keys of one list compare as tuples.
@@ -278,13 +284,14 @@ impl<'a> Listing<'a> {
     /// `query`, once it has its turn; its page takes its room from `answers`.
     ///
     /// # Errors
-    /// As [`Turn::take`].
+    /// As [`Turn::take`]; as [`plan_turn`] for one with diffs.
     pub async fn of(query: &'a ListQuery, answers: &'a Answers) -> Result<Self, ApiError> {
         let filter = match query.filter.as_deref() {
             None | Some("") => None,
             Some(filter) => Some((filter, Turn::take().await?)),
         };
         let build = match filter {
+            None if query.diffs => Some(plan_turn().await?),
             None => BUILDS.acquire().await.ok(),
             Some(_) => None,
         };

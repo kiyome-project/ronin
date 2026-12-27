@@ -4029,7 +4029,7 @@ pub struct JobDiff {
     pub id: String,
     /// Wire key `Objects`, Go type `[]*ObjectDiff`.
     #[serde(rename = "Objects")]
-    pub objects: Option<Vec<ObjectDiff>>,
+    pub objects: Option<Vec<crate::object_text::ObjectText>>,
     /// Wire key `TaskGroups`, Go type `[]*TaskGroupDiff`.
     #[serde(rename = "TaskGroups")]
     pub task_groups: Option<Vec<TaskGroupDiff>>,
@@ -6491,7 +6491,7 @@ pub struct ObjectDiff {
     pub name: String,
     /// Wire key `Objects`, Go type `[]*ObjectDiff`.
     #[serde(rename = "Objects")]
-    pub objects: Option<Vec<ObjectDiff>>,
+    pub objects: Option<Vec<crate::object_text::ObjectText>>,
     /// Wire key `Type`, Go type `DiffType`.
     #[serde(rename = "Type")]
     pub r#type: DiffType,
@@ -8254,7 +8254,7 @@ pub struct TaskDiff {
     pub name: String,
     /// Wire key `Objects`, Go type `[]*ObjectDiff`.
     #[serde(rename = "Objects")]
-    pub objects: Option<Vec<ObjectDiff>>,
+    pub objects: Option<Vec<crate::object_text::ObjectText>>,
     /// Wire key `Type`, Go type `DiffType`.
     #[serde(rename = "Type")]
     pub r#type: DiffType,
@@ -8573,7 +8573,7 @@ pub struct TaskGroupDiff {
     pub name: String,
     /// Wire key `Objects`, Go type `[]*ObjectDiff`.
     #[serde(rename = "Objects")]
-    pub objects: Option<Vec<ObjectDiff>>,
+    pub objects: Option<Vec<crate::object_text::ObjectText>>,
     /// Wire key `Tasks`, Go type `[]*TaskDiff`.
     #[serde(rename = "Tasks")]
     pub tasks: Option<Vec<TaskDiff>>,

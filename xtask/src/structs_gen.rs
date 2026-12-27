@@ -1,6 +1,6 @@
 //! `structs-gen`: [`kiyome_xtask::structs_gen`] plus ronin's Rust types for
 //! the fields whose wire form no Go type of the generator expresses
-//! (ADR-0014). Each override names its struct, the field as generated and
+//! (ADR-0014), or that would take too much memory. Each override names its struct, the field as generated and
 //! its replacement; a schema change that moves the field fails the run.
 
 use std::path::Path;
@@ -10,12 +10,22 @@ use kiyome_xtask::schema::Schema;
 use kiyome_xtask::structs_gen::{Codec, render, rustfmt};
 
 /// (struct, field as generated, field as ronin types it).
-const FIELD_TYPES: &[(&str, &str, &str)] = &[(
-    // Raw bytes in msgpack, a number list in JSON (schema overlay evidence).
-    "NumaTopology",
-    "    pub nodes: Option<Bytes>,\n",
-    "    pub nodes: Option<crate::numa::NumaNodes>,\n",
-)];
+const FIELD_TYPES: &[(&str, &str, &str)] = &[
+    (
+        // Raw bytes in msgpack, a number list in JSON (schema overlay evidence).
+        "NumaTopology",
+        "    pub nodes: Option<Bytes>,\n",
+        "    pub nodes: Option<crate::numa::NumaNodes>,\n",
+    ),
+    ("JobDiff", OBJECTS, OBJECT_TEXTS),
+    ("TaskGroupDiff", OBJECTS, OBJECT_TEXTS),
+    ("TaskDiff", OBJECTS, OBJECT_TEXTS),
+    ("ObjectDiff", OBJECTS, OBJECT_TEXTS),
+];
+
+const OBJECTS: &str = "    pub objects: Option<Vec<ObjectDiff>>,\n";
+/// Texts take less memory than structs.
+const OBJECT_TEXTS: &str = "    pub objects: Option<Vec<crate::object_text::ObjectText>>,\n";
 
 /// The generated module with [`FIELD_TYPES`] applied.
 ///

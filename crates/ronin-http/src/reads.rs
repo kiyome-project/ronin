@@ -14,8 +14,8 @@ use ronin_state::Table;
 use ronin_structs::go::Bytes;
 use std::sync::Arc;
 
-use ronin_structs::{Allocation, Deployment, Evaluation, Job, JobListStub, JobVersionsResponse};
-use serde::Deserialize;
+use ronin_structs::{Allocation, Deployment, Evaluation, Job, JobListStub};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::Api;
 use crate::allocs::Stubs;
@@ -97,23 +97,55 @@ pub fn decoded_payload(job: &Job) -> Option<Job> {
     })
 }
 
+/// A [`JobVersionsResponse`](ronin_structs::JobVersionsResponse) of borrowed
+/// jobs, whose diffs are made while it is written.
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct VersionsBody<'a> {
+    diffs: Option<JobDiffs<'a>>,
+    index: u64,
+    known_leader: bool,
+    last_contact: i64,
+    next_token: &'static str,
+    versions: Vec<&'a Job>,
+}
+
+/// The diffs of these pairs, an old and a new version each. Each diff is freed
+/// before the next is made: one can take several times its two jobs.
+struct JobDiffs<'a>(Vec<(&'a Job, &'a Job)>);
+
+impl Serialize for JobDiffs<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(
+            self.0
+                .iter()
+                .map(|(old, new)| job_diff(Some(old), new, None)),
+        )
+    }
+}
+
 /// `GET /v1/job/:job_id/versions`: the stored versions, newest first, and
 /// with `diffs` how each differs (plan Q10), at the newest version's
 /// `ModifyIndex`.
 ///
 /// # Errors
-/// [`ApiError::NotFound`] when no version is stored.
+/// [`ApiError::NotFound`] when no version is stored; [`ApiError::Busy`] with
+/// `diffs` and without a turn ([`plan_turn`](crate::jobs::plan_turn)).
 pub async fn versions(
     State(api): State<Api>,
     Path(job_id): Path<String>,
     Query(q): Query<ReadQuery>,
     Query(b): Query<BlockingQuery>,
 ) -> Result<Response, ApiError> {
-    blocking(&api, &b, &[Table::JobVersion], |state| {
+    let l = ListQuery {
+        diffs: q.diffs,
+        ..ListQuery::default()
+    };
+    blocking_list(&api, &b, &l, &[Table::JobVersion], |state, _| {
         let index = read_index(state, &[Table::JobVersion]);
-        let mut versions: Vec<Job> = state
+        let mut versions: Vec<&Job> = state
             .job_versions(&q.namespace, &job_id)
-            .map(|j| j.as_ref().clone())
+            .map(AsRef::as_ref)
             .collect();
         if versions.is_empty() {
             return Err(ApiError::NotFound {
@@ -135,26 +167,24 @@ pub async fn versions(
             Some(base) => {
                 let base = versions.iter().find(|v| v.version == base);
                 base.map(|base| {
-                    versions
-                        .iter()
-                        .filter(|v| v.version != base.version)
-                        .map(|v| job_diff(Some(base), v, None))
-                        .collect()
+                    let others = versions.iter().filter(|v| v.version != base.version);
+                    others.map(|v| (*base, *v)).collect()
                 })
                 .unwrap_or_default()
             }
             None => versions
                 .iter()
                 .zip(versions.iter().skip(1))
-                .map(|(new, old)| job_diff(Some(old), new, None))
+                .map(|(new, old)| (*old, *new))
                 .collect(),
         });
-        let body = JobVersionsResponse {
-            versions: Some(versions),
-            diffs,
+        let body = VersionsBody {
+            diffs: diffs.map(JobDiffs),
             index,
             known_leader: api.known_leader(),
-            ..Default::default()
+            last_contact: 0,
+            next_token: "",
+            versions,
         };
         json_read(&api, index, &body)
     })

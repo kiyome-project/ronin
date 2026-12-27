@@ -12,6 +12,7 @@
 use ronin_scheduler::diff::{
     DIFF_ADDED, DIFF_DELETED, DIFF_EDITED, DIFF_NONE, diff_fields, diff_type,
 };
+use ronin_structs::object_text::ObjectText;
 use ronin_structs::{FieldDiff, ObjectDiff, Task};
 use serde_json::{Value, json};
 
@@ -29,6 +30,12 @@ fn fields_of(old: &Value, new: &Value) -> Vec<FieldDiff> {
     let (fields, objects) = diff_fields(Some(old), Some(new), &[]);
     assert!(objects.is_empty(), "{objects:?}");
     fields
+}
+
+/// The fields of `o`, read from its text.
+fn fields_in(o: &ObjectText) -> Vec<FieldDiff> {
+    let o: ObjectDiff = serde_json::from_str(o.json()).unwrap();
+    o.fields.unwrap()
 }
 
 // req: SCH-006 (diff values render as text)
@@ -105,7 +112,8 @@ fn nested_objects_are_objects() {
             name: "Update".into(),
             fields: Some(vec![field(DIFF_EDITED, "MaxParallel", "1", "2")]),
             objects: None,
-        }]
+        }
+        .into()]
     );
     let (_, objects) = diff_fields(
         Some(&json!({})),
@@ -121,19 +129,23 @@ fn nested_objects_are_objects() {
                 field(DIFF_ADDED, "CPU", "", "50"),
                 field(DIFF_ADDED, "Cores", "", "0"),
             ]),
-            objects: Some(vec![ObjectDiff {
-                r#type: DIFF_ADDED.into(),
-                name: "Inner".into(),
-                fields: Some(vec![field(DIFF_ADDED, "A", "", "b")]),
-                objects: None,
-            }]),
-        }]
+            objects: Some(vec![
+                ObjectDiff {
+                    r#type: DIFF_ADDED.into(),
+                    name: "Inner".into(),
+                    fields: Some(vec![field(DIFF_ADDED, "A", "", "b")]),
+                    objects: None,
+                }
+                .into()
+            ]),
+        }
+        .into()]
     );
     let (_, objects) = diff_fields(Some(&json!({"Update": {"MaxParallel": 1}})), None, &[]);
     assert_eq!(objects[0].r#type, DIFF_DELETED);
     assert_eq!(
-        objects[0].fields,
-        Some(vec![field(DIFF_DELETED, "MaxParallel", "1", "")])
+        fields_in(&objects[0]),
+        vec![field(DIFF_DELETED, "MaxParallel", "1", "")]
     );
 }
 
@@ -175,7 +187,8 @@ fn config_arrays_flatten_by_index() {
                 field(DIFF_ADDED, "args[2]", "", "x"),
             ]),
             objects: None,
-        }]
+        }
+        .into()]
     );
 }
 
@@ -198,7 +211,8 @@ fn scalar_lists_are_sets() {
                 field(DIFF_DELETED, "Datacenters", "c", ""),
             ]),
             objects: None,
-        }]
+        }
+        .into()]
     );
     let (_, objects) = diff_fields(Some(&json!({})), Some(&json!({"Datacenters": ["*"]})), &[]);
     assert_eq!(objects[0].r#type, DIFF_ADDED);
@@ -219,13 +233,8 @@ fn object_lists_match_by_equality() {
     let summary: Vec<(&str, &str, String)> = objects
         .iter()
         .map(|o| {
-            let rt = o
-                .fields
-                .as_ref()
-                .unwrap()
-                .iter()
-                .find(|f| f.name == "RTarget")
-                .unwrap();
+            let fields = fields_in(o);
+            let rt = fields.iter().find(|f| f.name == "RTarget").unwrap();
             (
                 o.name.as_str(),
                 o.r#type.as_str(),
@@ -287,7 +296,7 @@ fn repeated_objects_match_one_to_one() {
         let got: Vec<(&str, String, String)> = objects
             .iter()
             .map(|o| {
-                let f = &o.fields.as_ref().unwrap()[0];
+                let f = &fields_in(o)[0];
                 (o.r#type.as_str(), f.old.clone(), f.new.clone())
             })
             .collect();
@@ -320,7 +329,7 @@ fn diff_type_follows_the_contents() {
         fields: None,
         objects: None,
     };
-    assert_eq!(diff_type(&[], &[o]), DIFF_EDITED);
+    assert_eq!(diff_type(&[], &[o.into()]), DIFF_EDITED);
 }
 
 mod jobs {
@@ -681,7 +690,7 @@ mod jobs {
         let t = &d.task_groups.as_ref().unwrap()[0].tasks.as_ref().unwrap()[1];
         let config = &t.objects.as_ref().unwrap()[0];
         assert_eq!(config.name, "Config");
-        assert_eq!(config.fields.as_ref().unwrap()[0].new, "/bin/bash");
+        assert_eq!(super::fields_in(config)[0].new, "/bin/bash");
     }
 
     // req: SCH-006 (a renamed group is removed and added)
@@ -817,9 +826,9 @@ fn same_objects_sort_by_contents() {
         Some(&json!({"Constraints": [{"RTarget": "b"}, {"RTarget": "a"}]})),
         &[],
     );
-    let targets: Vec<&str> = objects
+    let targets: Vec<String> = objects
         .iter()
-        .map(|o| o.fields.as_ref().unwrap()[0].new.as_str())
+        .map(|o| fields_in(o)[0].new.clone())
         .collect();
     assert_eq!(targets, ["a", "b"]);
 }
@@ -841,11 +850,11 @@ fn empty_values_in_a_list_are_absent() {
         &[],
     );
     assert_eq!(
-        objects[0].fields,
-        Some(vec![
+        fields_in(&objects[0]),
+        vec![
             field(DIFF_ADDED, "Datacenters", "", "b"),
             field(DIFF_DELETED, "Datacenters", "a", ""),
-        ])
+        ]
     );
 }
 
@@ -859,13 +868,8 @@ fn changed_blocks_keep_their_order() {
     let summary: Vec<(String, String)> = objects
         .iter()
         .map(|o| {
-            let rt = o
-                .fields
-                .as_ref()
-                .unwrap()
-                .iter()
-                .find(|f| f.name == "RTarget")
-                .unwrap();
+            let fields = fields_in(o);
+            let rt = fields.iter().find(|f| f.name == "RTarget").unwrap();
             (o.r#type.clone(), format!("{}{}", rt.old, rt.new))
         })
         .collect();
@@ -922,7 +926,7 @@ fn values_shown_as_json_match_in_any_order_of_their_members() {
         assert_ne!(texts[0], texts[1]);
         assert_eq!(diff_fields(Some(&one), Some(&other), &[]), (vec![], vec![]));
         let (_, objects) = diff_fields(None, Some(&one), &[]);
-        let fields = objects[0].fields.as_ref().unwrap();
+        let fields = fields_in(&objects[0]);
         assert!(fields[0].new.contains(r#"{"a":2,"b":1}"#), "{fields:?}");
     }
 }

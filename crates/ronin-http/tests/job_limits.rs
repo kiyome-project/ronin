@@ -84,8 +84,8 @@ async fn a_plan_without_a_node_answers_as_recorded() {
 }
 
 // req: SCH-006, API-003 (Q4: half the machine's cores make plans at once; a
-// plan without a turn answers 503 after 10 s, other routes answer meanwhile,
-// and a turn comes back; the turns are the process's, and nextest gives this
+// plan without a turn answers 503 after 10 s, and so do the versions of a job with
+// their diffs; other routes answer meanwhile, and a turn comes back; the turns are the process's, and nextest gives this
 // test one of its own)
 #[tokio::test(start_paused = true)]
 async fn plans_take_turns() {
@@ -111,14 +111,21 @@ async fn plans_take_turns() {
         ("GET", "/v1/jobs"),
         ("PUT", "/v1/validate/job"),
         ("PUT", "/v1/jobs"),
+        ("GET", "/v1/job/j/versions"),
     ] {
         let r = send(api.clone(), method, uri, &body).await;
         assert_eq!(r.status(), StatusCode::OK, "{uri}");
     }
     assert_eq!(started.elapsed(), Duration::ZERO);
+    let diffs = || common::get(api.clone(), "/v1/job/j/versions?diffs=true");
+    let r = diffs().await;
+    assert_eq!(started.elapsed(), PLAN_WAIT);
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(text(r).await, ERR_PLANS_BUSY);
     held.pop();
     for _ in 0..3 {
         assert_eq!(plan().await.status(), StatusCode::OK);
+        assert_eq!(diffs().await.status(), StatusCode::OK);
     }
 }
 
