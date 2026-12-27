@@ -27,8 +27,13 @@
 //!   update (Q59);
 //! - a group's `Updates` are its planned `DesiredTGUpdates`, non-zero and
 //!   sorted by key (Q60).
+//!
+//! A registration makes this diff while its log entry is applied, on every
+//! server and at each replay, so no list costs the square of its length
+//! (request limits plan, Task 2).
 
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use indexmap::IndexMap;
 use ronin_structs::{
@@ -223,23 +228,22 @@ fn wire<T: Serialize>(v: Option<&T>) -> Option<Value> {
     v.and_then(|v| serde_json::to_value(v).ok())
 }
 
-/// The items of `old` and `new` paired by name, sorted by name.
+/// The items of `old` and `new` paired by name, sorted by name; of several with
+/// one name, the first.
 fn by_name<'a, T>(
     old: Option<&'a [T]>,
     new: Option<&'a [T]>,
     name: impl Fn(&'a T) -> &'a String,
 ) -> Vec<(&'a str, Option<&'a T>, Option<&'a T>)> {
     let (old, new) = (old.unwrap_or_default(), new.unwrap_or_default());
-    let mut names: Vec<&String> = old.iter().chain(new).map(&name).collect();
-    names.sort();
-    names.dedup();
-    names
-        .into_iter()
-        .map(|n| {
-            let find = |l: &'a [T]| l.iter().find(|x| name(x) == n);
-            (n.as_str(), find(old), find(new))
-        })
-        .collect()
+    let mut pairs = BTreeMap::<&str, (Option<&T>, Option<&T>)>::new();
+    for x in old {
+        pairs.entry(name(x)).or_default().0.get_or_insert(x);
+    }
+    for x in new {
+        pairs.entry(name(x)).or_default().1.get_or_insert(x);
+    }
+    pairs.into_iter().map(|(n, (o, w))| (n, o, w)).collect()
 }
 
 /// `Added`, `Deleted` or the type of the contents.
@@ -305,7 +309,7 @@ fn walk(
         );
     }
     fields.sort_by(|a, b| a.name.cmp(&b.name));
-    objects.sort_by(object_order);
+    sort_objects(&mut objects);
     (fields, objects)
 }
 
@@ -395,13 +399,15 @@ fn scalar_set(name: &str, old: &[String], new: &[String]) -> Option<ObjectDiff> 
     let present =
         |l: &[String]| -> Vec<String> { l.iter().filter(|v| !v.is_empty()).cloned().collect() };
     let (old, new) = (present(old), present(new));
+    let (in_old, in_new): (HashSet<&String>, HashSet<&String>) =
+        (old.iter().collect(), new.iter().collect());
     let mut fields: Vec<FieldDiff> = new
         .iter()
-        .filter(|v| !old.contains(v))
+        .filter(|v| !in_old.contains(v))
         .filter_map(|v| field(name, "", v))
         .chain(
             old.iter()
-                .filter(|v| !new.contains(v))
+                .filter(|v| !in_new.contains(v))
                 .filter_map(|v| field(name, v, "")),
         )
         .collect();
@@ -416,22 +422,30 @@ fn scalar_set(name: &str, old: &[String], new: &[String]) -> Option<ObjectDiff> 
     })
 }
 
-/// One object per element only one side has.
+/// One object per element only one side has; equal ones match one to one, the
+/// first ones first.
 fn object_list(name: &str, old: &[Value], new: &[Value]) -> Vec<ObjectDiff> {
-    let mut unmatched: Vec<&Value> = new.iter().collect();
+    // Of each value: how many of `new` have no match yet, and how many have.
+    let mut counts = HashMap::<&Value, (usize, usize)>::new();
+    for n in new {
+        counts.entry(n).or_default().0 += 1;
+    }
     let mut out = Vec::new();
     for o in old {
-        if let Some(i) = unmatched.iter().position(|n| *n == o) {
-            unmatched.remove(i);
-        } else {
-            out.extend(object(name, Some(o), None));
+        match counts.get_mut(o) {
+            Some((free, matched)) if *free > 0 => {
+                *free -= 1;
+                *matched += 1;
+            }
+            _ => out.extend(object(name, Some(o), None)),
         }
     }
-    out.extend(
-        unmatched
-            .into_iter()
-            .filter_map(|n| object(name, None, Some(n))),
-    );
+    for n in new {
+        match counts.get_mut(n) {
+            Some((_, matched)) if *matched > 0 => *matched -= 1,
+            _ => out.extend(object(name, None, Some(n))),
+        }
+    }
     out
 }
 
@@ -445,14 +459,13 @@ fn singular(key: &str) -> String {
         )
 }
 
-fn object_order(a: &ObjectDiff, b: &ObjectDiff) -> Ordering {
-    a.name
-        .cmp(&b.name)
-        .then(a.r#type.cmp(&b.r#type))
-        .then_with(|| {
-            let text = |o: &ObjectDiff| serde_json::to_string(o).unwrap_or_default();
-            text(a).cmp(&text(b))
-        })
+/// By name, then type, then JSON text, which is made once for each object that
+/// shares its name and type.
+fn sort_objects(objects: &mut [ObjectDiff]) {
+    objects.sort_by(|a, b| (&a.name, &a.r#type).cmp(&(&b.name, &b.r#type)));
+    for run in objects.chunk_by_mut(|a, b| (&a.name, &a.r#type) == (&b.name, &b.r#type)) {
+        run.sort_by_cached_key(|o| serde_json::to_string(o).unwrap_or_default());
+    }
 }
 
 fn scalars_of(k: Kind<'_>) -> Vec<String> {

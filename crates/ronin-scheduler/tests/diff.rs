@@ -252,6 +252,49 @@ fn object_lists_match_by_equality() {
     }
 }
 
+// req: SCH-006 (equal elements match one to one, wherever they stand and
+// however often: what is left over on a side is deleted or added)
+#[test]
+fn repeated_objects_match_one_to_one() {
+    // A step of a linear congruential generator.
+    let mut seed = 7_u64;
+    let mut next = |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) % n
+    };
+    for _ in 0..200 {
+        let mut list = || -> Vec<u64> { (0..next(12)).map(|_| next(4)).collect() };
+        let (old, new) = (list(), list());
+        let json =
+            |l: &[u64]| -> Value { l.iter().map(|v| json!({"A": v, "B": {"C": [v]}})).collect() };
+        let (_, objects) = diff_fields(
+            Some(&json!({"Items": json(&old)})),
+            Some(&json!({"Items": json(&new)})),
+            &[],
+        );
+        let mut want = Vec::new();
+        for v in 0..4 {
+            let count = |l: &[u64]| l.iter().filter(|x| **x == v).count();
+            let (o, n) = (count(&old), count(&new));
+            let v = v.to_string();
+            want.extend(vec![
+                (DIFF_ADDED, String::new(), v.clone());
+                n.saturating_sub(o)
+            ]);
+            want.extend(vec![(DIFF_DELETED, v, String::new()); o.saturating_sub(n)]);
+        }
+        want.sort();
+        let got: Vec<(&str, String, String)> = objects
+            .iter()
+            .map(|o| {
+                let f = &o.fields.as_ref().unwrap()[0];
+                (o.r#type.as_str(), f.old.clone(), f.new.clone())
+            })
+            .collect();
+        assert_eq!(got, want, "{old:?} {new:?}");
+    }
+}
+
 // req: SCH-006 (keys the caller excludes are not compared)
 #[test]
 fn skipped_keys_are_ignored() {
@@ -281,6 +324,77 @@ fn diff_type_follows_the_contents() {
 }
 
 mod jobs {
+    /// `n` items, each `item` of its number.
+    fn many<T>(n: usize, item: impl Fn(usize) -> T) -> Vec<T> {
+        (0..n).map(item).collect()
+    }
+
+    // req: SCH-006, RFT-002 (request limits plan, Task 2: a registration diffs
+    // its job while its entry is applied, so no list may cost the square of its
+    // length; a job over the limits may be in the log already)
+    #[test]
+    fn long_lists_are_quick() {
+        use ronin_structs::{Constraint, Job, Task, TaskGroup};
+        const N: usize = 100_000;
+        let same = |_| Constraint::default();
+        let other = |from: usize| {
+            move |i: usize| Constraint {
+                r_target: (from + i).to_string(),
+                ..Constraint::default()
+            }
+        };
+        let constraints = |constraints| Job {
+            constraints: Some(constraints),
+            ..Job::default()
+        };
+        let datacenters = |from: usize| Job {
+            datacenters: Some(many(N, |i| (from + i).to_string())),
+            ..Job::default()
+        };
+        let group = |i: usize| TaskGroup {
+            name: i.to_string(),
+            ..TaskGroup::default()
+        };
+        let task = |i: usize| Task {
+            name: i.to_string(),
+            ..Task::default()
+        };
+        let tasks = || Job {
+            task_groups: Some(vec![TaskGroup {
+                tasks: Some(many(N, task)),
+                ..TaskGroup::default()
+            }]),
+            ..Job::default()
+        };
+        let groups = || Job {
+            task_groups: Some(many(N, group)),
+            ..Job::default()
+        };
+        for (what, old, new, kind) in [
+            (
+                "equal",
+                constraints(many(N, same)),
+                constraints(many(N, same)),
+                DIFF_NONE,
+            ),
+            (
+                "different",
+                constraints(many(N, other(0))),
+                constraints(many(N, other(N))),
+                DIFF_EDITED,
+            ),
+            ("scalars", datacenters(0), datacenters(N), DIFF_EDITED),
+            ("groups", groups(), groups(), DIFF_NONE),
+            ("tasks", tasks(), tasks(), DIFF_NONE),
+        ] {
+            let started = std::time::Instant::now();
+            let d = job_diff(Some(&old), &new, None);
+            let took = started.elapsed();
+            assert_eq!(d.r#type, kind, "{what}");
+            assert!(took.as_secs() < 20, "{what}: {took:?}");
+        }
+    }
+
     use indexmap::IndexMap;
     use ronin_scheduler::diff::{
         DIFF_ADDED, DIFF_DELETED, DIFF_EDITED, DIFF_NONE, REGISTRATION_FIELDS, job_diff,
