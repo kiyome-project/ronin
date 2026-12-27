@@ -13,7 +13,7 @@ use ronin::agent::{
     Agent, Ports, plaintext_warning, read_or_create_node_id, retry_join, run_until,
 };
 use ronin_cli::AgentArgs;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 #[path = "../../ronin-server/tests/support/own_process.rs"]
@@ -2472,6 +2472,88 @@ async fn a_single_server_keeps_its_state_across_a_restart() {
     );
     let leader = request(again.http_addr, "GET", "/v1/status/leader", "").await;
     assert_eq!(body(&leader), format!("\"{}\"", again.rpc_addr()));
+    again.stop().await.unwrap();
+}
+
+/// The register request of job `id` whose task's `Config` holds `lists` lists
+/// inside each other.
+fn deep_body(id: &str, lists: usize) -> String {
+    let deep = format!("{}{}", "[".repeat(lists), "]".repeat(lists));
+    format!(
+        r#"{{"Job":{{"ID":"{id}","Name":"{id}","Type":"service","Datacenters":["dc1"],
+            "TaskGroups":[{{"Name":"g","Count":1,"Tasks":[
+                {{"Name":"t","Driver":"mock","Config":{{"deep":{deep}}}}}]}}]}}}}"#
+    )
+}
+
+// req: API-003, SNAP-001, ARC-6 (request limits, Task 5: what a request may nest
+// can be read again: in each answer, in the log and in a snapshot)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_deepest_job_is_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = server(dir.path());
+    let agent = Agent::start(&args, own_ports(), rng()).await.unwrap();
+    let addr = agent.http_addr;
+    let mut lists = 1000;
+    loop {
+        let r = request(addr, "PUT", "/v1/jobs", &deep_body("deep", lists)).await;
+        if status(&r) == 200 {
+            break;
+        }
+        assert_eq!(status(&r), 400, "{lists}: {r}");
+        lists -= 1;
+    }
+    assert_eq!(lists, 94);
+    let reads = [
+        "/v1/job/deep",
+        "/v1/job/deep/versions?diffs=true",
+        "/v1/job/deep/evaluations",
+    ];
+    let config = async |addr| {
+        for path in reads {
+            let r = request(addr, "GET", path, "").await;
+            let read = serde_json::from_str::<serde_json::Value>(body(&r));
+            assert!(read.is_ok(), "{path}: {read:?}");
+        }
+        let job = call(addr, "GET", "/v1/job/deep", "").await;
+        job["TaskGroups"][0]["Tasks"][0]["Config"].to_string()
+    };
+    let before = config(addr).await;
+    assert_eq!(before.matches('[').count(), lists);
+    let stream = "/v1/event/stream?index=1&topic=Job:deep";
+    let mut events = TcpStream::connect(addr).await.unwrap();
+    let head = format!("GET {stream} HTTP/1.1\r\nHost: x\r\n\r\n");
+    events.write_all(head.as_bytes()).await.unwrap();
+    let mut events = tokio::io::BufReader::new(events);
+    let mut event = String::new();
+    while !event.contains("deep") {
+        event.clear();
+        events.read_line(&mut event).await.unwrap();
+    }
+    assert!(serde_json::from_str::<serde_json::Value>(&event).is_ok());
+    drop(events);
+    // Another version, whose diff has the lists, and a plan of a third.
+    let other = deep_body("deep", lists).replace("deep\":", "other\":");
+    call(addr, "PUT", "/v1/jobs", &other).await;
+    call(addr, "PUT", "/v1/jobs", &deep_body("deep", lists)).await;
+    let plan = other.replacen('{', r#"{"Diff":true,"#, 1);
+    call(addr, "PUT", "/v1/job/deep/plan", &plan).await;
+    assert_eq!(config(addr).await, before);
+
+    let rpc = agent.rpc_addr().port();
+    agent.stop().await.unwrap();
+    let ports = Ports {
+        rpc,
+        ..Ports::ephemeral()
+    };
+    let again = once_closed(|| Agent::start(&args, ports, rng())).await;
+    let addr = again.http_addr;
+    assert_eq!(config(addr).await, before, "from the log");
+    let (_, saved) = answer_bytes(addr, "GET", "/v1/operator/snapshot", b"").await;
+    let (head, why) = answer_bytes(addr, "PUT", "/v1/operator/snapshot", &saved).await;
+    let why = String::from_utf8_lossy(&why);
+    assert!(head.starts_with("HTTP/1.1 200"), "{head} {why}");
+    assert_eq!(config(addr).await, before, "from a save");
     again.stop().await.unwrap();
 }
 

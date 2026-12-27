@@ -255,6 +255,10 @@ async fn a_job_that_grows_too_large_is_a_400() {
             with("Constraints", empty(99_999)),
             "job has 100001 objects in its lists, more than the 100000 this server accepts",
         ),
+        (
+            with("TaskGroups", nested(95)),
+            "job has 101 levels inside each other, more than the 100 this server accepts",
+        ),
     ] {
         for uri in ROUTES {
             assert_eq!(put(&api, uri, &body).await, (400, want.to_owned()), "{uri}");
@@ -284,6 +288,17 @@ async fn a_job_that_grows_too_large_is_a_400() {
         }
     }
     assert_eq!(index(&log), 0, "nothing written");
+    let (status, _) = put(&api, "/v1/jobs", &with("TaskGroups", nested(94))).await;
+    assert_eq!(status, 200);
+}
+
+/// A group whose task has `lists` lists inside each other in its `Config`, the
+/// job's seventh level the first of them.
+fn nested(lists: usize) -> Value {
+    let deep = (0..lists).fold(json!(1), |inner, _| json!([inner]));
+    json!([{"Name": "g", "Tasks": [
+        {"Name": "t", "Driver": "raw_exec", "Config": {"deep": deep}},
+    ]}])
 }
 
 // req: JS-004 (review focus: 100 groups of 50 tasks with their driver

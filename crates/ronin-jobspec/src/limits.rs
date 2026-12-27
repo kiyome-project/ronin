@@ -32,6 +32,11 @@ pub const MAX_NAME: usize = 1024;
 /// `RestartPolicy` may take in memory ([`held`]).
 pub const MAX_COPIES: usize = 16 << 20;
 
+/// The most levels of objects and lists inside each other in a job, itself one
+/// of them. What answers a job puts at most five levels around it, and a reader
+/// of JSON often takes no more than 128, as ronin's own command line does.
+pub const MAX_DEPTH: usize = 100;
+
 /// Refuses a job of `what` when it has more than `max` of them.
 fn at_most(max: usize, n: usize, what: &str) -> Result<(), String> {
     if n > max {
@@ -48,6 +53,17 @@ fn list<'a>(owner: &'a Value, key: &str) -> &'a [Value] {
         Some(Value::Array(items)) => items,
         _ => &[],
     }
+}
+
+/// How many levels of objects and lists `value` has. JSON of more than 128 is
+/// refused before.
+fn depth(value: &Value) -> usize {
+    let inside = match value {
+        Value::Array(items) => items.iter().map(depth).max(),
+        Value::Object(members) => members.values().map(depth).max(),
+        _ => return 0,
+    };
+    1 + inside.unwrap_or(0)
 }
 
 /// How many objects stand in lists in `value`, at any depth. An array counts as
@@ -80,6 +96,7 @@ fn listed_without(owner: &Value, key: &str) -> usize {
 /// # Errors
 /// What the job has too much of, without a word of its own.
 pub fn check_shape(raw: &Value) -> Result<(), String> {
+    at_most(MAX_DEPTH, depth(raw), "levels inside each other")?;
     let groups = list(raw, "TaskGroups");
     let tasks = || groups.iter().flat_map(|g| list(g, "Tasks"));
     if raw.is_array() || groups.iter().chain(tasks()).any(Value::is_array) {
