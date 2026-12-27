@@ -964,9 +964,9 @@ mod validation {
     }
 
     // req: API-003 (every job refusal recorded outside `validation` keeps
-    // its exact bytes: 4 steps, `jobs` `register-invalid` and `namespaces`
+    // its exact bytes: `jobs` `register-invalid`, `namespaces`
     // `register-missing-body`, `register-missing-query` and
-    // `register-missing-pool`. The other recorded multierror texts are not
+    // `register-missing-pool`, and 20 steps of `job-limits`. The other recorded multierror texts are not
     // job validation: namespace and pool names and deletes, and variable
     // lock TTLs, pinned in their own tests)
     #[tokio::test]
@@ -977,16 +977,13 @@ mod validation {
             .map(|e| e.unwrap().path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
             .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
-            // `job-limits`: ronin lacks the limits and the `system` count check
-            // it refuses with; its plans and `scale-read` differ too (request
-            // limits plan, "Recorded" and Task 2).
-            .filter(|s| s != "validation" && s != "job-limits")
+            .filter(|s| s != "validation")
             .collect();
         scenarios.sort();
         let mut seen = 0;
         for scenario in &scenarios {
             seen += refused_as_recorded(scenario).await;
         }
-        assert_eq!(seen, 4);
+        assert_eq!(seen, 24);
     }
 }

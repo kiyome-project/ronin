@@ -48,8 +48,8 @@ use ronin_gossip::{
 use ronin_http::forward::{LEADER_WAIT, Local};
 use ronin_http::raft::RaftCluster;
 use ronin_http::{
-    AgentInfo, Api, ClusterControl, Forwarder, GossipMember, Membership, SchedulerSettings,
-    SchedulerWorker, Schedulers, serve,
+    AgentInfo, Api, ClusterControl, Forwarder, GossipMember, JOB_MAX_COUNT, Membership,
+    SchedulerSettings, SchedulerWorker, Schedulers, serve,
 };
 use ronin_server::events::{BUFFER_FRAMES, EventBroker};
 use ronin_server::log::Log;
@@ -613,6 +613,7 @@ impl Agent {
                     pool: Arc::clone(&rpc_pool),
                 }) as Arc<dyn ClusterControl>
             }),
+            job_max_count: args.job_max_count.unwrap_or(JOB_MAX_COUNT),
         };
         let _ = methods.http.set(Local::new(api.clone()));
         let (stop, stopped) = oneshot::channel::<()>();

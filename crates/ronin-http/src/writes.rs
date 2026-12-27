@@ -8,7 +8,7 @@
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::Response;
-use ronin_jobspec::validate::{validate, warnings as warnings_of};
+use ronin_jobspec::validate::warnings as warnings_of;
 use ronin_server::commit::{CommitError, Submission, Write};
 use ronin_server::log::LogError;
 use ronin_structs::{
@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::Api;
 use crate::job_routes::ERR_NO_LEADER;
-use crate::jobs::{ERR_BAD_BODY, submitted_job};
+use crate::jobs::{ERR_BAD_BODY, problems_of, submitted_job};
 use crate::query::{Purge, Query, go_bool_param};
 use crate::response::{ApiError, Scope, json_write};
 
@@ -95,7 +95,7 @@ pub async fn register(
         Some(s) => (Submission::Sent(Box::new(s)), None),
         None => (Submission::Carried, None),
     };
-    let problems = validate(&job);
+    let problems = problems_of(&api, &job);
     if !problems.is_empty() {
         return Err(ApiError::Invalid(problems));
     }

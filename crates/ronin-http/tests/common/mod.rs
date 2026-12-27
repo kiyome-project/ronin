@@ -511,6 +511,7 @@ pub fn api(store: &StateStore) -> Api {
         )),
         forwarder: None,
         control: None,
+        job_max_count: ronin_http::JOB_MAX_COUNT,
     }
 }
 

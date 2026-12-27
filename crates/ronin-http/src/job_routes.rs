@@ -9,7 +9,8 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use ronin_jobspec::validate::{Problem, multierror, validate as problems_of};
+use ronin_jobspec::limits::check_total;
+use ronin_jobspec::validate::{Problem, multierror};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -26,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Api;
 use crate::blocking::{BlockingQuery, HEADER_LAST_CONTACT, blocking, last_contact};
-use crate::jobs::{ERR_BAD_BODY, PLAN_ID_MISMATCH, submitted_job};
+use crate::jobs::{ERR_BAD_BODY, PLAN_ID_MISMATCH, problems_of, submitted_job};
 use crate::query::Query;
 use crate::reads::{ReadQuery, read_index};
 use crate::response::{ApiError, Scope, json_read, json_write};
@@ -331,6 +332,7 @@ pub async fn scale(
         };
         return Ok(json_write(state.index(), &body));
     };
+    check_scale(&api, &scope.namespace, &job_id, group, count)?;
     // The job, then its evaluation, then the scaling event, each a write
     // of its own, as their indexes rank in the recording (`backlog`
     // `scale-same`, `scale-two`; plan Q134).
@@ -370,6 +372,41 @@ pub async fn scale(
     .await?;
     answer.index = index;
     Ok(json_write(index, &answer))
+}
+
+/// 400: a scale of a `system` job to more than 1 (recorded `job-limits`
+/// `scale-system-*`).
+pub const ERR_SCALE_SYSTEM: &str = "jobs of type \"system\" can only be scaled between 0 and 1";
+
+/// Refuses a scale of `group` to `count` by the job's type and by
+/// [`Api::job_max_count`], in this order and before an active deployment does
+/// (recorded `job-limits` `scale-*`). It reads the state before the write, so
+/// two scales at once may pass the total together. A job that is over it
+/// already can still scale down (provisional). For a missing job or group the
+/// write answers.
+fn check_scale(
+    api: &Api,
+    namespace: &str,
+    job_id: &str,
+    group: &str,
+    count: i64,
+) -> Result<(), ApiError> {
+    let state = api.reader().snapshot();
+    let Some(job) = state.job(namespace, job_id) else {
+        return Ok(());
+    };
+    if job.r#type == "system" && count > 1 {
+        return Err(ApiError::BadRequest(ERR_SCALE_SYSTEM.to_owned()));
+    }
+    let groups = || job.task_groups.iter().flatten();
+    if !groups().any(|g| g.name == group && g.count < count) {
+        return Ok(());
+    }
+    let counts = groups().map(|g| if g.name == group { count } else { g.count });
+    match check_total(counts, api.job_max_count) {
+        Some(over) => Err(ApiError::Refused(over)),
+        None => Ok(()),
+    }
 }
 
 /// Register's answer to a write at `index` of a job that may have written
@@ -435,7 +472,7 @@ pub async fn validate(
         None => raw,
     };
     let job = submitted_job(Some(job), scope, &given, &api.region)?;
-    let problems = problems_of(&job);
+    let problems = problems_of(&api, &job);
     let body = JobValidateResponse {
         error: if problems.is_empty() {
             String::new()

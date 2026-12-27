@@ -815,24 +815,12 @@
 "job-limits/scale-sum-50000" = "JobRegisterResponse"
 "job-limits/scale-sum-50000-done" = "Evaluation"
 "job-limits/scale-other-over" = "-" # recorder wrapper {raw}
-"job-limits/scale-read" = "-" # JobScaleStatus: not in the schema
 "job-limits/id-128-register" = "JobRegisterResponse"
 "job-limits/id-1024-register" = "JobRegisterResponse"
-"job-limits/id-4096-plan" = "JobPlanResponse"
-"job-limits/id-4096-validate" = "-" # JobValidateResponse: not in the schema
-"job-limits/id-4096-register" = "JobRegisterResponse"
 "job-limits/group-128-register" = "JobRegisterResponse"
 "job-limits/group-1024-register" = "JobRegisterResponse"
-"job-limits/group-4096-plan" = "JobPlanResponse"
-"job-limits/group-4096-validate" = "-" # JobValidateResponse: not in the schema
-"job-limits/group-4096-register" = "JobRegisterResponse"
 "job-limits/task-128-register" = "JobRegisterResponse"
 "job-limits/task-1024-register" = "JobRegisterResponse"
-"job-limits/task-4096-plan" = "JobPlanResponse"
-"job-limits/task-4096-validate" = "-" # JobValidateResponse: not in the schema
-"job-limits/task-4096-register" = "JobRegisterResponse"
-"job-limits/groups-1001-validate" = "-" # JobValidateResponse: not in the schema
-"job-limits/groups-1001-register" = "JobRegisterResponse"
 "job-limits/order-no-id-validate" = "-" # JobValidateResponse: not in the schema
 "job-limits/order-type-validate" = "-" # JobValidateResponse: not in the schema
 "job-limits/scale-service-register" = "JobRegisterResponse"
@@ -847,6 +835,22 @@
 "job-limits/scale-system-2" = "-" # recorder wrapper {raw}
 "job-limits/dispatch-parent" = "JobRegisterResponse"
 "job-limits/dispatch-prefix-1024" = "-" # JobDispatchResponse: not in the schema
+"job-limits-deviations/scale-job-register" = "JobRegisterResponse"
+"job-limits-deviations/scale-job-done" = "Evaluation"
+"job-limits-deviations/scale-sum-50000" = "JobRegisterResponse"
+"job-limits-deviations/scale-sum-50000-done" = "Evaluation"
+"job-limits-deviations/scale-read" = "-" # JobScaleStatus: not in the schema
+"job-limits-deviations/id-4096-plan" = "JobPlanResponse"
+"job-limits-deviations/id-4096-validate" = "-" # JobValidateResponse: not in the schema
+"job-limits-deviations/id-4096-register" = "JobRegisterResponse"
+"job-limits-deviations/group-4096-plan" = "JobPlanResponse"
+"job-limits-deviations/group-4096-validate" = "-" # JobValidateResponse: not in the schema
+"job-limits-deviations/group-4096-register" = "JobRegisterResponse"
+"job-limits-deviations/task-4096-plan" = "JobPlanResponse"
+"job-limits-deviations/task-4096-validate" = "-" # JobValidateResponse: not in the schema
+"job-limits-deviations/task-4096-register" = "JobRegisterResponse"
+"job-limits-deviations/groups-1001-validate" = "-" # JobValidateResponse: not in the schema
+"job-limits-deviations/groups-1001-register" = "JobRegisterResponse"
 
 # CLI recordings (fixtures/cli/recorded): response bodies by "<METHOD> <path>".
 [cli]

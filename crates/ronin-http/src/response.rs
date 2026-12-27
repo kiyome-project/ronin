@@ -5,7 +5,7 @@ use axum::Json;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use ronin_jobspec::validate::{self, INVALID_TYPE, Problem};
+use ronin_jobspec::validate::{self, Problem, invalid_type};
 use ronin_scheduler::generic::Unsupported;
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio::task::JoinError;
@@ -120,11 +120,11 @@ impl From<JoinError> for ApiError {
     }
 }
 
-/// A job type no scheduler runs fails validation, as [`INVALID_TYPE`].
+/// A job type no scheduler runs fails validation, as [`invalid_type`].
 impl From<Unsupported> for ApiError {
     fn from(u: Unsupported) -> Self {
         let Unsupported::JobType(kind) = u;
-        Self::Invalid(vec![Problem::Text(format!("{INVALID_TYPE}: {kind}"))])
+        Self::Invalid(vec![invalid_type(&kind)])
     }
 }
 

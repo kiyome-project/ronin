@@ -136,6 +136,7 @@ fn api() -> (Api, StateStore) {
         )),
         forwarder: None,
         control: None,
+        job_max_count: ronin_http::JOB_MAX_COUNT,
     };
     (api, store)
 }
@@ -337,7 +338,7 @@ async fn an_unknown_type_is_a_500() {
     assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         body_text(r).await,
-        "1 error occurred:\n\t* Invalid job type: cron\n\n"
+        "1 error occurred:\n\t* Invalid job type: \"cron\"\n\n"
     );
 }
 

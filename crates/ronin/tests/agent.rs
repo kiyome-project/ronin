@@ -106,6 +106,29 @@ async fn a_dev_agent_serves_the_api() {
     agent.stop().await.unwrap();
 }
 
+// req: JS-004 (the server's `job_max_count` reaches the routes; the
+// configuration file that sets it is not read yet)
+#[tokio::test]
+async fn job_max_count_is_the_servers() {
+    let args = AgentArgs {
+        job_max_count: Some(10),
+        ..dev()
+    };
+    for (args, over) in [(args, 11), (dev(), 50_001)] {
+        let agent = Agent::start(&args, Ports::ephemeral(), rng())
+            .await
+            .unwrap();
+        for (count, status) in [(over, 500), (over - 1, 200)] {
+            let job = format!(
+                r#"{{"Job":{{"ID":"j","TaskGroups":[{{"Name":"g","Count":{count},"Tasks":[{{"Name":"t","Driver":"raw_exec"}}]}}]}}}}"#
+            );
+            let got = request(agent.http_addr, "PUT", "/v1/jobs", &job).await;
+            assert!(got.starts_with(&format!("HTTP/1.1 {status} ")), "{got}");
+        }
+        agent.stop().await.unwrap();
+    }
+}
+
 /// The body of a raw HTTP/1.1 response, de-chunked when it is chunked.
 fn raw_body(head: &str, rest: &[u8]) -> Vec<u8> {
     if !head.contains("transfer-encoding: chunked") {

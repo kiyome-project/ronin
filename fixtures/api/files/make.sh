@@ -2,8 +2,9 @@
 # Builds the broken snapshot archives snapshot.toml restores (jobs HTTP API
 # plan H16, Task 75) from the 2.0.7 capture snapshot, and the variable body
 # over 1 MiB that variables.toml writes (H23, Task 114), and the job of 1001
-# groups of job-limits.toml (request limits plan, Task 1). The output is
-# reproducible: gzip without a name or time, tar entries as the capture's.
+# groups of job-limits-deviations.toml (request limits plan, Task 1). The
+# output is reproducible: gzip without a name or time, tar entries as the
+# capture's.
 #   fixtures/api/files/make.sh
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

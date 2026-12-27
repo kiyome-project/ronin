@@ -440,13 +440,17 @@ Recorded 2026-12-20 (plan H23, Task 112, Q143–Q146), against a 2.0.7 server wi
 - **Order.**
   - Within a task, `Missing task driver` comes before `ShutdownDelay must be a positive value` (`no-driver-delay`).
   - Within a group, the group's own errors come before its tasks' items (`Task group count can't be negative`, then `Task tk validation failed: …`: `count-and-task`), and tasks come in declaration order, not name order (`tz` before `ta`: `two-bad-tasks`).
-  - Groups come in job order (`a`, then `b`: `two-groups`), and the group items come before job-level items (`Task group grp validation failed: …`, then `job priority must be between [1, 100]`: `priority-count`).
+  - Groups come in job order (`a`, then `b`: `two-groups`), and the group items come before the priority (`Task group grp validation failed: …`, then `job priority must be between [1, 100]`: `priority-count`).
+  - A job's items come in this order (`job-limits` `order-*`, 2026-12-26): `Missing job ID` or the type, a group's `ShutdownDelay`, the count of a `system` group, the group items, the priority, the total count. Not recorded, so ronin's order is provisional: the ID before `Missing job task groups` before the type, and over several groups all delays, then all `system` counts, then the group items.
 - **Texts.**
   - A group `Count` of -1: `Task group count can't be negative`, a group item (`count-negative`).
   - Two tasks named `tk`: `Task 2 redefines 'tk' from task 1`, a group item (`duplicate-task`).
   - No task groups: `Missing job task groups`, a job item (`no-groups`).
   - A task `ShutdownDelay` of -1: `ShutdownDelay must be a positive value`, a task item (`task-delay`).
   - A group `ShutdownDelay` of -1: the same text as a job item, not nested under the group: `1 error occurred:\n\t* ShutdownDelay must be a positive value\n\n` (`group-delay`).
+  - A type that no scheduler runs: `Invalid job type: "bad"`, a job item, quoted as Go quotes a string (`job-limits` `order-type-validate`).
+  - A `system` group with a count over 1: `Job task group g has count 50000. Count cannot exceed 1 with system scheduler`, a job item for each such group (`job-limits` `system-*`).
+  - Counts over the server's `job_max_count` together: `total count was greater than configured job_max_count: 50001 > 50000`, a job item, for every job type; the documentation exempts `system` jobs, the recording does not (`job-limits` `*-50001-*`).
 - **`PUT /v1/validate/job`** answers 200 `application/json`, without index headers, for valid and invalid jobs alike:
   - a valid job: `{"DriverConfigValidated": true, "Error": "", "ValidationErrors": null, "Warnings": ""}` (`validate-valid`);
   - an invalid job: `Error` is register's text, and `ValidationErrors` holds the text of each job-level item, nested frames included: `["Missing job task groups"]` (`validate-no-groups`); for groups `a` and `b`, two strings, `Task group a validation failed: 1 error occurred:\n\t* Task tk validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n` and the same for `b` (`validate-two-groups`). `DriverConfigValidated` stays `true` and `Warnings` `""`.
@@ -454,7 +458,7 @@ Recorded 2026-12-20 (plan H23, Task 112, Q143–Q146), against a 2.0.7 server wi
 
 ## Limits
 
-What a request may grow to. None of these is Nomad's; every one is ronin's own and provisional.
+What a request may grow to. `job_max_count` is Nomad's, with the recorded answers; every other limit is ronin's own and provisional. The limits on a job hold for a job that is sent to `PUT /v1/jobs`, `PUT /v1/job/:id/plan` or `PUT /v1/validate/job`. A job that is in the state already may be over them: it still runs, stops, reverts, scales down and is restored.
 
 | What | Limit | Answer | Reason |
 |---|---|---|---|
@@ -462,6 +466,14 @@ What a request may grow to. None of these is Nomad's; every one is ronin's own a
 | Elements in its `state.bin` | 2^28 | 500 `… snapshot exceeds 268435456 decoded elements` | the time to decode it |
 | Records in its `state.bin` | one for each 16 bytes | 500 `… snapshot state.bin holds more records than the limit of <n>` | an empty record becomes a whole object |
 | Size of its `state.bin`; of `meta.json` and `SHA256SUMS` | 4 GiB; 1 MiB each | 500 `… is larger than the limit of <n> bytes` | they are held in memory |
+| `job_max_count` of the server configuration: the counts of a job's groups together | 50000; 0 for no limit. Nothing reads a configuration file yet, so it cannot be set | 500 with the item `total count was greater than configured job_max_count: 50001 > 50000` ("Job validation"), in a 200 at `validate`; a scale 500 with the text alone, before an active deployment refuses it. A scale is refused only when it raises its group's count. Two at once may pass the limit together | Nomad's (`job-limits`) |
+| The count of a scaled `system` job | 1 | 400 `jobs of type "system" can only be scaled between 0 and 1`, before the total count | Nomad's (`job-limits` `scale-system-*`) |
+| Task groups in a job | 1000 | 400 `job has 1001 task groups, more than the 1000 this server accepts` | `{}` becomes a whole group with its defaults |
+| Tasks in a job, over all groups | 10 000 | 400 `job has 10001 tasks, more than the 10000 this server accepts` | the same for a task: 600 000 of them, 1.8 MB, took 3.1 GB |
+| Bytes in a job's ID, name and namespace, in a group's name and in a task's | 1024 each | 400 `a job's ID has 1025 bytes, more than the 1024 this server accepts`; or `a job's name`, `a job's namespace`, `a task group's name`, `a task's name` | they are repeated for each allocation and evaluation. The reference takes 4096 bytes (`job-limits-deviations`) |
+| Copies of a job's `Update`, one for each group, and of a group's `RestartPolicy`, one for each of its tasks | 16 MiB together, as they lie in memory: at least 32 bytes for each value, and 640 for each six members of an object | 400 `job has <n> bytes in the copies of its Update and RestartPolicy blocks, more than the 16777216 this server accepts` | 160 KB of `Update` in 1000 groups are 160 MB |
+| Different `regexp` patterns in a job's constraints and affinities, its groups', its tasks' and the constraints of their devices | 100 | 400 `job has 101 different regexp patterns, more than the 100 this server accepts` | the scheduler keeps each compiled, in up to 10 MiB |
+| An array where a job, a task group or a task belongs | none | 400 `a job, a task group or a task is an array, not an object` | the limits above would not see what is in it |
 | Job plans at once, on one server | half the cores of its machine, at least one; another one waits up to 10 s for its turn | 503 `too many job plans at once; no turn within 10s` | a plan holds its job several times over, and takes a core |
 | A pattern of a job's `regexp` constraint | 10 MiB compiled, and the work of a filter's patterns, about 16 wide classes or 16 KiB ("A filter that takes long") | none: it matches no node, in a stored job too | the time and the memory to compile it |
 
@@ -495,7 +507,8 @@ See "Snapshot, Raft and autopilot" for what the limits of a restore do not hold 
 | Regular expressions (`filter-regexes.toml`) | `GET /v1/node/pools` (`filter` with `matches`) |
 | Search (`search.toml`) | `PUT /v1/search` (+`POST`, `namespace`, the errors, `GET`), `PUT /v1/search/fuzzy` (+`POST`, the errors, `GET`), every context and `all`, special characters, the 20-object limits and scans |
 | Job validation (`validation.toml`, against a server without `-dev`) | `PUT /v1/jobs` (invalid jobs: the nested frame, the order, `ShutdownDelay`), `PUT /v1/job/:id/plan` (invalid), `PUT /v1/validate/job` (valid, invalid) |
-| Limits on a job (`job-limits.toml`, against a server without `-dev`; not replayed yet: ronin has no such limits, answers no `CreatedEvals` in a plan whose placement fails, and stores no scaling events for `Events` of `GET /v1/job/:id/scale`) | `job_max_count` at `PUT /v1/job/:id/plan`, `PUT /v1/validate/job`, `PUT /v1/jobs` and `PUT /v1/job/:id/scale`; IDs and names of 128 to 4096 bytes, 1001 groups, `PUT /v1/job/:id/dispatch` with an `IdPrefixTemplate` of 1024 bytes |
+| Limits on a job (`job-limits.toml`, against a server without `-dev`) | `job_max_count` at `PUT /v1/job/:id/plan`, `PUT /v1/validate/job`, `PUT /v1/jobs` and `PUT /v1/job/:id/scale`; IDs and names of 128 and 1024 bytes, `PUT /v1/job/:id/dispatch` with an `IdPrefixTemplate` of 1024 bytes |
+| Where ronin differs there (`job-limits-deviations.toml`, against a server without `-dev`; not replayed: ronin refuses such jobs, and stores no scaling events for `Events` of `GET /v1/job/:id/scale`) | IDs and names of 4096 bytes and 1001 groups at `PUT /v1/job/:id/plan`, `PUT /v1/validate/job` and `PUT /v1/jobs`; `GET /v1/job/:id/scale` after a scale |
 
 ## Open items (Phase 1)
 

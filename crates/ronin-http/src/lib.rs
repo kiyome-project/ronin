@@ -68,6 +68,10 @@ use ronin_state::StateReader;
 use serde::Serialize;
 use tower::ServiceExt as _;
 
+/// [`Api::job_max_count`] when the configuration does not say (server
+/// configuration docs).
+pub const JOB_MAX_COUNT: u64 = 50_000;
+
 /// What the routes work with.
 #[derive(Debug, Clone)]
 pub struct Api {
@@ -98,6 +102,9 @@ pub struct Api {
     /// What changes the Raft configuration (RFT-004); `None` refuses every
     /// change (dev mode).
     pub control: Option<Arc<dyn ClusterControl>>,
+    /// The most that the counts of a job's groups may be together (server
+    /// configuration docs, `job_max_count`); 0 for no limit.
+    pub job_max_count: u64,
 }
 
 /// One scheduler worker, as `GET /v1/agent/schedulers` lists it (plan

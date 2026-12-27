@@ -91,6 +91,10 @@ pub struct AgentArgs {
     /// The join attempts before giving up; 0 retries forever.
     #[arg(long, default_value_t = 0)]
     pub retry_max: u32,
+    /// The `server` block's `job_max_count`: no flag, and nothing reads the
+    /// configuration files yet.
+    #[arg(skip)]
+    pub job_max_count: Option<u64>,
 }
 
 /// A Go duration flag value (`1s`, `1m30s`).
@@ -115,6 +119,7 @@ impl std::fmt::Debug for AgentArgs {
             retry_join,
             retry_interval,
             retry_max,
+            job_max_count,
         } = self;
         f.debug_struct("AgentArgs")
             .field("dev", dev)
@@ -130,6 +135,7 @@ impl std::fmt::Debug for AgentArgs {
             .field("retry_join", retry_join)
             .field("retry_interval", retry_interval)
             .field("retry_max", retry_max)
+            .field("job_max_count", job_max_count)
             .finish()
     }
 }

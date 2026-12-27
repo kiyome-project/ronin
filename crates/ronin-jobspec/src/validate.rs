@@ -3,8 +3,8 @@
 //!
 //! Recorded: a job without task groups is `Missing job task groups`
 //! (`jobs.toml`, `register-invalid`; that job has no `Name`, and a missing
-//! name is not reported). Provisional: a missing ID, and a type no
-//! scheduler runs.
+//! name is not reported); a missing ID, a type no scheduler runs, and a
+//! `system` group with a count over 1 (`job-limits.toml`).
 //!
 //! The problems form a tree, job → groups → tasks, each level printed in
 //! Go's multierror frame (recorded in `validation.toml`, plan Q143): a
@@ -21,11 +21,8 @@
 
 use std::collections::HashMap;
 
+use ronin_structs::go::quote;
 use ronin_structs::{Job, Task, TaskGroup};
-
-/// The start of the problem for a job type no scheduler runs
-/// (provisional), followed by `: {type}`.
-pub const INVALID_TYPE: &str = "Invalid job type";
 
 /// The job types the schedulers run.
 const TYPES: &[&str] = &["service", "batch", "system", "sysbatch"];
@@ -103,33 +100,51 @@ pub fn multierror_texts(errors: &[String]) -> String {
 /// `group-delay`; plan Q144).
 pub const NEGATIVE_SHUTDOWN_DELAY: &str = "ShutdownDelay must be a positive value";
 
-/// What is wrong with the canonicalized `job`, the job-level list in plan
-/// Q143's order: each group's item in job order, then the job's own
-/// problems (ID, task groups, type, priority, then one item per group
-/// with a negative `ShutdownDelay`; their order among themselves is
-/// provisional). Empty when nothing is wrong.
+/// The item for a job of a type `kind` that no scheduler runs (recorded
+/// `job-limits` `order-type-validate`).
+#[must_use]
+pub fn invalid_type(kind: &str) -> Problem {
+    Problem::Text(format!("Invalid job type: {}", quote(kind)))
+}
+
+/// What is wrong with the canonicalized `job`, in the recorded order
+/// (`job-limits` `order-*`): the ID, the type, the groups' delays, the
+/// `system` counts, the groups' items, the priority. The total count comes
+/// after it ([`crate::limits::check_count`]). Empty when nothing is wrong.
+///
+/// Provisional: the ID before missing groups before the type, and, over several
+/// groups, each kind of item for all of them before the next kind.
 #[must_use]
 pub fn validate(job: &Job) -> Vec<Problem> {
     let groups = job.task_groups.as_deref().unwrap_or_default();
-    let mut problems: Vec<Problem> = groups.iter().filter_map(group_item).collect();
-    let mut text = |t: String| problems.push(Problem::Text(t));
+    let text = |t: &str| Problem::Text(t.to_owned());
+    let mut problems = Vec::new();
     if job.id.is_empty() {
-        text("Missing job ID".to_owned());
+        problems.push(text("Missing job ID"));
     }
     if groups.is_empty() {
-        text("Missing job task groups".to_owned());
+        problems.push(text("Missing job task groups"));
     }
     if !TYPES.contains(&job.r#type.as_str()) {
-        text(format!("{INVALID_TYPE}: {}", job.r#type));
-    }
-    if !(1..=100).contains(&job.priority) {
-        text("job priority must be between [1, 100]".to_owned());
+        problems.push(invalid_type(&job.r#type));
     }
     // Not nested under the group (recorded `group-delay`).
     for group in groups {
         if group.shutdown_delay.is_some_and(|d| d < 0) {
-            text(NEGATIVE_SHUTDOWN_DELAY.to_owned());
+            problems.push(text(NEGATIVE_SHUTDOWN_DELAY));
         }
+    }
+    if job.r#type == "system" {
+        for TaskGroup { name, count, .. } in groups.iter().filter(|g| g.count > 1) {
+            problems.push(Problem::Text(format!(
+                "Job task group {name} has count {count}. Count cannot exceed 1 with system \
+                 scheduler"
+            )));
+        }
+    }
+    problems.extend(groups.iter().filter_map(group_item));
+    if !(1..=100).contains(&job.priority) {
+        problems.push(text("job priority must be between [1, 100]"));
     }
     problems
 }

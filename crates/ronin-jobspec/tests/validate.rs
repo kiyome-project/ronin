@@ -10,9 +10,7 @@
 )] // test-only
 
 use ronin_jobspec::canonical::canonicalize;
-use ronin_jobspec::validate::{
-    INVALID_TYPE, Problem, multierror, multierror_texts, validate, warnings,
-};
+use ronin_jobspec::validate::{Problem, multierror, multierror_texts, validate, warnings};
 use serde_json::{Value, json};
 
 /// The job-level items' texts.
@@ -49,12 +47,15 @@ fn valid() -> Value {
     json!({"ID": "v", "Type": "batch", "TaskGroups": [{"Name": "g", "Tasks": [{"Name": "t", "Driver": "raw_exec"}]}]})
 }
 
-// req: JS-004 (a job type no scheduler runs)
+// req: JS-004 (a job type no scheduler runs, quoted as Go does; recorded
+// `job-limits` `order-type-validate`)
 #[test]
 fn an_unknown_type_is_invalid() {
     let mut raw = valid();
     raw["Type"] = json!("cron");
-    assert_eq!(problems(&raw), [format!("{INVALID_TYPE}: cron")]);
+    assert_eq!(problems(&raw), ["Invalid job type: \"cron\""]);
+    raw["Type"] = json!("a\"\n");
+    assert_eq!(problems(&raw), [r#"Invalid job type: "a\"\n""#]);
 }
 
 // req: JS-004 (a valid job has no problems)
@@ -74,9 +75,9 @@ fn problems_are_listed_together() {
     assert_eq!(
         problems(&json!({"Type": "cron"})),
         [
-            "Missing job ID".to_string(),
-            "Missing job task groups".to_string(),
-            format!("{INVALID_TYPE}: cron"),
+            "Missing job ID",
+            "Missing job task groups",
+            "Invalid job type: \"cron\"",
         ]
     );
 }
@@ -225,8 +226,8 @@ fn task(name: &str) -> Value {
 
 // req: JS-004 (a job with an error at every level and two groups: each
 // problem once, groups in job order, a group's own errors before its
-// tasks', the job's after its groups'; plan Q143, the job-level order
-// provisional)
+// tasks'; the job's own before and after its groups' as recorded for one
+// group, `job-limits` `order-*`; plan Q143)
 #[test]
 fn every_level_nests_in_order() {
     let raw = json!({"ID": "deep", "Type": "service", "Priority": 1000, "TaskGroups": [
@@ -238,13 +239,42 @@ fn every_level_nests_in_order() {
     ]});
     assert_eq!(
         refusal(&raw),
-        "4 errors occurred:\n\t* Task group a validation failed: 2 errors occurred:\n\t* \
+        "4 errors occurred:\n\t* ShutdownDelay must be a positive value\n\t* \
+         Task group a validation failed: 2 errors occurred:\n\t* \
          Task group count can't be negative\n\t* Task x validation failed: 1 error occurred:\n\t* \
          Missing task driver\n\n\n\n\n\t* Task group b validation failed: 2 errors occurred:\n\t* \
          Task 2 redefines 'z' from task 1\n\t* Task z validation failed: 2 errors occurred:\n\t* \
          Missing task driver\n\t* ShutdownDelay must be a positive value\n\n\n\n\n\t* \
-         job priority must be between [1, 100]\n\t* ShutdownDelay must be a positive value\n\n"
+         job priority must be between [1, 100]\n\n"
     );
+}
+
+// req: JS-004 (every item of a job over two groups: all delays, then all
+// `system` counts, then the group items; recorded for one group each,
+// `job-limits` `order-system-validate`; the order over both is provisional)
+#[test]
+fn delays_and_system_counts_come_before_the_group_items() {
+    let group = |name: &str| json!({"Name": name, "Count": 2, "ShutdownDelay": -1, "Tasks": [{"Name": "t"}]});
+    let mut raw = json!({"ID": "s", "Type": "system", "Priority": 1000,
+        "TaskGroups": [group("a"), group("b")]});
+    let delay = "ShutdownDelay must be a positive value";
+    let count =
+        |g| format!("Job task group {g} has count 2. Count cannot exceed 1 with system scheduler");
+    let got = problems(&raw);
+    assert_eq!(got.len(), 7);
+    assert_eq!(got[..4], [delay, delay, &count("a"), &count("b")]);
+    assert!(got[4].starts_with("Task group a validation failed"));
+    assert!(got[5].starts_with("Task group b validation failed"));
+    assert_eq!(got[6], "job priority must be between [1, 100]");
+    // One allocation for each node is the most a group may ask for; the rule
+    // is that of `system` alone.
+    for (kind, count, items) in [("system", 1, 5), ("system", 0, 5), ("sysbatch", 2, 5)] {
+        raw["Type"] = json!(kind);
+        for g in 0..2 {
+            raw["TaskGroups"][g]["Count"] = json!(count);
+        }
+        assert_eq!(problems(&raw).len(), items, "{kind} {count}");
+    }
 }
 
 // req: JS-004 (a negative task `ShutdownDelay` is the nested task item, a

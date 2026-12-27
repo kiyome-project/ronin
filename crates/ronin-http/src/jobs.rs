@@ -7,7 +7,8 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use ronin_jobspec::canonical::canonicalize;
-use ronin_jobspec::validate::validate;
+use ronin_jobspec::limits::{check_count, check_job, check_shape};
+use ronin_jobspec::validate::{Problem, validate};
 use ronin_server::job_plan::plan_job;
 use ronin_structs::Job;
 use serde::Deserialize;
@@ -81,7 +82,8 @@ pub struct GivenNamespace {
 /// a 400; an explicit `?namespace=` names its namespace whatever the body
 /// says, else the body's counts, empty meaning the default (`*` and an
 /// empty query name none, the latter provisional; plan Q84, recorded); it
-/// is canonicalized for `region`; a job that does not decode is a 400.
+/// is canonicalized for `region`; a job that does not decode is a 400, and so
+/// is one that grows too large ([`ronin_jobspec::limits`]).
 ///
 /// # Errors
 /// [`ApiError::BadRequest`] as said.
@@ -109,7 +111,19 @@ pub(crate) fn submitted_job(
             j.insert("Namespace".to_owned(), Value::String(scope.namespace));
         }
     }
-    canonicalize(&raw_job, region).map_err(|_| ApiError::BadRequest(ERR_BAD_BODY.to_owned()))
+    check_shape(&raw_job).map_err(ApiError::BadRequest)?;
+    let job = canonicalize(&raw_job, region)
+        .map_err(|_| ApiError::BadRequest(ERR_BAD_BODY.to_owned()))?;
+    check_job(&job).map_err(ApiError::BadRequest)?;
+    Ok(job)
+}
+
+/// What is wrong with a submitted `job`: [`validate`]'s items, then the one for
+/// a total count over [`Api::job_max_count`].
+pub(crate) fn problems_of(api: &Api, job: &Job) -> Vec<Problem> {
+    let mut problems = validate(job);
+    problems.extend(check_count(job, api.job_max_count));
+    problems
 }
 
 /// `POST`/`PUT /v1/job/:job_id/plan`: what the scheduler would do with the
@@ -141,7 +155,7 @@ pub async fn plan(
     if job.id != job_id {
         return Err(ApiError::BadRequest(PLAN_ID_MISMATCH.to_owned()));
     }
-    let problems = validate(&job);
+    let problems = problems_of(&api, &job);
     if !problems.is_empty() {
         return Err(ApiError::Invalid(problems));
     }

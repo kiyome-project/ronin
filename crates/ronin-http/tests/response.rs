@@ -150,6 +150,7 @@ async fn unknown_routes_are_404() {
         )),
         forwarder: None,
         control: None,
+        job_max_count: ronin_http::JOB_MAX_COUNT,
     };
     let r = ronin_http::router(api)
         .oneshot(Request::get("/v1/nothing").body(Body::empty()).unwrap())
@@ -166,7 +167,7 @@ async fn an_unsupported_type_is_invalid() {
     ));
     assert_eq!(
         e,
-        ApiError::Invalid(vec![Problem::Text("Invalid job type: cron".into())])
+        ApiError::Invalid(vec![Problem::Text("Invalid job type: \"cron\"".into())])
     );
 }
 
@@ -239,6 +240,7 @@ async fn a_write_without_a_leader_is_a_500() {
         )),
         forwarder: None,
         control: None,
+        job_max_count: ronin_http::JOB_MAX_COUNT,
     };
     let r = ronin_http::router(api)
         .oneshot(

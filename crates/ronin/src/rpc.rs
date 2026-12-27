@@ -531,6 +531,7 @@ mod tests {
             schedulers: Arc::new(ronin_http::NoSchedulers),
             forwarder: None,
             control: None,
+            job_max_count: ronin_http::JOB_MAX_COUNT,
         }
     }
 
