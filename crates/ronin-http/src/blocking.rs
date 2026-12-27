@@ -112,8 +112,28 @@ pub async fn blocking_list(
     tables: &[Table],
     read: impl Fn(&Snapshot, &Listing<'_>) -> Result<Response, ApiError> + Sync,
 ) -> Result<Response, ApiError> {
-    with_last_contact(api, block(api, q, l, tables, &read).await)
+    blocking_object(api, q, l, tables, |_| None, read).await
 }
+
+/// [`blocking_list`] for a read of one object, which answers at `own`, the
+/// index of that object, while there is one. A change of another object in its
+/// tables neither takes a turn nor makes an answer.
+///
+/// # Errors
+/// As [`blocking_list`].
+pub async fn blocking_object(
+    api: &Api,
+    q: &BlockingQuery,
+    l: &ListQuery,
+    tables: &[Table],
+    own: impl Fn(&Snapshot) -> Option<u64> + Sync,
+    read: impl Fn(&Snapshot, &Listing<'_>) -> Result<Response, ApiError> + Sync,
+) -> Result<Response, ApiError> {
+    with_last_contact(api, block(api, q, l, tables, (&own, &read)).await)
+}
+
+/// The index of the object a read answers, if it is there.
+type Own<'a> = dyn Fn(&Snapshot) -> Option<u64> + Sync + 'a;
 
 /// A read of [`blocking_list`].
 type Read<'a> = dyn Fn(&Snapshot, &Listing<'_>) -> Result<Response, ApiError> + Sync + 'a;
@@ -153,7 +173,7 @@ async fn block(
     q: &BlockingQuery,
     l: &ListQuery,
     tables: &[Table],
-    read: &Read<'_>,
+    (own, read): (&Own<'_>, &Read<'_>),
 ) -> Result<Response, ApiError> {
     let seen = parse_index(q.index.as_deref())?;
     let wait = match q.wait.as_deref() {
@@ -167,7 +187,7 @@ async fn block(
     }
     let state = reader.snapshot();
     let mut index = state.index();
-    if let Some(answer) = answer_after(state, api, l, tables, seen, read).await {
+    if let Some(answer) = answer_after(state, api, l, tables, seen, (own, read)).await {
         return answer;
     }
     let bound = u64::try_from(wait.as_nanos() / 16).unwrap_or(u64::MAX);
@@ -186,26 +206,26 @@ async fn block(
         }
         let state = reader.snapshot();
         index = state.index();
-        if let Some(answer) = answer_after(state, api, l, tables, seen, read).await {
+        if let Some(answer) = answer_after(state, api, l, tables, seen, (own, read)).await {
             return answer;
         }
     }
 }
 
 /// The answer of `read` if `state` is news to a reader that saw `seen`: its
-/// tables moved past it and the answer's own index did too, or a snapshot
-/// restore came after it, which may have taken any table back to a lower index
-/// (final review of H16).
+/// tables and the object it answers (`own`) moved past it and the answer's own
+/// index did too, or a snapshot restore came after it, which may have taken any
+/// table back to a lower index (final review of H16).
 async fn answer_after(
     state: Snapshot,
     api: &Api,
     l: &ListQuery,
     tables: &[Table],
     seen: u64,
-    read: &Read<'_>,
+    (own, read): (&Own<'_>, &Read<'_>),
 ) -> Option<Result<Response, ApiError>> {
     let restored = state.restored_at() > seen;
-    let moved = read_index(&state, tables) > seen;
+    let moved = read_index(&state, tables) > seen && own(&state).is_none_or(|own| own > seen);
     drop(state);
     if !restored && !moved {
         return None;

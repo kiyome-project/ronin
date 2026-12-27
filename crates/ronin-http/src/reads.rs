@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use ronin_scheduler::diff::job_diff;
 use ronin_server::dispatch::snappy_decode;
-use ronin_state::Table;
+use ronin_state::{Snapshot, Table};
 use ronin_structs::go::Bytes;
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::Api;
 use crate::allocs::Stubs;
-use crate::blocking::{BlockingQuery, blocking, blocking_list};
+use crate::blocking::{BlockingQuery, blocking, blocking_list, blocking_object};
 use crate::jobs::NAMESPACE_ANY;
 use crate::listing::{Key, ListQuery, json_list, list_stubs};
 use crate::query::{Diffs, Meta, Query, go_bool_param};
@@ -65,7 +65,9 @@ pub async fn job(
     Query(q): Query<ReadQuery>,
     Query(b): Query<BlockingQuery>,
 ) -> Result<Response, ApiError> {
-    blocking(&api, &b, &[Table::Jobs], |state| {
+    let own = |state: &Snapshot| Some(state.job(&q.namespace, &job_id)?.modify_index);
+    let l = ListQuery::default();
+    blocking_object(&api, &b, &l, &[Table::Jobs], own, |state, _| {
         let index = read_index(state, &[Table::Jobs]);
         let job = state.job(&q.namespace, &job_id).ok_or(ApiError::NotFound {
             what: "job",
@@ -141,8 +143,15 @@ pub async fn versions(
         diffs: q.diffs,
         ..ListQuery::default()
     };
-    blocking_list(&api, &b, &l, &[Table::JobVersion], |state, _| {
-        let index = read_index(state, &[Table::JobVersion]);
+    // The index is the job's newest version's, not the table's (recorded
+    // `snapshot.toml` `job-versions`, after a restore where the two differ;
+    // plan H16).
+    let own = |state: &Snapshot| {
+        let versions = state.job_versions(&q.namespace, &job_id);
+        versions.map(|v| v.modify_index).max()
+    };
+    blocking_object(&api, &b, &l, &[Table::JobVersion], own, |state, _| {
+        let index = own(state).unwrap_or_else(|| read_index(state, &[Table::JobVersion]));
         let mut versions: Vec<&Job> = state
             .job_versions(&q.namespace, &job_id)
             .map(AsRef::as_ref)
@@ -155,14 +164,6 @@ pub async fn versions(
             });
         }
         versions.reverse();
-        // The index is the job's newest version's, not the table's
-        // (recorded `snapshot.toml` `job-versions`, after a restore where
-        // the two differ; plan H16).
-        let index = versions
-            .iter()
-            .map(|v| v.modify_index)
-            .max()
-            .unwrap_or(index);
         let diffs = q.diffs.then(|| match q.diff_version {
             Some(base) => {
                 let base = versions.iter().find(|v| v.version == base);

@@ -11,6 +11,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -18,11 +19,17 @@ use axum::response::Response;
 use common::{json_of, send, text, writable_api_with_clock};
 use kiyome_testkit::FakeClock;
 use ronin_http::Api;
-use ronin_http::blocking::{ERR_BAD_INDEX, ERR_BAD_WAIT, parse_wait};
+use ronin_http::blocking::{
+    BlockingQuery, ERR_BAD_INDEX, ERR_BAD_WAIT, blocking_object, parse_wait,
+};
+use ronin_http::jobs::{PLAN_WAIT, plan_turn};
+use ronin_http::listing::{ListQuery, Listing};
+use ronin_http::response::json_read;
 use ronin_server::applier::{PlanQueue, PlanResult};
 use ronin_server::commit::Write;
 use ronin_server::log::{LocalLog, Log};
 use ronin_server::plan_request::PlanRequest;
+use ronin_state::{Snapshot, Table};
 use ronin_structs::{Allocation, Deployment, Job, Node};
 use serde_json::Value;
 use tokio::task::JoinHandle;
@@ -409,6 +416,95 @@ fn rand_id() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+// req: BQ-1, API-003 (request limits plan, "Done when": a change of another
+// job builds no answer for a query that waits for this one, so it takes no
+// turn; a change of its own does)
+#[tokio::test(start_paused = true)]
+async fn another_jobs_change_takes_no_turn() {
+    let (api, log, _clock) = setup().await;
+    let register = |id: &str| Write::Register {
+        job: Box::new(job(id, 70)),
+        eval_id: None,
+        submission: ronin_server::commit::Submission::Carried,
+    };
+    let uri = "/v1/job/web/versions?diffs=true";
+    let seen = current(&api, uri).await;
+    let r = get(&api, &with_index(uri, seen));
+    settle().await;
+    let mut held = Vec::new();
+    while let Ok(turn) = plan_turn().await {
+        held.push(turn);
+    }
+    log.write(register("other")).await.unwrap();
+    tokio::time::sleep(2 * PLAN_WAIT).await;
+    assert!(!r.is_finished(), "it answered another job's change");
+    drop(held);
+    let (written, _) = log.write(register("web")).await.unwrap();
+    let r = done(r).await;
+    assert_eq!((r.status(), index_of(&r)), (StatusCode::OK, written));
+}
+
+// req: BQ-1 (a read of one object is made when that object changed, or is not
+// there, and not for a change of another one)
+#[tokio::test]
+async fn a_read_of_one_object_is_made_for_its_changes() {
+    let (api, log, clock) = setup().await;
+    let made = AtomicUsize::new(0);
+    let q = |index: u64| BlockingQuery {
+        index: Some(index.to_string()),
+        wait: Some("1m".into()),
+        ..Default::default()
+    };
+    let web = |s: &Snapshot| s.job("default", "web").map(|j| j.modify_index);
+    let read = |s: &Snapshot, _: &Listing<'_>| {
+        made.fetch_add(1, Ordering::Relaxed);
+        let index = web(s).unwrap_or_else(|| s.max_index(&[Table::Jobs]));
+        json_read(&api, index, &web(s))
+    };
+    let (seen, l) = (web(&log.reader().snapshot()), ListQuery::default());
+    let waiting = q(seen.unwrap());
+    let mut answer = Box::pin(blocking_object(
+        &api,
+        &waiting,
+        &l,
+        &[Table::Jobs],
+        web,
+        read,
+    ));
+    let mut writes = async |write, wakes: bool| {
+        let write = log.write(write).await.unwrap();
+        let answered = tokio::time::timeout(Duration::from_millis(100), &mut answer).await;
+        assert_eq!(answered.is_ok(), wakes);
+        write.0
+    };
+    let register = |id: &str| Write::Register {
+        job: Box::new(job(id, 70)),
+        eval_id: None,
+        submission: ronin_server::commit::Submission::Carried,
+    };
+    writes(register("other"), false).await;
+    assert_eq!(made.load(Ordering::Relaxed), 0);
+    let purge = Write::Deregister {
+        namespace: "default".into(),
+        job_id: "web".into(),
+        purge: true,
+        eval_id: "p1".into(),
+    };
+    writes(purge, true).await;
+    assert_eq!(made.load(Ordering::Relaxed), 1);
+    // Its wait ends with an answer all the same.
+    log.write(register("web")).await.unwrap();
+    let waiting = q(web(&log.reader().snapshot()).unwrap());
+    let answer = blocking_object(&api, &waiting, &l, &[Table::Jobs], web, read);
+    let ends = async {
+        settle().await;
+        clock.advance(Duration::from_secs(65));
+    };
+    let (r, ()) = tokio::join!(answer, ends);
+    assert_eq!(r.unwrap().status(), StatusCode::OK);
+    assert_eq!(made.load(Ordering::Relaxed), 2);
 }
 
 // req: BQ-1 (a 404 blocks too, until the object appears)
