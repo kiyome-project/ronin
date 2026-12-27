@@ -110,11 +110,15 @@ impl Answers {
     }
 
     /// An empty text that is charged as it grows.
-    pub(crate) fn text(&self) -> Text<'_> {
-        Text {
+    ///
+    /// # Errors
+    /// None: there is always room for no bytes.
+    pub(crate) fn text(&self) -> Result<Text<'_>, ApiError> {
+        Ok(Text {
             answers: self,
-            held: Held::from(Vec::new()),
-        }
+            bytes: Vec::new(),
+            room: self.room(0).ok_or(ApiError::Busy(ERR_NO_ROOM))?,
+        })
     }
 
     /// `body` as the JSON of a read's answer.
@@ -123,7 +127,7 @@ impl Answers {
     /// [`ApiError::Busy`] ([`ERR_NO_ROOM`]); [`ApiError::Internal`] for a body
     /// that has no JSON.
     pub(crate) fn json<T: Serialize>(&self, body: &T) -> Result<Response, ApiError> {
-        let mut text = self.text();
+        let mut text = self.text()?;
         text.json(body)?;
         Ok(text.done().into_json())
     }
@@ -187,7 +191,8 @@ impl Held {
 #[derive(Debug)]
 pub(crate) struct Text<'a> {
     answers: &'a Answers,
-    held: Held,
+    bytes: Vec<u8>,
+    room: OwnedSemaphorePermit,
 }
 
 impl Text<'_> {
@@ -216,35 +221,55 @@ impl Text<'_> {
 
     /// What was written, charged with its size.
     pub(crate) fn done(self) -> Held {
-        match self.held.room {
-            Some(room) => charged(self.held.bytes, room),
-            None => self.held,
-        }
+        charged(self.bytes, self.room)
     }
 }
 
 impl Write for Text<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let len = self.held.bytes.len().saturating_add(bytes.len());
-        let charge = self
-            .held
-            .room
-            .as_ref()
-            .map_or(0, OwnedSemaphorePermit::num_permits);
+        let len = self.bytes.len().saturating_add(bytes.len());
+        let charge = self.room.num_permits();
         if len.min(self.answers.size) > charge {
             let steps = len.next_multiple_of(STEP).min(self.answers.size);
             let room = self.answers.room(steps - charge);
-            let room = room.ok_or(io::ErrorKind::OutOfMemory)?;
-            match &mut self.held.room {
-                Some(held) => held.merge(room),
-                none => *none = Some(room),
-            }
+            self.room.merge(room.ok_or(io::ErrorKind::OutOfMemory)?);
         }
-        self.held.bytes.extend_from_slice(bytes);
+        self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // test-only
+
+    use super::*;
+
+    // req: API-001 (request limits Q6: an answer is charged in steps while it
+    // is written, then with its size; what has no JSON gives its room back)
+    #[test]
+    fn a_text_is_charged_as_it_grows() {
+        let answers = Answers::new(3 * STEP);
+        let mut text = answers.text().unwrap();
+        assert_eq!(answers.free(), 3 * STEP);
+        text.raw(b"[").unwrap();
+        assert_eq!(answers.free(), 2 * STEP);
+        text.raw(&vec![b'1'; STEP - 1]).unwrap();
+        assert_eq!(answers.free(), 2 * STEP);
+        text.raw(b"]").unwrap();
+        text.flush().unwrap();
+        assert_eq!(answers.free(), STEP);
+        let held = text.done();
+        assert_eq!(held.as_ref().len(), STEP + 1);
+        assert_eq!(answers.free(), 2 * STEP - 1);
+        let no_json = std::collections::BTreeMap::from([((), 1)]);
+        assert_eq!(answers.json(&no_json).unwrap_err(), ApiError::Internal);
+        assert_eq!(answers.free(), 2 * STEP - 1);
+        drop(held);
+        assert_eq!(answers.free(), 3 * STEP);
     }
 }

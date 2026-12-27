@@ -20,6 +20,7 @@ use common::{get, send_raw, text};
 use flate2::read::GzDecoder;
 use ronin_http::answers::{ANSWER_BUDGET, Answers, ERR_NO_ROOM};
 use ronin_http::connections::{Limits, MAX_CONNS_PER_CLIENT, WRITE_TIMEOUT};
+use ronin_http::conventions::{accepted_coding, compress_answer};
 use ronin_http::snapshot::ERR_STOPPING;
 use ronin_http::{Api, StaticCluster, serve};
 use ronin_state::StateStore;
@@ -345,6 +346,27 @@ async fn a_converted_answer_is_charged_anew() {
     std::io::Read::read_to_string(&mut GzDecoder::new(&*zipped), &mut unzipped).unwrap();
     assert_eq!(unzipped, plain);
     assert_eq!(api.answers.free(), 150_000);
+}
+
+// req: API-001, API-008 (Q6: an answer whose room was taken while it was
+// compressed is refused, with the headers of every answer)
+#[tokio::test]
+async fn a_compressed_answer_can_lose_its_room() {
+    let api = common::api(&with_big_job(1000));
+    let full = Api {
+        answers: Answers::new(1000),
+        ..api.clone()
+    };
+    let _held = get(full.clone(), "/v1/job/big").await;
+    assert_eq!(full.answers.free(), 0);
+    let gzip = ("accept-encoding".parse().unwrap(), "gzip".parse().unwrap());
+    let gzip = accepted_coding(&[gzip].into_iter().collect());
+    assert!(gzip.is_some());
+    let answer = get(api, "/v1/job/big").await;
+    let refused = compress_answer(&full.answers, gzip, answer).await;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.headers()["vary"], "Accept-Encoding");
+    assert_eq!(text(refused).await, ERR_NO_ROOM);
 }
 
 /// Opens a connection to `addr` from `from`.

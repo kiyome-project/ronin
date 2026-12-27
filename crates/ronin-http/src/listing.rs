@@ -417,7 +417,7 @@ fn page(
     answer: Option<&dyn Fn(usize) -> Option<Value>>,
 ) -> Result<Page, ApiError> {
     let q = l.query;
-    let mut json = l.answers.text();
+    let mut json = l.answers.text()?;
     let mut lead = b"[";
     let mut next = None;
     let token = q.next_token.as_deref().filter(|t| !t.is_empty());

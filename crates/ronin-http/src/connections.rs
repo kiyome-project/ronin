@@ -145,11 +145,10 @@ struct Place {
 impl Drop for Place {
     fn drop(&mut self) {
         let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(count) = counts.get_mut(&self.ip) {
-            *count -= 1;
-            if *count == 0 {
-                counts.remove(&self.ip);
-            }
+        let count = counts.entry(self.ip).or_insert(1);
+        *count -= 1;
+        if *count == 0 {
+            counts.remove(&self.ip);
         }
     }
 }
@@ -183,13 +182,10 @@ impl Connection {
             .get_or_insert_with(|| Box::pin(tokio::time::sleep(timeout)));
         ready!(stalled.as_mut().poll(cx));
         self.stalled = None;
-        // Past tokio, for a slow reader (module docs).
+        // Past tokio, for a slow reader (module docs). Any error closes the
+        // connection, `WouldBlock` too.
         let io = self.io.as_fd().try_clone_to_owned()?;
-        let written = std::net::TcpStream::from(io).write_vectored(bufs);
-        Poll::Ready(written.map_err(|e| match e.kind() {
-            io::ErrorKind::WouldBlock => io::ErrorKind::TimedOut.into(),
-            _ => e,
-        }))
+        Poll::Ready(std::net::TcpStream::from(io).write_vectored(bufs))
     }
 }
 
@@ -232,5 +228,46 @@ impl AsyncWrite for Connection {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)] // test-only
+
+    use axum::serve::Listener as _;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    use super::*;
+
+    // req: API-001 (request limits Q6: an address without a connection is
+    // forgotten, and a connection writes one buffer as well as several)
+    #[tokio::test]
+    async fn a_connection_has_its_place_until_it_ends() {
+        let inner = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = inner.local_addr().unwrap();
+        let mut listener = Listener::new(inner, Limits::default());
+        assert_eq!(listener.local_addr().unwrap(), addr);
+        let counts = Arc::clone(&listener.counts);
+        let mut clients = Vec::new();
+        let mut open = Vec::new();
+        for _ in 0..2 {
+            clients.push(TcpStream::connect(addr).await.unwrap());
+            open.push(listener.accept().await.0);
+        }
+        let count = || counts.lock().unwrap().get(&addr.ip()).copied();
+        assert_eq!(count(), Some(2));
+        assert!(open.iter().all(AsyncWrite::is_write_vectored));
+        let mut last = open.pop().unwrap();
+        last.write_all(b"one").await.unwrap();
+        last.flush().await.unwrap();
+        last.shutdown().await.unwrap();
+        let mut got = Vec::new();
+        clients.pop().unwrap().read_to_end(&mut got).await.unwrap();
+        assert_eq!(got, b"one");
+        drop(last);
+        assert_eq!(count(), Some(1));
+        drop(open);
+        assert_eq!(count(), None);
     }
 }
