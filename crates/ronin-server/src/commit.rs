@@ -1238,11 +1238,12 @@ fn dispatchable(
     let child = dispatched_child(&parent, request, now_unix, suffix)
         .map_err(|e| CommitError::Rejected(e.to_string()))?;
     let token = &child.dispatch_idempotency_token;
-    let earlier = txn
-        .state()
-        .children(key.0, key.1)
-        .find(|c| !token.is_empty() && c.dispatch_idempotency_token == *token);
-    match earlier {
+    // Only a dispatch with a token looks at all the children.
+    let mut children = (!token.is_empty())
+        .then(|| txn.state().children(key.0, key.1))
+        .into_iter()
+        .flatten();
+    match children.find(|c| c.dispatch_idempotency_token == *token) {
         Some(c) => Err(CommitError::Duplicate {
             id: c.id.clone(),
             create_index: c.create_index,
