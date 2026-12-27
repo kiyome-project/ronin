@@ -23,4 +23,8 @@ exclude_re = [
   'answers.rs:.*replace > with >= in <impl Write for Text',
   # A TCP stream always takes several buffers, and has nothing to flush.
   'connections.rs:.*replace <impl AsyncWrite for Connection>::(is_write_vectored -> bool with true|poll_flush .* with Poll::from\(Ok\(\(\)\)\))',
+  # Copies a text that is equal already.
+  'diff.rs:.*replace match guard sorted != text with true in sorted',
+  # A list without a counterpart goes the long way, to the same result.
+  'diff.rs:.*replace \|\| with && in object_list',
 ]
