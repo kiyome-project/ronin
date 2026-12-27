@@ -54,3 +54,19 @@ fn highest_picks_the_top_indexes() {
     assert_eq!(idx.highest(0), Vec::<usize>::new());
     assert_eq!(idx.highest(9), vec![5, 2, 1, 0]);
 }
+
+// req: SCH-001 (request limits plan, Task 2: a job may have 50 000
+// allocations, and none of their claims searches from the start)
+#[test]
+fn many_claims_end_soon() {
+    let mut used = Indexes::default();
+    let start = std::time::Instant::now();
+    for want in 0..50_000 {
+        assert_eq!(used.claim(), want);
+    }
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+}

@@ -28,6 +28,8 @@ pub fn alloc_index(name: &str) -> Option<usize> {
 #[derive(Debug, Clone, Default)]
 pub struct Indexes {
     used: BTreeSet<usize>,
+    /// Every index below it is in use; none is ever given back.
+    next: usize,
 }
 
 impl Indexes {
@@ -35,17 +37,16 @@ impl Indexes {
     pub fn of<'a>(names: impl Iterator<Item = &'a str>) -> Self {
         Self {
             used: names.filter_map(alloc_index).collect(),
+            next: 0,
         }
     }
 
     /// The lowest index not in use, which is then marked used.
     pub fn claim(&mut self) -> usize {
-        let mut i = 0;
-        while self.used.contains(&i) {
-            i += 1;
+        while !self.used.insert(self.next) {
+            self.next += 1;
         }
-        self.used.insert(i);
-        i
+        self.next
     }
 
     /// The `n` highest indexes in use, highest first.
