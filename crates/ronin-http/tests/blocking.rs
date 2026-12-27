@@ -460,7 +460,7 @@ async fn a_read_of_one_object_is_made_for_its_changes() {
     let web = |s: &Snapshot| s.job("default", "web").map(|j| j.modify_index);
     let read = |s: &Snapshot, _: &Listing<'_>| {
         made.fetch_add(1, Ordering::Relaxed);
-        let index = web(s).unwrap_or_else(|| s.max_index(&[Table::Jobs]));
+        let index = web(s).unwrap_or_else(|| s.max_index([Table::Jobs]));
         json_read(&api, index, &web(s))
     };
     let (seen, l) = (web(&log.reader().snapshot()), ListQuery::default());
