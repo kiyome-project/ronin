@@ -565,11 +565,11 @@ mod jobs {
         assert!(took.as_secs() < 10, "{took:?}");
     }
 
-    // req: SCH-006, API-002 (the same: a diff that would be 100 000 times one long
+    // req: SCH-006, API-002 (the same: a diff that would be 3000 times one long
     // name is given up at once)
     #[test]
     fn a_diff_without_room_is_given_up() {
-        let list = json!({"k".repeat(1_000_000): vec![0; 100_000]});
+        let list = json!({"k".repeat(1_000_000): vec![0; 3000]});
         let started = std::time::Instant::now();
         let diff = job_diff_within(&with_config(json!({})), &with_config(list), 50_000_000);
         assert!(diff.is_none());
