@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 1 and 6 done 2026-12-26, Tasks 2 to 5 2026-12-27; Task 6 came before Task 2. **Open:** the final review, and ci after the push. It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
+**Status:** Tasks 1 and 6 done 2026-12-26, Tasks 2 to 5 2026-12-27; Task 6 came before Task 2. **Open:** the final review, ci after the push, and a decision on `plan` with `Diff`, which can take more than 1 GiB ("Open" under Measured). It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
 
 **Measured** (Task 1, 2026-12-26, tree of b812903, release build, one dev agent in a container with 4 GiB and no swap, a fresh agent for each series or request; `MEMORY=4g ./dev devenv/scripts/limits-measure.sh`). MB are 10^6 bytes of resident size: before the request, and the kernel's high-water mark during it (`VmHWM`, reset before each request). An idle agent takes 15 MB. No run was killed by its limit.
 
@@ -111,9 +111,11 @@ So a list takes 1.0 to 1.2 times its answer, uncompressed also when it is sent c
 | `full-body` | `validate`; `plan`, 99 997 empty checks and a `Config` of 223 000 objects | 2.1 MB | 375; 376 | yes |
 | | `plan` with `Diff` of the same, an answer of 88 MB in 1.5 s | 2.1 MB | 495 | yes |
 | | `plan` with `Diff` against another stored job of 2.1 MB, in 5.2 s | 2.0 MB | 742 | yes |
+| | `plan` with `Diff`, a list of 100 000 items with a name of 5000 bytes, an answer of 1 GB | 205 KB | 3066 | **no**, see below |
 | `versions` | the 6 versions of a job, each of 2 MB and unlike the one before; an answer of 139 MB | | 139 | yes |
-| | the same with `diffs`, an answer of 762 MB in 10 s | | 1051 | yes |
-| | the same with `diff_version`, an answer of 513 MB in 8 s | | 804 | yes |
+| | the same with `diffs`: refused after 7.5 s | | 891 | yes: limited |
+| | the same with `diff_version`, an answer of 513 MB in 8 s | | 804 | yes: limited |
+| `names` | register, a `Config` 90 levels deep against another one | 2.0 MB | 364 | yes |
 
 The older rows above stand, but for `plan` with `Diff`. Most cases send far less than 2 MB, so bodies of 2 MB were tried too, by hand but for `full-body`. That showed `plan` with `Diff` over 1 GiB on the tree of 0bd723b, up to 1.7 GB. The most on top, before and after the change (three runs after it, one to three before):
 
@@ -136,7 +138,23 @@ The versions of a job with their diffs broke the same limit, with a `GET` that s
 | `diffs=true` | 762 MB | 3100 | 1051 |
 | `diffs=true&diff_version=0` | 513 MB | 2142 | 804 |
 
-Now the versions are read where they are, each diff is made while the answer is written and freed before the next, and a diff keeps its objects as their JSON, by which they are sorted anyway. As structs they were 420 MB for one such diff, and `diffs=true` stayed at 1376 MB. The texts lowered `plan` with `Diff` too, from 538 and 838 MB to the 495 and 742 above; the other rows of its table were not measured again. A plan with such a diff takes about a tenth longer, a registration against another stored job of 2 MB 2.2 s instead of 1.9 s. The answers are the same, byte for byte. The answer is charged to the budget of Q6, which does not count some 290 MB beside it, so a read with diffs takes the turn of a plan and answers as a plan does when it finds none. `the_versions_with_large_diffs_keep_their_memory` notices a regression: a tenth of the case, 67 MB of the 110 it may take, up to 196 before.
+Now the versions are read where they are, each diff is made while the answer is written and freed before the next, and a diff keeps its objects as their JSON, by which they are sorted anyway. As structs they were 420 MB for one such diff, and `diffs=true` stayed at 1376 MB. The texts lowered `plan` with `Diff` too, from 538 and 838 MB to the 495 and 742 above; the other rows of its table were not measured again. A plan with such a diff takes about a tenth longer, a registration against another stored job of 2 MB 2.2 s instead of 1.9 s. The answers are the same, byte for byte. The answer is charged to the budget of Q6, which does not count some 290 MB beside it, so a read with diffs takes the turn of a plan and answers as a plan does when it finds none. `the_versions_with_large_diffs_keep_their_memory` notices a regression: a tenth of the case, 66 MB of the 72 it may take, up to 196 before.
+
+**A bound on that read.** Another pair of versions still broke the limit: a `Config` with one list of 1 040 000 numbers, whose name changes each time (the pair `fields` of the case `versions`). The fields of one object stay structs until the object is written, 216 bytes each and more. And no search for the worst pair ends, since a diff repeats the name of a list for each of its items. So a diff counts what it takes while it is made, and the read has 768 MiB for its answer and the diff beside it (`http-api.md`, "Limits"). On top, in MB, three runs each:
+
+| Read of 6 versions, 2 MB each | Without the bound (one run) | With it |
+|---|---|---|
+| `checks` with `diffs` | 1044, an answer of 762 MB | 775, 780, 891: refused |
+| `checks` with `diff_version=0` | 797 | 786, 799, 804, an answer of 513 MB |
+| `fields` with `diffs` | 1307, an answer of 792 MB | 839, 839, 839: refused |
+| `fields` with `diff_version=0` | 995, an answer of 480 MB | 839, 839, 839: refused |
+| without `diffs`, `checks`; `fields` | 140; 20 | 139; 18 |
+
+The most is 768 MiB, 805 MB, and what follows the size of two versions, their text and its parsed level: 86 MB at most here. Thirteen other shapes were read by hand, among them names of 100 to 100 000 bytes, 170 000 members, 90 levels and 10 000 tasks: 792 MB at most.
+
+**A registration makes no diff any more.** It made one while its entry was applied, only to see whether the job changed. Two registrations of 605 KB with such a long name killed a server with 4 GB, and the entry stays in the log. And each level of a job copied the text of all below it: 249 000 objects 90 levels deep took 9.6 s, a flat job 0.7 s. Now the first difference ends the comparison: 117 MB in all, and 1.5 s and 0.4 s. A plan decides its version the same way.
+
+**Open: `plan` with `Diff` has no bound.** With the pairs `checks` and `fields` it takes 580 and 737 MB, but a list with a name of 5000 bytes takes 877 MB with 30 000 items (65 KB) and 3066 MB with 100 000 (205 KB). The bound of the versions would do for it too, and by its count none of the other plans measured here would be refused (at most 750 MB of 805).
 
 What the codec charges for the saves of Task 1 (kiyome-crates v0.16.0), and for shapes made in a test:
 
@@ -323,5 +341,5 @@ Needs kiyome-crates v0.16.0, which has the budget in bytes: `Options::max_bytes`
 ## Done when
 
 - All tasks and the final review are clean, and ci is green.
-- The six measurements are repeated on the final tree, and no request of 2 MB, nor the read of a job's versions, raises a server by more than 1 GiB, a restore excepted: it is bounded by Q8, so by the size of its `state.bin`, which gzip can make far larger than the archive. `http-api.md` says so.
+- The six measurements are repeated on the final tree, and no request of 2 MB, nor the read of a job's versions, raises a server by more than 1 GiB (**not met** by `plan` with `Diff`: "Open" under Measured), a restore excepted: it is bounded by Q8, so by the size of its `state.bin`, which gzip can make far larger than the archive. `http-api.md` says so.
 - `http-api.md`, "Limits", names every limit with its value, its answer, and whether it is Nomad's or ronin's own.

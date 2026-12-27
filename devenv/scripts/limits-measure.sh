@@ -6,7 +6,7 @@
 #   ./dev cargo build --release --locked --package ronin
 #   MEMORY=4g ./dev devenv/scripts/limits-measure.sh [CASE...]
 # Cases (default all): empty-tasks validate-update plan-count defaults
-# object-sizes children honest-save lists config full-body versions
+# object-sizes children honest-save lists config full-body versions names
 #
 # MB are 10^6 bytes. "Before" and "after" are VmRSS, "peak" is VmHWM, the
 # kernel's own high-water mark, reset before each request through clear_refs.
@@ -22,7 +22,7 @@ bin="${CARGO_TARGET_DIR:-target}/release/ronin"
     echo "limits-measure: no $bin: ./dev cargo build --release --locked --package ronin" >&2
     exit 1
 }
-[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save lists config full-body versions
+[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save lists config full-body versions names
 python3 -I - "$bin" "$@" <<'PY'
 import gzip, hashlib, http.client, io, json, subprocess, sys, tarfile, tempfile, time
 
@@ -325,20 +325,57 @@ def full_body():
         measure(agent, "plan with Diff, 99997 other Checks and a Config", "PUT", "/v1/job/f/plan", as_json({"Job": other, "Diff": True}))
 
 
+def config_job(config):
+    return job("f", [{"Name": "g", "Tasks": [{**task("t"), "Config": config}]}])
+
+
 def versions():
     """All the versions that are kept of a job, 6, each as large as it can be
     registered and unlike the one before; read by an agent that restored them,
-    so that it has no freed memory of the registrations to use again."""
-    jobs = full_job([{}] * 58_000, [{"a": 0}] * 239_000), full_job([{"Name": "x"}] * 57_000, [{"b": 0}] * 165_000)
-    with Agent() as agent:
-        for i in range(6):
-            measure(agent, f"register version {i}", "PUT", "/v1/jobs", as_json({"Job": jobs[i % 2]}))
-        agent.settle()
-        snap = agent.ok("GET", "/v1/operator/snapshot")
-    for query in ("", "?diffs=true", "?diffs=true&diff_version=0"):
+    so that it has no freed memory of the registrations to use again. In the
+    second pair all that differs are the fields of one object."""
+    checks = full_job([{}] * 58_000, [{"a": 0}] * 239_000), full_job([{"Name": "x"}] * 57_000, [{"b": 0}] * 165_000)
+    fields = config_job({"l": [0] * 1_040_000}), config_job({"m": [0] * 1_040_000})
+    for what, jobs in ("checks", checks), ("fields", fields):
+        with Agent() as agent:
+            for i in range(6):
+                measure(agent, f"register version {i}, {what}", "PUT", "/v1/jobs", as_json({"Job": jobs[i % 2]}))
+            agent.settle()
+            snap = agent.ok("GET", "/v1/operator/snapshot")
+        for query in ("", "?diffs=true", "?diffs=true&diff_version=0"):
+            with Agent() as agent:
+                agent.ok("PUT", "/v1/operator/snapshot", snap)
+                measure(agent, f"6 versions, {what}{query}", "GET", "/v1/job/f/versions" + query, None)
         with Agent() as agent:
             agent.ok("PUT", "/v1/operator/snapshot", snap)
-            measure(agent, f"6 versions{query}", "GET", "/v1/job/f/versions" + query, None)
+            measure(agent, f"plan with Diff against version 5, {what}", "PUT", "/v1/job/f/plan", as_json({"Job": jobs[0], "Diff": True}))
+
+
+def deep(levels, member, objects):
+    config = [{member: 0}] * objects
+    for _ in range(levels):
+        config = {"d": config}
+    return config_job(config)
+
+
+def names():
+    """Registrations whose diff repeats what is sent: an object 90 levels deep,
+    beside a flat one of the same size, and a list with a long name."""
+    for what, levels in ("flat", 1), ("90 levels deep", 90):
+        with Agent() as agent:
+            measure(agent, f"register, a Config {what}", "PUT", "/v1/jobs", as_json({"Job": deep(levels, "a", 249_000)}))
+            agent.settle()
+            measure(agent, f"plan with Diff, another Config {what}", "PUT", "/v1/job/f/plan", as_json({"Job": deep(levels, "b", 249_000), "Diff": True}))
+            measure(agent, f"register, another Config {what}", "PUT", "/v1/jobs", as_json({"Job": deep(levels, "b", 249_000)}))
+    for items in (30_000, 100_000, 300_000):
+        with Agent() as agent:
+            for name in "k", "l":
+                if measure(agent, f"register, a list of {items} items with a name of 5000 bytes", "PUT", "/v1/jobs",
+                           as_json({"Job": config_job({name * 5000: [0] * items})})) is None:
+                    return
+            if measure(agent, f"plan with Diff of the first of the two, {items} items", "PUT", "/v1/job/f/plan",
+                       as_json({"Job": config_job({"k" * 5000: [0] * items}), "Diff": True})) is None:
+                return
 
 
 def honest_save():
@@ -380,7 +417,7 @@ def honest_save():
 
 ALL = {"empty-tasks": empty_tasks, "validate-update": validate_update, "plan-count": plan_count, "defaults": defaults,
        "object-sizes": object_sizes, "children": children, "honest-save": honest_save,
-       "lists": lists, "config": config, "full-body": full_body, "versions": versions}
+       "lists": lists, "config": config, "full-body": full_body, "versions": versions, "names": names}
 unknown = [c for c in CASES if c not in ALL]
 if unknown:
     sys.exit(f"no such case: {unknown}")
