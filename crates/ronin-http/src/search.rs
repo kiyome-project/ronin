@@ -762,7 +762,8 @@ pub fn fuzzy(
                 let ranked = found.entry(key).or_default();
                 ranked.push((at, length, id, place));
                 // Not after each match: that would sort all the time.
-                if ranked.len() == 2 * LIMIT_RESULTS && cut(ranked) {
+                if ranked.len() == 2 * LIMIT_RESULTS {
+                    cut(ranked);
                     answer.truncations.insert(key, true);
                 }
             });
