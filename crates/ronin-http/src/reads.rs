@@ -14,13 +14,11 @@ use ronin_state::Table;
 use ronin_structs::go::Bytes;
 use std::sync::Arc;
 
-use ronin_structs::{
-    AllocListStub, Deployment, Evaluation, Job, JobListStub, JobSummary, JobVersionsResponse,
-};
+use ronin_structs::{Allocation, Deployment, Evaluation, Job, JobListStub, JobVersionsResponse};
 use serde::Deserialize;
 
 use crate::Api;
-use crate::allocs::stub;
+use crate::allocs::Stubs;
 use crate::blocking::{BlockingQuery, blocking, blocking_list};
 use crate::jobs::NAMESPACE_ANY;
 use crate::listing::{Key, ListQuery, json_list, list_stubs};
@@ -246,16 +244,17 @@ pub async fn summary(
     .await
 }
 
-/// The list stub of `job`, with its stored `summary` and, with `meta`, its
-/// `Meta`.
+/// The list stub of `job`, with its summary in `state` and, with `meta`,
+/// its `Meta`.
 #[must_use]
-pub fn job_stub(job: &Job, summary: Option<&JobSummary>, meta: bool) -> JobListStub {
+pub fn job_stub(state: &ronin_state::State, job: &Job, meta: bool) -> JobListStub {
+    let summary = state.job_summary(&job.namespace, &job.id);
     JobListStub {
         create_index: job.create_index,
         datacenters: job.datacenters.clone(),
         id: job.id.clone(),
         job_modify_index: job.job_modify_index,
-        job_summary: summary.cloned().map(Box::new),
+        job_summary: summary.map(|s| Box::new(s.as_ref().clone())),
         meta: if meta { job.meta.clone() } else { None },
         modify_index: job.modify_index,
         multiregion: job.multiregion.clone(),
@@ -299,24 +298,19 @@ pub async fn list(
         } else {
             state.jobs_by_prefix(&q.namespace, &q.prefix).collect()
         };
-        let stubs: Vec<(Key, &Job, JobListStub)> = jobs
+        let jobs: Vec<(Key, &Job)> = jobs
             .into_iter()
             .map(|j| {
-                let summary = state.job_summary(&j.namespace, &j.id);
                 let key = Key::Text(if any {
                     vec![j.namespace.clone(), j.id.clone()]
                 } else {
                     vec![j.id.clone()]
                 });
-                (
-                    key,
-                    j.as_ref(),
-                    job_stub(j, summary.map(AsRef::as_ref), q.meta),
-                )
+                (key, j.as_ref())
             })
             .collect();
-        let (page, next) = list_stubs(stubs, l)?;
-        json_list(index, api.known_leader(), &page, next.as_deref())
+        let page = list_stubs(jobs, l, |j| job_stub(state, j, q.meta))?;
+        json_list(index, api.known_leader(), page)
     })
     .await
 }
@@ -358,13 +352,13 @@ pub async fn allocations(
     blocking(&api, &b, &[Table::Allocs], |state| {
         let index = read_index(state, &[Table::Allocs]);
         let current = state.job(&q.namespace, &job_id).map(|j| j.create_index);
-        let stubs: Vec<AllocListStub> = state
+        let allocs: Vec<&Allocation> = state
             .allocs_by_job(&q.namespace, &job_id)
             // Only allocations of the current job: none when the job is gone.
             .filter(|a| current.is_some_and(|c| a.job.as_ref().map(|j| j.create_index) == Some(c)))
-            .map(|a| stub(a, false))
+            .map(AsRef::as_ref)
             .collect();
-        Ok(json_read(index, api.known_leader(), &stubs))
+        Ok(json_read(index, api.known_leader(), &Stubs(allocs)))
     })
     .await
 }

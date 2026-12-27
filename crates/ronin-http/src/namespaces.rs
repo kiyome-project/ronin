@@ -60,8 +60,8 @@ pub async fn list(
             .filter(|n| n.name.starts_with(&q.prefix))
             .map(|n| (Key::Text(vec![n.name.clone()]), n.as_ref()))
             .collect();
-        let (page, _) = list_page(items, l, fields_of::<Namespace>())?;
-        json_list(index, api.known_leader(), &page, None)
+        let page = list_page(items, l, fields_of::<Namespace>())?;
+        json_list(index, api.known_leader(), page)
     })
     .await
 }

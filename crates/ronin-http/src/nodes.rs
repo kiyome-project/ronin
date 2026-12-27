@@ -113,18 +113,12 @@ pub async fn list(
     blocking_list(&api, &b, &l, &[Table::Nodes], |state, l| {
         let index = read_index(state, &[Table::Nodes]);
         let prefix = uuid_prefix(&q.prefix, PREFIX_LEAD)?;
-        let stubs: Vec<(Key, &Node, NodeListStub)> = state
+        let nodes: Vec<(Key, &Node)> = state
             .nodes_by_prefix(&prefix)
-            .map(|n| {
-                (
-                    Key::Text(vec![n.id.clone()]),
-                    n.as_ref(),
-                    node_stub(n, q.resources, q.os),
-                )
-            })
+            .map(|n| (Key::Text(vec![n.id.clone()]), n.as_ref()))
             .collect();
-        let (page, next) = list_stubs(stubs, l)?;
-        json_list(index, api.known_leader(), &page, next.as_deref())
+        let page = list_stubs(nodes, l, |n| node_stub(n, q.resources, q.os))?;
+        json_list(index, api.known_leader(), page)
     })
     .await
 }

@@ -18,7 +18,7 @@ use common::{get, json_of, send, text};
 use ronin_http::Api;
 use ronin_http::evals::ERR_BROKER_ENABLED;
 use ronin_http::listing::{
-    ERR_BAD_FILTER, ERR_FILTER_SLOW, FILTER_WAIT, ListQuery, Listing, list_page,
+    ERR_BAD_FILTER, ERR_FILTER_SLOW, FILTER_WAIT, ListQuery, Listing, Page, list_page, list_stubs,
 };
 use ronin_http::variables::ERR_FILTER_PARSE;
 use ronin_server::commit::Write;
@@ -194,11 +194,15 @@ async fn an_empty_filter_filters_nothing() {
 #[test]
 fn json_list_names_the_next_page() {
     use ronin_http::listing::{HEADER_NEXT_TOKEN, json_list};
-    let r = json_list(3, true, &[], Some("e4")).unwrap();
+    let page = |next: Option<&str>| Page {
+        json: b"[]".to_vec(),
+        next: next.map(str::to_owned),
+    };
+    let r = json_list(3, true, page(Some("e4"))).unwrap();
     assert_eq!(r.headers()[HEADER_NEXT_TOKEN], "e4");
     assert_eq!(r.headers()["x-nomad-index"], "3");
     assert!(
-        json_list(3, true, &[], None)
+        json_list(3, true, page(None))
             .unwrap()
             .headers()
             .get(HEADER_NEXT_TOKEN)
@@ -211,7 +215,11 @@ fn json_list_names_the_next_page() {
 #[test]
 fn a_token_that_is_no_header_value_is_an_error() {
     use ronin_http::listing::{ERR_BAD_NEXT_TOKEN, json_list};
-    let err = json_list(3, true, &[], Some("a\u{1}b")).unwrap_err();
+    let page = Page {
+        json: b"[]".to_vec(),
+        next: Some("a\u{1}b".into()),
+    };
+    let err = json_list(3, true, page).unwrap_err();
     assert_eq!(err.to_string(), ERR_BAD_NEXT_TOKEN);
 }
 
@@ -247,11 +255,8 @@ async fn only_answered_items_are_serialized() {
         next_token: Some("k2".into()),
         ..ListQuery::default()
     };
-    let (page, next) = list_page(items(&n), &listing(&paged).await, N).unwrap();
-    assert_eq!(
-        page,
-        vec![serde_json::json!({"N": 2}), serde_json::json!({"N": 3})]
-    );
+    let Page { json, next } = list_page(items(&n), &listing(&paged).await, N).unwrap();
+    assert_eq!(json, br#"[{"N":2},{"N":3}]"#);
     assert_eq!(next.as_deref(), Some("k4"));
     assert_eq!(n.swap(0, Ordering::SeqCst), 2, "the page's items only");
 
@@ -259,11 +264,8 @@ async fn only_answered_items_are_serialized() {
         reverse: true,
         ..paged.clone()
     };
-    let (page, next) = list_page(items(&n), &listing(&reversed).await, N).unwrap();
-    assert_eq!(
-        page,
-        vec![serde_json::json!({"N": 2}), serde_json::json!({"N": 1})]
-    );
+    let Page { json, next } = list_page(items(&n), &listing(&reversed).await, N).unwrap();
+    assert_eq!(json, br#"[{"N":2},{"N":1}]"#);
     assert_eq!(next, None);
     assert_eq!(n.swap(0, Ordering::SeqCst), 2);
 
@@ -271,16 +273,13 @@ async fn only_answered_items_are_serialized() {
         filter: Some("N != 3".into()),
         ..paged
     };
-    let (page, next) = list_page(items(&n), &listing(&filtered).await, N).unwrap();
-    assert_eq!(
-        page,
-        vec![serde_json::json!({"N": 2}), serde_json::json!({"N": 4})]
-    );
+    let Page { json, next } = list_page(items(&n), &listing(&filtered).await, N).unwrap();
+    assert_eq!(json, br#"[{"N":2},{"N":4}]"#);
     assert_eq!(next.as_deref(), Some("k5"));
     assert_eq!(
         n.swap(0, Ordering::SeqCst),
-        5,
-        "a filter reads every item once"
+        4,
+        "a filter reads each item from the token on once"
     );
 
     let none = ListQuery::default();
@@ -303,6 +302,355 @@ async fn only_answered_items_are_serialized() {
     };
     assert!(count_matching(&all, &listing(&bad).await, N).is_err());
     assert!(list_page(items(&n), &listing(&bad).await, N).is_err());
+}
+
+/// What `query` answers over the items 1 to 20 (keys `k01` to `k20`) as a
+/// list of stubs: the `N` of each, the token, how many items were serialized
+/// for the filter, and how many stubs were made.
+async fn worked(query: &ListQuery) -> (Vec<u64>, Option<String>, usize, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    /// Its field is known to a filter, as those of the listed types are.
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Full {
+        #[serde(rename = "N")]
+        n: u64,
+        #[serde(skip)]
+        read: Arc<AtomicUsize>,
+    }
+    impl serde::Serialize for Full {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            self.read.fetch_add(1, Ordering::SeqCst);
+            json!({ "N": self.n }).serialize(s)
+        }
+    }
+    let (read, stubs) = (Arc::new(AtomicUsize::new(0)), AtomicUsize::new(0));
+    let full: Vec<Full> = (1..=20)
+        .map(|n| (n, read.clone()))
+        .map(|(n, read)| Full { n, read })
+        .collect();
+    let items = full
+        .iter()
+        .map(|f| (vec![format!("k{:02}", f.n)], f))
+        .collect();
+    let page = list_stubs(items, &listing(query).await, |f| {
+        stubs.fetch_add(1, Ordering::SeqCst);
+        json!({ "N": f.n, "Stub": true })
+    })
+    .unwrap();
+    let json: Vec<Value> = serde_json::from_slice(&page.json).unwrap();
+    assert!(json.iter().all(|v| v["Stub"] == true), "{json:?}");
+    let answered = json.iter().map(|v| v["N"].as_u64().unwrap()).collect();
+    (
+        answered,
+        page.next,
+        read.load(Ordering::SeqCst),
+        stubs.load(Ordering::SeqCst),
+    )
+}
+
+// req: API-005, API-006 (request limits, Task 4: a filter reads the items from
+// the token on, and none behind the match that names the next page; stubs are
+// made for the page alone)
+#[tokio::test]
+async fn a_filter_stops_at_the_next_page() {
+    let odd = "N != 2 and N != 4 and N != 6 and N != 8 and N != 10 and N != 12";
+    let query = |filter: Option<&str>, per_page, token: Option<&str>, reverse| ListQuery {
+        filter: filter.map(str::to_owned),
+        per_page: Some(per_page),
+        next_token: token.map(str::to_owned),
+        reverse,
+    };
+    let k = |key: &str| Some(key.to_owned());
+    for (query, want) in [
+        // 3, 5, 7 and the 9 that is the next page's.
+        (
+            query(Some(odd), 3, Some("k02"), false),
+            (vec![3, 5, 7], k("k09"), 8, 3),
+        ),
+        (
+            query(Some(odd), 3, Some("k09"), true),
+            (vec![9, 7, 5], k("k03"), 7, 3),
+        ),
+        (
+            query(Some(odd), 2, None, false),
+            (vec![1, 3], k("k05"), 5, 2),
+        ),
+        (
+            query(Some(odd), 2, None, true),
+            (vec![20, 19], k("k18"), 3, 2),
+        ),
+        // A token between two items, and exactly as many as fit.
+        (
+            query(Some(odd), 3, Some("k17x"), false),
+            (vec![18, 19, 20], None, 3, 3),
+        ),
+        (
+            query(Some(odd), 3, Some("k03x"), true),
+            (vec![3, 1], None, 3, 2),
+        ),
+        (
+            query(Some("N == 21"), 3, None, false),
+            (vec![], None, 20, 0),
+        ),
+        (
+            query(Some(odd), 3, Some("k21"), false),
+            (vec![], None, 0, 0),
+        ),
+        (
+            query(None, 2, Some("k02"), false),
+            (vec![2, 3], k("k04"), 0, 2),
+        ),
+        (query(None, 2, Some("k02"), true), (vec![2, 1], None, 0, 2)),
+        (
+            query(Some("N == 5"), 0, None, false),
+            (vec![5], None, 20, 1),
+        ),
+    ] {
+        assert_eq!(worked(&query).await, want, "{query:?}");
+    }
+}
+
+// req: API-005 (request limits, Task 4: a filter that fails on an object is a
+// 400 only when the page, or the search for the next one, reads that object;
+// no recording has a filter and a page in one request)
+#[tokio::test]
+async fn a_filter_fails_only_on_what_it_reads() {
+    let store = store();
+    let filter = q("ID == \"api\" or Bogus == 1");
+    for (page, status) in [
+        ("", StatusCode::BAD_REQUEST),
+        ("&next_token=web", StatusCode::BAD_REQUEST),
+        ("&next_token=x", StatusCode::OK),
+    ] {
+        let r = get(
+            common::api(&store),
+            &format!("/v1/jobs?filter={filter}{page}"),
+        )
+        .await;
+        assert_eq!(r.status(), status, "{page}");
+        if status == StatusCode::OK {
+            assert_eq!(text(r).await, "[]");
+        }
+    }
+}
+
+/// The capture's objects and some that JSON could spell in other ways: maps
+/// out of order, texts to escape, and a time that has no JSON.
+fn objects_to_spell() -> StateStore {
+    use indexmap::IndexMap;
+    use ronin_structs::go::GoTime;
+    use ronin_structs::variable::Variable;
+    use ronin_structs::{Namespace, NodePool};
+    let path = kiyome_testkit::wire::corpus_dir().join("nomad-2.0.7/snapshot.snap");
+    let state_bin =
+        kiyome_testkit::wire::snapshot_state_bin(&std::fs::read(path).unwrap()).unwrap();
+    let mut store = StateStore::new();
+    store.restore(100, &state_bin).unwrap();
+    let meta = || {
+        let texts = [
+            ("z", "<a&b>"),
+            ("a", "\"\\\u{1}\n\u{7f}\u{2028}\u{e9}\u{1f600}"),
+            ("B", ""),
+            ("\u{e9}", "/"),
+        ];
+        Some(
+            texts
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into_iter()
+                .collect::<IndexMap<_, _>>(),
+        )
+    };
+    let mut txn = store.txn(101).unwrap();
+    txn.upsert_job(Job {
+        id: "spelled".into(),
+        namespace: "default".into(),
+        node_pool: "default".into(),
+        meta: meta(),
+        datacenters: Some(vec![]),
+        ..Default::default()
+    });
+    for (n, wait_until) in [
+        (1, GoTime::from_unix(1, 5)),
+        (2, GoTime::from_unix(i64::MAX, 0)),
+    ] {
+        txn.upsert_eval(Evaluation {
+            id: format!("0000000{n}-0000-0000-0000-000000000000"),
+            namespace: "default".into(),
+            class_eligibility: Some(IndexMap::from([("v2".into(), true), ("v1".into(), false)])),
+            queued_allocations: Some(IndexMap::new()),
+            wait_until,
+            ..Default::default()
+        });
+    }
+    txn.upsert_namespace(Namespace {
+        name: "spelled".into(),
+        meta: meta(),
+        ..Default::default()
+    });
+    txn.upsert_node_pool(NodePool {
+        name: "spelled".into(),
+        meta: meta(),
+        ..Default::default()
+    });
+    for path in ["b", "a/\"\u{e9}"] {
+        txn.upsert_variable(Variable {
+            namespace: "default".into(),
+            path: path.into(),
+            ..Default::default()
+        });
+    }
+    txn.commit();
+    store
+}
+
+/// Asserts what `store` answers for each path.
+async fn answer(store: &StateStore, lists: Vec<(String, String)>) {
+    for (uri, want) in lists {
+        assert_ne!(want, "[]", "{uri}: the test has no objects for it");
+        let r = get(common::api(store), &uri).await;
+        assert_eq!(r.status(), StatusCode::OK, "{uri}");
+        let headers = r.headers();
+        assert_eq!(headers["content-type"], "application/json", "{uri}");
+        assert_eq!(headers["x-nomad-knownleader"], "true", "{uri}");
+        assert!(headers.contains_key("x-nomad-index"), "{uri}");
+        assert_eq!(text(r).await, want, "{uri}");
+    }
+}
+
+// req: API-003 (request limits, Task 4: each list answers the bytes it did when
+// the whole page was one JSON value: the keys of every object sorted, `null`
+// for an item that has no JSON)
+#[tokio::test]
+async fn every_list_answers_the_same_bytes() {
+    use ronin_http::allocs::stub;
+    use ronin_http::nodes::node_stub;
+    use ronin_http::reads::job_stub;
+    /// The page as one value.
+    fn whole<T: serde::Serialize>(items: impl IntoIterator<Item = T>) -> String {
+        let value = |item: T| serde_json::to_value(item).unwrap_or_default();
+        let items: Vec<Value> = items.into_iter().map(value).collect();
+        serde_json::to_string(&items).unwrap()
+    }
+    fn by_index<T>(mut items: Vec<&Arc<T>>, key: impl Fn(&T) -> (u64, &str)) -> Vec<&Arc<T>> {
+        items.sort_by(|a, b| key(a).cmp(&key(b)));
+        items
+    }
+    let store = objects_to_spell();
+    let state = store.reader().snapshot();
+    let s = &state;
+    let evals = by_index(s.evals().collect(), |e| (e.create_index, &e.id));
+    let allocs = by_index(s.allocs().collect(), |a| (a.create_index, &a.id));
+    let deployments = by_index(s.deployments().collect(), |d| (d.create_index, &d.id));
+    assert!(evals.len() == 10 && allocs.len() == 3 && deployments.len() == 2);
+    let mut lists = vec![
+        (
+            "/v1/jobs?meta=true".to_owned(),
+            whole(s.jobs().map(|j| job_stub(s, j, true))),
+        ),
+        (
+            "/v1/jobs".to_owned(),
+            whole(s.jobs().map(|j| job_stub(s, j, false))),
+        ),
+        ("/v1/evaluations".to_owned(), whole(&evals)),
+        (
+            "/v1/allocations?resources=true".to_owned(),
+            whole(allocs.iter().map(|a| stub(a, true))),
+        ),
+        (
+            "/v1/allocations".to_owned(),
+            whole(allocs.iter().map(|a| stub(a, false))),
+        ),
+        ("/v1/deployments".to_owned(), whole(&deployments)),
+        (
+            "/v1/nodes?resources=true&os=true".to_owned(),
+            whole(s.nodes().map(|n| node_stub(n, true, true))),
+        ),
+        (
+            "/v1/nodes".to_owned(),
+            whole(s.nodes().map(|n| node_stub(n, false, false))),
+        ),
+        ("/v1/node/pools".to_owned(), whole(s.node_pools())),
+        (
+            "/v1/node/pool/all/nodes".to_owned(),
+            whole(s.nodes().map(|n| node_stub(n, false, false))),
+        ),
+        (
+            "/v1/node/pool/default/jobs".to_owned(),
+            whole(
+                s.jobs()
+                    .filter(|j| j.node_pool == "default")
+                    .map(|j| job_stub(s, j, false)),
+            ),
+        ),
+        ("/v1/namespaces".to_owned(), whole(s.namespaces())),
+        (
+            "/v1/vars".to_owned(),
+            whole(s.variables(None, "").map(|v| v.metadata())),
+        ),
+    ];
+    // Every list but the variables' has a filter; one that matches everything
+    // changes nothing.
+    for (uri, want) in lists.clone() {
+        if uri != "/v1/vars" {
+            let sep = if uri.contains('?') { '&' } else { '?' };
+            lists.push((
+                format!("{uri}{sep}filter={}", q("ModifyIndex != 987654")),
+                want,
+            ));
+        }
+    }
+    answer(&store, lists).await;
+    // What the test is about is there: sorted keys and the `null`.
+    let r = get(common::api(&store), "/v1/jobs?meta=true&prefix=spelled").await;
+    assert!(text(r).await.contains(r#""Meta":{"B":"","a":"#));
+    let r = get(common::api(&store), "/v1/evaluations?prefix=00000002").await;
+    assert_eq!(text(r).await, "[null]");
+    let r = get(common::api(&StateStore::new()), "/v1/evaluations").await;
+    assert_eq!(text(r).await, "[]");
+}
+
+// req: API-003 (as above, for the lists of one job, evaluation, deployment or
+// node, which were always written without a value: maps keep their order)
+#[tokio::test]
+async fn every_list_of_one_object_answers_the_same_bytes() {
+    use ronin_http::allocs::stub;
+    fn direct<T: serde::Serialize>(items: impl IntoIterator<Item = T>) -> String {
+        serde_json::to_string(&items.into_iter().collect::<Vec<_>>()).unwrap()
+    }
+    let store = objects_to_spell();
+    let s = &store.reader().snapshot();
+    let alloc = s.allocs().find(|a| !a.deployment_id.is_empty()).unwrap();
+    let (ns, job_id, deployment) = (&alloc.namespace, &alloc.job_id, &alloc.deployment_id);
+    let mut deployed: Vec<_> = s.allocs_by_deployment(deployment).collect();
+    deployed.sort_by_key(|a| (a.create_index, a.id.clone()));
+    let lists = vec![
+        (
+            format!("/v1/deployment/allocations/{deployment}"),
+            direct(deployed.iter().map(|a| stub(a, false))),
+        ),
+        (
+            format!("/v1/evaluation/{}/allocations", alloc.eval_id),
+            direct(s.allocs_by_eval(&alloc.eval_id).map(|a| stub(a, false))),
+        ),
+        (
+            format!("/v1/job/{job_id}/allocations"),
+            direct(s.allocs_by_job(ns, job_id).map(|a| stub(a, false))),
+        ),
+        (
+            format!("/v1/job/{job_id}/evaluations"),
+            direct(s.evals_by_job(ns, job_id)),
+        ),
+        (
+            format!("/v1/job/{job_id}/deployments"),
+            direct(s.deployments_by_job(ns, job_id)),
+        ),
+        (
+            format!("/v1/node/{}/allocations", alloc.node_id),
+            direct(s.allocs_by_node(&alloc.node_id)),
+        ),
+    ];
+    answer(&store, lists).await;
 }
 
 mod paging {

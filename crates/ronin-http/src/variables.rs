@@ -120,11 +120,11 @@ pub async fn list(
                 )
             })
             .collect();
-        let (page, next) = list_page(items, l, &[])?;
+        let page = list_page(items, l, &[])?;
         if let (Some(selector), false) = (&selector, page.is_empty()) {
             return Err(unreadable(selector));
         }
-        json_list(index(state), api.known_leader(), &page, next.as_deref())
+        json_list(index(state), api.known_leader(), page)
     })
     .await
 }

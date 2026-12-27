@@ -24,12 +24,12 @@ use ronin_server::commit::Write;
 use ronin_server::{DeploymentError, DeploymentUpdate, DeploymentWrites, Leader, LeaderHandle};
 use ronin_state::{State as Snapshot, Table};
 use ronin_structs::filter::fields_of;
-use ronin_structs::{AllocListStub, Allocation, Deployment};
+use ronin_structs::{Allocation, Deployment};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::Api;
-use crate::allocs::stub;
+use crate::allocs::Stubs;
 use crate::blocking::{BlockingQuery, blocking, blocking_list};
 use crate::job_routes::ERR_NO_LEADER;
 use crate::jobs::ERR_BAD_BODY;
@@ -79,8 +79,8 @@ pub async fn list(
             .into_iter()
             .map(|d| (index_key(d.create_index, &d.id), d))
             .collect();
-        let (page, next) = list_page(items, l, fields_of::<Deployment>())?;
-        json_list(index, api.known_leader(), &page, next.as_deref())
+        let page = list_page(items, l, fields_of::<Deployment>())?;
+        json_list(index, api.known_leader(), page)
     })
     .await
 }
@@ -133,8 +133,7 @@ pub async fn allocations(
             .map(AsRef::as_ref)
             .collect();
         allocs.sort_by(|a, b| (a.create_index, &a.id).cmp(&(b.create_index, &b.id)));
-        let stubs: Vec<AllocListStub> = allocs.into_iter().map(|a| stub(a, false)).collect();
-        Ok(json_read(index, api.known_leader(), &stubs))
+        Ok(json_read(index, api.known_leader(), &Stubs(allocs)))
     })
     .await
 }

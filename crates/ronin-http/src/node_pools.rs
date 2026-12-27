@@ -58,8 +58,8 @@ pub async fn list(
             .filter(|p| p.name.starts_with(&q.prefix))
             .map(|p| (Key::Text(vec![p.name.clone()]), p.as_ref()))
             .collect();
-        let (page, next) = list_page(pools, l, fields_of::<NodePool>())?;
-        json_list(index, api.known_leader(), &page, next.as_deref())
+        let page = list_page(pools, l, fields_of::<NodePool>())?;
+        json_list(index, api.known_leader(), page)
     })
     .await
 }
@@ -106,12 +106,12 @@ pub async fn nodes(
             state.nodes_by_pool(&name).map(AsRef::as_ref).collect()
         };
         let index = nodes.iter().map(|n| n.modify_index).max().unwrap_or(0);
-        let stubs: Vec<_> = nodes
+        let nodes = nodes
             .into_iter()
-            .map(|n| (Key::Text(vec![n.id.clone()]), n, node_stub(n, false, false)))
+            .map(|n| (Key::Text(vec![n.id.clone()]), n))
             .collect();
-        let (page, next) = list_stubs(stubs, l)?;
-        json_list(index, api.known_leader(), &page, next.as_deref())
+        let page = list_stubs(nodes, l, |n| node_stub(n, false, false))?;
+        json_list(index, api.known_leader(), page)
     })
     .await
 }
@@ -145,19 +145,18 @@ pub async fn jobs(
             .map(AsRef::as_ref)
             .collect();
         let mut index = 0;
-        let stubs: Vec<_> = jobs
+        let jobs = jobs
             .into_iter()
             .map(|j| {
                 let summary = state.job_summary(&j.namespace, &j.id);
                 index = index
                     .max(j.modify_index)
                     .max(summary.map_or(0, |s| s.modify_index));
-                let key = Key::Text(vec![j.namespace.clone(), j.id.clone()]);
-                (key, j, job_stub(j, summary.map(AsRef::as_ref), false))
+                (Key::Text(vec![j.namespace.clone(), j.id.clone()]), j)
             })
             .collect();
-        let (page, next) = list_stubs(stubs, l)?;
-        json_list(index, api.known_leader(), &page, next.as_deref())
+        let page = list_stubs(jobs, l, |j| job_stub(state, j, false))?;
+        json_list(index, api.known_leader(), page)
     })
     .await
 }

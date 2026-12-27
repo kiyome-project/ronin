@@ -2,6 +2,7 @@
 //! http-api.md`, "Observed conventions").
 
 use axum::Json;
+use axum::body::Body;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -38,7 +39,20 @@ pub fn json_write<T: Serialize>(index: u64, body: &T) -> Response {
 /// A read's answer: as [`json_write`], with `X-Nomad-KnownLeader` saying
 /// whether a leader is known.
 pub fn json_read<T: Serialize>(index: u64, known_leader: bool, body: &T) -> Response {
-    let mut r = json_write(index, body);
+    with_leader(json_write(index, body), known_leader)
+}
+
+/// [`json_read`] for a body that is JSON already.
+pub fn json_text(index: u64, known_leader: bool, json: Vec<u8>) -> Response {
+    let json_type = HeaderValue::from_static("application/json");
+    let mut r = Response::new(Body::from(json));
+    r.headers_mut().insert(CONTENT_TYPE, json_type);
+    r.headers_mut()
+        .insert(HEADER_INDEX, HeaderValue::from(index));
+    with_leader(r, known_leader)
+}
+
+fn with_leader(mut r: Response, known_leader: bool) -> Response {
     r.headers_mut()
         .insert(HEADER_KNOWN_LEADER, leader_header(known_leader));
     r

@@ -4,13 +4,18 @@
 //! A list route answers through
 //! [`blocking_list`](crate::blocking::blocking_list), which gives it the
 //! request as a [`Listing`]. It hands [`list_page`] its items in list order,
-//! each with its position [`Key`], as the JSON objects it answers. They are
-//! filtered with
-//! the request's `filter` ([`ronin_structs::filter`]), reversed with
+//! each with its position [`Key`]. They are filtered with the request's `filter` ([`ronin_structs::filter`]), reversed with
 //! `reverse`, and paged: a page starts at the first item whose key is at or
 //! past `next_token` in list order (at or before it, reversed), so a token
 //! whose item has gone continues with the next one. The answer carries the
 //! next page's first key as its token ([`json_list`]).
+//!
+//! An answer costs memory in proportion to its own size, not to the list's
+//! (request limits plan, Task 4): the items are read one at a time, the
+//! filter's too, and written into the page at once. A filter reads the items
+//! from the token on, until it has found the first one of the next page. So
+//! an item before or behind them that it cannot be evaluated on is no error
+//! (provisional: no recording has a filter in a paged request).
 //!
 //! Evaluations, allocations and deployments are keyed `(CreateIndex, ID)`
 //! and their token is `<CreateIndex>.<ID>`, its index compared as a number
@@ -19,8 +24,8 @@
 //!
 //! A route names the fields of the type it lists in full
 //! ([`ronin_structs::filter::fields_of`]): a filter whose selector starts
-//! with any other name is [`ApiError::BadFilterField`] while the list has
-//! items, even when the answered stub has that key. A list of stubs
+//! with any other name is [`ApiError::BadFilterField`] as soon as it reads
+//! an item, even when the answered stub has that key. A list of stubs
 //! ([`list_stubs`]) filters the full objects and answers their stubs
 //! (recorded `backlog`
 //! `filter-jobs-unknown`, `backlog-client` `allocations-filter-stub-key`;
@@ -49,7 +54,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{Instant, timeout_at};
 
 use crate::query::{Reverse, go_bool_param};
-use crate::response::{ApiError, json_read};
+use crate::response::{ApiError, json_text};
 
 /// 400: the filter does not parse or evaluate (provisional text, plan
 /// Q33); the reason follows after `": "`.
@@ -300,8 +305,8 @@ fn to_json<T: Serialize>(item: &T) -> Value {
     serde_json::to_value(item).unwrap_or_default()
 }
 
-/// How many of `items` the filter of `l` matches; only a filter reads them.
-/// The items are of a type with `fields` (module docs).
+/// How many of `items` the filter of `l` matches; only a filter reads them,
+/// one at a time. The items are of a type with `fields` (module docs).
 ///
 /// # Errors
 /// [`ApiError::BadRequest`] ([`ERR_BAD_FILTER`]) when the filter does not
@@ -312,157 +317,144 @@ pub fn count_matching<T: Serialize>(
     l: &Listing<'_>,
     fields: &'static [&'static str],
 ) -> Result<usize, ApiError> {
-    let filter = l.parsed(fields)?;
-    let matched = matching(items.len(), filter.as_ref(), &mut |i| {
-        items.get(i).map(to_json)
-    })?;
-    Ok(matched.len())
+    let Some((filter, turn)) = l.parsed(fields)? else {
+        return Ok(items.len());
+    };
+    let mut matched = 0;
+    for item in items {
+        matched += usize::from(turn.matches(&filter, &to_json(item), bad_filter)?);
+    }
+    Ok(matched)
 }
 
-/// The positions below `n` (with their JSON, when a filter read it) whose
-/// item `filter` matches; `item` gives an item's JSON.
-fn matching(
-    n: usize,
-    filter: Option<&(Filter, &Turn)>,
-    item: &mut dyn FnMut(usize) -> Option<Value>,
-) -> Result<Vec<(usize, Option<Value>)>, ApiError> {
-    let Some((filter, turn)) = filter else {
-        return Ok((0..n).map(|i| (i, None)).collect());
-    };
-    let mut kept = Vec::new();
-    for (i, value) in (0..n).filter_map(|i| item(i).map(|v| (i, v))) {
-        if turn.matches(filter, &value, bad_filter)? {
-            kept.push((i, Some(value)));
-        }
+/// A page of a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page {
+    /// Its items, a JSON array.
+    pub json: Vec<u8>,
+    /// The next page's token.
+    pub next: Option<String>,
+}
+
+impl Page {
+    /// Whether it has no items.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.json == b"[]"
     }
-    Ok(kept)
 }
 
 /// The page of `items` (in list order, with their position keys) that `l`
-/// asks for, as JSON, and the next page's token. Only the page's items are
-/// serialized, unless a filter reads them all. The items list a type with
-/// `fields` (module docs).
+/// asks for. Only the page's items are serialized, and those a filter reads
+/// to find them. The items list a type with `fields` (module docs).
 ///
 /// # Errors
-/// As [`count_matching`].
+/// As [`count_matching`], for the items the filter reads.
 pub fn list_page<K: Into<Key>, T: Serialize>(
     items: Vec<(K, T)>,
     l: &Listing<'_>,
     fields: &'static [&'static str],
-) -> Result<(Vec<Value>, Option<String>), ApiError> {
+) -> Result<Page, ApiError> {
     let filter = l.parsed(fields)?;
     let (keys, items): (Vec<Key>, Vec<T>) = items.into_iter().map(|(k, t)| (k.into(), t)).unzip();
-    page(
-        keys,
-        filter.as_ref(),
-        l.query,
-        &mut |i| items.get(i).map(to_json),
-        None,
-    )
+    let item = |i: usize| items.get(i).map(to_json);
+    page(&keys, filter.as_ref(), l.query, &item, None)
 }
 
-/// [`list_page`] for a list that answers stubs: each item is its key, the
-/// full object `F` and its stub. The filter runs over the full object,
-/// whose fields are the known ones, and the page answers the stubs
+/// [`list_page`] for a list that answers stubs: each item is its key and the
+/// full object `F`, and `stub` makes its stub. The filter runs over the full
+/// object, whose fields are the known ones, and the page answers the stubs
 /// (recorded `backlog-client` `allocations-filter-stub-key`, plan Q132).
-/// A full object is serialized only for a filter.
+/// A full object is serialized only for a filter, and a stub is made only for
+/// the page, one at a time.
 ///
 /// # Errors
-/// As [`count_matching`].
+/// As [`list_page`].
 pub fn list_stubs<K: Into<Key>, F: Serialize + DeserializeOwned, T: Serialize>(
-    items: Vec<(K, &F, T)>,
+    items: Vec<(K, &F)>,
     l: &Listing<'_>,
-) -> Result<(Vec<Value>, Option<String>), ApiError> {
+    stub: impl Fn(&F) -> T,
+) -> Result<Page, ApiError> {
     let filter = l.parsed(filter::fields_of::<F>())?;
-    let mut keys = Vec::with_capacity(items.len());
-    let mut full = Vec::with_capacity(items.len());
-    let mut stubs = Vec::with_capacity(items.len());
-    for (k, f, t) in items {
-        keys.push(k.into());
-        full.push(f);
-        stubs.push(t);
-    }
-    page(
-        keys,
-        filter.as_ref(),
-        l.query,
-        &mut |i| full.get(i).map(|f| to_json(*f)),
-        Some(&mut |i| stubs.get(i).map(to_json)),
-    )
+    let (keys, full): (Vec<Key>, Vec<&F>) = items.into_iter().map(|(k, f)| (k.into(), f)).unzip();
+    let item = |i: usize| full.get(i).map(|f| to_json(*f));
+    let stub = |i: usize| full.get(i).map(|f| to_json(&stub(f)));
+    page(&keys, filter.as_ref(), l.query, &item, Some(&stub))
 }
 
 /// [`list_page`] over the items' `keys`, once for every item type: `item`
 /// gives an item's JSON for the filter, and `answer` (when not `item`) the
 /// JSON the page answers.
+///
+/// Each item is written into the page before the next one is read. It is
+/// written from its [`Value`], as that sorts the keys of its maps and is
+/// `null` for an item that has no JSON.
 fn page(
-    keys: Vec<Key>,
+    keys: &[Key],
     filter: Option<&(Filter, &Turn)>,
     q: &ListQuery,
-    item: &mut dyn FnMut(usize) -> Option<Value>,
-    answer: Option<&mut dyn FnMut(usize) -> Option<Value>>,
-) -> Result<(Vec<Value>, Option<String>), ApiError> {
-    let shape = keys.first().cloned();
-    // The matched positions ascend: pair each with its key.
-    let mut matched = matching(keys.len(), filter, item)?.into_iter().peekable();
-    let mut kept: Vec<(usize, Key, Option<Value>)> = keys
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, key)| matched.next_if(|(j, _)| *j == i).map(|(_, v)| (i, key, v)))
-        .collect();
-    if q.reverse {
-        kept.reverse();
-    }
-    let start = q
-        .next_token
-        .as_deref()
-        .filter(|t| !t.is_empty())
-        .map_or(0, |t| {
-            // A token that names no position of this list: an empty page.
-            let Some(token) = shape.as_ref().and_then(|s| s.parse(t)) else {
-                return kept.len();
-            };
-            kept.iter()
-                .position(|(_, k, _)| if q.reverse { *k <= token } else { *k >= token })
-                .unwrap_or(kept.len())
-        });
-    let mut page = kept.split_off(start);
+    item: &dyn Fn(usize) -> Option<Value>,
+    answer: Option<&dyn Fn(usize) -> Option<Value>>,
+) -> Result<Page, ApiError> {
+    let mut json = vec![b'['];
+    let mut next = None;
+    let token = q.next_token.as_deref().filter(|t| !t.is_empty());
+    let start = token.map(|t| keys.first().and_then(|k| k.parse(t)));
+    // Whether the page may start at `key`; a token that names no position of
+    // this list is an empty page.
+    let reached = |key: &Key| match &start {
+        None => true,
+        Some(None) => false,
+        Some(Some(start)) if q.reverse => key <= start,
+        Some(Some(start)) => key >= start,
+    };
     let per_page = q
         .per_page
         .filter(|&n| n > 0)
         .and_then(|n| usize::try_from(n).ok())
         .unwrap_or(usize::MAX);
-    // With exactly `per_page` left, nothing follows: no token.
-    let next = if page.len() > per_page {
-        page.split_off(per_page).first().map(|(_, k, _)| k.token())
-    } else {
-        None
-    };
-    let values = match answer {
-        Some(answer) => page.into_iter().filter_map(|(i, _, _)| answer(i)).collect(),
-        None => page
-            .into_iter()
-            .filter_map(|(i, _, value)| value.or_else(|| item(i)))
-            .collect(),
-    };
-    Ok((values, next))
+    let mut answered = 0;
+    for n in 0..keys.len() {
+        let i = if q.reverse { keys.len() - 1 - n } else { n };
+        let Some(key) = keys.get(i).filter(|key| reached(key)) else {
+            continue;
+        };
+        let mut read = None;
+        if let Some((filter, turn)) = filter {
+            let value = item(i).unwrap_or_default();
+            if !turn.matches(filter, &value, bad_filter)? {
+                continue;
+            }
+            // Dropped here when the page answers something else.
+            read = answer.is_none().then_some(value);
+        }
+        // With exactly `per_page` left, nothing follows: no token.
+        if answered == per_page {
+            next = Some(key.token());
+            break;
+        }
+        if answered > 0 {
+            json.push(b',');
+        }
+        answered += 1;
+        let value = read.or_else(|| answer.unwrap_or(item)(i));
+        serde_json::to_writer(&mut json, &value).map_err(|_| ApiError::Internal)?;
+    }
+    json.push(b']');
+    Ok(Page { json, next })
 }
 
-/// A list's answer: as [`json_read`], with [`HEADER_NEXT_TOKEN`] when
+/// A list's answer: as [`json_read`](crate::response::json_read), with [`HEADER_NEXT_TOKEN`] when
 /// there is a next page.
 ///
 /// # Errors
 /// [`ApiError::Refused`] ([`ERR_BAD_NEXT_TOKEN`]) when the next token is
 /// not a header value (an ID with a control character): the client would
 /// take the page for the last.
-pub fn json_list(
-    index: u64,
-    known_leader: bool,
-    items: &[Value],
-    next: Option<&str>,
-) -> Result<Response, ApiError> {
-    let mut r = json_read(index, known_leader, &items);
-    if let Some(token) = next {
-        let token = HeaderValue::from_str(token)
+pub fn json_list(index: u64, known_leader: bool, page: Page) -> Result<Response, ApiError> {
+    let mut r = json_text(index, known_leader, page.json);
+    if let Some(token) = page.next {
+        let token = HeaderValue::from_str(&token)
             .map_err(|_| ApiError::Refused(ERR_BAD_NEXT_TOKEN.to_owned()))?;
         r.headers_mut().insert(HEADER_NEXT_TOKEN, token);
     }

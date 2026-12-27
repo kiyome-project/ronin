@@ -10,12 +10,12 @@ use axum::response::Response;
 use ronin_scheduler::plan::alloc_stub;
 use ronin_state::Table;
 use ronin_structs::{AllocListStub, Allocation};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::Api;
 use crate::blocking::{BlockingQuery, blocking, blocking_list};
 use crate::jobs::NAMESPACE_ANY;
-use crate::listing::{Key, ListQuery, index_key, json_list, list_stubs, uuid_prefix};
+use crate::listing::{ListQuery, index_key, json_list, list_stubs, uuid_prefix};
 use crate::query::{Query, Resources, go_bool_param};
 
 /// 500: an allocation read without an ID (recorded, plan Q65; other IDs
@@ -57,6 +57,17 @@ pub fn stub(alloc: &Allocation, resources: bool) -> AllocListStub {
     }
 }
 
+/// The stubs of allocations, without their resources, as a JSON array: each
+/// is made when it is written, so that they are not all held at once.
+#[derive(Debug)]
+pub(crate) struct Stubs<'a>(pub(crate) Vec<&'a Allocation>);
+
+impl Serialize for Stubs<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.0.iter().map(|a| stub(a, false)))
+    }
+}
+
 /// `GET /v1/allocations`: the allocations of the namespace whose ID starts
 /// with `prefix`, as stubs.
 ///
@@ -78,12 +89,12 @@ pub async fn list(
             .collect();
         // By `(CreateIndex, ID)` (plan Q62).
         allocs.sort_by(|a, b| (a.create_index, &a.id).cmp(&(b.create_index, &b.id)));
-        let stubs: Vec<(Key, &Allocation, AllocListStub)> = allocs
+        let allocs = allocs
             .into_iter()
-            .map(|a| (index_key(a.create_index, &a.id), a, stub(a, q.resources)))
+            .map(|a| (index_key(a.create_index, &a.id), a))
             .collect();
-        let (page, next) = list_stubs(stubs, l)?;
-        json_list(index, api.known_leader(), &page, next.as_deref())
+        let page = list_stubs(allocs, l, |a| stub(a, q.resources))?;
+        json_list(index, api.known_leader(), page)
     })
     .await
 }

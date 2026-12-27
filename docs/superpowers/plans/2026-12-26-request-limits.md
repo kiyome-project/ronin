@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 1 and 6 done 2026-12-26, Task 2 2026-12-27; Task 6 came before Task 2. It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
+**Status:** Tasks 1 and 6 done 2026-12-26, Tasks 2, 3 and 4 2026-12-27; Task 6 came before Task 2. It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
 
 **Measured** (Task 1, 2026-12-26, tree of b812903, release build, one dev agent in a container with 4 GiB and no swap, a fresh agent for each series or request; `MEMORY=4g ./dev devenv/scripts/limits-measure.sh`). MB are 10^6 bytes of resident size: before the request, and the kernel's high-water mark during it (`VmHWM`, reset before each request). An idle agent takes 15 MB. No run was killed by its limit.
 
@@ -80,6 +80,20 @@ A `Config` of 250 000 objects `{"a":0}` in one task (Task 3, 2026-12-27, the sam
 | `plan` | 2.0 MB | 16 | 400 | 0.22 s |
 | register | 2.0 MB | 17 | 379, then 428 a second later | 0.24 s |
 
+Lists of the state of (e), before and after Task 4 (2026-12-27, the same container; each row a fresh agent that restored it once, at 647 MB; the peak is what came on top):
+
+| Request | Answered | On top before | On top after | Time before, after |
+|---|---|---|---|---|
+| `GET /v1/jobs` | 5.8 MB | 84 | 7 | 0.10 s, 0.06 s |
+| `GET /v1/evaluations` | 6.3 MB | 81 | 7 | 0.08 s, 0.06 s |
+| `GET /v1/allocations` | 117 MB | 1262, then 1146 at rest | 120, then 3 at rest | 0.8 s, 0.4 s |
+| the same with a filter that all match | 117 MB | 2641 | 120 | 2.0 s, 1.0 s |
+| the same filter with `per_page=10` | 39 KB | 2525 | 3 | 1.4 s, 0.02 s |
+| `GET /v1/allocations` with gzip | 0.9 MB | 1263 | 120 | 0.9 s, 0.5 s |
+| fuzzy search over a job of 8000 tasks and an ID of 1 KB | 215 KB | 23 | 0 | 0.03 s, 0.02 s |
+
+So a list takes 1.0 to 1.2 times its answer, uncompressed also when it is sent compressed.
+
 What the codec charges for the saves of Task 1 (kiyome-crates v0.16.0), and for shapes made in a test:
 
 | Save | `state.bin` | Charged | Times |
@@ -153,6 +167,7 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
   - *After Task 3:* the value stands. The first child always has room. The children are those the parent's summary counts, since counting 130 000 of them takes about 20 ms, and those on their way: the leader's launches and the dispatches it has taken. So many at once do not pass the budget together; only after a change of leader can as many more pass as the old leader had on its way.
 - **Q6. Answers:** 1 GiB for all HTTP answers held at once. A read without room gets 503; the answer of a write goes out uncharged, as on the RPC side; an answer larger than the whole budget passes when nothing else is held. A connection on which nothing could be written for 30 s is closed. At most 100 connections per client address (`limits.http_max_conns_per_client`, documented, 0 for none), loopback included. One snapshot save is built at a time.
   - *After Task 1:* the values stand; the answer to connection 101 is recorded above. Whether the reference counts loopback was not tried. A save took 1.0 times its `state.bin` on top (an archive that compresses badly adds its own size), so one at a time is right. **Open:** the budget counts the bytes of an answer, but building a list takes 10 to 16 times that, and glibc keeps the memory for each of its arenas: 25 lists of 35 MB one after the other left an agent at 1237 MB instead of 207 MB, and at 549 MB with `MALLOC_ARENA_MAX=1`. Task 4 or 5 has to say what bounds it.
+  - *After Task 4:* a list takes 1.0 to 1.2 times its answer and gives it back, so the bytes of the answer are the right thing to count. For a compressed answer that is its size before the compression (117 MB for 0.9 MB sent), which Task 5 has to charge until it is compressed.
 - **Q7. The own snapshot has no limit when it is read:** a server that wrote it can read it. An archive that a client uploads keeps `Limits::DEFAULT`.
   - *After Task 1:* stands; nothing measured speaks against it.
   - *After Task 6:* wider. No limit holds either for a leader's snapshot, for an archive taken from another server, nor for one read again for its entry: a client's archive is checked by the server it is sent to, and by the leader if that is another one, before anything is proposed. That covers all limits, not only the new one: a state of many small records could be written as a snapshot and not be read again, since it had more than one record for each 16 bytes. A leader's snapshot is no longer capped as it arrives, but a part that begins behind the end is refused, so it takes no more memory than was sent.
@@ -220,11 +235,12 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 
 **Files:** Modify `ronin-http/src/{search,listing}.rs`. Test: their present tests, and new ones there.
 
-- [ ] **Step 1: Failing tests.** Fuzzy search over a job of 10 000 tasks and an ID of 1 KB clones at most `LIMIT_RESULTS` matches per key (count them through the function that turns a borrowed name into a `FuzzyMatch`). `page` evaluates the filter on no more objects than it needs to find `per_page + 1` matches from the token on (count the calls of `item`), forward and reversed, and keeps no value when it answers stubs; `count_matching` keeps none.
-- [ ] **Step 2:** `names` yields borrowed names and scopes; rank them, and copy only the kept ones.
-- [ ] **Step 3:** `page` orders and cuts the keys first, then filters until `per_page + 1` match. An error of the filter on an object behind the page is then no longer answered: compare with the recordings of `backlog` and `lists` first; if one shows such an error, keep evaluating and only drop the values.
-- [ ] **Step 4: List answers without a JSON tree.** Building one takes 10 to 16 times its size (Task 1), since each item becomes a `Value` first. Write the items of a page straight into the answer; a `Value` is made only for the filter, one object at a time, and dropped after it. The bytes answered stay the same. Test: the answers of the recorded scenarios; measure the list case of `limits-measure.sh` again and add it to the table (wanted: at most 4 times the answer).
-- [ ] **Step 5:** All recorded list and search scenarios pass unchanged; gates; commit.
+- [x] **Step 1: Failing tests.** Fuzzy search over a job of 10 000 tasks and an ID of 1 KB clones at most `LIMIT_RESULTS` matches per key (count them through the function that turns a borrowed name into a `FuzzyMatch`). `page` evaluates the filter on no more objects than it needs to find `per_page + 1` matches from the token on (count the calls of `item`), forward and reversed, and keeps no value when it answers stubs; `count_matching` keeps none.
+- [x] **Step 2:** `names` yields borrowed names and scopes; rank them, and copy only the kept ones.
+- [x] **Step 3:** `page` orders and cuts the keys first, then filters until `per_page + 1` match. An error of the filter on an object behind the page is then no longer answered: compare with the recordings of `backlog` and `lists` first; if one shows such an error, keep evaluating and only drop the values.
+- [x] **Step 4: List answers without a JSON tree.** Building one takes 10 to 16 times its size (Task 1), since each item becomes a `Value` first. Write the items of a page straight into the answer; a `Value` is made only for the filter, one object at a time, and dropped after it. The bytes answered stay the same. Test: the answers of the recorded scenarios; measure the list case of `limits-measure.sh` again and add it to the table (wanted: at most 4 times the answer).
+  - *Done differently:* an item still becomes a `Value`, also without a filter, but only one at a time. Writing the types directly would change bytes: a `Value` sorts the keys of maps such as `Meta`, which the types keep in the client's order, and an object with a time that has no JSON is `null` in it. One item's tree is small: an evaluation of 1000 groups, 4.9 MB, took 6 MB on top. A list of stubs also made all its stubs at once; now each is made when it is written.
+- [x] **Step 5:** All recorded list and search scenarios pass unchanged; gates; commit.
 
 ## Task 5: Answers and connections (finding 10)
 

@@ -35,11 +35,11 @@ use ronin_server::runtime;
 use ronin_state::Table;
 use ronin_structs::filter;
 use ronin_structs::filter::fields_of;
-use ronin_structs::{AllocListStub, Evaluation, EvaluationStub};
+use ronin_structs::{Evaluation, EvaluationStub};
 use serde::{Deserialize, Serialize};
 
 use crate::Api;
-use crate::allocs::stub;
+use crate::allocs::Stubs;
 use crate::blocking::{BlockingQuery, blocking, blocking_list};
 use crate::jobs::NAMESPACE_ANY;
 use crate::listing::{
@@ -177,10 +177,8 @@ pub async fn allocations(
 ) -> Result<Response, ApiError> {
     blocking(&api, &b, &[Table::Allocs], |state| {
         let index = read_index(state, &[Table::Allocs]);
-        let stubs: Vec<AllocListStub> = state
-            .allocs_by_eval(&eval_id)
-            .map(|a| stub(a, false))
-            .collect();
+        let allocs = state.allocs_by_eval(&eval_id).map(AsRef::as_ref);
+        let stubs = Stubs(allocs.collect());
         Ok(json_read(index, api.known_leader(), &stubs))
     })
     .await
@@ -230,8 +228,8 @@ pub async fn list(
             .into_iter()
             .map(|e| (index_key(e.create_index, &e.id), e))
             .collect();
-        let (page, next) = list_page(evals, l, fields_of::<Evaluation>())?;
-        json_list(index, api.known_leader(), &page, next.as_deref())
+        let page = list_page(evals, l, fields_of::<Evaluation>())?;
+        json_list(index, api.known_leader(), page)
     })
     .await
 }

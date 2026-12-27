@@ -1,6 +1,6 @@
 #!/bin/sh
 # What small requests cost a ronin agent in memory and time (request limits
-# plan, Tasks 1, 2, 3 and 6). Each case runs against a fresh `ronin agent -dev` on
+# plan, Tasks 1, 2, 3, 4 and 6). Each case runs against a fresh `ronin agent -dev` on
 # loopback, sizes going up; a series ends when the agent was killed or went
 # over 3 GiB. Prints a Markdown table.
 #   ./dev cargo build --release --locked --package ronin
@@ -333,9 +333,14 @@ def honest_save():
         print(f"\n(f) state.bin saved: {len(state_bin(saved))} bytes\n", flush=True)
         if measure(agent, "(e) the same restore over that state", "PUT", "/v1/operator/snapshot", snap, True) is None:
             return
-        for path, count in (("jobs", 10_000), ("allocations", 30_000), ("allocations", 30_000)):
+        every = "filter=ID+!%3D+%22x%22"
+        for path, count in (("jobs", 10_000), ("evaluations", 10_000), ("allocations", 30_000), ("allocations", 30_000),
+                            ("allocations?per_page=10", 10), (f"allocations?per_page=10&{every}", 10),
+                            (f"jobs?{every}", 10_000), (f"allocations?{every}", 30_000)):
             answer = measure(agent, f"list of its {path}", "GET", "/v1/" + path, None, True)
-            assert answer is None or len(json.loads(answer)) == count, path
+            if answer is None:
+                return
+            assert len(json.loads(answer)) == count, path
 
 
 ALL = {"empty-tasks": empty_tasks, "validate-update": validate_update, "plan-count": plan_count, "defaults": defaults,
