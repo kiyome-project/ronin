@@ -208,6 +208,12 @@ async fn the_recorded_plan() {
     );
     assert_eq!(header(&r, "x-nomad-knownleader"), None);
     let index = header(&r, "x-nomad-index").unwrap();
+    // The job's `JobModifyIndex`, and 0 for a job that does not exist (recorded
+    // `cli-job-writes`, `plan-new`).
+    assert_eq!(index, "4");
+    let new = request_body("plan-scale-up").replace("\"fixture-jobs\"", "\"new\"");
+    let new = send(self::api().0, "POST", "/v1/job/new/plan", &new).await;
+    assert_eq!(header(&new, "x-nomad-index").as_deref(), Some("0"));
     let mut got: Value = serde_json::from_str(&body_text(r).await).unwrap();
     assert_eq!(got["Index"].to_string(), index);
     let mut want_body = want["body"].clone();

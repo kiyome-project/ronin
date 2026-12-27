@@ -119,7 +119,15 @@ pub async fn plan(
     // Scheduling is CPU-bound: off the async workers.
     tokio::task::spawn_blocking(move || {
         let state = api.reader().snapshot();
-        plan_job(&state, &job, request.diff, &api.region, now, &*api.rng)
+        plan_job(
+            &state,
+            &job,
+            request.diff,
+            &api.region,
+            now,
+            &*api.rng,
+            &*api.ids,
+        )
     })
     .await
     .map_err(ApiError::from)

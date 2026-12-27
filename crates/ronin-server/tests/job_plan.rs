@@ -10,7 +10,7 @@
 )] // test-only
 
 use indexmap::IndexMap;
-use kiyome_testkit::SeededRng;
+use kiyome_testkit::{SeededRng, SeqIdGen};
 use ronin_server::job_plan::plan_job;
 use ronin_state::{Snapshot, StateStore};
 use ronin_structs::{
@@ -20,6 +20,10 @@ use ronin_structs::{
 
 const NOW: i64 = 1_767_225_600_000_000_000;
 
+fn ids() -> SeqIdGen {
+    SeqIdGen::default()
+}
+
 fn node() -> Node {
     Node {
         id: "n1".into(),
@@ -28,6 +32,7 @@ fn node() -> Node {
         scheduling_eligibility: "eligible".into(),
         node_pool: "default".into(),
         datacenter: "dc1".into(),
+        computed_class: "v1:1".into(),
         drivers: Some(IndexMap::from([(
             "raw_exec".to_string(),
             Some(DriverInfo {
@@ -145,7 +150,16 @@ fn updates(r: &ronin_structs::JobPlanResponse) -> DesiredUpdates {
 #[test]
 fn the_recorded_scale_up_plan() {
     let s = state(true);
-    let r = plan_job(&s, &job(2, 50), true, "global", NOW, &SeededRng::new(1)).unwrap();
+    let r = plan_job(
+        &s,
+        &job(2, 50),
+        true,
+        "global",
+        NOW,
+        &SeededRng::new(1),
+        &ids(),
+    )
+    .unwrap();
     assert_eq!(
         updates(&r),
         DesiredUpdates {
@@ -159,7 +173,9 @@ fn the_recorded_scale_up_plan() {
     assert_eq!(r.created_evals, None);
     assert_eq!(serde_json::to_value(&r.diff).unwrap(), recorded_diff());
     assert_eq!(r.failed_tg_allocs, None);
-    assert_eq!(r.index, 9);
+    // The job's, not the state's 9 (recorded `cli-job-plan`: 11 for a job
+    // written at 11 with later writes).
+    assert_eq!(r.index, 5);
     assert_eq!(r.job_modify_index, 5);
     assert_eq!(r.warnings, "");
 }
@@ -176,7 +192,7 @@ fn an_unchanged_job_plans_nothing() {
         stable: true,
         ..job(1, 50)
     };
-    let r = plan_job(&s, &same, false, "global", NOW, &SeededRng::new(1)).unwrap();
+    let r = plan_job(&s, &same, false, "global", NOW, &SeededRng::new(1), &ids()).unwrap();
     assert_eq!(
         updates(&r),
         DesiredUpdates {
@@ -190,9 +206,19 @@ fn an_unchanged_job_plans_nothing() {
 #[test]
 fn a_new_job_places_its_count() {
     let s = state(false);
-    let r = plan_job(&s, &job(3, 50), false, "global", NOW, &SeededRng::new(1)).unwrap();
+    let r = plan_job(
+        &s,
+        &job(3, 50),
+        false,
+        "global",
+        NOW,
+        &SeededRng::new(1),
+        &ids(),
+    )
+    .unwrap();
     assert_eq!(updates(&r).place, 3);
-    assert_eq!(r.job_modify_index, 0);
+    assert_eq!((r.index, r.job_modify_index), (0, 0));
+    assert_eq!(r.created_evals, None);
     assert_eq!(r.failed_tg_allocs, None);
 }
 
@@ -200,24 +226,105 @@ fn a_new_job_places_its_count() {
 #[test]
 fn failed_placements_are_reported() {
     let s = state(false);
-    let r = plan_job(&s, &job(1, 5000), false, "global", NOW, &SeededRng::new(1)).unwrap();
+    let r = plan_job(
+        &s,
+        &job(1, 5000),
+        false,
+        "global",
+        NOW,
+        &SeededRng::new(1),
+        &ids(),
+    )
+    .unwrap();
     let failed = r.failed_tg_allocs.clone().unwrap();
     assert_eq!(failed["g"].as_ref().unwrap().nodes_exhausted, 1);
     assert_eq!(updates(&r).place, 1);
+}
+
+// req: SCH-006 (a plan whose placement fails names the evaluation that would
+// wait for room, recorded `cli-job-plan`, fifth step: for a stored job its
+// `JobModifyIndex` is the next one, for a new job it has none)
+#[test]
+fn a_failed_placement_would_create_a_blocked_evaluation() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/cli/recorded/cli-job-plan.json"
+    );
+    let all: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let body = all["steps"][4]["exchanges"][0]["body"].as_str().unwrap();
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    let want = &body["CreatedEvals"];
+
+    let plan = |stored| {
+        let s = state(stored);
+        let r = plan_job(
+            &s,
+            &job(2, 5000),
+            false,
+            "global",
+            NOW,
+            &SeededRng::new(1),
+            &ids(),
+        );
+        let r = r.unwrap();
+        assert!(r.failed_tg_allocs.is_some());
+        let evals = r.created_evals.clone().unwrap();
+        assert_eq!(evals.len(), 1);
+        assert_eq!(evals[0].failed_tg_allocs, r.failed_tg_allocs);
+        assert_ne!(evals[0].id, evals[0].previous_eval);
+        assert!(!evals[0].id.is_empty() && !evals[0].previous_eval.is_empty());
+        assert_eq!((evals[0].create_time, evals[0].modify_time), (NOW, NOW));
+        serde_json::to_value(&evals[0]).unwrap()
+    };
+    let got = plan(true);
+    let keys = |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&got), keys(&want[0]));
+    for key in [
+        "Namespace",
+        "Priority",
+        "Status",
+        "StatusDescription",
+        "TriggeredBy",
+        "Type",
+    ] {
+        assert_eq!(got[key], want[0][key], "{key}");
+    }
+    assert_eq!(got["JobID"], "fixture-jobs");
+    assert_eq!(got["JobModifyIndex"], 6, "11 and 12 in the recording");
+    assert_eq!(plan(false).get("JobModifyIndex"), None);
 }
 
 // req: SCH-006 (plan writes nothing; job types without a scheduler)
 #[test]
 fn plan_writes_nothing() {
     let s = state(true);
-    let a = plan_job(&s, &job(2, 50), false, "global", NOW, &SeededRng::new(1)).unwrap();
-    let b = plan_job(&s, &job(2, 50), false, "global", NOW, &SeededRng::new(1)).unwrap();
+    let a = plan_job(
+        &s,
+        &job(2, 50),
+        false,
+        "global",
+        NOW,
+        &SeededRng::new(1),
+        &ids(),
+    )
+    .unwrap();
+    let b = plan_job(
+        &s,
+        &job(2, 50),
+        false,
+        "global",
+        NOW,
+        &SeededRng::new(1),
+        &ids(),
+    )
+    .unwrap();
     assert_eq!(a, b);
     assert_eq!(s.index(), 9);
     assert_eq!(s.job("default", "fixture-jobs").unwrap().version, 0);
     let mut odd = job(1, 50);
     odd.r#type = "foo".into();
-    assert!(plan_job(&s, &odd, false, "global", NOW, &SeededRng::new(1)).is_err());
+    assert!(plan_job(&s, &odd, false, "global", NOW, &SeededRng::new(1), &ids()).is_err());
 }
 
 // req: SCH-006 (job plan lists preemptions)
@@ -264,7 +371,7 @@ fn job_plan_lists_preemptions() {
         r#type: "system".into(),
         ..job(1, 100)
     };
-    let r = plan_job(&s, &sys, false, "global", NOW, &SeededRng::new(1)).unwrap();
+    let r = plan_job(&s, &sys, false, "global", NOW, &SeededRng::new(1), &ids()).unwrap();
     assert_eq!(updates(&r).preemptions, 1);
     let stubs = r.annotations.unwrap().preempted_allocs.unwrap();
     assert_eq!(stubs.len(), 1);
@@ -282,7 +389,16 @@ fn job_plan_lists_preemptions() {
 #[test]
 fn no_diff_unless_asked() {
     let s = state(true);
-    let r = plan_job(&s, &job(2, 50), false, "global", NOW, &SeededRng::new(1)).unwrap();
+    let r = plan_job(
+        &s,
+        &job(2, 50),
+        false,
+        "global",
+        NOW,
+        &SeededRng::new(1),
+        &ids(),
+    )
+    .unwrap();
     assert!(r.diff.is_none());
 }
 
@@ -290,7 +406,16 @@ fn no_diff_unless_asked() {
 #[test]
 fn a_new_job_diffs_as_added() {
     let s = state(false);
-    let r = plan_job(&s, &job(3, 50), true, "global", NOW, &SeededRng::new(1)).unwrap();
+    let r = plan_job(
+        &s,
+        &job(3, 50),
+        true,
+        "global",
+        NOW,
+        &SeededRng::new(1),
+        &ids(),
+    )
+    .unwrap();
     let d = r.diff.unwrap();
     assert_eq!(
         (d.r#type.as_str(), d.id.as_str()),
@@ -306,7 +431,7 @@ fn what_the_diff_ignores_keeps_the_version() {
     let s = state(true);
     let mut same = job(1, 50);
     same.meta = Some(IndexMap::new());
-    let r = plan_job(&s, &same, true, "global", NOW, &SeededRng::new(1)).unwrap();
+    let r = plan_job(&s, &same, true, "global", NOW, &SeededRng::new(1), &ids()).unwrap();
     assert_eq!(r.diff.as_ref().unwrap().r#type, "None");
     assert_eq!(
         updates(&r),
