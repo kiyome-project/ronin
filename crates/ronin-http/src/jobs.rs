@@ -1,5 +1,8 @@
 //! The jobs routes (public jobs API docs; `docs/protocol/http-api.md`).
 
+use std::sync::LazyLock;
+use std::time::Duration;
+
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
@@ -9,8 +12,11 @@ use ronin_server::job_plan::plan_job;
 use ronin_structs::Job;
 use serde::Deserialize;
 use serde_json::Value;
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::time::timeout;
 
 use crate::Api;
+use crate::listing::half_the_cores;
 use crate::response::{ApiError, Scope, json_write};
 
 /// The body of `job plan` (public API docs: `Job`, `Diff`,
@@ -41,6 +47,27 @@ pub const ERR_BAD_BODY: &str = "failed to parse request body";
 pub const PLAN_NO_JOB: &str = "Job must be specified";
 /// 400: the job's ID is not the one in the path (provisional, plan Q2).
 pub const PLAN_ID_MISMATCH: &str = "Job ID does not match";
+
+/// How long a plan waits for its turn ([`plan_turn`]; provisional, not in the
+/// reference).
+pub const PLAN_WAIT: Duration = Duration::from_secs(10);
+/// 503: no turn within [`PLAN_WAIT`] (provisional text, not in the
+/// reference).
+pub const ERR_PLANS_BUSY: &str = "too many job plans at once; no turn within 10s";
+
+/// One for each plan that is made: half the machine's cores.
+static PLANS: LazyLock<Semaphore> = LazyLock::new(half_the_cores);
+
+/// The turn of a plan, the next one's when it is dropped.
+///
+/// # Errors
+/// [`ApiError::Busy`] ([`ERR_PLANS_BUSY`]) after [`PLAN_WAIT`].
+pub async fn plan_turn() -> Result<SemaphorePermit<'static>, ApiError> {
+    match timeout(PLAN_WAIT, PLANS.acquire()).await {
+        Ok(Ok(turn)) => Ok(turn),
+        _ => Err(ApiError::Busy(ERR_PLANS_BUSY)),
+    }
+}
 
 /// The `namespace` query as given, if it was (plan Q84).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -90,14 +117,16 @@ pub(crate) fn submitted_job(
 ///
 /// The job is canonicalized (its namespace per [`submitted_job`]: an
 /// explicit query wins, else the body's, else the default; plan Q84) and
-/// validated first; scheduling runs on a blocking thread; see the module
+/// validated first; plans take turns, from the parse on, since each holds its
+/// job several times over ([`plan_turn`]), and scheduling runs on a blocking
+/// thread; see the module
 /// docs of [`crate::response`] for the error answers. The namespace need
 /// not exist: a plan writes nothing (provisional).
 ///
 /// # Errors
 /// [`ApiError::BadRequest`] for a malformed body, a missing job or another
 /// job ID than the path's; [`ApiError::Invalid`] for a job that fails
-/// validation.
+/// validation; [`ApiError::Busy`] without a turn.
 pub async fn plan(
     State(api): State<Api>,
     Path(job_id): Path<String>,
@@ -105,6 +134,7 @@ pub async fn plan(
     Query(given): Query<GivenNamespace>,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    let turn = plan_turn().await?;
     let bad_body = || ApiError::BadRequest(ERR_BAD_BODY.to_owned());
     let request: PlanBody = serde_json::from_slice(&body).map_err(|_| bad_body())?;
     let job = submitted_job(request.job, scope, &given, &api.region)?;
@@ -118,6 +148,8 @@ pub async fn plan(
     let now = i64::try_from(api.clock.now().as_nanosecond()).unwrap_or(i64::MAX);
     // Scheduling is CPU-bound: off the async workers.
     tokio::task::spawn_blocking(move || {
+        // Its turn lasts as long as the work, also when the request is gone.
+        let _turn = turn;
         let state = api.reader().snapshot();
         plan_job(
             &state,

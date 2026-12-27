@@ -10,9 +10,13 @@
 
 mod common;
 
+use std::time::Duration;
+
+use axum::http::StatusCode;
 use common::{recording, send, text, writable_api};
 use ronin_http::Api;
-use serde_json::Value;
+use ronin_http::jobs::{ERR_PLANS_BUSY, PLAN_WAIT, plan_turn};
+use serde_json::{Value, json};
 
 /// Whether `got` is `want`, where a placeholder of the recording stands for
 /// any value.
@@ -65,4 +69,43 @@ async fn a_plan_without_a_node_answers_as_recorded() {
         }
     }
     assert_eq!(seen, 6);
+}
+
+// req: SCH-006, API-003 (Q4: half the machine's cores make plans at once; a
+// plan without a turn answers 503 after 10 s, other routes answer meanwhile,
+// and a turn comes back; the turns are the process's, and nextest gives this
+// test one of its own)
+#[tokio::test(start_paused = true)]
+async fn plans_take_turns() {
+    let (api, _log) = writable_api();
+    let mut held = Vec::new();
+    while let Ok(turn) = plan_turn().await {
+        held.push(turn);
+    }
+    let cores = std::thread::available_parallelism().unwrap().get();
+    assert_eq!(held.len(), (cores / 2).max(1));
+    let body = json!({"Job": {"ID": "j", "Type": "batch", "TaskGroups": [
+        {"Name": "g", "Tasks": [{"Name": "t", "Driver": "raw_exec"}]},
+    ]}});
+    let plan = || send(api.clone(), "PUT", "/v1/job/j/plan", &body);
+    let started = tokio::time::Instant::now();
+    let r = plan().await;
+    assert_eq!(started.elapsed(), PLAN_WAIT);
+    assert_eq!(r.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(r.headers()["content-type"], "text/plain; charset=utf-8");
+    assert_eq!(text(r).await, ERR_PLANS_BUSY);
+    let started = tokio::time::Instant::now();
+    for (method, uri) in [
+        ("GET", "/v1/jobs"),
+        ("PUT", "/v1/validate/job"),
+        ("PUT", "/v1/jobs"),
+    ] {
+        let r = send(api.clone(), method, uri, &body).await;
+        assert_eq!(r.status(), StatusCode::OK, "{uri}");
+    }
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    held.pop();
+    for _ in 0..3 {
+        assert_eq!(plan().await.status(), StatusCode::OK);
+    }
 }

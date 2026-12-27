@@ -462,6 +462,7 @@ What a request may grow to. None of these is Nomad's; every one is ronin's own a
 | Elements in its `state.bin` | 2^28 | 500 `… snapshot exceeds 268435456 decoded elements` | the time to decode it |
 | Records in its `state.bin` | one for each 16 bytes | 500 `… snapshot state.bin holds more records than the limit of <n>` | an empty record becomes a whole object |
 | Size of its `state.bin`; of `meta.json` and `SHA256SUMS` | 4 GiB; 1 MiB each | 500 `… is larger than the limit of <n> bytes` | they are held in memory |
+| Job plans at once, on one server | half the cores of its machine, at least one; another one waits up to 10 s for its turn | 503 `too many job plans at once; no turn within 10s` | a plan holds its job several times over, and takes a core |
 | A pattern of a job's `regexp` constraint | 10 MiB compiled, and the work of a filter's patterns, about 16 wide classes or 16 KiB ("A filter that takes long") | none: it matches no node, in a stored job too | the time and the memory to compile it |
 
 See "Snapshot, Raft and autopilot" for what the limits of a restore do not hold for.

@@ -80,6 +80,9 @@ pub enum ApiError {
     /// 500 with this text: the request was refused.
     #[error("{0}")]
     Refused(String),
+    /// 503 with this text: the server has too much to do; nothing was written.
+    #[error("{0}")]
+    Busy(&'static str),
     /// 500: the server failed to answer ([`ERR_INTERNAL`]).
     #[error("{ERR_INTERNAL}")]
     Internal,
@@ -94,6 +97,7 @@ impl IntoResponse for ApiError {
                 known_leader,
                 ..
             } => (StatusCode::NOT_FOUND, Some((*index, *known_leader))),
+            Self::Busy(_) => (StatusCode::SERVICE_UNAVAILABLE, None),
             Self::Invalid(_) | Self::Refused(_) | Self::Internal => {
                 (StatusCode::INTERNAL_SERVER_ERROR, None)
             }

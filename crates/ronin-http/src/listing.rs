@@ -181,10 +181,13 @@ pub fn uuid_prefix(prefix: &str, lead: &str) -> Result<String, ApiError> {
 }
 
 /// One for each filter that is parsed or evaluated: half the machine's cores.
-static TURNS: LazyLock<Semaphore> = LazyLock::new(|| {
+static TURNS: LazyLock<Semaphore> = LazyLock::new(half_the_cores);
+
+/// A permit for each two of the machine's cores, at least one.
+pub(crate) fn half_the_cores() -> Semaphore {
     let cores = available_parallelism().map_or(1, NonZero::get);
     Semaphore::new((cores / 2).max(1))
-});
+}
 
 /// A request's turn to parse and evaluate its filter once; the next request's
 /// when it is dropped.
