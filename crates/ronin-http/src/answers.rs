@@ -201,13 +201,7 @@ impl Text<'_> {
     /// # Errors
     /// As [`Answers::json`].
     pub(crate) fn json<T: Serialize>(&mut self, value: &T) -> Result<(), ApiError> {
-        serde_json::to_writer(self, value).map_err(|e| {
-            if e.is_io() {
-                ApiError::Busy(ERR_NO_ROOM)
-            } else {
-                ApiError::Internal
-            }
-        })
+        serde_json::to_writer(self, value).map_err(not_written)
     }
 
     /// Appends `bytes`.
@@ -222,6 +216,15 @@ impl Text<'_> {
     /// What was written, charged with its size.
     pub(crate) fn done(self) -> Held {
         charged(self.bytes, self.room)
+    }
+}
+
+#[allow(clippy::needless_pass_by_value, reason = "used with map_err")]
+fn not_written(e: serde_json::Error) -> ApiError {
+    if e.is_io() {
+        ApiError::Busy(ERR_NO_ROOM)
+    } else {
+        ApiError::Internal
     }
 }
 
@@ -268,6 +271,8 @@ mod tests {
         assert_eq!(answers.free(), 2 * STEP - 1);
         let no_json = std::collections::BTreeMap::from([((), 1)]);
         assert_eq!(answers.json(&no_json).unwrap_err(), ApiError::Internal);
+        let too_long = answers.json(&"x".repeat(2 * STEP)).unwrap_err();
+        assert_eq!(too_long, ApiError::Busy(ERR_NO_ROOM));
         assert_eq!(answers.free(), 2 * STEP - 1);
         drop(held);
         assert_eq!(answers.free(), 3 * STEP);
