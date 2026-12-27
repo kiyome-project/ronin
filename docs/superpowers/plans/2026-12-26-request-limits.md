@@ -189,7 +189,8 @@ The Global Constraints of `2026-12-23-raft-safety.md` and the additions in `2026
 The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the length of names; (3) a job's `Update` and a group's `RestartPolicy` copied into each group and task; (4) warnings repeat the group's name per task; (5) fuzzy search copies all names before it ranks; (6) periodic launches and (7) dispatches copy the parent; (8) each evaluation has metrics per group; (9) `{}` becomes a whole task with its defaults; (10) large answers held for slow readers, without a limit on connections; (11) a filter keeps every match as JSON.
 
 **Out, and why:**
-- *Allocations that each own a copy of their job, streaming `state.bin` and `/v1/node/:id/allocations`:* no client can register a node before Phase 2. First task of Phase 2's plan.
+- *Allocations that each own a copy of their job, streaming `state.bin` and `/v1/node/:id/allocations`:* no client can register a node before Phase 2. First task of Phase 2's plan. A decoded job of 2 MB takes about 60 MB, so one registration with a `Count` of 20 would leave more than 1 GiB in every server once nodes take it (read, not measured).
+- *The event buffer:* it keeps 100 frames whatever their size, so replaced versions of large jobs live on in it (read, not measured). A bound in bytes belongs with the allocations above.
 - *Entries over 16 MiB from drains and deployments, which halt the log:* need allocations; same plan.
 - *A job with very many different `regexp` patterns:* it cannot fill the memory (100 compiled ones are kept), but each further one is compiled again for every node that a placement looks at, which can hold a scheduler worker for hours once there are nodes. A bound on the different patterns that one placement reads, and a budget for those from node attributes; same plan.
 - *The total size of the state:* it grows with what clients send, one to one. That needs ACLs or quotas, not limits.
@@ -232,10 +233,10 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 
 **Files:** Create `fixtures/api/scenarios/job-limits.toml` and its recording; `devenv/scripts/limits-measure.sh`. Modify this plan (a table under Status).
 
-- [ ] **Step 1: Record** on the 2.0.7 reference, isolated as for `filter-regexes` (internal network, egress probe, `down_all`), without a client: register, `plan` and `validate` with `Count` 50000 and 50001 in one group and as a sum of two; the same for `system`, `sysbatch` and `batch`; a scale to 50001 and one that lifts the sum over it; a job ID, a group name and a task name of 128, 1024 and 4096 bytes; a job with 1001 groups (small ones, for the shape of the answer); a dispatch with an `id_prefix_template` of 1024 bytes; 101 idle connections from one address and a request on the 102nd (by hand, in the notes, no scenario).
-- [ ] **Step 2: Measure** ronin in a container with 4 GiB (`--memory`), one agent, resident size before and at the peak: (a) an archive with 100 000, then 1 000 000 empty tasks in one job; (b) `validate` with a 10 KB `Update` and 1000, 10 000 groups; (c) `plan` with a group name of 10 KB and `Count` 1000, 2000, 4000, also the time; (d) a minimal task, a minimal group and an evaluation of 1000 groups, in memory and encoded; (e) a save of 10 000 jobs with 3 allocations each, restored: peak against the size of `state.bin`; (f) one snapshot save of that state.
-- [ ] **Step 3:** Write the numbers into the table, and say for each value in Q1 to Q8 whether it stands. Change it here if not.
-- [ ] **Step 4:** `./dev cargo xtask schema-check`, typos, commit.
+- [x] **Step 1: Record** on the 2.0.7 reference, isolated as for `filter-regexes` (internal network, egress probe, `down_all`), without a client: register, `plan` and `validate` with `Count` 50000 and 50001 in one group and as a sum of two; the same for `system`, `sysbatch` and `batch`; a scale to 50001 and one that lifts the sum over it; a job ID, a group name and a task name of 128, 1024 and 4096 bytes; a job with 1001 groups (small ones, for the shape of the answer); a dispatch with an `id_prefix_template` of 1024 bytes; 101 idle connections from one address and a request on the 102nd (by hand, in the notes, no scenario).
+- [x] **Step 2: Measure** ronin in a container with 4 GiB (`--memory`), one agent, resident size before and at the peak: (a) an archive with 100 000, then 1 000 000 empty tasks in one job; (b) `validate` with a 10 KB `Update` and 1000, 10 000 groups; (c) `plan` with a group name of 10 KB and `Count` 1000, 2000, 4000, also the time; (d) a minimal task, a minimal group and an evaluation of 1000 groups, in memory and encoded; (e) a save of 10 000 jobs with 3 allocations each, restored: peak against the size of `state.bin`; (f) one snapshot save of that state.
+- [x] **Step 3:** Write the numbers into the table, and say for each value in Q1 to Q8 whether it stands. Change it here if not.
+- [x] **Step 4:** `./dev cargo xtask schema-check`, typos, commit.
 
 ## Task 2: Limits on a job (findings 2, 3, 4, 8, 9)
 
@@ -268,13 +269,13 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 - Consumes: `limits::MAX_NAME`; `State::children(ns, id)`.
 - Produces: `ronin_server::dispatch::room_for_child(state: &State, parent: &Job, on_the_way: u64) -> Result<(), ChildrenFull>`, used by dispatch, launch and force.
 
-- [ ] **Step 0: What Task 2's review left**, a commit of its own:
+- [x] **Step 0: What Task 2's review left**, a commit of its own:
   - `http-api.md`, "Limits", and the comment in `ronin-scheduler/src/constraint.rs`: the 100 compiled patterns hold for each matcher, and a placement has two, so it can hold 2 GiB;
   - `http-api.md`, "What stays unlimited": a list or a `Config` of small objects takes about 90 times its text. A case with 2 MB of `Config` in `limits-measure.sh` and in the table;
   - `a_halted_follower_that_comes_to_lead_gives_way` (`ronin/tests/cluster_ops.rs`) also requires that the transfer was answered with 200 and that the blocking query is still open when Raft has ended.
-- [ ] **Step 1: Failing tests**, with the budget as a parameter of an inner function so that no test needs 256 MiB: the child that fills the budget passes, the next is refused; a dead child does not count; a repeated idempotency token still answers its earlier child when the budget is full; a periodic launch over it is skipped, said once, and launched again after a child died; a force over it is refused; a prefix over `MAX_NAME` is a 400.
-- [ ] **Step 2 to 4:** see them fail, implement, see them pass. The parent is encoded once per check; the children are counted, not encoded.
-- [ ] **Step 5:** Documents, gates, commit.
+- [x] **Step 1: Failing tests**, with the budget as a parameter of an inner function so that no test needs 256 MiB: the child that fills the budget passes, the next is refused; a dead child does not count; a repeated idempotency token still answers its earlier child when the budget is full; a periodic launch over it is skipped, said once, and launched again after a child died; a force over it is refused; a prefix over `MAX_NAME` is a 400.
+- [x] **Step 2 to 4:** see them fail, implement, see them pass. The parent is encoded once per check; the children are counted, not encoded.
+- [x] **Step 5:** Documents, gates, commit.
 
 ## Task 4: Search and filters (findings 5, 11)
 
