@@ -592,11 +592,17 @@ pub struct FuzzySearchAnswer {
     pub truncations: BTreeMap<&'static str, bool>,
 }
 
-/// A name an object offers to fuzzy search: its key, the name, and the
-/// match's `Scope`.
-type Name = (&'static str, String, Option<Vec<String>>);
+/// A name an object offers to fuzzy search: its key, the name, and the parts
+/// of the match's `Scope`, none for a match without one.
+type Name<'s> = (&'static str, &'s str, [Option<&'s str>; 4]);
 
-/// The names of `object` that fuzzy search matches:
+/// The `Scope` of `parts`.
+fn place<const N: usize>(parts: [&str; N]) -> [Option<&str>; 4] {
+    let mut parts = parts.into_iter();
+    std::array::from_fn(|_| parts.next())
+}
+
+/// Hands `each` the names of `object` that fuzzy search matches:
 ///
 /// - a job's ID, its groups, tasks, group and task services, task commands
 ///   (`Config.command`) and docker images (`Config.image`); recorded
@@ -613,24 +619,23 @@ type Name = (&'static str, String, Option<Vec<String>>);
 ///   no recording shows them).
 ///
 /// Task drivers' classes are not searched (open, Q140).
-fn names(object: Object<'_>) -> Vec<Name> {
-    let owned = |parts: &[&str]| Some(parts.iter().map(|&p| p.to_owned()).collect());
+fn names<'s>(object: Object<'s>, each: &mut dyn FnMut(Name<'s>)) {
     match object {
         Object::Job(job) => {
             let ns = job.namespace.as_str();
             let id = job.id.as_str();
-            let mut names = vec![("jobs", job.id.clone(), owned(&[ns, id]))];
+            each(("jobs", id, place([ns, id])));
             for group in job.task_groups.iter().flatten() {
                 let g = group.name.as_str();
-                names.push(("groups", group.name.clone(), owned(&[ns, id])));
+                each(("groups", g, place([ns, id])));
                 for service in group.services.iter().flatten() {
-                    names.push(("services", service.name.clone(), owned(&[ns, id, g])));
+                    each(("services", &service.name, place([ns, id, g])));
                 }
                 for task in group.tasks.iter().flatten() {
                     let t = task.name.as_str();
-                    names.push(("tasks", task.name.clone(), owned(&[ns, id, g])));
+                    each(("tasks", t, place([ns, id, g])));
                     for service in task.services.iter().flatten() {
-                        names.push(("services", service.name.clone(), owned(&[ns, id, g, t])));
+                        each(("services", &service.name, place([ns, id, g, t])));
                     }
                     let config = |key: &str| {
                         task.config
@@ -639,24 +644,23 @@ fn names(object: Object<'_>) -> Vec<Name> {
                             .and_then(ronin_structs::go::Opaque::as_str)
                     };
                     if let Some(command) = config("command") {
-                        names.push(("commands", command.to_owned(), owned(&[ns, id, g, t])));
+                        each(("commands", command, place([ns, id, g, t])));
                     }
                     if task.driver == DOCKER
                         && let Some(image) = config("image")
                     {
-                        names.push(("images", image.to_owned(), owned(&[ns, id, g, t])));
+                        each(("images", image, place([ns, id, g, t])));
                     }
                 }
             }
-            names
         }
-        Object::Variable(v) => vec![("vars", v.path.clone(), owned(&[&v.namespace, &v.path]))],
-        Object::Alloc(a) => vec![("allocs", a.name.clone(), owned(&[&a.namespace, &a.id]))],
-        Object::Node(n) => vec![("nodes", n.name.clone(), owned(&[&n.id]))],
-        Object::NodePool(p) => vec![("node_pools", p.name.clone(), owned(&[&p.name]))],
-        Object::Namespace(n) => vec![("namespaces", n.name.clone(), None)],
-        Object::Eval(e) => vec![("evals", e.id.clone(), None)],
-        Object::Deployment(d) => vec![("deployment", d.id.clone(), None)],
+        Object::Variable(v) => each(("vars", &v.path, place([&v.namespace, &v.path]))),
+        Object::Alloc(a) => each(("allocs", &a.name, place([&a.namespace, &a.id]))),
+        Object::Node(n) => each(("nodes", &n.name, place([&n.id]))),
+        Object::NodePool(p) => each(("node_pools", &p.name, place([&p.name]))),
+        Object::Namespace(n) => each(("namespaces", &n.name, place([]))),
+        Object::Eval(e) => each(("evals", &e.id, place([]))),
+        Object::Deployment(d) => each(("deployment", &d.id, place([]))),
     }
 }
 
@@ -674,6 +678,32 @@ fn rank(name: &str, text: &str) -> Option<(usize, usize)> {
         .char_indices()
         .position(|(i, _)| folded.get(i..).is_some_and(|rest| rest.starts_with(text)))?;
     Some((at, folded.chars().count()))
+}
+
+/// A match with its rank: the position, the length, the name, and the parts
+/// of its `Scope`.
+type Ranked<'s> = (usize, usize, &'s str, [Option<&'s str>; 4]);
+
+/// Sorts the matches of a key and keeps the first [`LIMIT_RESULTS`]; whether
+/// there were more. Stable: equal names keep the scan's order
+/// (`fuzzy-sleep`), also when more are added and it is cut again. An exact
+/// match is the one at 0 with the text's length, so it comes first.
+fn cut(ranked: &mut Vec<Ranked<'_>>) -> bool {
+    ranked.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+    let more = ranked.len() > LIMIT_RESULTS;
+    ranked.truncate(LIMIT_RESULTS);
+    more
+}
+
+/// The answered form of a match: the only place that copies it.
+fn copied((_, _, id, place): Ranked<'_>) -> FuzzyMatch {
+    #[cfg(test)]
+    tests::COPIED.with(|n| n.set(n.get() + 1));
+    let place: Vec<String> = place.into_iter().flatten().map(str::to_owned).collect();
+    FuzzyMatch {
+        id: id.to_owned(),
+        scope: (!place.is_empty()).then_some(place),
+    }
 }
 
 /// The contexts whose key `Matches` always holds, `[]` when nothing
@@ -702,8 +732,7 @@ pub fn fuzzy(
         index: contexts.index(state),
         ..FuzzySearchAnswer::default()
     };
-    // Each key's matches with their rank: the position, then the length.
-    let mut found: BTreeMap<&'static str, Vec<(usize, usize, FuzzyMatch)>> = BTreeMap::new();
+    let mut found: BTreeMap<&'static str, Vec<Ranked<'_>>> = BTreeMap::new();
     for context in contexts.list() {
         answer.truncations.insert(context.key(), false);
         if ALWAYS_LISTED.contains(&context) {
@@ -722,31 +751,30 @@ pub fn fuzzy(
         // names matches (provisional, Q140).
         let scanned = objects(state, scope, context, lookup, LIMIT + 1);
         for (n, object) in scanned.into_iter().enumerate() {
-            for (key, id, place) in names(object) {
-                let Some((at, length)) = rank(&id, &text) else {
-                    continue;
+            names(object, &mut |(key, id, place)| {
+                let Some((at, length)) = rank(id, &text) else {
+                    return;
                 };
                 if n == LIMIT {
                     answer.truncations.insert(key, true);
-                } else {
-                    let m = FuzzyMatch { id, scope: place };
-                    found.entry(key).or_default().push((at, length, m));
+                    return;
                 }
-            }
+                let ranked = found.entry(key).or_default();
+                ranked.push((at, length, id, place));
+                // Not after each match: that would sort all the time.
+                if ranked.len() == 2 * LIMIT_RESULTS && cut(ranked) {
+                    answer.truncations.insert(key, true);
+                }
+            });
         }
     }
     for (key, mut ranked) in found {
-        // Stable: equal IDs keep the scan's order (`fuzzy-sleep`). An
-        // exact match is the one at 0 with the text's length, so it
-        // comes first.
-        ranked.sort_by(|a, b| (a.0, a.1, &a.2.id).cmp(&(b.0, b.1, &b.2.id)));
-        if ranked.len() > LIMIT_RESULTS {
-            ranked.truncate(LIMIT_RESULTS);
+        if cut(&mut ranked) {
             answer.truncations.insert(key, true);
         }
         answer
             .matches
-            .insert(key, ranked.into_iter().map(|(_, _, m)| m).collect());
+            .insert(key, ranked.into_iter().map(copied).collect());
     }
     answer
 }
@@ -839,4 +867,73 @@ pub async fn fuzzy_search(
         &answer.matches,
         &answer.truncations,
     ))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // test-only
+mod tests {
+    use std::cell::Cell;
+
+    use ronin_state::StateStore;
+    use ronin_structs::{Service, Task, TaskGroup};
+
+    use super::*;
+
+    thread_local! {
+        /// How many names this thread copied into a [`FuzzyMatch`].
+        pub(super) static COPIED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    // req: API-002 (only the matches a key answers are copied, and they are
+    // the best ones: here the last ones of the scan; equal names keep its
+    // order)
+    #[test]
+    fn fuzzy_copies_only_the_matches_it_answers() {
+        let id = "j".repeat(1024);
+        let task = |n: usize| Task {
+            name: format!("task{:05}", 9_999 - n),
+            services: Some(vec![Service {
+                name: "task-service".into(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let mut store = StateStore::new();
+        let mut txn = store.txn(5).unwrap();
+        txn.upsert_job(Job {
+            id: id.clone(),
+            namespace: "default".into(),
+            task_groups: Some(vec![TaskGroup {
+                name: "g".into(),
+                tasks: Some((0..10_000).map(task).collect()),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        });
+        txn.commit();
+        let state = store.reader().snapshot();
+        let answer = fuzzy(&state, &Scope::Any, "task", Contexts::One(Context::Jobs));
+        let copied = COPIED.with(Cell::get);
+        assert_eq!(copied, 2 * LIMIT_RESULTS, "one hundred for each key");
+
+        let of_task = |name: &str, id: &str, more: &[&str]| FuzzyMatch {
+            id: name.into(),
+            scope: Some(
+                ["default", id, "g"]
+                    .iter()
+                    .chain(more)
+                    .map(|&part| part.to_owned())
+                    .collect(),
+            ),
+        };
+        let name = |n: usize| format!("task{n:05}");
+        let best: Vec<_> = (0..100).map(|n| of_task(&name(n), &id, &[])).collect();
+        assert_eq!(answer.matches["tasks"], best);
+        let first: Vec<_> = (0..100)
+            .map(|n| of_task("task-service", &id, &[&name(9_999 - n)]))
+            .collect();
+        assert_eq!(answer.matches["services"], first);
+        let cut = BTreeMap::from([("jobs", false), ("services", true), ("tasks", true)]);
+        assert_eq!(answer.truncations, cut);
+    }
 }
