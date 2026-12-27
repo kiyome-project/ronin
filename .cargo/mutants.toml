@@ -19,4 +19,8 @@ exclude_re = [
   # The in-memory snapshot buffer has nothing to flush or close: any
   # `Ready(Ok(()))` is the same.
   'machine.rs:.*ArchiveBuf>::poll_(flush|shutdown)',
+  # With a charge that is just enough, it takes room for 0 bytes more.
+  'answers.rs:.*replace > with >= in <impl Write for Text',
+  # A TCP stream always takes several buffers, and has nothing to flush.
+  'connections.rs:.*replace <impl AsyncWrite for Connection>::(is_write_vectored -> bool with true|poll_flush .* with Poll::from\(Ok\(\(\)\)\))',
 ]

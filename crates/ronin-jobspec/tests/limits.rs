@@ -9,8 +9,8 @@
 
 use ronin_jobspec::canonical::canonicalize;
 use ronin_jobspec::limits::{
-    MAX_COPIES, MAX_GROUPS, MAX_NAME, MAX_OBJECTS, MAX_TASKS, check_count, check_job, check_shape,
-    check_total,
+    MAX_COPIES, MAX_DEPTH, MAX_GROUPS, MAX_NAME, MAX_OBJECTS, MAX_TASKS, check_count, check_job,
+    check_shape, check_total,
 };
 use ronin_jobspec::validate::Problem;
 use serde_json::{Value, json};
@@ -200,6 +200,25 @@ fn a_job_has_at_most_100000_objects_in_lists() {
     assert_eq!(
         refused(&raw(most + 1)),
         "job has 100001 objects in its lists, more than the 100000 this server accepts"
+    );
+}
+
+// req: JS-004 (Q2: at most 100 levels of objects and lists inside each other;
+// the deepest place counts, wherever it stands)
+#[test]
+fn a_job_has_at_most_100_levels() {
+    assert_eq!(MAX_DEPTH, 100);
+    let inside = |levels: usize| {
+        (1..levels).fold(json!([]), |v, i| match i % 2 {
+            0 => json!([0, v, []]),
+            _ => json!({"a": 0, "b": v, "c": {}}),
+        })
+    };
+    let raw = |levels: usize| json!({"ID": "j", "Meta": inside(levels - 1), "Name": "j"});
+    assert_eq!(check_shape(&raw(100)), Ok(()));
+    assert_eq!(
+        refused(&raw(101)),
+        "job has 101 levels inside each other, more than the 100 this server accepts"
     );
 }
 

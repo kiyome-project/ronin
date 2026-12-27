@@ -349,10 +349,11 @@ async fn a_converted_answer_is_charged_anew() {
 }
 
 // req: API-001, API-008 (Q6: an answer whose room was taken while it was
-// compressed is refused, with the headers of every answer)
+// compressed is refused, with the headers of every answer; a write's, which is
+// not charged, needs no room)
 #[tokio::test]
 async fn a_compressed_answer_can_lose_its_room() {
-    let api = common::api(&with_big_job(1000));
+    let (api, ..) = common::leading_over(with_big_job(1000));
     let full = Api {
         answers: Answers::new(1000),
         ..api.clone()
@@ -367,6 +368,10 @@ async fn a_compressed_answer_can_lose_its_room() {
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(refused.headers()["vary"], "Accept-Encoding");
     assert_eq!(text(refused).await, ERR_NO_ROOM);
+    let written = send_raw(full.clone(), "PUT", "/v1/namespace", br#"{"Name":"n"}"#).await;
+    let written = compress_answer(&full.answers, gzip, written).await;
+    assert_eq!(written.status(), StatusCode::OK);
+    assert_eq!(written.headers()["content-encoding"], "gzip");
 }
 
 /// Opens a connection to `addr` from `from`.
