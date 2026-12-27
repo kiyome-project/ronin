@@ -1732,6 +1732,75 @@ async fn a_halted_agent_says_why_and_ends_raft_first() {
     assert_eq!(ended.await.unwrap(), 1);
 }
 
+// req: ARC-1 (request limits plan, Task 2: the 3 s for the requests in flight
+// begin with the halt, not once Raft has ended: its core may be busy, here for
+// 8 s)
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_busy_raft_does_not_put_off_the_drain_after_a_halt() {
+    let agent = Agent::start(&dev(), Ports::ephemeral(), rng())
+        .await
+        .unwrap();
+    let _open = left_open(agent.http_addr, &blocking_head("5m")).await;
+    let log = agent.raft_log();
+    let (busy, is_busy) = tokio::sync::oneshot::channel();
+    log.raft().external_request(move |_| {
+        busy.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(8));
+    });
+    is_busy.await.unwrap();
+    log.halt("boom");
+    let ended = ronin::agent::serve_until(
+        agent,
+        Box::pin(std::future::pending()),
+        Box::pin(std::future::pending()),
+    );
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(10), ended).await;
+    assert_eq!(ended.expect("the drain ran while Raft was busy"), 1);
+}
+
+// req: ARC-1 (request limits plan, Task 2: a halt during an ordinary stop is
+// noticed: the agent says why, cuts the drain and exits 1)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_halt_during_a_stop_is_noticed() {
+    if let Some(shown) = stderr_of("a_halt_during_a_stop_is_noticed") {
+        let why = "ronin agent: the log halted: boom\n";
+        assert_eq!(shown.matches(why).count(), 1, "{shown}");
+        return;
+    }
+    let agent = Agent::start(&dev(), Ports::ephemeral(), rng())
+        .await
+        .unwrap();
+    let _open = left_open(agent.http_addr, &blocking_head("5m")).await;
+    let log = agent.raft_log();
+    let ended = tokio::spawn(ronin::agent::serve_until(
+        agent,
+        Box::pin(async {}),
+        Box::pin(std::future::pending()),
+    ));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!ended.is_finished(), "it waits for the request in flight");
+    log.halt("boom");
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(15), ended).await;
+    assert_eq!(ended.expect("the agent ends within 15 s").unwrap(), 1);
+}
+
+// req: ARC-1 (request limits plan, Task 2: the first stop signal after a halt
+// ends the agent, though requests are in flight)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_signal_after_a_halt_ends_the_agent() {
+    let agent = Agent::start(&dev(), Ports::ephemeral(), rng())
+        .await
+        .unwrap();
+    let _open = left_open(agent.http_addr, &blocking_head("5m")).await;
+    agent.raft_log().halt("boom");
+    let signal = tokio::time::sleep(std::time::Duration::from_millis(500));
+    let ended =
+        ronin::agent::serve_until(agent, Box::pin(signal), Box::pin(std::future::pending()));
+    // Before the 3 s of the drain are over.
+    let ended = tokio::time::timeout(std::time::Duration::from_millis(2500), ended).await;
+    assert_eq!(ended.expect("the signal ends it"), 1);
+}
+
 // req: API-002 (the dev agent's scheduler workers over a socket: it leads,
 // so the older of two workers is paused; an unchanged update keeps them,
 // another replaces them; plan Q122, Q123, recorded `system.toml`)

@@ -405,6 +405,27 @@ async fn a_leaving_voter_of_two_is_removed() {
     a.stop().await.unwrap();
 }
 
+// req: RFT-004, ARC-1 (request limits plan, Task 2: of two voters the one that
+// does not lead halts: it leaves gossip before its Raft ends, so the leader
+// removes it and goes on alone)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_halted_voter_of_two_is_removed() {
+    let (_dirs, a, b) = pair(&quick(true, 0)).await;
+    b.raft_log().halt("boom");
+    let ended = ronin::agent::serve_until(
+        b,
+        Box::pin(std::future::pending()),
+        Box::pin(std::future::pending()),
+    );
+    assert_eq!(ended.await, 1);
+    voters(&a, 1).await;
+    tokio::time::timeout(Duration::from_secs(5), register(&a, "alone"))
+        .await
+        .expect("the survivor commits alone");
+    has_job(&a, "alone", 5).await;
+    a.stop().await.unwrap();
+}
+
 // req: RFT-004 (raft safety Q4: of two voters one crashed and was forced to
 // leave, so it does not answer Raft: its removal could never commit, so none
 // starts, and the leader's loop goes on: it announces a group ID it learns

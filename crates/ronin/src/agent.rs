@@ -25,8 +25,9 @@
 //! The scheduler workers run only while the server leads (plan Q12).
 //!
 //! When the log or its state machine halts (plan Q31, FSM-2), the agent
-//! says why at once, stops and exits 1. Its Raft ends first, so that another
-//! server can lead, and requests in flight get [`HALT_DRAIN`].
+//! says why at once, stops and exits 1, also when it was stopping already. If
+//! it leads, its Raft ends first, so that another server can; requests in
+//! flight get [`HALT_DRAIN`].
 
 use std::future::Future;
 use std::io::Write;
@@ -40,6 +41,7 @@ use ronin_cli::AgentArgs;
 use std::time::Duration;
 
 use kiyome_core::{Clock, Env, IdGen, RandomIdGen, Rng, Supervisor, SystemClock, SystemRng};
+use kiyome_raft::openraft::ServerState;
 use ronin_gossip::{
     GossipConfig, SERF_PORT, ServerPool, ServerTags, parse_key, raft_id, status_name,
 };
@@ -60,7 +62,7 @@ use ronin_server::{
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::sync::{oneshot, watch};
-use tokio::task::JoinHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
@@ -672,7 +674,7 @@ impl Agent {
     pub async fn halted(&self) -> String {
         let mut gave_up = self.gave_up.subscribe();
         tokio::select! {
-            reason = self.log.halted() => format!("the log halted: {reason}"),
+            reason = self.log.halted() => log_halted(&reason),
             Ok(why) = gave_up.wait_for(Option::is_some) => why.clone().unwrap_or_default(),
         }
     }
@@ -695,19 +697,6 @@ impl Agent {
     /// When the server failed.
     pub async fn stop(self) -> anyhow::Result<()> {
         self.end(true).await
-    }
-
-    /// [`Agent::stop`] once it halted: its Raft ends first, since it may lead
-    /// and refuses every write, and requests in flight get [`HALT_DRAIN`].
-    async fn give_way(self) {
-        self.log.shutdown().await;
-        let server = self.server.abort_handle();
-        tokio::spawn(async move {
-            tokio::time::sleep(HALT_DRAIN).await;
-            server.abort();
-        });
-        // Why it halted is the error that counts.
-        let _ = self.end(true).await;
     }
 
     /// Stops the agent as a crash would, for tests: the HTTP API ends at
@@ -875,31 +864,63 @@ fn announce(agent: &Agent) {
 
 /// Serves with `agent` until `shutdown` completes or it halts
 /// ([`Agent::halted`]), then stops it; while it waits for requests in flight,
-/// `force` ends it at once ([`ERR_FORCED`]). Prints why it halted before it
-/// stops.
+/// `force` ends it at once ([`ERR_FORCED`]), and after a halt `shutdown` does.
+/// Prints why it halted before it stops, or as soon as it halts while it does.
 /// Returns the exit code: 0, or 1 after a halt, a forced stop or a failed one.
 pub async fn serve_until(
     agent: Agent,
-    shutdown: Pin<Box<dyn Future<Output = ()> + Send + '_>>,
+    mut shutdown: Pin<Box<dyn Future<Output = ()> + Send + '_>>,
     force: Pin<Box<dyn Future<Output = ()> + Send + '_>>,
 ) -> u8 {
+    let say = |reason: String| exit_code(Err(anyhow::anyhow!(reason)));
     let halted = tokio::select! {
-        () = shutdown => None,
-        reason = agent.halted() => Some(exit_code(Err(anyhow::anyhow!(reason)))),
+        () = &mut shutdown => None,
+        reason = agent.halted() => Some(say(reason)),
     };
+    let force = if halted.is_some() { shutdown } else { force };
+    let (log, server) = (agent.raft_log(), agent.server.abort_handle());
     let stop = async {
-        if halted.is_some() {
-            agent.give_way().await;
-            return Ok(());
-        }
-        agent.stop().await
+        let mut stop = std::pin::pin!(agent.stop());
+        let halted = if let Some(code) = halted {
+            code
+        } else {
+            tokio::select! {
+                biased;
+                reason = log.halted() => say(log_halted(&reason)),
+                stopped = &mut stop => return exit_code(stopped),
+            }
+        };
+        // Why it halted is the error that counts.
+        let _ = tokio::join!(give_way(&log, server), stop);
+        halted
     };
-    let stopped = tokio::select! {
-        stopped = stop => stopped,
-        () = force => Err(anyhow::anyhow!(ERR_FORCED)),
-    };
-    let stopped = exit_code(stopped);
-    halted.unwrap_or(stopped)
+    tokio::select! {
+        code = stop => code,
+        () = force => say(ERR_FORCED.to_owned()),
+    }
+}
+
+/// What a halted agent does beside its stop: the requests in flight on
+/// `server` get [`HALT_DRAIN`], and its Raft ends as soon as it leads, since
+/// it refuses every write. A server that does not lead keeps its Raft until it
+/// has left gossip, so that the leader of a group of two can remove it.
+async fn give_way(log: &RaftLog, server: AbortHandle) {
+    tokio::spawn(async move {
+        tokio::time::sleep(HALT_DRAIN).await;
+        server.abort();
+    });
+    let mut metrics = log.raft().metrics();
+    // An error: its Raft has ended.
+    let _ = metrics
+        .wait_for(|m| m.state == ServerState::Leader)
+        .await
+        .map(drop);
+    log.shutdown().await;
+}
+
+/// Why the agent stops once its log halted for `reason`.
+fn log_halted(reason: &str) -> String {
+    format!("the log halted: {reason}")
 }
 
 /// 0, or 1 after printing the error.
