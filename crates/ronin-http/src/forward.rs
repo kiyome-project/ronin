@@ -33,6 +33,12 @@
 //! back whole and passes this server's own conventions, which compress it as
 //! the client asks. Header values that are no UTF-8 are dropped on the way.
 //! A request or an answer over [`MAX_VALUE`] is the 500 [`ERR_TOO_LARGE`].
+//!
+//! An answer is charged to one budget at a time on each server
+//! ([`crate::answers`]): on the leader to its answers until it is copied into
+//! the reply, then to its replies until the session has written it; on the
+//! follower to its answers once the reply is there. What is on its way counts on
+//! the leader alone, so that bounds what a follower receives at once too.
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -43,6 +49,7 @@ use axum::response::{IntoResponse as _, Response};
 use ronin_rpc::{ERR_TOO_LARGE, HttpRequest, HttpResponse, MAX_VALUE};
 use tower::ServiceExt as _;
 
+use crate::answers::{Answers, Held};
 use crate::conventions::query_value;
 use crate::job_routes::ERR_NO_LEADER;
 use crate::query::go_bool;
@@ -127,6 +134,7 @@ pub async fn forward(State(api): State<Api>, request: Request, next: Next) -> Re
     if !needs_leader || marked || forwarder.leader().is_none() {
         return next.run(request).await;
     }
+    let read = !may_write(&request);
     let answer = match outgoing(request).await {
         Some(req) => forwarder.forward(req).await.and_then(|r| {
             (r.body.len() <= MAX_VALUE)
@@ -135,7 +143,19 @@ pub async fn forward(State(api): State<Api>, request: Request, next: Next) -> Re
         }),
         None => Err(ERR_TOO_LARGE.to_owned()),
     };
-    answer.map_or_else(|e| ApiError::Refused(e).into_response(), incoming)
+    let answer = answer.map_err(ApiError::Refused);
+    let answer = answer.and_then(|a| incoming(a, read.then_some(&api.answers)));
+    answer.unwrap_or_else(ApiError::into_response)
+}
+
+/// Whether `request` may write: every one but the reads and the `PUT`s and
+/// `POST`s that only ask.
+fn may_write(request: &Request) -> bool {
+    let path = request.uri().path();
+    let asks = path.starts_with("/v1/search")
+        || path == "/v1/validate/job"
+        || path.starts_with("/v1/job/") && path.ends_with("/plan");
+    !asks && !matches!(*request.method(), Method::GET | Method::HEAD)
 }
 
 /// `request` as it is forwarded; `None` when its body is over
@@ -159,9 +179,16 @@ async fn outgoing(request: Request) -> Option<HttpRequest> {
     })
 }
 
-/// The leader's answer as this server's response.
-fn incoming(answer: HttpResponse) -> Response {
-    let mut response = Response::new(Body::from(answer.body));
+/// The leader's answer as this server's response, charged to `answers`.
+///
+/// # Errors
+/// As [`Answers::hold`].
+fn incoming(answer: HttpResponse, answers: Option<&Answers>) -> Result<Response, ApiError> {
+    let body = match answers {
+        Some(answers) => answers.hold(answer.body)?,
+        None => Held::from(answer.body),
+    };
+    let mut response = body.into_response();
     *response.status_mut() =
         StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     response
@@ -172,7 +199,7 @@ fn incoming(answer: HttpResponse) -> Response {
                 HeaderValue::try_from(v).ok()?,
             ))
         }));
-    response
+    Ok(response)
 }
 
 /// `headers` as name and value pairs, in order; values that are no UTF-8

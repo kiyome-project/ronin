@@ -160,7 +160,7 @@ pub async fn read(
             let list = related(state, &eval);
             eval.related_evals = (!list.is_empty()).then_some(list);
         }
-        Ok(json_read(eval.modify_index, api.known_leader(), &eval))
+        json_read(&api, eval.modify_index, &eval)
     })
     .await
 }
@@ -179,7 +179,7 @@ pub async fn allocations(
         let index = read_index(state, &[Table::Allocs]);
         let allocs = state.allocs_by_eval(&eval_id).map(AsRef::as_ref);
         let stubs = Stubs(allocs.collect());
-        Ok(json_read(index, api.known_leader(), &stubs))
+        json_read(&api, index, &stubs)
     })
     .await
 }
@@ -256,7 +256,7 @@ pub async fn count(
             known_leader: api.known_leader(),
             ..EvalCount::default()
         };
-        Ok(json_read(index, api.known_leader(), &body))
+        json_read(&api, index, &body)
     })
     .await
 }

@@ -79,11 +79,7 @@ pub async fn read(
             index: read_index(state, &[Table::NodePools]),
             known_leader: api.known_leader(),
         })?;
-        Ok(json_read(
-            pool.modify_index,
-            api.known_leader(),
-            pool.as_ref(),
-        ))
+        json_read(&api, pool.modify_index, pool.as_ref())
     })
     .await
 }

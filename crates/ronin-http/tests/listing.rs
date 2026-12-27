@@ -10,13 +10,14 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::response::Response;
 use common::{get, json_of, send, text};
 use ronin_http::Api;
+use ronin_http::answers::Answers;
 use ronin_http::blocking::{BlockingQuery, blocking_list};
 use ronin_http::evals::ERR_BROKER_ENABLED;
 use ronin_http::listing::{
@@ -200,7 +201,7 @@ async fn an_empty_filter_filters_nothing() {
 fn json_list_names_the_next_page() {
     use ronin_http::listing::{HEADER_NEXT_TOKEN, json_list};
     let page = |next: Option<&str>| Page {
-        json: b"[]".to_vec(),
+        json: b"[]".to_vec().into(),
         next: next.map(str::to_owned),
     };
     let r = json_list(3, true, page(Some("e4"))).unwrap();
@@ -221,15 +222,18 @@ fn json_list_names_the_next_page() {
 fn a_token_that_is_no_header_value_is_an_error() {
     use ronin_http::listing::{ERR_BAD_NEXT_TOKEN, json_list};
     let page = Page {
-        json: b"[]".to_vec(),
+        json: b"[]".to_vec().into(),
         next: Some("a\u{1}b".into()),
     };
     let err = json_list(3, true, page).unwrap_err();
     assert_eq!(err.to_string(), ERR_BAD_NEXT_TOKEN);
 }
 
+/// Room for every answer.
+static ANSWERS: LazyLock<Answers> = LazyLock::new(Answers::default);
+
 async fn listing(q: &ListQuery) -> Listing<'_> {
-    Listing::of(q).await.unwrap()
+    Listing::of(q, &ANSWERS).await.unwrap()
 }
 
 /// An item that counts how often it is serialized.
@@ -261,7 +265,7 @@ async fn only_answered_items_are_serialized() {
         ..ListQuery::default()
     };
     let Page { json, next } = list_page(items(&n), &listing(&paged).await, N).unwrap();
-    assert_eq!(json, br#"[{"N":2},{"N":3}]"#);
+    assert_eq!(json.as_ref(), br#"[{"N":2},{"N":3}]"#);
     assert_eq!(next.as_deref(), Some("k4"));
     assert_eq!(n.swap(0, Ordering::SeqCst), 2, "the page's items only");
 
@@ -270,7 +274,7 @@ async fn only_answered_items_are_serialized() {
         ..paged.clone()
     };
     let Page { json, next } = list_page(items(&n), &listing(&reversed).await, N).unwrap();
-    assert_eq!(json, br#"[{"N":2},{"N":1}]"#);
+    assert_eq!(json.as_ref(), br#"[{"N":2},{"N":1}]"#);
     assert_eq!(next, None);
     assert_eq!(n.swap(0, Ordering::SeqCst), 2);
 
@@ -279,7 +283,7 @@ async fn only_answered_items_are_serialized() {
         ..paged
     };
     let Page { json, next } = list_page(items(&n), &listing(&filtered).await, N).unwrap();
-    assert_eq!(json, br#"[{"N":2},{"N":4}]"#);
+    assert_eq!(json.as_ref(), br#"[{"N":2},{"N":4}]"#);
     assert_eq!(next.as_deref(), Some("k5"));
     assert_eq!(
         n.swap(0, Ordering::SeqCst),
@@ -343,7 +347,7 @@ async fn worked(query: &ListQuery) -> (Vec<u64>, Option<String>, usize, usize) {
         json!({ "N": f.n, "Stub": true })
     })
     .unwrap();
-    let json: Vec<Value> = serde_json::from_slice(&page.json).unwrap();
+    let json: Vec<Value> = serde_json::from_slice(page.json.as_ref()).unwrap();
     assert!(json.iter().all(|v| v["Stub"] == true), "{json:?}");
     let answered = json.iter().map(|v| v["N"].as_u64().unwrap()).collect();
     (
@@ -1248,7 +1252,7 @@ const SLOW_EVALS: usize = 100;
 /// process's: a test that takes them needs one of its own, as nextest gives.
 async fn all_turns(q: &ListQuery) -> Vec<Listing<'_>> {
     let mut held = Vec::new();
-    while let Ok(l) = Listing::of(q).await {
+    while let Ok(l) = Listing::of(q, &ANSWERS).await {
         held.push(l);
     }
     held

@@ -120,11 +120,7 @@ pub async fn read(
             index,
             known_leader: api.known_leader(),
         })?;
-        Ok(json_read(
-            alloc.modify_index,
-            api.known_leader(),
-            alloc.as_ref(),
-        ))
+        json_read(&api, alloc.modify_index, alloc.as_ref())
     })
     .await
 }

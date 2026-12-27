@@ -100,7 +100,10 @@ mod pretty {
         let route = || async { ([(CONTENT_TYPE, "application/json")], json) };
         let app = axum::Router::new()
             .route("/", axum::routing::get(route))
-            .layer(axum::middleware::from_fn(ronin_http::conventions::pretty));
+            .layer(axum::middleware::from_fn_with_state(
+                common::api(&ronin_state::StateStore::new()),
+                ronin_http::conventions::pretty,
+            ));
         let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
         app.oneshot(request).await.unwrap()
     }

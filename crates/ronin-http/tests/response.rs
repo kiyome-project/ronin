@@ -7,6 +7,8 @@
     clippy::indexing_slicing
 )] // test-only
 
+mod common;
+
 use axum::Router;
 use axum::body::Body;
 use axum::extract::Query;
@@ -42,7 +44,7 @@ async fn a_write_carries_its_index() {
 // req: API-004 (reads carry X-Nomad-Index and X-Nomad-KnownLeader)
 #[tokio::test]
 async fn a_read_carries_the_leader_header() {
-    let r = json_read(3, true, &json!([]));
+    let r = json_read(&common::api(&ronin_state::StateStore::new()), 3, &json!([])).unwrap();
     assert_eq!(header(&r, "x-nomad-index"), Some("3"));
     assert_eq!(header(&r, "x-nomad-knownleader"), Some("true"));
     assert_eq!(header(&r, "content-type"), Some("application/json"));
@@ -152,6 +154,7 @@ async fn unknown_routes_are_404() {
         control: None,
         job_max_count: ronin_http::JOB_MAX_COUNT,
         dispatching: ronin_http::Dispatching::default(),
+        answers: ronin_http::answers::Answers::default(),
     };
     let r = ronin_http::router(api)
         .oneshot(Request::get("/v1/nothing").body(Body::empty()).unwrap())
@@ -243,6 +246,7 @@ async fn a_write_without_a_leader_is_a_500() {
         control: None,
         job_max_count: ronin_http::JOB_MAX_COUNT,
         dispatching: ronin_http::Dispatching::default(),
+        answers: ronin_http::answers::Answers::default(),
     };
     let r = ronin_http::router(api)
         .oneshot(

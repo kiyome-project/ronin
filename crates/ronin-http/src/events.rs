@@ -205,7 +205,7 @@ pub async fn stream(
     } else {
         invalid_method()
     };
-    let mut refused = compress_answer(accepted_coding(&headers), refused).await;
+    let mut refused = compress_answer(&api.answers, accepted_coding(&headers), refused).await;
     refused
         .headers_mut()
         .insert(HEADER_PROTOCOL, protocol_value(version));

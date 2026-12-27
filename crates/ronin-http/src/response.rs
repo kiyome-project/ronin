@@ -2,7 +2,6 @@
 //! http-api.md`, "Observed conventions").
 
 use axum::Json;
-use axum::body::Body;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -10,6 +9,9 @@ use ronin_jobspec::validate::{self, Problem, invalid_type};
 use ronin_scheduler::generic::Unsupported;
 use serde::{Deserialize, Deserializer, Serialize};
 use tokio::task::JoinError;
+
+use crate::Api;
+use crate::answers::Held;
 
 /// The namespace a request without one works in.
 pub const DEFAULT_NAMESPACE: &str = "default";
@@ -30,29 +32,33 @@ pub const TEXT_PLAIN: &str = "text/plain; charset=utf-8";
 
 /// A write's answer: 200, JSON, `X-Nomad-Index`.
 pub fn json_write<T: Serialize>(index: u64, body: &T) -> Response {
-    let mut r = Json(body).into_response();
+    with_index(Json(body).into_response(), index)
+}
+
+/// A read's answer: as [`json_write`], with `X-Nomad-KnownLeader` saying
+/// whether a leader is known.
+///
+/// # Errors
+/// As [`Answers::json`](crate::answers::Answers::json).
+pub fn json_read<T: Serialize>(api: &Api, index: u64, body: &T) -> Result<Response, ApiError> {
+    let r = with_index(api.answers.json(body)?, index);
+    Ok(with_leader(r, api.known_leader()))
+}
+
+/// [`json_read`] for a body that is JSON already.
+#[must_use]
+pub fn json_text(index: u64, known_leader: bool, json: Held) -> Response {
+    with_leader(with_index(json.into_json(), index), known_leader)
+}
+
+/// `r` at the state index `index`.
+pub(crate) fn with_index(mut r: Response, index: u64) -> Response {
     r.headers_mut()
         .insert(HEADER_INDEX, HeaderValue::from(index));
     r
 }
 
-/// A read's answer: as [`json_write`], with `X-Nomad-KnownLeader` saying
-/// whether a leader is known.
-pub fn json_read<T: Serialize>(index: u64, known_leader: bool, body: &T) -> Response {
-    with_leader(json_write(index, body), known_leader)
-}
-
-/// [`json_read`] for a body that is JSON already.
-pub fn json_text(index: u64, known_leader: bool, json: Vec<u8>) -> Response {
-    let json_type = HeaderValue::from_static("application/json");
-    let mut r = Response::new(Body::from(json));
-    r.headers_mut().insert(CONTENT_TYPE, json_type);
-    r.headers_mut()
-        .insert(HEADER_INDEX, HeaderValue::from(index));
-    with_leader(r, known_leader)
-}
-
-fn with_leader(mut r: Response, known_leader: bool) -> Response {
+pub(crate) fn with_leader(mut r: Response, known_leader: bool) -> Response {
     r.headers_mut()
         .insert(HEADER_KNOWN_LEADER, leader_header(known_leader));
     r

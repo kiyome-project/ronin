@@ -10,24 +10,26 @@
 //! [`pretty`] formats a JSON body with a 4-space indent and a trailing
 //! newline, keeping its key order. The middlewares buffer whole bodies.
 //! Formatting and compressing run on tokio's blocking pool, so a large
-//! answer does not hold up an async worker; a formatted, compressed answer
-//! still holds about three times its minimized size in memory while it is
-//! built, a deeply nested one up to the limit of [`pretty`]. The event
+//! answer does not hold up an async worker. What they make of a charged answer
+//! is charged too ([`crate::answers`]). The event
 //! stream (API-007) streams, so it sits outside them all and applies
 //! [`compress_answer`] and [`protocol_value`] to its errors only
 //! (`crate::events`).
 
-use axum::body::{Body, to_bytes};
-use axum::extract::Request;
+use axum::body::{Body, Bytes, to_bytes};
+use axum::extract::{Request, State};
 use axum::http::header::{
     ACCEPT_ENCODING, ALLOW, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, LOCATION, VARY,
 };
+use axum::http::response::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Version};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse as _, Response};
 use kiyome_http::{Coding, indent, negotiate};
 use serde::de::IgnoredAny;
 
+use crate::Api;
+use crate::answers::{Answers, Charged, Held};
 use crate::response::{TEXT_PLAIN, pretty_flag};
 
 /// The value of the query parameter `key` in `query`: `Some("")` for a bare
@@ -44,9 +46,9 @@ pub fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
 /// Formats a JSON answer when the request asks for `pretty` (Q48, Q49).
 ///
 /// One that would get larger than 1 MiB and 16 times its length is sent as it
-/// is (ronin's own limit): the spaces before each line grow with the depth, and
-/// a job's `Config` may be nested as deep as its user likes.
-pub async fn pretty(request: Request, next: Next) -> Response {
+/// is (ronin's own limit): the spaces before each line grow with the depth. So
+/// is a charged one whose longer form has no room ([`crate::answers`]).
+pub async fn pretty(State(api): State<Api>, request: Request, next: Next) -> Response {
     let wanted = pretty_flag(query_value(request.uri().query(), "pretty"));
     let response = next.run(request).await;
     let json = response
@@ -59,29 +61,26 @@ pub async fn pretty(request: Request, next: Next) -> Response {
     let (mut parts, body) = response.into_parts();
     // Answers are built in memory, so reading them back cannot fail.
     let bytes = to_bytes(body, usize::MAX).await.unwrap_or_default();
-    let formatted = off_worker(move || Formatted {
-        indented: serde_json::from_slice::<IgnoredAny>(&bytes)
-            .ok()
-            .and_then(|_| indent(&bytes, bytes.len().saturating_mul(16).max(1 << 20))),
-        original: bytes,
+    let charge = charged(&parts).then_some(api.answers);
+    let body = off_worker(move || {
+        if serde_json::from_slice::<IgnoredAny>(&bytes).is_err() {
+            return bytes;
+        }
+        let most = bytes.len().saturating_mul(16).max(1 << 20);
+        match charge {
+            None => indent(&bytes, most).map(Held::from),
+            Some(answers) => answers.indented(&bytes, most),
+        }
+        .map_or(bytes, Bytes::from_owner)
     })
     .await;
-    let body = match formatted.indented {
-        Some(indented) => {
-            parts.headers.remove(CONTENT_LENGTH);
-            Body::from(indented)
-        }
-        None => Body::from(formatted.original),
-    };
-    Response::from_parts(parts, body)
+    parts.headers.remove(CONTENT_LENGTH);
+    Response::from_parts(parts, Body::from(body))
 }
 
-/// A JSON body, and its indented form when it is valid JSON and that is not
-/// too large.
-#[derive(Default)]
-struct Formatted {
-    indented: Option<Vec<u8>>,
-    original: axum::body::Bytes,
+/// Whether the body of these is charged ([`crate::answers`]).
+fn charged(parts: &Parts) -> bool {
+    parts.extensions.get::<Charged>().is_some()
 }
 
 /// Runs `work` on tokio's blocking pool, so a large body does not hold up
@@ -106,15 +105,20 @@ pub fn accepted_coding(headers: &HeaderMap) -> Option<Coding> {
 
 /// Compresses every answer the request accepts compressed, and marks every
 /// answer `Vary: Accept-Encoding` (Q50).
-pub async fn compress(request: Request, next: Next) -> Response {
+pub async fn compress(State(api): State<Api>, request: Request, next: Next) -> Response {
     let coding = accepted_coding(request.headers());
     let response = next.run(request).await;
-    compress_answer(coding, response).await
+    compress_answer(&api.answers, coding, response).await
 }
 
 /// `response` marked `Vary: Accept-Encoding` and, with a `coding`,
-/// compressed in full (what [`compress`] does to every answer).
-pub async fn compress_answer(coding: Option<Coding>, mut response: Response) -> Response {
+/// compressed in full (what [`compress`] does to every answer). A charged one
+/// is charged anew, and refused if others took its room meanwhile.
+pub async fn compress_answer(
+    answers: &Answers,
+    coding: Option<Coding>,
+    mut response: Response,
+) -> Response {
     // An answer that names its own `Vary` keeps it (variables answers,
     // docs/protocol/http-api.md, Variables, `Vary`).
     response
@@ -129,6 +133,19 @@ pub async fn compress_answer(coding: Option<Coding>, mut response: Response) -> 
     let bytes = to_bytes(body, usize::MAX).await.unwrap_or_default();
     // Writing to memory does not fail.
     let body = off_worker(move || coding.encode(&bytes).unwrap_or_default()).await;
+    let body = if charged(&parts) {
+        match answers.hold(body) {
+            Ok(body) => body,
+            Err(e) => {
+                let vary = parts.headers.remove(VARY);
+                let mut refused = e.into_response();
+                refused.headers_mut().extend(vary.map(|v| (VARY, v)));
+                return refused;
+            }
+        }
+    } else {
+        Held::from(body)
+    };
     parts.headers.remove(CONTENT_LENGTH);
     // A gzipped snapshot loses its type (recorded `save-gzip`, plan Q100).
     if parts
@@ -142,7 +159,7 @@ pub async fn compress_answer(coding: Option<Coding>, mut response: Response) -> 
     parts
         .headers
         .insert(CONTENT_ENCODING, HeaderValue::from_static(coding.name()));
-    Response::from_parts(parts, Body::from(body))
+    Response::from_parts(parts, Body::from(Bytes::from_owner(body)))
 }
 
 /// The header naming the request's HTTP version on every answer (Q53).

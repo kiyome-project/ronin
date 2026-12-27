@@ -518,6 +518,7 @@ pub fn api(store: &StateStore) -> Api {
         control: None,
         job_max_count: ronin_http::JOB_MAX_COUNT,
         dispatching: ronin_http::Dispatching::default(),
+        answers: ronin_http::answers::Answers::default(),
     }
 }
 

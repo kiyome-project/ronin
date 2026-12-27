@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::Request;
-use common::{bytes, get, text};
+use common::{bytes, get, send_raw, text};
 use ronin_fsm::ArchiveStateError;
 use ronin_fsm::archive::{ArchiveError, read_archive};
 use ronin_http::forward::{ERR_NOT_FORWARDED, Forwarded, LEADER_WAIT, Local};
@@ -954,4 +954,33 @@ async fn a_save_waits_for_the_followers_state() {
     let r = get(api, SNAPSHOT).await;
     assert_eq!(r.status(), 500);
     assert_eq!(text(r).await, "No cluster leader");
+}
+
+// req: WIRE-004 (request limits Q6: a follower charges the answers it holds
+// for its clients; one that may be a write's is never refused)
+#[tokio::test]
+async fn a_forwarded_answer_needs_room() {
+    use ronin_http::answers::{Answers, ERR_NO_ROOM};
+    let mut api = api_with(&leader_answers(Ok(ok(&[b' '; 600]))));
+    api.answers = Answers::new(1000);
+    let held = get(api.clone(), "/v1/jobs").await;
+    assert_eq!(held.status(), 200);
+    assert_eq!(api.answers.free(), 400);
+    for (method, uri, status) in [
+        ("GET", "/v1/jobs", 503),
+        ("PUT", "/v1/search", 503),
+        ("POST", "/v1/search/fuzzy", 503),
+        ("PUT", "/v1/validate/job", 503),
+        ("PUT", "/v1/job/a/plan", 503),
+        ("PUT", "/v1/jobs", 200),
+        ("PUT", "/v1/var/v1/job/plan", 200),
+        ("DELETE", "/v1/job/a", 200),
+    ] {
+        let r = send_raw(api.clone(), method, uri, b"{}").await;
+        assert_eq!(r.status(), status, "{method} {uri}");
+        assert_eq!(api.answers.free(), 400, "{method} {uri}");
+        assert_eq!(text(r).await == ERR_NO_ROOM, status == 503);
+    }
+    drop(held);
+    assert_eq!(api.answers.free(), 1000);
 }

@@ -73,11 +73,11 @@ pub async fn job(
             known_leader: api.known_leader(),
         })?;
         let shown = decoded_payload(job.as_ref());
-        Ok(json_read(
+        json_read(
+            &api,
             job.modify_index,
-            api.known_leader(),
             shown.as_ref().unwrap_or(job.as_ref()),
-        ))
+        )
     })
     .await
 }
@@ -156,7 +156,7 @@ pub async fn versions(
             known_leader: api.known_leader(),
             ..Default::default()
         };
-        Ok(json_read(index, api.known_leader(), &body))
+        json_read(&api, index, &body)
     })
     .await
 }
@@ -205,11 +205,7 @@ pub async fn submission(
                     index: 0,
                     known_leader: api.known_leader(),
                 })?;
-        Ok(json_read(
-            found.job_modify_index,
-            api.known_leader(),
-            found.as_ref(),
-        ))
+        json_read(&api, found.job_modify_index, found.as_ref())
     })
     .await
 }
@@ -235,11 +231,7 @@ pub async fn summary(
                 index,
                 known_leader: api.known_leader(),
             })?;
-        Ok(json_read(
-            summary.modify_index,
-            api.known_leader(),
-            summary.as_ref(),
-        ))
+        json_read(&api, summary.modify_index, summary.as_ref())
     })
     .await
 }
@@ -331,7 +323,7 @@ pub async fn evaluations(
             .evals_by_job(&q.namespace, &job_id)
             .map(AsRef::as_ref)
             .collect();
-        Ok(json_read(index, api.known_leader(), &evals))
+        json_read(&api, index, &evals)
     })
     .await
 }
@@ -358,7 +350,7 @@ pub async fn allocations(
             .filter(|a| current.is_some_and(|c| a.job.as_ref().map(|j| j.create_index) == Some(c)))
             .map(AsRef::as_ref)
             .collect();
-        Ok(json_read(index, api.known_leader(), &Stubs(allocs)))
+        json_read(&api, index, &Stubs(allocs))
     })
     .await
 }
@@ -388,7 +380,7 @@ pub async fn deployment(
             .deployments_by_job(&q.namespace, &job_id)
             .map(AsRef::as_ref)
             .max_by_key(|d| d.create_index);
-        Ok(json_read(index, api.known_leader(), &newest))
+        json_read(&api, index, &newest)
     })
     .await
 }

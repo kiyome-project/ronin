@@ -95,6 +95,10 @@ pub struct AgentArgs {
     /// configuration files yet.
     #[arg(skip)]
     pub job_max_count: Option<u64>,
+    /// The `limits` block's `http_max_conns_per_client`, likewise; 0 for no
+    /// limit.
+    #[arg(skip)]
+    pub http_max_conns_per_client: Option<usize>,
 }
 
 /// A Go duration flag value (`1s`, `1m30s`).
@@ -120,6 +124,7 @@ impl std::fmt::Debug for AgentArgs {
             retry_interval,
             retry_max,
             job_max_count,
+            http_max_conns_per_client,
         } = self;
         f.debug_struct("AgentArgs")
             .field("dev", dev)
@@ -136,6 +141,7 @@ impl std::fmt::Debug for AgentArgs {
             .field("retry_interval", retry_interval)
             .field("retry_max", retry_max)
             .field("job_max_count", job_max_count)
+            .field("http_max_conns_per_client", http_max_conns_per_client)
             .finish()
     }
 }

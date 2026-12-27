@@ -107,11 +107,7 @@ pub async fn read(
             index,
             known_leader: api.known_leader(),
         })?;
-        Ok(json_read(
-            deployment.modify_index,
-            api.known_leader(),
-            deployment.as_ref(),
-        ))
+        json_read(&api, deployment.modify_index, deployment.as_ref())
     })
     .await
 }
@@ -133,7 +129,7 @@ pub async fn allocations(
             .map(AsRef::as_ref)
             .collect();
         allocs.sort_by(|a, b| (a.create_index, &a.id).cmp(&(b.create_index, &b.id)));
-        Ok(json_read(index, api.known_leader(), &Stubs(allocs)))
+        json_read(&api, index, &Stubs(allocs))
     })
     .await
 }
@@ -163,7 +159,7 @@ pub async fn of_job(
             .deployments_by_job(&q.namespace, &job_id)
             .map(AsRef::as_ref)
             .collect();
-        Ok(json_read(index, api.known_leader(), &listed))
+        json_read(&api, index, &listed)
     })
     .await
 }

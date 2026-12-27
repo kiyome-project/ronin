@@ -56,6 +56,7 @@ use serde_json::Value;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{Instant, timeout_at};
 
+use crate::answers::{Answers, Held};
 use crate::query::{Reverse, go_bool_param};
 use crate::response::{ApiError, json_text};
 
@@ -191,10 +192,17 @@ pub fn uuid_prefix(prefix: &str, lead: &str) -> Result<String, ApiError> {
 /// One for each filter that is parsed or evaluated: half the machine's cores.
 static TURNS: LazyLock<Semaphore> = LazyLock::new(half_the_cores);
 
+/// One for each request without a filter whose answer is built: the machine's
+/// cores. More at once would only hold more unfinished answers.
+static BUILDS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(cores()));
+
+fn cores() -> usize {
+    available_parallelism().map_or(1, NonZero::get)
+}
+
 /// A permit for each two of the machine's cores, at least one.
 pub(crate) fn half_the_cores() -> Semaphore {
-    let cores = available_parallelism().map_or(1, NonZero::get);
-    Semaphore::new((cores / 2).max(1))
+    Semaphore::new((cores() / 2).max(1))
 }
 
 /// A request's turn to parse and evaluate its filter once; the next request's
@@ -259,21 +267,33 @@ pub(crate) fn parse(
 #[derive(Debug)]
 pub struct Listing<'a> {
     query: &'a ListQuery,
+    answers: &'a Answers,
     /// Its filter, if it has a non-empty one.
     filter: Option<(&'a str, Turn)>,
+    /// Without a filter, whose turn is enough, its turn to be built.
+    _build: Option<SemaphorePermit<'static>>,
 }
 
 impl<'a> Listing<'a> {
-    /// `query`, once it has its turn; without a filter at once.
+    /// `query`, once it has its turn; its page takes its room from `answers`.
     ///
     /// # Errors
     /// As [`Turn::take`].
-    pub async fn of(query: &'a ListQuery) -> Result<Self, ApiError> {
+    pub async fn of(query: &'a ListQuery, answers: &'a Answers) -> Result<Self, ApiError> {
         let filter = match query.filter.as_deref() {
             None | Some("") => None,
             Some(filter) => Some((filter, Turn::take().await?)),
         };
-        Ok(Self { query, filter })
+        let build = match filter {
+            None => BUILDS.acquire().await.ok(),
+            Some(_) => None,
+        };
+        Ok(Self {
+            query,
+            answers,
+            filter,
+            _build: build,
+        })
     }
 
     /// Runs `answer` off the runtime's threads.
@@ -327,10 +347,10 @@ pub fn count_matching<T: Serialize>(
 }
 
 /// A page of a list.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Page {
     /// Its items, a JSON array.
-    pub json: Vec<u8>,
+    pub json: Held,
     /// The next page's token.
     pub next: Option<String>,
 }
@@ -339,7 +359,7 @@ impl Page {
     /// Whether it has no items.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.json == b"[]"
+        self.json.as_ref() == b"[]"
     }
 }
 
@@ -348,7 +368,8 @@ impl Page {
 /// to find them. The items list a type with `fields` (module docs).
 ///
 /// # Errors
-/// As [`count_matching`], for the items the filter reads.
+/// As [`count_matching`], for the items the filter reads; [`ApiError::Busy`]
+/// when there is no room for the page.
 pub fn list_page<K: Into<Key>, T: Serialize>(
     items: Vec<(K, T)>,
     l: &Listing<'_>,
@@ -357,7 +378,7 @@ pub fn list_page<K: Into<Key>, T: Serialize>(
     let filter = l.parsed(fields)?;
     let (keys, items): (Vec<Key>, Vec<T>) = items.into_iter().map(|(k, t)| (k.into(), t)).unzip();
     let item = |i: usize| items.get(i).map(to_json);
-    page(&keys, filter.as_ref(), l.query, &item, None)
+    page(&keys, filter.as_ref(), l, &item, None)
 }
 
 /// [`list_page`] for a list that answers stubs: each item is its key and the
@@ -378,7 +399,7 @@ pub fn list_stubs<K: Into<Key>, F: Serialize + DeserializeOwned, T: Serialize>(
     let (keys, full): (Vec<Key>, Vec<&F>) = items.into_iter().map(|(k, f)| (k.into(), f)).unzip();
     let item = |i: usize| full.get(i).map(|f| to_json(*f));
     let stub = |i: usize| full.get(i).map(|f| to_json(&stub(f)));
-    page(&keys, filter.as_ref(), l.query, &item, Some(&stub))
+    page(&keys, filter.as_ref(), l, &item, Some(&stub))
 }
 
 /// [`list_page`] over the items' `keys`, once for every item type: `item`
@@ -391,11 +412,13 @@ pub fn list_stubs<K: Into<Key>, F: Serialize + DeserializeOwned, T: Serialize>(
 fn page(
     keys: &[Key],
     filter: Option<&(Filter, &Turn)>,
-    q: &ListQuery,
+    l: &Listing<'_>,
     item: &dyn Fn(usize) -> Option<Value>,
     answer: Option<&dyn Fn(usize) -> Option<Value>>,
 ) -> Result<Page, ApiError> {
-    let mut json = vec![b'['];
+    let q = l.query;
+    let mut json = l.answers.text();
+    let mut lead = b"[";
     let mut next = None;
     let token = q.next_token.as_deref().filter(|t| !t.is_empty());
     let start = token.map(|t| keys.first().and_then(|k| k.parse(t)));
@@ -432,15 +455,17 @@ fn page(
             next = Some(key.token());
             break;
         }
-        if answered > 0 {
-            json.push(b',');
-        }
+        json.raw(lead)?;
+        lead = b",";
         answered += 1;
         let value = read.or_else(|| answer.unwrap_or(item)(i));
-        serde_json::to_writer(&mut json, &value).map_err(|_| ApiError::Internal)?;
+        json.json(&value)?;
     }
-    json.push(b']');
-    Ok(Page { json, next })
+    json.raw(if answered == 0 { b"[]" } else { b"]" })?;
+    Ok(Page {
+        json: json.done(),
+        next,
+    })
 }
 
 /// A list's answer: as [`json_read`](crate::response::json_read), with

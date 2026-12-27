@@ -170,7 +170,7 @@ pub async fn read(
                 index: index(state),
                 known_leader: api.known_leader(),
             })?;
-        Ok(json_read(v.modify_index, api.known_leader(), v))
+        json_read(&api, v.modify_index, v)
     })
     .await
 }

@@ -81,7 +81,7 @@ pub async fn read(
             index: read_index(state, &[Table::Namespaces]),
             known_leader: api.known_leader(),
         })?;
-        Ok(json_read(ns.modify_index, api.known_leader(), ns.as_ref()))
+        json_read(&api, ns.modify_index, ns.as_ref())
     })
     .await
 }

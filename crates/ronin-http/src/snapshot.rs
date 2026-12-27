@@ -30,7 +30,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::extract::{RawQuery, State};
 use axum::http::header::CONTENT_TYPE;
-use axum::http::{HeaderValue, Method, StatusCode};
+use axum::http::{HeaderValue, Method};
 use axum::response::Response;
 use base64::Engine as _;
 use futures_util::StreamExt as _;
@@ -55,11 +55,13 @@ pub const SNAPSHOT_TYPE: &str = "application/x-gzip";
 /// server is there from the start (plan Q100, provisional).
 const CONFIGURATION_INDEX: u64 = 1;
 
-/// `GET /v1/operator/snapshot` (module docs).
+/// `GET /v1/operator/snapshot` (module docs). A server builds one archive at a
+/// time, since that takes the size of the state again; the next save waits.
 ///
 /// # Errors
 /// [`ApiError::Internal`] if the state cannot be encoded, [`ApiError::Refused`]
-/// without a leader, or when this server stays behind it.
+/// without a leader, or when this server stays behind it, [`ApiError::Busy`]
+/// without room for the archive ([`crate::answers`]) or when the agent stops.
 pub async fn save(State(api): State<Api>, RawQuery(query): RawQuery) -> Result<Response, ApiError> {
     if let Some(forwarder) = &api.forwarder
         && !stale_read(&Method::GET, query.as_deref())
@@ -76,6 +78,10 @@ pub async fn save(State(api): State<Api>, RawQuery(query): RawQuery) -> Result<R
         let caught_up = tokio::time::timeout(CATCH_UP_WAIT, caught_up).await;
         caught_up.map_err(|_| ApiError::Refused(ERR_BEHIND.to_owned()))?;
     }
+    // A waiting save holds no state, and one whose client is gone gives its
+    // turn back.
+    let turn = api.answers.saves.acquire().await;
+    let turn = turn.map_err(|_| ApiError::Busy(ERR_STOPPING))?;
     let state = api.log.reader().snapshot();
     let servers = api.cluster.servers();
     // Raft's current term; the leader row's only without Raft's numbers.
@@ -111,10 +117,13 @@ pub async fn save(State(api): State<Api>, RawQuery(query): RawQuery) -> Result<R
         Ok::<_, ArchiveStateError>((archive, digest))
     })
     .map_err(|_| ApiError::Internal)?;
+    drop(state);
+    // Charged before the next save begins.
+    let archive = api.answers.hold(archive)?;
+    drop(turn);
     let digest = base64::engine::general_purpose::STANDARD.encode(digest);
     let digest = format!("sha-256={digest}");
-    let mut response = Response::new(Body::from(archive));
-    *response.status_mut() = StatusCode::OK;
+    let mut response = archive.into_response();
     let headers = response.headers_mut();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(SNAPSHOT_TYPE));
     // Base64 is always a valid header value.
@@ -133,6 +142,10 @@ pub const CATCH_UP_WAIT: Duration = Duration::from_secs(30);
 /// 500: no index within [`CATCH_UP_WAIT`] (provisional). The leader, maybe this
 /// server, is silent or still applies a large restore.
 pub const ERR_UNCONFIRMED: &str = "the leader did not confirm its state within 30 s";
+
+/// 503: the agent stops, and does not build the archives that wait for their
+/// turn first (provisional).
+pub const ERR_STOPPING: &str = "this agent is stopping; save through another server";
 
 /// 500: this server's state did not get there in time (provisional).
 pub const ERR_BEHIND: &str = "this server is too far behind its leader; save through another \

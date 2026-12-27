@@ -21,7 +21,7 @@ use axum::extract::Query;
 use axum::http::HeaderValue;
 use axum::response::{IntoResponse, Response};
 use kiyome_core::rng::below;
-use ronin_state::{Snapshot, StateReader, Table, WatchSet};
+use ronin_state::{Snapshot, Table, WatchSet};
 use serde::Deserialize;
 
 use crate::Api;
@@ -120,13 +120,9 @@ type Read<'a> = dyn Fn(&Snapshot, &Listing<'_>) -> Result<Response, ApiError> + 
 
 /// The answer of `read` on the state once `l` has its turn: no request holds a
 /// state while it waits for one.
-async fn answer(
-    reader: &StateReader,
-    l: &ListQuery,
-    read: &Read<'_>,
-) -> Result<Response, ApiError> {
-    let l = Listing::of(l).await?;
-    l.run(|l| read(&reader.snapshot(), l))
+async fn answer(api: &Api, l: &ListQuery, read: &Read<'_>) -> Result<Response, ApiError> {
+    let l = Listing::of(l, &api.answers).await?;
+    l.run(|l| read(&api.reader().snapshot(), l))
 }
 
 /// [`HEADER_LAST_CONTACT`] of this server: the milliseconds since the
@@ -167,11 +163,11 @@ async fn block(
     .min(MAX_WAIT);
     let reader = api.reader();
     if seen == 0 {
-        return answer(&reader, l, read).await;
+        return answer(api, l, read).await;
     }
     let state = reader.snapshot();
     let mut index = state.index();
-    if let Some(answer) = answer_after(state, &reader, l, tables, seen, read).await {
+    if let Some(answer) = answer_after(state, api, l, tables, seen, read).await {
         return answer;
     }
     let bound = u64::try_from(wait.as_nanos() / 16).unwrap_or(u64::MAX);
@@ -186,11 +182,11 @@ async fn block(
         // reads again.
         tokio::select! {
             () = reader.watch(&set, index) => {}
-            () = &mut deadline => return answer(&reader, l, read).await,
+            () = &mut deadline => return answer(api, l, read).await,
         }
         let state = reader.snapshot();
         index = state.index();
-        if let Some(answer) = answer_after(state, &reader, l, tables, seen, read).await {
+        if let Some(answer) = answer_after(state, api, l, tables, seen, read).await {
             return answer;
         }
     }
@@ -202,7 +198,7 @@ async fn block(
 /// (final review of H16).
 async fn answer_after(
     state: Snapshot,
-    reader: &StateReader,
+    api: &Api,
     l: &ListQuery,
     tables: &[Table],
     seen: u64,
@@ -214,7 +210,7 @@ async fn answer_after(
     if !restored && !moved {
         return None;
     }
-    let answer = answer(reader, l, read).await;
+    let answer = answer(api, l, read).await;
     (restored || answers_after(&answer, seen)).then_some(answer)
 }
 

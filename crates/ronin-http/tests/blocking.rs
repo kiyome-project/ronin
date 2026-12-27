@@ -492,9 +492,14 @@ async fn closed_connection_unregisters(headers: &str) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(ronin_http::serve(listener, api, async {
-        stopped.await.ok();
-    }));
+    let server = tokio::spawn(ronin_http::serve(
+        listener,
+        api,
+        ronin_http::connections::Limits::default(),
+        async {
+            stopped.await.ok();
+        },
+    ));
     let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
     client
         .write_all(

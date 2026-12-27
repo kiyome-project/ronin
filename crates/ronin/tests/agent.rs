@@ -3111,3 +3111,24 @@ async fn retry_join_that_gives_up_ends_the_agent() {
         .expect("run_until ends");
     assert_eq!(code, 1);
 }
+
+// req: API-001 (the agent's `limits.http_max_conns_per_client` reaches the
+// listener; the configuration file that sets it is not read yet)
+#[tokio::test]
+async fn http_max_conns_per_client_is_the_agents() {
+    let args = AgentArgs {
+        http_max_conns_per_client: Some(1),
+        ..dev()
+    };
+    let agent = Agent::start(&args, Ports::ephemeral(), rng())
+        .await
+        .unwrap();
+    let _open = TcpStream::connect(agent.http_addr).await.unwrap();
+    let mut over = TcpStream::connect(agent.http_addr).await.unwrap();
+    let mut got = String::new();
+    let read = over.read_to_string(&mut got);
+    let read = tokio::time::timeout(std::time::Duration::from_secs(5), read).await;
+    read.expect("it is closed").unwrap();
+    assert!(got.starts_with("HTTP/1.1 429 "), "{got}");
+    agent.stop().await.unwrap();
+}

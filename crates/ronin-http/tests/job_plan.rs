@@ -138,6 +138,7 @@ fn api() -> (Api, StateStore) {
         control: None,
         job_max_count: ronin_http::JOB_MAX_COUNT,
         dispatching: ronin_http::Dispatching::default(),
+        answers: ronin_http::answers::Answers::default(),
     };
     (api, store)
 }

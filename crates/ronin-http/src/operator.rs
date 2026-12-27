@@ -61,7 +61,7 @@ pub async fn scheduler_config(State(api): State<Api>) -> Result<Response, ApiErr
             next_token: "",
             scheduler_config: cfg,
         };
-        Ok(json_read(cfg.modify_index, api.known_leader(), &body))
+        json_read(&api, cfg.modify_index, &body)
     })
     .await
 }

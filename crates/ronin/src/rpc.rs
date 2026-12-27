@@ -19,6 +19,7 @@ use ronin_http::blocking::has_index;
 use ronin_http::bounded::ERR_LEADERSHIP_LOST;
 use ronin_http::forward::Local;
 use ronin_http::job_routes::ERR_NO_LEADER;
+use ronin_http::response::TEXT_PLAIN;
 use ronin_http::snapshot::restore_error;
 use ronin_rpc::{
     ArchiveId, ArchivePart, ArchiveRequest, BootstrapRequest, ERR_TOO_LARGE, ElectRequest,
@@ -311,7 +312,16 @@ impl Forwarder for PoolForwarder {
                 &*self.pool
             };
             let reply = pool.call(&addr, METHOD_HTTP, &body).await;
-            decode(&reply.map_err(forward_error)?)
+            match reply {
+                Ok(answer) => decode(&answer),
+                // Told by its text: an RPC error has nothing else.
+                Err(CallError::Remote(why)) if why == ERR_NO_ROOM => Ok(HttpResponse {
+                    status: 503,
+                    headers: vec![("content-type".into(), TEXT_PLAIN.into())],
+                    body: why.into_bytes(),
+                }),
+                Err(e) => Err(forward_error(e)),
+            }
         })
     }
 
@@ -533,6 +543,7 @@ mod tests {
             control: None,
             job_max_count: ronin_http::JOB_MAX_COUNT,
             dispatching: ronin_http::Dispatching::default(),
+            answers: ronin_http::answers::Answers::default(),
         }
     }
 
@@ -1236,6 +1247,25 @@ mod tests {
         sha256: [7; 32],
         size: 3,
     };
+
+    // req: WIRE-004 (request limits Q6: a read that the leader has no room to
+    // answer is a 503, like one this server has none for)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_leader_without_room_is_a_503() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (asks, _asked) = unbounded_channel();
+        let full = Fake(Some(|_| ERR_NO_ROOM.into()), asks);
+        tokio::spawn(fake(listener, full));
+        let forwarder = followed(&dirs, addr).await;
+        for path in ["/v1/jobs", "/v1/jobs?index=1"] {
+            let answer = forwarder.forward(get(path)).await.unwrap();
+            assert_eq!(answer.status, 503, "{path}");
+            assert_eq!(answer.body, ERR_NO_ROOM.as_bytes());
+        }
+        forwarder.log.shutdown().await;
+    }
 
     // req: WIRE-004, SNAP-001 (raft restore Q6, Q8: what the leader answers is
     // the answer; one that runs an older ronin is named, and nothing was

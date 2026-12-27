@@ -18,7 +18,7 @@ use tokio::time::timeout;
 
 use crate::Api;
 use crate::listing::half_the_cores;
-use crate::response::{ApiError, Scope, json_write};
+use crate::response::{ApiError, Scope, with_index};
 
 /// The body of `job plan` (public API docs: `Job`, `Diff`,
 /// `PolicyOverride`); unknown fields are ignored.
@@ -165,7 +165,7 @@ pub async fn plan(
         // Its turn lasts as long as the work, also when the request is gone.
         let _turn = turn;
         let state = api.reader().snapshot();
-        plan_job(
+        let planned = plan_job(
             &state,
             &job,
             request.diff,
@@ -173,10 +173,8 @@ pub async fn plan(
             now,
             &*api.rng,
             &*api.ids,
-        )
+        )?;
+        Ok(with_index(api.answers.json(&planned)?, planned.index))
     })
-    .await
-    .map_err(ApiError::from)
-    .and_then(|planned| planned.map_err(ApiError::from))
-    .map(|response| json_write(response.index, &response))
+    .await?
 }

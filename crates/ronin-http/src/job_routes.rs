@@ -5,10 +5,9 @@
 //! `periodic/force` (`events`) and `revert` (`system`). A rule no recording
 //! shows stays provisional, as the docs or the plan's question says.
 
-use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use ronin_jobspec::limits::{MAX_NAME, check_total};
 use ronin_jobspec::validate::{Problem, multierror};
 use serde_json::Value;
@@ -31,7 +30,7 @@ use crate::blocking::{BlockingQuery, HEADER_LAST_CONTACT, blocking, last_contact
 use crate::jobs::{ERR_BAD_BODY, PLAN_ID_MISMATCH, problems_of, submitted_job};
 use crate::query::Query;
 use crate::reads::{ReadQuery, read_index};
-use crate::response::{ApiError, Scope, json_read, json_write};
+use crate::response::{ApiError, Scope, json_read, json_write, with_leader};
 use crate::writes::refused;
 use crate::{Api, Dispatching};
 
@@ -107,7 +106,10 @@ pub async fn revert(
         .map_err(|e| refused(&api, &e))?;
     // Unlike register, the answer carries the read headers, the leader
     // unknown as in its body (recorded `system.json`, `sj-revert`).
-    let mut r = json_read(index, false, &evaluated_answer(index, &applied, eval_id));
+    let mut r = with_leader(
+        json_write(index, &evaluated_answer(index, &applied, eval_id)),
+        false,
+    );
     r.headers_mut()
         .insert(HEADER_LAST_CONTACT, last_contact(&api));
     Ok(r)
@@ -263,11 +265,7 @@ pub async fn scale_status_read(
             index,
             known_leader: api.known_leader(),
         })?;
-        Ok(json_read(
-            index,
-            api.known_leader(),
-            &scale_status(state, job),
-        ))
+        json_read(&api, index, &scale_status(state, job))
     })
     .await
 }
@@ -485,7 +483,7 @@ pub async fn validate(
             .then(|| problems.iter().map(Problem::text).collect()),
         ..JobValidateResponse::default()
     };
-    Ok(Json(body).into_response())
+    api.answers.json(&body)
 }
 
 /// 500: no leader to launch through (provisional text, plan Q44).

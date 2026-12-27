@@ -804,7 +804,7 @@ fn reply<M: Serialize>(
     index: u64,
     matches: &M,
     truncations: &BTreeMap<&'static str, bool>,
-) -> Response {
+) -> Result<Response, ApiError> {
     let body = Body {
         index,
         known_leader: api.known_leader(),
@@ -813,10 +813,10 @@ fn reply<M: Serialize>(
         next_token: "",
         truncations,
     };
-    let mut r = json_read(index, api.known_leader(), &body);
+    let mut r = json_read(api, index, &body)?;
     r.headers_mut()
         .insert(HEADER_LAST_CONTACT, crate::blocking::last_contact(api));
-    r
+    Ok(r)
 }
 
 /// `PUT|POST /v1/search`: prefix search (module docs).
@@ -834,12 +834,7 @@ pub async fn prefix_search(
     let scope = Scope::of(given.namespace.as_deref(), &request.namespace);
     let state = api.reader().snapshot();
     let answer = prefix(&state, &scope, &request.prefix, contexts);
-    Ok(reply(
-        &api,
-        answer.index,
-        &answer.matches,
-        &answer.truncations,
-    ))
+    reply(&api, answer.index, &answer.matches, &answer.truncations)
 }
 
 /// `PUT|POST /v1/search/fuzzy`: fuzzy search (module docs).
@@ -862,12 +857,7 @@ pub async fn fuzzy_search(
     let scope = Scope::of(given.namespace.as_deref(), &request.namespace);
     let state = api.reader().snapshot();
     let answer = fuzzy(&state, &scope, &request.text, contexts);
-    Ok(reply(
-        &api,
-        answer.index,
-        &answer.matches,
-        &answer.truncations,
-    ))
+    reply(&api, answer.index, &answer.matches, &answer.truncations)
 }
 
 #[cfg(test)]

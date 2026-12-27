@@ -45,6 +45,8 @@ use kiyome_raft::openraft::ServerState;
 use ronin_gossip::{
     GossipConfig, SERF_PORT, ServerPool, ServerTags, parse_key, raft_id, status_name,
 };
+use ronin_http::answers::Answers;
+use ronin_http::connections::Limits;
 use ronin_http::forward::{LEADER_WAIT, Local};
 use ronin_http::raft::RaftCluster;
 use ronin_http::{
@@ -615,10 +617,15 @@ impl Agent {
             }),
             job_max_count: args.job_max_count.unwrap_or(JOB_MAX_COUNT),
             dispatching: ronin_http::Dispatching::default(),
+            answers: Answers::default(),
         };
         let _ = methods.http.set(Local::new(api.clone()));
         let (stop, stopped) = oneshot::channel::<()>();
-        let server = tokio::spawn(serve(listener, api, async {
+        let mut limits = Limits::default();
+        if let Some(most) = args.http_max_conns_per_client {
+            limits.per_client = most;
+        }
+        let server = tokio::spawn(serve(listener, api, limits, async {
             stopped.await.ok();
         }));
         Ok(Self {

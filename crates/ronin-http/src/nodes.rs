@@ -144,11 +144,7 @@ pub async fn read(
             index,
             known_leader: api.known_leader(),
         })?;
-        Ok(json_read(
-            node.modify_index,
-            api.known_leader(),
-            node.as_ref(),
-        ))
+        json_read(&api, node.modify_index, node.as_ref())
     })
     .await
 }
@@ -166,7 +162,7 @@ pub async fn allocations(
     blocking(&api, &b, &[Table::Allocs], |state| {
         let index = read_index(state, &[Table::Allocs]);
         let allocs: Vec<&Allocation> = state.allocs_by_node(&node_id).map(AsRef::as_ref).collect();
-        Ok(json_read(index, api.known_leader(), &allocs))
+        json_read(&api, index, &allocs)
     })
     .await
 }

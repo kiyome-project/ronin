@@ -21,9 +21,11 @@
 
 pub mod agent;
 pub mod allocs;
+pub mod answers;
 pub mod autopilot;
 pub mod blocking;
 pub mod bounded;
+pub mod connections;
 pub mod conventions;
 pub mod deployments;
 pub mod evals;
@@ -107,6 +109,8 @@ pub struct Api {
     pub job_max_count: u64,
     /// The dispatches this server has on their way.
     pub dispatching: Dispatching,
+    /// The room for the answers this server holds.
+    pub answers: answers::Answers,
 }
 
 /// How many dispatches of each parent, by namespace and ID, are on their way
@@ -456,22 +460,24 @@ impl Membership for SelfOnly {
 }
 
 /// Serves the routes over `api` on `listener` until `shutdown` completes;
-/// requests in flight then finish before it returns.
+/// requests in flight then finish before it returns, but for the snapshots that
+/// wait for their turn. The connections keep to `limits`.
 ///
 /// # Errors
 /// When accepting connections fails.
 pub async fn serve(
     listener: tokio::net::TcpListener,
     api: Api,
+    limits: connections::Limits,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    // As Go's net/http has it: a small chunk of a stream leaves at once. A
-    // socket that refuses the option still works.
-    let listener = axum::serve::ListenerExt::tap_io(listener, |io| {
-        let _ = io.set_nodelay(true);
-    });
+    let listener = connections::Listener::new(listener, limits);
+    let saves = Arc::clone(&api.answers.saves);
     axum::serve(listener, router(api))
-        .with_graceful_shutdown(shutdown)
+        .with_graceful_shutdown(async move {
+            shutdown.await;
+            saves.close();
+        })
         .await
 }
 
@@ -481,8 +487,9 @@ pub fn router(api: Api) -> Router {
     // router around them can take it away again (recorded: no `Allow`).
     // Go's mux redirects a bare prefix before Nomad's handlers run, so the
     // redirects sit outside the routes' layers, compressed only (plan Q65).
-    let bare = axum::routing::any(conventions::redirect)
-        .layer(axum::middleware::from_fn(conventions::compress));
+    let bare = axum::routing::any(conventions::redirect).layer(
+        axum::middleware::from_fn_with_state(api.clone(), conventions::compress),
+    );
     let routes = Router::new()
         .route("/v1/job", bare.clone())
         .route("/v1/node", bare.clone())
@@ -784,8 +791,14 @@ fn routes(api: Api) -> Router {
     variable_routes(&api)
         .merge(handled(others, &api))
         .merge(refused_operator_methods())
-        .layer(axum::middleware::from_fn(conventions::pretty))
+        .layer(axum::middleware::from_fn_with_state(
+            api.clone(),
+            conventions::pretty,
+        ))
         .route_layer(axum::middleware::from_fn(conventions::protocol_and_methods))
-        .layer(axum::middleware::from_fn(conventions::compress))
+        .layer(axum::middleware::from_fn_with_state(
+            api.clone(),
+            conventions::compress,
+        ))
         .with_state(api)
 }
