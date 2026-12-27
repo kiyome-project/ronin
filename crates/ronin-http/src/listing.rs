@@ -4,11 +4,12 @@
 //! A list route answers through
 //! [`blocking_list`](crate::blocking::blocking_list), which gives it the
 //! request as a [`Listing`]. It hands [`list_page`] its items in list order,
-//! each with its position [`Key`]. They are filtered with the request's `filter` ([`ronin_structs::filter`]), reversed with
-//! `reverse`, and paged: a page starts at the first item whose key is at or
-//! past `next_token` in list order (at or before it, reversed), so a token
-//! whose item has gone continues with the next one. The answer carries the
-//! next page's first key as its token ([`json_list`]).
+//! each with its position [`Key`]. They are filtered with the request's
+//! `filter` ([`ronin_structs::filter`]), reversed with `reverse`, and paged: a
+//! page starts at the first item whose key is at or past `next_token` in list
+//! order (at or before it, reversed), so a token whose item has gone continues
+//! with the next one. The answer carries the next page's first key as its token
+//! ([`json_list`]).
 //!
 //! An answer costs memory in proportion to its own size, not to the list's
 //! (request limits plan, Task 4): the items are read one at a time, the
@@ -34,9 +35,11 @@
 //!
 //! A filter can take long: many slow regular expressions over many long texts.
 //! So that clients cannot keep the server from its other work, Raft's heartbeats
-//! first, a request parses and evaluates its filter only in its [`Turn`], off the
-//! runtime's threads, for at most [`FILTER_WAIT`] (raft restore plan, Task 7). The
-//! parse is limited by its work, not by time (raft hardening plan, Task 5).
+//! first, a request parses and evaluates its filter only in its [`Turn`], for at
+//! most [`FILTER_WAIT`] (raft restore plan, Task 7). The parse is limited by its
+//! work, not by time (raft hardening plan, Task 5). Every list is built off the
+//! runtime's threads ([`Listing::run`]), as a long one takes a while without a
+//! filter too.
 
 use std::num::NonZero;
 use std::sync::LazyLock;
@@ -273,13 +276,9 @@ impl<'a> Listing<'a> {
         Ok(Self { query, filter })
     }
 
-    /// Runs `answer`, with a filter off the runtime's threads.
+    /// Runs `answer` off the runtime's threads.
     pub(crate) fn run<R>(&self, answer: impl FnOnce(&Self) -> R) -> R {
-        if self.filter.is_some() {
-            runtime::blocking(|| answer(self))
-        } else {
-            answer(self)
-        }
+        runtime::blocking(|| answer(self))
     }
 
     /// The parsed filter over items with `fields`, and its turn.
@@ -444,8 +443,8 @@ fn page(
     Ok(Page { json, next })
 }
 
-/// A list's answer: as [`json_read`](crate::response::json_read), with [`HEADER_NEXT_TOKEN`] when
-/// there is a next page.
+/// A list's answer: as [`json_read`](crate::response::json_read), with
+/// [`HEADER_NEXT_TOKEN`] when there is a next page.
 ///
 /// # Errors
 /// [`ApiError::Refused`] ([`ERR_BAD_NEXT_TOKEN`]) when the next token is

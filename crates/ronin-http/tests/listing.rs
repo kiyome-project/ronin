@@ -11,15 +11,18 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::response::Response;
 use common::{get, json_of, send, text};
 use ronin_http::Api;
+use ronin_http::blocking::{BlockingQuery, blocking_list};
 use ronin_http::evals::ERR_BROKER_ENABLED;
 use ronin_http::listing::{
     ERR_BAD_FILTER, ERR_FILTER_SLOW, FILTER_WAIT, ListQuery, Listing, Page, list_page, list_stubs,
 };
+use ronin_http::response::ApiError;
 use ronin_http::variables::ERR_FILTER_PARSE;
 use ronin_server::commit::Write;
 use ronin_server::log::{LocalLog, Log as _};
@@ -67,6 +70,8 @@ fn store() -> StateStore {
             id: id.into(),
             namespace: "default".into(),
             triggered_by: trigger.into(),
+            // An object only here: `==` fails on it.
+            class_eligibility: (id == "e3").then(|| [("c".to_owned(), true)].into()),
             ..Default::default()
         });
     }
@@ -431,6 +436,17 @@ async fn a_filter_fails_only_on_what_it_reads() {
         assert_eq!(r.status(), status, "{page}");
         if status == StatusCode::OK {
             assert_eq!(text(r).await, "[]");
+        }
+    }
+    // "e3", which it fails on, lies behind "e2", the first match of the next
+    // page.
+    let filter = q("ClassEligibility != \"c\"");
+    for (per_page, status) in [(1, StatusCode::OK), (2, StatusCode::BAD_REQUEST)] {
+        let uri = format!("/v1/evaluations?filter={filter}&per_page={per_page}");
+        let r = get(common::api(&store), &uri).await;
+        assert_eq!(r.status(), status, "{per_page}");
+        if status == StatusCode::OK {
+            assert_eq!(json_of(r).await.as_array().unwrap().len(), 1);
         }
     }
 }
@@ -1391,6 +1407,33 @@ async fn a_filter_is_parsed_beside_other_requests() {
         assert!(!slow.is_finished(), "{uri} kept the other one waiting");
         assert_eq!(slow.await.unwrap().status(), StatusCode::OK);
     }
+}
+
+// req: API-005, RFT-002 (request limits, Task 5: a list without a filter is
+// built off the runtime's threads too)
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_list_is_built_beside_other_requests() {
+    let (api, _, _) = slow_to_filter(1).await;
+    let (served, other) = std::sync::mpsc::channel();
+    let other = std::sync::Mutex::new(other);
+    let list = tokio::spawn({
+        let api = api.clone();
+        async move {
+            // Its tasks need the one worker thread, which this one is on.
+            tokio::spawn(async move { served.send(()) });
+            let (q, l) = (BlockingQuery::default(), ListQuery::default());
+            let read = |_: &_, _: &Listing<'_>| {
+                let served = other.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                served.map_err(|_| ApiError::Internal)?;
+                Ok(Response::default())
+            };
+            blocking_list(&api, &q, &l, &[], read).await
+        }
+    });
+    assert!(
+        list.await.unwrap().is_ok(),
+        "it kept the other task waiting"
+    );
 }
 
 // req: API-003, API-005 (raft restore, Task 7: a request that waited for its
