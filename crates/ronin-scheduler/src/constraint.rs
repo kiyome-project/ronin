@@ -34,8 +34,8 @@ use crate::version::VersionReq;
 /// matches no node any more, which stops the allocations of a system job.
 const REGEX_SIZE: usize = 10 << 20;
 
-/// The most compiled patterns that are kept, so that they take at most 1 GiB
-/// (request limits plan, Q2).
+/// The most compiled patterns that a [`Matcher`] keeps, so that they take at
+/// most 1 GiB (request limits plan, Q2). A placement has two matchers, so 2 GiB.
 const MAX_PATTERNS: usize = 100;
 
 /// Checks constraints against nodes, compiling each pattern once, but those

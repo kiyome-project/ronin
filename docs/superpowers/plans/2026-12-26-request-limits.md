@@ -72,6 +72,14 @@ Lists at the limit of 100 000 objects in a job, one group and one task among the
 | `plan` with `Diff` of others, an answer of 28 MB | 1.8 MB | 193 | 694 | 0.64 s |
 | register those others | 1.8 MB | 674 | 1045 | 0.35 s |
 
+A `Config` of 250 000 objects `{"a":0}` in one task (Task 3, 2026-12-27, the same script and container; case `config`; each row a fresh agent):
+
+| Request | Sent | Before | Peak | Time |
+|---|---|---|---|---|
+| `validate` | 2.0 MB | 16 | 379 | 0.19 s |
+| `plan` | 2.0 MB | 16 | 400 | 0.22 s |
+| register | 2.0 MB | 17 | 379, then 428 a second later | 0.24 s |
+
 What the codec charges for the saves of Task 1 (kiyome-crates v0.16.0), and for shapes made in a test:
 
 | Save | `state.bin` | Charged | Times |

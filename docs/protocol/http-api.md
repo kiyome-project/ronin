@@ -476,10 +476,10 @@ What a request may grow to. `job_max_count` is Nomad's, with the recorded answer
 | An array where a job, a task group or a task belongs | none | 400 `a job, a task group or a task is an array, not an object` | the limits above would not see what is in it |
 | Job plans at once, on one server | half the cores of its machine, at least one; another one waits up to 10 s for its turn | 503 `too many job plans at once; no turn within 10s` | a plan holds its job several times over, and takes a core |
 | A pattern of a job's `regexp` constraint | 10 MiB compiled, and the work of a filter's patterns, about 16 wide classes or 16 KiB ("A filter that takes long") | none: it matches no node, in a stored job too | the time and the memory to compile it |
-| Compiled patterns that an evaluation keeps | 100, the first ones it uses | none: a further one is compiled again at each use | 100 of them take up to 1 GiB. Patterns can come from node attributes too |
+| Compiled patterns that a constraint matcher keeps; a placement has two matchers | 100 each, the first ones it uses | none: a further one is compiled again at each use | 100 of them take up to 1 GiB, so a placement holds up to 2 GiB. Patterns can come from node attributes too |
 
 What stays unlimited:
-- *Within a body of 2 MiB:* lists of strings, maps such as `Meta`, `Env` and `Volumes`, and a task's `Config`. They take memory in proportion to what is sent.
+- *Within a body of 2 MiB:* lists of strings, maps such as `Meta`, `Env` and `Volumes`, and a task's `Config`. They take memory in proportion to what is sent, but that can be much more than was sent: a list or a `Config` of small objects such as `{"a":0}` takes about 90 times its text, and a request with one about 180 times at its peak: 2 MB of `Config` took 360 MB.
 - *The warnings of a registration:* one line for each task and each group that has services but no `ShutdownDelay`, so up to 11 000 lines, each with the names of its task and its group.
 - *The number of patterns in a job.* One with more than 100 of them makes its evaluations slower, for each node that is looked at.
 

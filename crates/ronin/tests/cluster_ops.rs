@@ -642,7 +642,8 @@ async fn a_halted_follower_that_comes_to_lead_gives_way() {
 }
 
 /// Halts a follower with a request in flight, and has the leader hand over to
-/// it; whether its Raft ended before the request was cut.
+/// it; whether the hand-over was answered with 200 and its Raft ended while the
+/// request was still open.
 async fn gave_way() -> bool {
     let (_dirs, mut agents) = three().await;
     let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
@@ -669,14 +670,14 @@ async fn gave_way() -> bool {
     // lead ends once the 3 s for the requests in flight are over.
     let over = metrics.wait_for(|m| m.running_state.is_err());
     let over = tokio::time::timeout(Duration::from_millis(2500), over).await;
-    let in_time = over.is_ok();
-    transfer.await.unwrap();
+    let in_time = over.is_ok() && !query.is_finished();
+    let transferred = status(&transfer.await.unwrap()) == 200;
     formed(&agents.iter().collect::<Vec<_>>(), 15).await;
     let ended = tokio::time::timeout(Duration::from_secs(15), ended).await;
     assert_eq!(ended.expect("the halted agent ends").unwrap(), 1);
     query.abort();
     stop_all(agents).await;
-    in_time
+    in_time && transferred
 }
 
 // req: RFT-004 (transfer-leadership to a follower answers `Noop: false`
