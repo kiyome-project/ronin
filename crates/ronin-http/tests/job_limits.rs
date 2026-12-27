@@ -541,6 +541,24 @@ async fn dispatches_at_once_count_each_other() {
     }
 }
 
+// req: API-003 (request limits plan Q5: a dispatch that ends uncounted leaves
+// the counts alone)
+#[tokio::test]
+async fn a_dispatch_that_is_not_counted_any_more_still_ends() {
+    let (mut api, log, _) = leading_over(parameterized(5));
+    let open = hold(&mut api, &log);
+    let dispatch = tokio::spawn({
+        let api = api.clone();
+        async move { send(api, "POST", "/v1/job/p/dispatch", &json!({})).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(api.dispatching.lock().unwrap().len(), 1, "it waits");
+    api.dispatching.lock().unwrap().clear();
+    open.add_permits(1);
+    assert_eq!(dispatch.await.unwrap().status(), StatusCode::OK);
+    assert!(api.dispatching.lock().unwrap().is_empty());
+}
+
 // req: API-003 (request limits plan Q5: a forced launch without room is a 429)
 #[tokio::test]
 async fn a_forced_launch_without_room_is_refused() {

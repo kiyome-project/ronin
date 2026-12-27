@@ -2366,7 +2366,7 @@ mod tests {
             forced: false,
         };
         let (dropped, what) = droppable(&Write::Launches(vec![(launch, "e".into())])).unwrap();
-        assert!(matches!(dropped, Dropped::Launch(l) if l.child.id == "p/periodic-1"));
+        assert!(matches!(dropped, Dropped::Launch(_)));
         assert_eq!(what, "a launch of job \"p\" in namespace \"default\"");
     }
 

@@ -484,6 +484,56 @@ async fn a_periodic_launch_reaches_the_outbox() {
     sup.shutdown(&clock, Duration::from_secs(1)).await.unwrap();
 }
 
+// req: API-003 (request limits plan Q5: the timers say that a launch had no
+// room, and go on)
+#[tokio::test]
+async fn the_timers_take_what_the_dispatcher_says() {
+    use ronin_server::dispatch::{MAX_CHILDREN, room_within};
+    use ronin_structs::{Job, JobChildrenSummary, JobSummary, PeriodicConfig};
+
+    let (h, clock) = handle(BrokerConfig::default());
+    let mut store = StateStore::new();
+    let job = Job {
+        id: "report".into(),
+        namespace: "default".into(),
+        r#type: "batch".into(),
+        periodic: Some(Box::new(PeriodicConfig {
+            enabled: true,
+            spec: "* * * * *".into(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let empty = store.reader().snapshot();
+    let size = room_within(&empty, &job, 1, 0).unwrap_err().size;
+    let mut txn = store.txn(5).unwrap();
+    txn.upsert_job(job);
+    txn.upsert_job_summary(JobSummary {
+        job_id: "report".into(),
+        namespace: "default".into(),
+        children: Some(Box::new(JobChildrenSummary {
+            running: i64::try_from(MAX_CHILDREN / size).unwrap(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    });
+    txn.commit();
+    let (_tx, sup, _task) = start(&h, store.reader(), Some(1));
+    until("established", || leading(&h)).await;
+    let next = || h.read(|l| l.periodic().next_launch("default", "report"));
+    let first = next();
+    until("armed", || clock.pending_sleepers() == 1).await;
+    clock.advance(Duration::from_secs(60));
+    until("the time has passed", || next() > first).await;
+    until("rearmed", || clock.pending_sleepers() == 1).await;
+    let launches = h.with(ronin_server::Leader::take_outbox).launches;
+    assert_eq!(launches, [] as [ronin_server::Launch; 0]);
+    let left = h.with(ronin_server::Leader::take_notices);
+    assert_eq!(left, [] as [String; 0], "the timers took it");
+
+    sup.shutdown(&clock, Duration::from_secs(1)).await.unwrap();
+}
+
 mod plans {
     use super::*;
     use indexmap::IndexMap;
