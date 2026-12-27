@@ -1,5 +1,9 @@
 //! What the answers with large job diffs take in memory. The peak is that of
 //! the whole process, so each test needs one of its own, as nextest gives it.
+//!
+//! The limits are close, so that they notice a diff that keeps its objects as
+//! structs: with those the plan takes 135 MB, not 121, and the versions 78 to 81,
+//! not 61 to 66.
 
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)] // test-only
@@ -56,7 +60,7 @@ async fn a_plan_with_a_large_diff_keeps_its_memory() {
     let (api, ..) = common::leading_api();
     let (took, len) = peak(common::send_raw(api, "PUT", "/v1/job/f/plan", &body)).await;
     assert!(len > 20_000_000);
-    assert!(took < 150, "it took {took} MB");
+    assert!(took < 128, "it took {took} MB");
 }
 
 // req: SCH-006, RFT-002 (request limits plan, "Done when": the version of a
@@ -98,5 +102,5 @@ async fn the_versions_with_large_diffs_keep_their_memory() {
     let api = common::api(&store);
     let (took, len) = peak(common::get(api, "/v1/job/f/versions?diffs=true")).await;
     assert!(len > 50_000_000);
-    assert!(took < 110, "it took {took} MB");
+    assert!(took < 72, "it took {took} MB");
 }

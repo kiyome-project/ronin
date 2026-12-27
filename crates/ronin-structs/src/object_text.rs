@@ -1,5 +1,8 @@
 //! An [`ObjectDiff`] kept as its JSON, as the diffs of jobs hold theirs: the
 //! diff of two jobs of 2 MB has 500 000, which took 420 MB as structs.
+//!
+//! It can only be written as JSON, by `serde_json`: another serializer gets a
+//! struct of `serde_json`'s own around the text.
 
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::{RawValue, to_raw_value};
