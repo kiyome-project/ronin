@@ -142,17 +142,17 @@ async fn a_turn_comes_back() {
     }
     let free = async || {
         let turn = tokio::time::timeout(Duration::from_secs(5), plan_turn()).await;
-        turn.expect("the turn comes back").unwrap();
+        drop(turn.expect("the turn comes back").unwrap());
     };
     for (gone, go) in [(false, false), (true, true), (true, false)] {
-        let (begin, began) = channel();
+        let (begin, started) = channel();
         let (go_on, wait) = channel();
         let (mut api, _log) = writable_api();
         api.ids = Arc::new(Gate(Mutex::new(begin), Mutex::new(wait)));
         // Without a node it draws an ID for the blocked evaluation.
         let body = job("batch", &[("g", 1)]);
         let plan = tokio::spawn(async move { put(&api, "/v1/job/j/plan", &body).await });
-        tokio::task::spawn_blocking(move || began.recv().unwrap())
+        tokio::task::spawn_blocking(move || started.recv().unwrap())
             .await
             .unwrap();
         if gone {
