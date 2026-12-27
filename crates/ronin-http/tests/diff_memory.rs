@@ -9,6 +9,7 @@ mod common;
 use axum::body::Body;
 use axum::http::{Response, StatusCode};
 use ronin_jobspec::canonical::canonicalize;
+use ronin_server::log::Log;
 use ronin_state::StateStore;
 use serde_json::{Value, json};
 
@@ -56,6 +57,28 @@ async fn a_plan_with_a_large_diff_keeps_its_memory() {
     let (took, len) = peak(common::send_raw(api, "PUT", "/v1/job/f/plan", &body)).await;
     assert!(len > 20_000_000);
     assert!(took < 150, "it took {took} MB");
+}
+
+// req: SCH-006, RFT-002 (request limits plan, "Done when": the version of a
+// registered job is decided without the diff, which can be many times its size:
+// here one long name for each item of a list. Every server does it, at each
+// replay of its log too)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_registration_makes_no_diff() {
+    let (api, log, _) = common::leading_api();
+    for (version, name) in ["k", "l"].into_iter().enumerate() {
+        let task = json!({
+            "Name": "t",
+            "Driver": "raw_exec",
+            "Config": {name.repeat(5000): vec![0; 20_000]},
+        });
+        let job = json!({"ID": "f", "TaskGroups": [{"Name": "g", "Tasks": [task]}]});
+        let body = serde_json::to_vec(&json!({"Job": job})).unwrap();
+        let (took, _) = peak(common::send_raw(api.clone(), "PUT", "/v1/jobs", &body)).await;
+        assert!(took < 60, "version {version} took {took} MB");
+        let stored = log.reader().snapshot().job("default", "f").unwrap().version;
+        assert_eq!(stored, u64::try_from(version).unwrap());
+    }
 }
 
 // req: API-002 (request limits plan, "Done when": the versions of a job with

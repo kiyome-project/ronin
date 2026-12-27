@@ -407,7 +407,7 @@ mod jobs {
     use indexmap::IndexMap;
     use ronin_scheduler::diff::{
         DIFF_ADDED, DIFF_DELETED, DIFF_EDITED, DIFF_NONE, REGISTRATION_FIELDS, job_diff,
-        job_diff_within,
+        job_diff_within, same_job,
     };
     use ronin_structs::{DesiredUpdates, Job, JobDiff, Resources, Task, TaskGroup};
     use serde_json::{Value, json};
@@ -492,6 +492,77 @@ mod jobs {
             assert!(job_diff_within(&old, &new, twice).is_none(), "{what}");
             assert!(job_diff_within(&old, &new, 12 * twice).is_some(), "{what}");
         }
+    }
+
+    // req: SCH-006 (whether two jobs are the same is what their diff says)
+    #[test]
+    fn a_job_is_the_same_when_its_diff_is_none() {
+        let of = |v: Value| serde_json::from_value::<Job>(v).unwrap();
+        let (a, b) = (json!([{"a": 0}, {"b": 0}]), json!([{"b": 0}, {"a": 0}]));
+        for (what, old, new, same) in [
+            (
+                "the version",
+                json!({"Version": 1}),
+                json!({"Version": 2}),
+                true,
+            ),
+            (
+                "a field",
+                json!({"Priority": 1}),
+                json!({"Priority": 2}),
+                false,
+            ),
+            (
+                "a set",
+                json!({"Datacenters": ["a", "b"]}),
+                json!({"Datacenters": ["b", "a"]}),
+                true,
+            ),
+            (
+                "a group",
+                json!({}),
+                json!({"TaskGroups": [{"Name": "g"}]}),
+                false,
+            ),
+            ("no group", json!({"TaskGroups": []}), json!({}), true),
+        ] {
+            let (old, new) = (of(old), of(new));
+            assert_eq!(same_job(&old, &new), same, "{what}");
+            let diff = job_diff(Some(&old), &new, None);
+            assert_eq!(diff.r#type == DIFF_NONE, same, "{what}");
+        }
+        for (what, old, new, same) in [
+            ("the order of a list", a.clone(), b.clone(), true),
+            ("an item", a.clone(), json!([{"a": 0}]), false),
+            ("an empty value", json!({"a": null}), json!({"a": ""}), true),
+            (
+                "an object with nothing in it",
+                json!({}),
+                json!({"a": null}),
+                false,
+            ),
+            ("deep, the order", deep(50, a.clone()), deep(50, b), true),
+            ("deep, an item", deep(50, a), deep(50, json!([])), false),
+        ] {
+            let of = |v| with_config(json!({"l": v}));
+            let (old, new) = (of(old), of(new));
+            assert_eq!(same_job(&old, &new), same, "{what}");
+            let diff = job_diff(Some(&old), &new, None);
+            assert_eq!(diff.r#type == DIFF_NONE, same, "{what}");
+        }
+    }
+
+    // req: SCH-006, RFT-002 (request limits plan, "Done when": a registration
+    // compares its job with the stored one while its entry is applied, so the
+    // depth of a job must not multiply its size)
+    #[test]
+    fn deep_jobs_are_compared_quickly() {
+        let of = |c: &str| with_config(deep(90, json!({c.repeat(1000): vec![0; 100_000]})));
+        let (old, new) = (of("k"), of("l"));
+        let started = std::time::Instant::now();
+        assert!(!same_job(&old, &new));
+        let took = started.elapsed();
+        assert!(took.as_secs() < 10, "{took:?}");
     }
 
     // req: SCH-006, API-002 (the same: a diff that would be 100 000 times one long

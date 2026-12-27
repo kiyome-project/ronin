@@ -28,9 +28,10 @@
 //! - a group's `Updates` are its planned `DesiredTGUpdates`, non-zero and
 //!   sorted by key (Q60).
 //!
-//! A registration makes this diff while its log entry is applied, on every
-//! server and at each replay, so no list costs the square of its length
-//! (request limits plan, Task 2). The wire form stays text, and only the level
+//! A registration compares its job with the stored one while its log entry is
+//! applied, on every server and at each replay ([`same_job`]), so no list costs
+//! the square of its length (request limits plan, Task 2), and nothing is made
+//! that repeats what is in the jobs. The wire form stays text, and only the level
 //! that is compared is parsed: as `Value`s two jobs of 2 MB took 900 MB. The
 //! objects of the diff are text too ([`ObjectText`]).
 //!
@@ -196,6 +197,13 @@ pub fn job_diff_within(old: &Job, new: &Job, bytes: usize) -> Option<JobDiff> {
     let room = Room::new(bytes);
     let diff = diff_in(&room, Some(old), new, None);
     (!room.is_full()).then_some(diff)
+}
+
+/// Whether `new` is the stored job `old`, but for what [`job_diff`] leaves out.
+/// The first difference ends it.
+#[must_use]
+pub fn same_job(old: &Job, new: &Job) -> bool {
+    job_diff_within(old, new, 0).is_some_and(|d| d.r#type == DIFF_NONE)
 }
 
 fn diff_in(

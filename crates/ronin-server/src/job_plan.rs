@@ -2,8 +2,8 @@
 //! (SCH-006; scheduler plan Q32, Q33).
 //!
 //! The submitted job (canonicalized as registration would store it) is
-//! scheduled as the next version of the stored job when the job diff
-//! shows a change ([`job_diff`]: the fields the server sets itself are
+//! scheduled as the next version of the stored job when it differs
+//! ([`same_job`]: the fields the server sets itself are
 //! not compared, and an unset, `null` or empty value is no change), as
 //! the stored version when it does not, and as version 0 when there is
 //! none.
@@ -15,7 +15,7 @@
 //! `Updates` ([`job_diff`], plan Q32, Q55–Q60).
 
 use kiyome_core::{IdGen, Rng};
-use ronin_scheduler::diff::{DIFF_NONE, job_diff};
+use ronin_scheduler::diff::{job_diff, same_job};
 use ronin_scheduler::generic::Unsupported;
 use ronin_state::State;
 use ronin_structs::{Evaluation, Job, JobPlanResponse};
@@ -39,11 +39,9 @@ pub fn plan_job(
     ids: &dyn IdGen,
 ) -> Result<JobPlanResponse, Unsupported> {
     let stored = state.job(&job.namespace, &job.id);
-    // The copy is made after this diff and dropped before the next: a diff can
-    // take several times the memory of its job.
     let version = match stored {
         None => 0,
-        Some(s) if job_diff(Some(s), job, None).r#type == DIFF_NONE => s.version,
+        Some(s) if same_job(s, job) => s.version,
         Some(s) => s.version + 1,
     };
     let planned = Job {

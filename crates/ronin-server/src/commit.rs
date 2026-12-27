@@ -20,7 +20,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use kiyome_core::IdGen;
 use ronin_jobspec::validate::multierror_texts;
-use ronin_scheduler::diff::{DIFF_NONE, job_diff};
+use ronin_scheduler::diff::same_job;
 use ronin_state::{State, Txn};
 use ronin_structs::go::{Bytes, GoTime};
 use ronin_structs::{
@@ -1207,7 +1207,7 @@ fn register(txn: &mut Txn<'_>, r: Registration, now: i64, applied: &mut Applied)
         // `system.json`, `sj-unchanged` and `sj-versions`; `backlog`
         // `ur-read`, `ur-versions`), and the evaluation names no
         // JobModifyIndex (`backlog` `ur-again-done`; plan Q134).
-        Some(stored) if job_diff(Some(&stored), &job, None).r#type == DIFF_NONE => (stored, true),
+        Some(stored) if same_job(&stored, &job) => (stored, true),
         stored => {
             job.version = stored.map_or(0, |s| s.version + 1);
             (register_job(txn, job, r.source, now), false)
