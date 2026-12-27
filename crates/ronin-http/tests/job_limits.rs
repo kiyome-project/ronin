@@ -15,11 +15,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use common::{json_of, recording, send, text, writable_api, writable_api_with_pools};
+use common::{
+    hold, json_of, leading_over, recording, send, text, writable_api, writable_api_with_pools,
+};
 use ronin_http::Api;
 use ronin_http::jobs::{ERR_PLANS_BUSY, PLAN_WAIT, plan_turn};
 use ronin_server::commit::{ERR_SCALE_DEPLOYMENT, Submission, Write};
+use ronin_server::dispatch::{MAX_CHILDREN, room_within};
 use ronin_server::log::{LocalLog, Log};
+use ronin_state::StateStore;
+use ronin_structs::{Job, JobChildrenSummary, JobSummary};
 use serde_json::{Value, json};
 
 /// Whether `got` is `want`, where a placeholder of the recording stands for
@@ -443,4 +448,160 @@ async fn a_stored_job_over_the_limits_still_works() {
     let read = json_of(common::get(api, "/v1/job/j").await).await;
     assert_eq!(read["TaskGroups"].as_array().unwrap().len(), 1002);
     assert_eq!(read["Stop"], true);
+}
+
+/// The job `id`, of the kind of `more`, over a store whose summary counts
+/// `short` children fewer than the most there is room for; one of them has the
+/// idempotency token `tok`.
+fn nearly_full(id: &str, more: &Value, short: u64) -> StateStore {
+    let mut raw = json!({"ID": id, "Name": id, "Type": "batch", "Datacenters": ["*"],
+        "TaskGroups": [{"Name": "g", "Tasks": [{"Name": "t", "Driver": "raw_exec"}]}]});
+    raw.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    let job = ronin_jobspec::canonical::canonicalize(&raw, "global").unwrap();
+    let mut store = StateStore::new();
+    let empty = store.reader().snapshot();
+    let size = room_within(&empty, &job, 1, 0).unwrap_err().size;
+    let mut txn = store.txn(10).unwrap();
+    txn.upsert_job(Job {
+        id: format!("{id}/dispatch-1-early"),
+        parent_id: id.into(),
+        dispatched: true,
+        dispatch_idempotency_token: "tok".into(),
+        ..job.clone()
+    });
+    txn.upsert_job_summary(JobSummary {
+        job_id: id.into(),
+        namespace: "default".into(),
+        children: Some(Box::new(JobChildrenSummary {
+            running: i64::try_from(MAX_CHILDREN / size - short).unwrap(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    });
+    txn.upsert_job(job);
+    txn.commit();
+    store
+}
+
+fn parameterized(short: u64) -> StateStore {
+    let config = json!({"ParameterizedJob": {"Payload": "forbidden"}});
+    nearly_full("p", &config, short)
+}
+
+/// Whether `text` is the refusal of a job without room for another child.
+fn is_full(text: &str) -> bool {
+    text.starts_with("job has ")
+        && text.ends_with(
+            " bytes each; one more makes more than the 268435456 bytes this server accepts",
+        )
+}
+
+// req: API-003 (request limits plan Q5: a dispatch without room is a 429; a
+// dispatch that is wrong is a 400 as before, and one that was made before is
+// answered with its child)
+#[tokio::test]
+async fn a_dispatch_without_room_is_refused() {
+    let (api, log, _) = leading_over(parameterized(0));
+    let post = async |uri: &str, body: Value| {
+        let r = send(api.clone(), "POST", uri, &body).await;
+        let status = r.status();
+        assert_eq!(
+            r.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .split(';')
+                .next(),
+            Some(if status == StatusCode::OK {
+                "application/json"
+            } else {
+                "text/plain"
+            })
+        );
+        (status, text(r).await)
+    };
+    for uri in [
+        "/v1/job/p/dispatch",
+        "/v1/job/p/dispatch?idempotency_token=new",
+    ] {
+        let (status, text) = post(uri, json!({})).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{uri}: {text}");
+        assert!(is_full(&text), "{uri}: {text}");
+    }
+    let (status, text) = post("/v1/job/p/dispatch", json!({"Payload": "aGk="})).await;
+    assert_eq!(
+        (status, text.as_str()),
+        (StatusCode::BAD_REQUEST, "payload is not allowed")
+    );
+    assert_eq!(log.reader().snapshot().index(), 10, "nothing was written");
+    let (status, text) = post("/v1/job/p/dispatch?idempotency_token=tok", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(answer["DispatchedJobID"], "p/dispatch-1-early");
+}
+
+// req: API-003 (request limits plan Q5: the dispatches on their way count, so
+// many at once do not pass the budget; one that failed counts no more)
+#[tokio::test]
+async fn dispatches_at_once_count_each_other() {
+    let (mut api, log, _) = leading_over(parameterized(1));
+    let open = hold(&mut api, &log);
+    let post = async |api: &Api| {
+        let r = send(api.clone(), "POST", "/v1/job/p/dispatch", &json!({})).await;
+        (r.status(), text(r).await)
+    };
+    let first = tokio::spawn({
+        let api = api.clone();
+        async move { send(api, "POST", "/v1/job/p/dispatch", &json!({})).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(api.dispatching.lock().unwrap().len(), 1, "it waits");
+    for _ in 0..2 {
+        let (status, text) = post(&api).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{text}");
+        assert!(is_full(&text), "{text}");
+    }
+    open.add_permits(1);
+    assert_eq!(first.await.unwrap().status(), StatusCode::OK);
+    assert!(api.dispatching.lock().unwrap().is_empty());
+
+    let (api, log, _) = leading_over(parameterized(1));
+    log.halt("disk gone");
+    for _ in 0..2 {
+        let (status, text) = post(&api).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{text}");
+    }
+}
+
+// req: API-003 (request limits plan Q5: a forced launch without room is a 429)
+#[tokio::test]
+async fn a_forced_launch_without_room_is_refused() {
+    let config = json!({"Periodic": {"Enabled": true, "Spec": "@hourly", "SpecType": "cron"}});
+    for (short, want) in [(0, StatusCode::TOO_MANY_REQUESTS), (1, StatusCode::OK)] {
+        let (api, _, _) = leading_over(nearly_full("p", &config, short));
+        let r = send(api, "POST", "/v1/job/p/periodic/force", &Value::Null).await;
+        let status = r.status();
+        let text = text(r).await;
+        assert_eq!(status, want, "{text}");
+        assert_eq!(is_full(&text), short == 0, "{text}");
+    }
+}
+
+// req: API-003 (request limits plan Q2: `IdPrefixTemplate` has at most 1024
+// bytes)
+#[tokio::test]
+async fn a_long_id_prefix_is_refused() {
+    let (api, _, _) = leading_over(parameterized(5));
+    for (len, want) in [(1024, StatusCode::OK), (1025, StatusCode::BAD_REQUEST)] {
+        let body = json!({"IdPrefixTemplate": "x".repeat(len)});
+        let r = send(api.clone(), "POST", "/v1/job/p/dispatch", &body).await;
+        assert_eq!(r.status(), want);
+        if want != StatusCode::OK {
+            assert_eq!(
+                text(r).await,
+                "a dispatch's IdPrefixTemplate has 1025 bytes, more than the 1024 this server accepts"
+            );
+        }
+    }
 }

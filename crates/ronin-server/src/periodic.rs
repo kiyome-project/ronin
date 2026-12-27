@@ -32,6 +32,10 @@
 //!   late, are not caught up: the next launch is the next time after now.
 //!   A launch the leader was late for still runs once, named for the time
 //!   it was due;
+//! - a launch without room for another child ([`room_for_child`]) is skipped,
+//!   and the schedule goes on. The dispatcher says so in one line for each job
+//!   ([`PeriodicDispatcher::take_notices`]), and again only after a launch of
+//!   it, or under a new leader. A forced one is refused;
 //! - a job update keeps the next launch unless the `periodic` block
 //!   changed;
 //! - a stopped parent, a parameterized parent and a job whose expressions
@@ -62,6 +66,7 @@ use ronin_state::State;
 use ronin_structs::{Job, PeriodicConfig};
 use serde::{Deserialize, Serialize};
 
+use crate::dispatch::{ChildrenFull, room_for_child};
 use crate::leader::wall_deadline;
 
 /// Job status: all of the job's allocations and evaluations are terminal.
@@ -240,6 +245,9 @@ pub enum ForceError {
     /// A child for this second already exists.
     #[error("job {0:?} already exists")]
     Exists(String),
+    /// There is no room for another child.
+    #[error(transparent)]
+    Full(#[from] ChildrenFull),
 }
 
 #[derive(Debug)]
@@ -247,6 +255,8 @@ struct Tracked {
     job: Arc<Job>,
     schedule: Schedule,
     next: Option<Timestamp>,
+    /// Whether its last launch had no room, which was said.
+    full: bool,
 }
 
 type Key = (String, String);
@@ -261,6 +271,8 @@ pub struct PeriodicDispatcher {
     launches: Vec<Launch>,
     /// Launched children not in the state yet: child key → parent ID.
     pending: HashMap<Key, String>,
+    /// Lines for the operator.
+    notices: Vec<String>,
 }
 
 impl PeriodicDispatcher {
@@ -274,6 +286,7 @@ impl PeriodicDispatcher {
             queue: BTreeSet::new(),
             launches: Vec::new(),
             pending: HashMap::new(),
+            notices: Vec::new(),
         }
     }
 
@@ -285,6 +298,7 @@ impl PeriodicDispatcher {
             self.queue.clear();
             self.launches.clear();
             self.pending.clear();
+            self.notices.clear();
         }
     }
 
@@ -309,6 +323,7 @@ impl PeriodicDispatcher {
             tracked.job = job;
             return;
         }
+        let full = self.tracked.get(&key).is_some_and(|t| t.full);
         self.remove(&key.0, &key.1);
         let Some(schedule) = schedule_of(&job) else {
             return;
@@ -321,6 +336,7 @@ impl PeriodicDispatcher {
                 job,
                 schedule,
                 next,
+                full,
             },
         );
     }
@@ -381,7 +397,10 @@ impl PeriodicDispatcher {
                     && self.running_child(state, &job);
                 // Forced in the same second: that launch is this one.
                 if !overlap && !self.exists(state, &job.namespace, &child_id(&job, at)) {
-                    self.launch(&job, at, false);
+                    match room_for_child(state, &job, self.on_the_way(&job)) {
+                        Ok(()) => self.launch(&job, at, false),
+                        Err(full) => self.skip(&key, &full),
+                    }
                 }
             }
         }
@@ -421,7 +440,21 @@ impl PeriodicDispatcher {
         if self.exists(state, namespace, &id) {
             return Err(ForceError::Exists(id));
         }
+        room_for_child(state, job, self.on_the_way(job))?;
         Ok(self.started(&Arc::clone(job), now, true))
+    }
+
+    /// Skips a launch of the tracked job `key`, which has no room for a child,
+    /// and says so unless that was said already.
+    fn skip(&mut self, key: &Key, why: &ChildrenFull) {
+        if let Some(tracked) = self.tracked.get_mut(key)
+            && !std::mem::replace(&mut tracked.full, true)
+        {
+            let (namespace, id) = key;
+            self.notices.push(format!(
+                "periodic: job {id:?} in namespace {namespace:?} is not launched: {why}"
+            ));
+        }
     }
 
     /// Queues a launch of `parent` at `at` for [`Self::take`].
@@ -450,6 +483,10 @@ impl PeriodicDispatcher {
             (child.namespace.clone(), child.id.clone()),
             parent.id.clone(),
         );
+        let key = (parent.namespace.clone(), parent.id.clone());
+        if let Some(tracked) = self.tracked.get_mut(&key) {
+            tracked.full = false;
+        }
         Launch {
             child,
             launch_time: at,
@@ -469,6 +506,11 @@ impl PeriodicDispatcher {
         std::mem::take(&mut self.launches)
     }
 
+    /// Takes the lines for the operator collected so far.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
     /// Forgets pending launches that reached the state, and those whose
     /// parent was stopped or purged (their writes skip them).
     fn prune(&mut self, state: &State) {
@@ -485,12 +527,16 @@ impl PeriodicDispatcher {
                 .contains_key(&(namespace.to_owned(), id.to_owned()))
     }
 
+    /// How many children of `parent` are on their way.
+    fn on_the_way(&self, parent: &Job) -> u64 {
+        let of = |((ns, _), p): (&Key, &String)| *ns == parent.namespace && *p == parent.id;
+        self.pending.iter().map(|child| u64::from(of(child))).sum()
+    }
+
     /// Whether a child of `parent` is on its way or not dead yet.
     fn running_child(&self, state: &State, parent: &Job) -> bool {
         let prefix = format!("{}/periodic-", parent.id);
-        self.pending
-            .iter()
-            .any(|((ns, _), p)| *ns == parent.namespace && *p == parent.id)
+        self.on_the_way(parent) > 0
             || state
                 .jobs_by_prefix(&parent.namespace, &prefix)
                 .any(|j| j.parent_id == parent.id && j.status != JOB_DEAD)

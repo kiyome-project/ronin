@@ -53,7 +53,7 @@ pub mod writes;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::extract::Path;
@@ -105,7 +105,13 @@ pub struct Api {
     /// The most that the counts of a job's groups may be together (server
     /// configuration docs, `job_max_count`); 0 for no limit.
     pub job_max_count: u64,
+    /// The dispatches this server has on their way.
+    pub dispatching: Dispatching,
 }
+
+/// How many dispatches of each parent, by namespace and ID, are on their way
+/// to the state.
+pub type Dispatching = Arc<Mutex<BTreeMap<(String, String), u64>>>;
 
 /// One scheduler worker, as `GET /v1/agent/schedulers` lists it (plan
 /// Q122). Its fields serialize in the recorded order.

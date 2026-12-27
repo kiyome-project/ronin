@@ -137,6 +137,7 @@ fn api() -> (Api, StateStore) {
         forwarder: None,
         control: None,
         job_max_count: ronin_http::JOB_MAX_COUNT,
+        dispatching: ronin_http::Dispatching::default(),
     };
     (api, store)
 }

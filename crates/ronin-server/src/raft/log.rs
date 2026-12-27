@@ -751,7 +751,7 @@ pub enum StageError {
 }
 
 /// One line on stderr.
-pub(super) fn stderr(line: &str) {
+pub(crate) fn stderr(line: &str) {
     let _ = writeln!(io::stderr().lock(), "{line}");
 }
 

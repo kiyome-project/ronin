@@ -737,6 +737,12 @@ impl Leader {
         self.periodic.abandon(launch);
     }
 
+    /// Takes the periodic dispatcher's lines for the operator; see
+    /// [`PeriodicDispatcher::take_notices`].
+    pub fn take_notices(&mut self) -> Vec<String> {
+        self.periodic.take_notices()
+    }
+
     /// The leader's generation: it moves on every [`Leader::establish`],
     /// a restore's included.
     #[must_use]

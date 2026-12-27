@@ -461,6 +461,11 @@ fn writable_over(
 /// As [`writable_api_with_clock`], with the API's leader handle set and
 /// leadership established (forced periodic launches need it).
 pub fn leading_api() -> (Api, Arc<ronin_server::log::LocalLog>, Arc<FakeClock>) {
+    leading_over(StateStore::new())
+}
+
+/// [`leading_api`] over `store`.
+pub fn leading_over(store: StateStore) -> (Api, Arc<ronin_server::log::LocalLog>, Arc<FakeClock>) {
     let clock = Arc::new(FakeClock::new(
         jiff::Timestamp::from_second(1_767_225_600).unwrap(),
     ));
@@ -471,7 +476,7 @@ pub fn leading_api() -> (Api, Arc<ronin_server::log::LocalLog>, Arc<FakeClock>) 
         clock.clone(),
     );
     let log = Arc::new(ronin_server::log::LocalLog::new(
-        StateStore::new(),
+        store,
         handle.clone(),
         clock.clone(),
         ids.clone(),
@@ -512,6 +517,7 @@ pub fn api(store: &StateStore) -> Api {
         forwarder: None,
         control: None,
         job_max_count: ronin_http::JOB_MAX_COUNT,
+        dispatching: ronin_http::Dispatching::default(),
     }
 }
 

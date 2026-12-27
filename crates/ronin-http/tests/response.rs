@@ -151,6 +151,7 @@ async fn unknown_routes_are_404() {
         forwarder: None,
         control: None,
         job_max_count: ronin_http::JOB_MAX_COUNT,
+        dispatching: ronin_http::Dispatching::default(),
     };
     let r = ronin_http::router(api)
         .oneshot(Request::get("/v1/nothing").body(Body::empty()).unwrap())
@@ -241,6 +242,7 @@ async fn a_write_without_a_leader_is_a_500() {
         forwarder: None,
         control: None,
         job_max_count: ronin_http::JOB_MAX_COUNT,
+        dispatching: ronin_http::Dispatching::default(),
     };
     let r = ronin_http::router(api)
         .oneshot(

@@ -14,10 +14,11 @@ use std::time::Duration;
 use jiff::Timestamp;
 use kiyome_core::{Clock, Env};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
+use ronin_server::dispatch::{MAX_CHILDREN, room_within};
 use ronin_server::leader::WALL_CLOCK_RECHECK;
 use ronin_server::{ForceError, Leader, LeaderConfig, PeriodicDispatcher, Schedule, ScheduleError};
 use ronin_state::{Snapshot, StateStore};
-use ronin_structs::{Job, ParameterizedJobConfig, PeriodicConfig};
+use ronin_structs::{Job, JobChildrenSummary, JobSummary, ParameterizedJobConfig, PeriodicConfig};
 
 fn ts(s: &str) -> Timestamp {
     s.parse().unwrap()
@@ -944,4 +945,142 @@ fn launches_of_stopped_or_gone_parents_are_forgotten() {
             "no longer on its way"
         );
     }
+}
+
+/// A state with `parent`, whose summary counts `short` children fewer than the
+/// most there is room for.
+fn nearly_full(parent: &Job, short: u64) -> Snapshot {
+    let none = state(vec![]);
+    let size = room_within(&none, parent, 1, 0).unwrap_err().size;
+    let mut store = StateStore::new();
+    let mut txn = store.txn(10).unwrap();
+    txn.upsert_job(parent.clone());
+    txn.upsert_job_summary(JobSummary {
+        job_id: parent.id.clone(),
+        namespace: parent.namespace.clone(),
+        children: Some(Box::new(JobChildrenSummary {
+            pending: i64::try_from(MAX_CHILDREN / size - short).unwrap(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    });
+    txn.commit()
+}
+
+// req: API-003 (request limits plan Q5: a launch without room is skipped, said
+// once until the job launches again; the schedule goes on)
+#[test]
+fn a_launch_without_room_is_skipped_and_said_once() {
+    let (mut l, clock) = leader();
+    let p = hourly("report");
+    let full = nearly_full(&p, 0);
+    l.establish(&full);
+    let hour = |l: &mut Leader, s: &Snapshot| {
+        clock.advance(Duration::from_secs(3600));
+        l.tick_with(s);
+        (l.take_outbox().launches.len(), l.take_notices())
+    };
+    let (launched, said) = hour(&mut l, &full);
+    assert_eq!((launched, said.len()), (0, 1), "{said:?}");
+    let why = room_within(&full, &p, 0, MAX_CHILDREN).unwrap_err();
+    assert_eq!(
+        said[0],
+        format!("periodic: job \"report\" in namespace \"default\" is not launched: {why}")
+    );
+    assert_eq!(hour(&mut l, &full), (0, vec![]), "said once");
+    // Another schedule changes nothing about it.
+    let twice = job("report", Some(cron("0,30 * * * *")));
+    let full = nearly_full(&twice, 0);
+    l.job_committed(twice.clone(), 11);
+    assert_eq!(hour(&mut l, &full), (0, vec![]), "said once");
+
+    // A child died: the next launch goes out, and counts at once.
+    let one = nearly_full(&twice, 1);
+    assert_eq!(hour(&mut l, &one), (1, vec![]));
+    let (launched, said) = hour(&mut l, &one);
+    assert_eq!(
+        (launched, said.len()),
+        (0, 1),
+        "one is on its way: {said:?}"
+    );
+
+    // So does a new leader, which says it again.
+    l.establish(&full);
+    assert_eq!(l.take_notices(), [] as [String; 0]);
+    let (launched, said) = hour(&mut l, &full);
+    assert_eq!((launched, said.len()), (0, 1), "{said:?}");
+}
+
+// req: API-003 (request limits plan Q5: what a leader that is gone had to say
+// is dropped with it)
+#[test]
+fn a_disabled_dispatcher_has_nothing_to_say() {
+    let (mut d, clock) = dispatcher();
+    let p = hourly("report");
+    d.upsert(Arc::new(p.clone()));
+    clock.advance(Duration::from_secs(3600));
+    d.tick(&nearly_full(&p, 0));
+    d.set_enabled(false);
+    assert_eq!(d.take_notices(), [] as [String; 0]);
+}
+
+// req: API-003 (request limits plan Q5: a job that prohibits overlap waits for
+// its child, as before, and nothing is said about its room)
+#[test]
+fn overlap_is_looked_at_before_the_room() {
+    let (mut d, clock) = dispatcher();
+    let p = job(
+        "report",
+        Some(PeriodicConfig {
+            prohibit_overlap: true,
+            ..cron("0 * * * *")
+        }),
+    );
+    d.upsert(Arc::new(p.clone()));
+    let mut store = StateStore::new();
+    let mut txn = store.txn(10).unwrap();
+    txn.upsert_job(child("report", "2025-12-31T23:00:00Z", "running"));
+    txn.upsert_job_summary(
+        nearly_full(&p, 0)
+            .job_summary("default", "report")
+            .unwrap()
+            .as_ref()
+            .clone(),
+    );
+    clock.advance(Duration::from_secs(3600));
+    d.tick(&txn.commit());
+    assert_eq!(ids(&mut d), [] as [String; 0]);
+    assert_eq!(d.take_notices(), [] as [String; 0]);
+}
+
+// req: API-003 (request limits plan Q5: a forced launch without room is
+// refused; one with room lets a later skip be said again)
+#[test]
+fn a_forced_launch_without_room_is_refused() {
+    let (mut d, clock) = dispatcher();
+    let p = hourly("report");
+    d.upsert(Arc::new(p.clone()));
+    clock.advance(Duration::from_secs(3600));
+    let full = nearly_full(&p, 0);
+    d.tick(&full);
+    assert_eq!(d.take_notices().len(), 1);
+    let why = room_within(&full, &p, 0, MAX_CHILDREN).unwrap_err();
+    assert_eq!(
+        d.force(&full, "default", "report"),
+        Err(ForceError::Full(why.clone()))
+    );
+    assert_eq!(ForceError::Full(why.clone()).to_string(), why.to_string());
+
+    let one = nearly_full(&p, 1);
+    let launch = d.force(&one, "default", "report").unwrap();
+    clock.advance(Duration::from_secs(1));
+    assert!(
+        matches!(d.force(&one, "default", "report"), Err(ForceError::Full(_))),
+        "one is on its way"
+    );
+    d.abandon(&launch);
+    assert!(d.force(&one, "default", "report").is_ok());
+    clock.advance(Duration::from_secs(3600));
+    d.tick(&full);
+    assert_eq!(d.take_notices().len(), 1, "launched since");
 }

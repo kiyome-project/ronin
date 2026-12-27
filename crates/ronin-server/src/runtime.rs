@@ -36,6 +36,7 @@ use crate::applier::{PlanResult, Ticket};
 use crate::eval_writes::EvalWrites;
 use crate::leader::Refused;
 use crate::plan_request::PlanRequest;
+use crate::raft::log::stderr;
 use crate::{Delivery, Leader, Outbox};
 
 /// Runs `f`, which may block for long. On a runtime of several threads the
@@ -229,7 +230,16 @@ impl LeaderHandle {
                 () = term.cancelled() => return,
                 // A change may have moved the next deadline.
                 () = notified => {}
-                () = sleep => self.with(|l| l.tick_with(&reader.snapshot())),
+                () = sleep => {
+                    // To launch large jobs takes long.
+                    let notices = blocking(|| self.with(|l| {
+                        l.tick_with(&reader.snapshot());
+                        l.take_notices()
+                    }));
+                    for line in notices {
+                        stderr(&line);
+                    }
+                }
             }
         }
     }

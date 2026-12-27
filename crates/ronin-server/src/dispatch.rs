@@ -21,15 +21,89 @@
 //!   `"optional"` (the default) takes either;
 //! - every `meta_required` key must be given, and no key outside
 //!   `meta_required` and `meta_optional` may be.
+//!
+//! A child is a copy of its parent, so a small dispatch of a large job takes
+//! much memory. [`room_for_child`] bounds what the live children of a parent
+//! take, also those of a periodic job ([`crate::periodic`]). It is asked before
+//! a write is proposed, never while one is applied: what is in the log or the
+//! state is never refused (request limits plan Q5).
 
 use std::collections::BTreeMap;
 
+use ronin_state::State;
 use ronin_structs::Job;
 use ronin_structs::go::Bytes;
 use serde::{Deserialize, Serialize};
 
+use crate::summary::JOB_DEAD;
+
 /// The most payload bytes a dispatch may carry (public API docs).
 pub const MAX_PAYLOAD: usize = 16384;
+
+/// The most bytes that the children of one parent take that are not dead, each
+/// counted as its encoded parent (request limits plan Q5, provisional). In
+/// memory they take up to four times that.
+pub const MAX_CHILDREN: u64 = 256 << 20;
+
+/// No room for another child of a parent ([`room_for_child`]).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "job has {children} children that are not dead, of {size} bytes each; one more makes more than the {max} bytes this server accepts"
+)]
+pub struct ChildrenFull {
+    /// The children that are not dead, and those on their way to the state.
+    pub children: u64,
+    /// The bytes of the encoded parent.
+    pub size: u64,
+    /// The most bytes of all of them.
+    pub max: u64,
+}
+
+/// Whether `parent` may get another child ([`MAX_CHILDREN`]), when
+/// `on_the_way` children of it are not in `state` yet.
+///
+/// # Errors
+/// [`ChildrenFull`] when it may not.
+pub fn room_for_child(state: &State, parent: &Job, on_the_way: u64) -> Result<(), ChildrenFull> {
+    room_within(state, parent, on_the_way, MAX_CHILDREN)
+}
+
+/// [`room_for_child`] for at most `max` bytes. The first child always has
+/// room. The children are those the parent's summary counts, which every write
+/// that changes one keeps right: to count 130 000 of them takes 20 ms.
+///
+/// # Errors
+/// As [`room_for_child`].
+pub fn room_within(
+    state: &State,
+    parent: &Job,
+    on_the_way: u64,
+    max: u64,
+) -> Result<(), ChildrenFull> {
+    let summary = state.job_summary(&parent.namespace, &parent.id);
+    let live = match summary.and_then(|s| s.children.as_deref()) {
+        Some(counts) => u64::try_from(counts.pending.saturating_add(counts.running)).unwrap_or(0),
+        // An archive may lack it.
+        None => state
+            .children(&parent.namespace, &parent.id)
+            .map(|c| u64::from(c.status != JOB_DEAD))
+            .sum(),
+    };
+    let children = live + on_the_way;
+    if children == 0 {
+        return Ok(());
+    }
+    // One that cannot be encoded cannot be written either.
+    let size = kiyome_codec::to_vec(parent).map_or(0, |b| b.len() as u64);
+    if size.saturating_mul(children + 1) > max {
+        return Err(ChildrenFull {
+            children,
+            size,
+            max,
+        });
+    }
+    Ok(())
+}
 
 /// A dispatch: what the request asks for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,17 +145,11 @@ pub enum DispatchError {
     MetaUnexpected(Vec<String>),
 }
 
-/// The child `request` dispatches from `parent` at `now_unix` (seconds),
-/// with the ID suffix `suffix` (module docs).
+/// Whether `parent` can be dispatched as `request` asks (module docs).
 ///
 /// # Errors
 /// [`DispatchError`] when the parent or the request does not allow it.
-pub fn dispatched_child(
-    parent: &Job,
-    request: &DispatchRequest,
-    now_unix: i64,
-    suffix: &str,
-) -> Result<Job, DispatchError> {
+pub fn dispatch_allowed(parent: &Job, request: &DispatchRequest) -> Result<(), DispatchError> {
     let config = parent
         .parameterized_job
         .as_deref()
@@ -119,6 +187,21 @@ pub fn dispatched_child(
     if !unexpected.is_empty() {
         return Err(DispatchError::MetaUnexpected(unexpected));
     }
+    Ok(())
+}
+
+/// The child `request` dispatches from `parent` at `now_unix` (seconds),
+/// with the ID suffix `suffix` (module docs).
+///
+/// # Errors
+/// As [`dispatch_allowed`].
+pub fn dispatched_child(
+    parent: &Job,
+    request: &DispatchRequest,
+    now_unix: i64,
+    suffix: &str,
+) -> Result<Job, DispatchError> {
+    dispatch_allowed(parent, request)?;
     let id = if request.id_prefix_template.is_empty() {
         format!("{}/dispatch-{now_unix}-{suffix}", parent.id)
     } else {

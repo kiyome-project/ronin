@@ -13,10 +13,12 @@ use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
 use ronin_server::dispatch::{
-    DispatchError, DispatchRequest, MAX_PAYLOAD, dispatched_child, snappy_block, snappy_decode,
+    ChildrenFull, DispatchError, DispatchRequest, MAX_CHILDREN, MAX_PAYLOAD, dispatched_child,
+    room_for_child, room_within, snappy_block, snappy_decode,
 };
+use ronin_state::{Snapshot, StateStore};
 use ronin_structs::go::Bytes;
-use ronin_structs::{Job, ParameterizedJobConfig};
+use ronin_structs::{Job, JobChildrenSummary, JobSummary, ParameterizedJobConfig};
 
 const NOW: i64 = 1_767_225_600;
 
@@ -341,4 +343,87 @@ fn snappy_blocks_decode() {
     ] {
         assert_eq!(snappy_decode(bad), None, "{bad:?}");
     }
+}
+
+/// A state with `parent` and a child of it in each of `statuses`; with the
+/// parent's summary counting `counts`, pending, running and dead.
+fn with_children(parent: &Job, statuses: &[&str], counts: Option<[i64; 3]>) -> Snapshot {
+    let mut store = StateStore::new();
+    let mut txn = store.txn(10).unwrap();
+    txn.upsert_job(parent.clone());
+    for (i, status) in statuses.iter().enumerate() {
+        let request = DispatchRequest::default();
+        let child = dispatched_child(parent, &request, NOW, &i.to_string()).unwrap();
+        txn.upsert_job(Job {
+            status: (*status).into(),
+            ..child
+        });
+    }
+    if let Some([pending, running, dead]) = counts {
+        txn.upsert_job_summary(JobSummary {
+            job_id: parent.id.clone(),
+            namespace: parent.namespace.clone(),
+            children: Some(Box::new(JobChildrenSummary {
+                pending,
+                running,
+                dead,
+            })),
+            ..Default::default()
+        });
+    }
+    txn.commit()
+}
+
+// req: API-003 (request limits plan Q5: the children that are not dead, each
+// of the parent's encoded size, stay within the budget)
+#[test]
+fn the_children_of_a_parent_fill_a_budget() {
+    let p = parent("", &[], &[]);
+    let size = kiyome_codec::to_vec(&p).unwrap().len() as u64;
+    let full = |children| {
+        Err(ChildrenFull {
+            children,
+            size,
+            max: 3 * size,
+        })
+    };
+    let room = |s: &Snapshot, on_the_way| room_within(s, &p, on_the_way, 3 * size);
+
+    let two = with_children(&p, &["pending", "running", "dead", "dead"], None);
+    assert_eq!(room(&two, 0), Ok(()), "the third fills it");
+    assert_eq!(room(&two, 1), full(3), "one is on its way");
+    let three = with_children(&p, &["pending", "running", "pending"], None);
+    assert_eq!(room(&three, 0), full(3));
+    assert!(room_within(&two, &p, 0, 3 * size - 1).is_err());
+
+    // The summary's count is taken when there is one.
+    let counted = with_children(&p, &[], Some([1, 1, 90]));
+    assert_eq!(room(&counted, 0), Ok(()));
+    assert_eq!(room(&counted, 1), full(3));
+    let counted = with_children(&p, &[], Some([1, 2, 0]));
+    assert_eq!(room(&counted, 0), full(3));
+
+    // A parent of any size has room for one.
+    let none = with_children(&p, &["dead"], None);
+    assert_eq!(room_within(&none, &p, 0, 1), Ok(()));
+    assert!(room_within(&none, &p, 1, 1).is_err());
+}
+
+// req: API-003 (request limits plan Q5: the budget is 256 MiB)
+#[test]
+fn the_budget_of_the_children_is_256_mib() {
+    let p = parent("", &[], &[]);
+    let size = kiyome_codec::to_vec(&p).unwrap().len() as u64;
+    assert_eq!(MAX_CHILDREN, 268_435_456);
+    let most = i64::try_from(MAX_CHILDREN / size).unwrap();
+    let last = with_children(&p, &[], Some([most - 1, 0, 0]));
+    assert_eq!(room_for_child(&last, &p, 0), Ok(()));
+    let full = with_children(&p, &[], Some([0, most, 0]));
+    assert_eq!(
+        room_for_child(&full, &p, 0).unwrap_err().to_string(),
+        format!(
+            "job has {most} children that are not dead, of {size} bytes each; one more makes \
+             more than the 268435456 bytes this server accepts"
+        )
+    );
 }

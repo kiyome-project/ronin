@@ -474,6 +474,8 @@ What a request may grow to. `job_max_count` is Nomad's, with the recorded answer
 | Copies of a job's `Update`, one for each group, and of a group's `RestartPolicy`, one for each of its tasks | 16 MiB together, as they lie in memory: at least 32 bytes for each value, and 640 for each six members of an object | 400 `job has <n> bytes in the copies of its Update and RestartPolicy blocks, more than the 16777216 this server accepts` | 160 KB of `Update` in 1000 groups are 160 MB |
 | Objects in the lists of a job, its groups and tasks among them, at any depth, but without what is in its tasks' `Config` | 100 000 | 400 `job has 100001 objects in its lists, more than the 100000 this server accepts` | `{}` becomes a whole object with its defaults, and a registration compares the lists with those of the stored job while its log entry is applied |
 | An array where a job, a task group or a task belongs | none | 400 `a job, a task group or a task is an array, not an object` | the limits above would not see what is in it |
+| Children of a periodic or parameterized job that are not dead | 256 MiB, each counted as its parent encoded for the Raft log: some 130 000 for a job of 2 KB, 256 for one of 1 MB | 429 `job has <n> children that are not dead, of <n> bytes each; one more makes more than the 268435456 bytes this server accepts`, for a dispatch and for `periodic/force`. A periodic launch is skipped and the schedule goes on; the leader says so in one line on stderr, and again only after a launch of the job or a change of leader | a child is a copy of its parent and is stored twice: a dispatch of 2 bytes took 1.4 MB for a parent of 1000 tasks |
+| Bytes in the `IdPrefixTemplate` of a dispatch | 1024 | 400 `a dispatch's IdPrefixTemplate has 1025 bytes, more than the 1024 this server accepts` | it is in the child's ID and name |
 | Job plans at once, on one server | half the cores of its machine, at least one; another one waits up to 10 s for its turn | 503 `too many job plans at once; no turn within 10s` | a plan holds its job several times over, and takes a core |
 | A pattern of a job's `regexp` constraint | 10 MiB compiled, and the work of a filter's patterns, about 16 wide classes or 16 KiB ("A filter that takes long") | none: it matches no node, in a stored job too | the time and the memory to compile it |
 | Compiled patterns that a constraint matcher keeps; a placement has two matchers | 100 each, the first ones it uses | none: a further one is compiled again at each use | 100 of them take up to 1 GiB, so a placement holds up to 2 GiB. Patterns can come from node attributes too |
@@ -482,6 +484,12 @@ What stays unlimited:
 - *Within a body of 2 MiB:* lists of strings, maps such as `Meta`, `Env` and `Volumes`, and a task's `Config`. They take memory in proportion to what is sent, but that can be much more than was sent: a list or a `Config` of small objects such as `{"a":0}` takes about 90 times its text, and a request with one about 180 times at its peak: 2 MB of `Config` took 360 MB.
 - *The warnings of a registration:* one line for each task and each group that has services but no `ShutdownDelay`, so up to 11 000 lines, each with the names of its task and its group.
 - *The number of patterns in a job.* One with more than 100 of them makes its evaluations slower, for each node that is looked at.
+
+More about the children of a job:
+- They count with those that are on their way to the state, so many dispatches at once do not pass the limit together. After a change of leader the new one does not know what the old one had on its way, and may let as many more pass.
+- The children in the state count with the size that the job has now, not with the one it had when they were made. The payload and the meta of a dispatch do not count.
+- A child counts until it is dead, not until it is garbage collected. Children over the limit, from before it or because the job grew, stay and run.
+- A dispatch that is wrong gets its 400, and one whose idempotency token a child has already is answered with that child, also when there is no room.
 
 See "Snapshot, Raft and autopilot" for what the limits of a restore do not hold for.
 

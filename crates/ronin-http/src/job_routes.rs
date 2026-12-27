@@ -9,29 +9,31 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use ronin_jobspec::limits::check_total;
+use ronin_jobspec::limits::{MAX_NAME, check_total};
 use ronin_jobspec::validate::{Problem, multierror};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::PoisonError;
 
-use ronin_server::LeaderHandle;
 use ronin_server::commit::{CommitError, ERR_SCALE_NO_SUCH_GROUP, VersionRef, Write};
-use ronin_server::dispatch::DispatchRequest;
+use ronin_server::dispatch::{DispatchRequest, dispatch_allowed, room_for_child};
 use ronin_server::log::LogError;
 use ronin_server::periodic::{ForceError, Launch};
+use ronin_server::runtime;
+use ronin_server::{Leader, LeaderHandle};
 use ronin_state::{State as JobState, Table};
 use ronin_structs::go::Bytes as GoBytes;
 use ronin_structs::{Job, JobRegisterResponse};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::Api;
 use crate::blocking::{BlockingQuery, HEADER_LAST_CONTACT, blocking, last_contact};
 use crate::jobs::{ERR_BAD_BODY, PLAN_ID_MISMATCH, problems_of, submitted_job};
 use crate::query::Query;
 use crate::reads::{ReadQuery, read_index};
 use crate::response::{ApiError, Scope, json_read, json_write};
 use crate::writes::refused;
+use crate::{Api, Dispatching};
 
 /// 400: a revert names both a version and a tag (provisional text, plan
 /// Q39).
@@ -526,7 +528,8 @@ pub struct PeriodicForceResponse {
 ///
 /// # Errors
 /// [`ApiError::NotFound`] for a missing job; [`ApiError::Refused`] for a
-/// job that cannot be launched now, or without a leader.
+/// job that cannot be launched now, or without a leader;
+/// [`ApiError::TooMany`] for one without room for another child.
 pub async fn periodic_force(
     State(api): State<Api>,
     Path(job_id): Path<String>,
@@ -534,18 +537,23 @@ pub async fn periodic_force(
 ) -> Result<Response, ApiError> {
     let no_leader = || ApiError::Refused(ERR_NO_LEADER.to_owned());
     let leader = api.leader.as_ref().ok_or_else(no_leader)?;
-    let state = api.reader().snapshot();
-    let launch = leader
-        .with(|l| l.force_periodic(&state, &scope.namespace, &job_id))
-        .map_err(|e| match e {
-            ForceError::NotFound => ApiError::NotFound {
-                what: "job",
-                index: state.index(),
-                known_leader: api.known_leader(),
-            },
-            ForceError::NotLeader => no_leader(),
-            other => ApiError::Refused(other.to_string()),
-        })?;
+    // The state is read with the leader locked, as its timers do: a launch that
+    // the leader counts no more is in it.
+    let force = |l: &mut Leader| {
+        let state = api.reader().snapshot();
+        let launch = l.force_periodic(&state, &scope.namespace, &job_id);
+        launch.map_err(|e| (e, state.index()))
+    };
+    let launch = runtime::blocking(|| leader.with(force)).map_err(|(e, index)| match e {
+        ForceError::NotFound => ApiError::NotFound {
+            what: "job",
+            index,
+            known_leader: api.known_leader(),
+        },
+        ForceError::NotLeader => no_leader(),
+        ForceError::Full(full) => ApiError::TooMany(full.to_string()),
+        other => ApiError::Refused(other.to_string()),
+    })?;
     let mut pending = PendingLaunch {
         leader,
         launch: Some(launch.clone()),
@@ -610,7 +618,8 @@ pub struct JobDispatchResponse {
 ///
 /// # Errors
 /// [`ApiError::BadRequest`] for a malformed body or a dispatch the job does
-/// not allow; [`ApiError::NotFound`] for a missing job.
+/// not allow; [`ApiError::NotFound`] for a missing job; [`ApiError::TooMany`]
+/// for one without room for another child.
 pub async fn dispatch(
     State(api): State<Api>,
     Path(job_id): Path<String>,
@@ -619,6 +628,12 @@ pub async fn dispatch(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let request: DispatchBody = body_of(&body)?;
+    let prefix = request.id_prefix_template.len();
+    if prefix > MAX_NAME {
+        return Err(ApiError::BadRequest(format!(
+            "a dispatch's IdPrefixTemplate has {prefix} bytes, more than the {MAX_NAME} this server accepts"
+        )));
+    }
     let request = DispatchRequest {
         payload: request.payload.map(|p| p.0).unwrap_or_default(),
         meta: request.meta.unwrap_or_default(),
@@ -648,6 +663,60 @@ pub async fn dispatch_payload(
     dispatched(&api, &scope.namespace, &job_id, request).await
 }
 
+/// A dispatch on its way to the state, counted in [`Api::dispatching`] until it
+/// is dropped.
+struct Dispatched<'a> {
+    counts: &'a Dispatching,
+    parent: (String, String),
+}
+
+impl<'a> Dispatched<'a> {
+    /// Counts one of `parent`; also how many were on their way before it.
+    fn new(counts: &'a Dispatching, parent: (String, String)) -> (Self, u64) {
+        let mut all = counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let n = all.entry(parent.clone()).or_default();
+        *n += 1;
+        let before = *n - 1;
+        drop(all);
+        (Self { counts, parent }, before)
+    }
+}
+
+impl Drop for Dispatched<'_> {
+    fn drop(&mut self) {
+        let mut all = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = all.get_mut(&self.parent) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.parent);
+            }
+        }
+    }
+}
+
+/// Refuses `request` when its parent has no room for another child, with
+/// `on_the_way` more than `state` has. The commit answers any other mistake, and
+/// a dispatch whose idempotency token a child has already.
+fn check_room(
+    state: &JobState,
+    parent: &Job,
+    request: &DispatchRequest,
+    on_the_way: u64,
+) -> Result<(), ApiError> {
+    let Err(full) = room_for_child(state, parent, on_the_way) else {
+        return Ok(());
+    };
+    let token = &request.idempotency_token;
+    let made = !token.is_empty()
+        && state
+            .children(&parent.namespace, &parent.id)
+            .any(|c| c.dispatch_idempotency_token == *token);
+    if made || dispatch_allowed(parent, request).is_err() {
+        return Ok(());
+    }
+    Err(ApiError::TooMany(full.to_string()))
+}
+
 /// Dispatches `request` from the job `job_id` in `namespace` and answers.
 async fn dispatched(
     api: &Api,
@@ -655,6 +724,15 @@ async fn dispatched(
     job_id: &str,
     request: DispatchRequest,
 ) -> Result<Response, ApiError> {
+    // Counted before the state is read: one that arrives there in between is
+    // counted twice, never missed.
+    let key = (namespace.to_owned(), job_id.to_owned());
+    let (_dispatched, on_the_way) = Dispatched::new(&api.dispatching, key);
+    let state = api.reader().snapshot();
+    if let Some(parent) = state.job(namespace, job_id) {
+        runtime::blocking(|| check_room(&state, parent, &request, on_the_way))?;
+    }
+    drop(state);
     let suffix: String = api.ids.generate().to_string().chars().take(8).collect();
     let eval_id = api.ids.generate().to_string();
     let written = api

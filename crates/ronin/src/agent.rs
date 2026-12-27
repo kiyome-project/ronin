@@ -614,6 +614,7 @@ impl Agent {
                 }) as Arc<dyn ClusterControl>
             }),
             job_max_count: args.job_max_count.unwrap_or(JOB_MAX_COUNT),
+            dispatching: ronin_http::Dispatching::default(),
         };
         let _ = methods.http.set(Local::new(api.clone()));
         let (stop, stopped) = oneshot::channel::<()>();

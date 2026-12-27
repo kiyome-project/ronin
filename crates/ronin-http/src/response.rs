@@ -80,6 +80,9 @@ pub enum ApiError {
     /// 500 with this text: the request was refused.
     #[error("{0}")]
     Refused(String),
+    /// 429 with this text: the job has all the children it may have.
+    #[error("{0}")]
+    TooMany(String),
     /// 503 with this text: the server has too much to do; nothing was written.
     #[error("{0}")]
     Busy(&'static str),
@@ -97,6 +100,7 @@ impl IntoResponse for ApiError {
                 known_leader,
                 ..
             } => (StatusCode::NOT_FOUND, Some((*index, *known_leader))),
+            Self::TooMany(_) => (StatusCode::TOO_MANY_REQUESTS, None),
             Self::Busy(_) => (StatusCode::SERVICE_UNAVAILABLE, None),
             Self::Invalid(_) | Self::Refused(_) | Self::Internal => {
                 (StatusCode::INTERNAL_SERVER_ERROR, None)
