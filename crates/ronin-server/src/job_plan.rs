@@ -39,11 +39,16 @@ pub fn plan_job(
     ids: &dyn IdGen,
 ) -> Result<JobPlanResponse, Unsupported> {
     let stored = state.job(&job.namespace, &job.id);
-    let mut planned = job.clone();
-    planned.version = match stored {
+    // The copy is made after this diff and dropped before the next: a diff can
+    // take several times the memory of its job.
+    let version = match stored {
         None => 0,
         Some(s) if job_diff(Some(s), job, None).r#type == DIFF_NONE => s.version,
         Some(s) => s.version + 1,
+    };
+    let planned = Job {
+        version,
+        ..job.clone()
     };
     let eval = Evaluation {
         id: ids.generate().to_string(),
@@ -57,6 +62,7 @@ pub fn plan_job(
         ..Default::default()
     };
     let (plan, outcome) = run_scheduler(state, region, &eval, Some(&planned), now, rng)?;
+    drop(planned);
     // Recorded without a `SnapshotIndex`.
     let blocked = blocked_eval(&eval, &outcome, &ids.generate().to_string(), 0, now);
     let job_modify_index = stored.map_or(0, |s| s.job_modify_index);

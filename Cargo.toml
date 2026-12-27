@@ -56,7 +56,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 rustix = { version = "1.1.6", features = ["fs"] }
 semver = "1.0.28"
 serde = { version = "1.0.230", features = ["derive", "rc"] }
-serde_json = "1.0.154"
+serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.11.1"
 tar = "0.4.46"
 thiserror = "2.0.21"

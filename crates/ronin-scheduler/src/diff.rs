@@ -1,6 +1,6 @@
 //! The `job plan` diff (SCH-006; scheduler plan Q55–Q60).
 //!
-//! Two jobs are compared in their wire form (`serde_json`), so field names
+//! Two jobs are compared in their wire form (JSON), so field names
 //! are wire keys. The docs show the shape only by samples (the recorded
 //! `plan-scale-up` fixture, the job API and `job plan` CLI docs); the
 //! general rules below are **provisional** until a protocol doc pins them:
@@ -30,8 +30,10 @@
 //!
 //! A registration makes this diff while its log entry is applied, on every
 //! server and at each replay, so no list costs the square of its length
-//! (request limits plan, Task 2).
+//! (request limits plan, Task 2). The wire form stays text, and only the level
+//! that is compared is parsed: as `Value`s two jobs of 2 MB took 900 MB.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -41,7 +43,8 @@ use ronin_structs::{
     TaskGroupDiff,
 };
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
+use serde_json::value::{RawValue, to_raw_value};
 
 /// Diff type: only the new side has it.
 pub const DIFF_ADDED: &str = "Added";
@@ -98,15 +101,15 @@ const SINGULAR: &[(&str, &str)] = &[
     ("ScalingPolicies", "ScalingPolicy"),
 ];
 
-/// The fields and objects in which `old` and `new` (JSON objects of a job,
-/// group or task; `None` for an absent side) differ, leaving out `skip`.
+/// The fields and objects in which `old` and `new` (a job, group or task;
+/// `None` for an absent side) differ, leaving out `skip`.
 #[must_use]
-pub fn diff_fields(
-    old: Option<&Value>,
-    new: Option<&Value>,
+pub fn diff_fields<T: Serialize>(
+    old: Option<&T>,
+    new: Option<&T>,
     skip: &[&str],
 ) -> (Vec<FieldDiff>, Vec<ObjectDiff>) {
-    walk(old, new, skip, true)
+    walk(wire(old).as_deref(), wire(new).as_deref(), skip, true)
 }
 
 /// `Edited` when anything differs, otherwise `None`.
@@ -131,7 +134,7 @@ pub fn job_diff(
 ) -> JobDiff {
     let mut skip = vec!["ID", "TaskGroups"];
     skip.extend(REGISTRATION_FIELDS);
-    let (fields, objects) = diff_fields(wire(old).as_ref(), wire(Some(new)).as_ref(), &skip);
+    let (fields, objects) = diff_fields(old, Some(new), &skip);
     let groups: Vec<TaskGroupDiff> = by_name(
         old.and_then(|j| j.task_groups.as_deref()),
         new.task_groups.as_deref(),
@@ -164,8 +167,7 @@ fn group_diff(
     new: Option<&TaskGroup>,
     planned: Option<&DesiredUpdates>,
 ) -> TaskGroupDiff {
-    let (mut fields, objects) =
-        diff_fields(wire(old).as_ref(), wire(new).as_ref(), &["Name", "Tasks"]);
+    let (mut fields, objects) = diff_fields(old, new, &["Name", "Tasks"]);
     for f in fields.iter_mut().filter(|f| f.name == "Count") {
         let count = |v: &str| v.parse::<i64>().unwrap_or(0);
         f.annotations = match count(&f.new).cmp(&count(&f.old)) {
@@ -206,7 +208,7 @@ fn group_diff(
 }
 
 fn task_diff(name: &str, old: Option<&Task>, new: Option<&Task>) -> TaskDiff {
-    let (fields, objects) = diff_fields(wire(old).as_ref(), wire(new).as_ref(), &["Name"]);
+    let (fields, objects) = diff_fields(old, new, &["Name"]);
     let r#type = side_type(old.is_some(), new.is_some(), &fields, &objects);
     let forced = match r#type.as_str() {
         DIFF_ADDED => Some(FORCES_CREATE),
@@ -224,8 +226,8 @@ fn task_diff(name: &str, old: Option<&Task>, new: Option<&Task>) -> TaskDiff {
 }
 
 /// The wire form of `v`.
-fn wire<T: Serialize>(v: Option<&T>) -> Option<Value> {
-    v.and_then(|v| serde_json::to_value(v).ok())
+fn wire<T: Serialize>(v: Option<&T>) -> Option<Box<RawValue>> {
+    v.and_then(|v| to_raw_value(v).ok())
 }
 
 /// The items of `old` and `new` paired by name, sorted by name; of several with
@@ -261,38 +263,58 @@ enum Kind<'a> {
     Scalar(String),
     Object,
     Scalars(Vec<String>),
-    Objects(&'a [Value]),
+    Objects(Vec<&'a RawValue>),
 }
 
 /// `""` and `[]` need no case: they give no field either.
-fn kind(v: Option<&Value>) -> Kind<'_> {
-    match v {
-        None | Some(Value::Null) => Kind::Absent,
-        Some(Value::Object(m)) if m.is_empty() => Kind::Absent,
-        Some(Value::Object(_)) => Kind::Object,
-        Some(Value::Array(a)) if a.iter().any(Value::is_object) => Kind::Objects(a),
-        Some(Value::Array(a)) => Kind::Scalars(a.iter().map(render).collect()),
-        Some(v) => Kind::Scalar(render(v)),
+fn kind(v: Option<&RawValue>) -> Kind<'_> {
+    let Some(v) = v else { return Kind::Absent };
+    match v.get() {
+        "null" | "{}" => Kind::Absent,
+        text if text.starts_with('{') => Kind::Object,
+        text if text.starts_with('[') => {
+            let items: Vec<&RawValue> = serde_json::from_str(text).unwrap_or_default();
+            if items.iter().any(|i| i.get().starts_with('{')) {
+                Kind::Objects(items)
+            } else {
+                Kind::Scalars(items.into_iter().map(render).collect())
+            }
+        }
+        _ => Kind::Scalar(render(v)),
     }
 }
 
 /// A scalar as text; anything else as compact JSON.
-fn render(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
+fn render(v: &RawValue) -> String {
+    match v.get() {
+        "null" => String::new(),
+        text => serde_json::from_str(text).unwrap_or_else(|_| text.to_owned()),
+    }
+}
+
+/// The members of a JSON object; none for anything else.
+fn members(v: Option<&RawValue>) -> BTreeMap<String, &RawValue> {
+    v.and_then(|v| serde_json::from_str(v.get()).ok())
+        .unwrap_or_default()
+}
+
+/// `v` with the members of each object in it sorted, so equal values have equal
+/// text. One too deep to read is a task's `Config`, which is sorted already.
+fn sorted(v: &RawValue) -> Cow<'_, str> {
+    let text = v.get();
+    match serde_json::from_str::<Value>(text).map(|v| v.to_string()) {
+        Ok(sorted) if sorted != text => Cow::Owned(sorted),
+        _ => Cow::Borrowed(text),
     }
 }
 
 fn walk(
-    old: Option<&Value>,
-    new: Option<&Value>,
+    old: Option<&RawValue>,
+    new: Option<&RawValue>,
     skip: &[&str],
     top: bool,
 ) -> (Vec<FieldDiff>, Vec<ObjectDiff>) {
-    let empty = Map::new();
-    let (old, new) = (as_map(old, &empty), as_map(new, &empty));
+    let (old, new) = (members(old), members(new));
     let mut keys: Vec<&String> = old.keys().chain(new.keys()).collect();
     keys.sort();
     keys.dedup();
@@ -301,8 +323,8 @@ fn walk(
     for key in keys.into_iter().filter(|k| !skip.contains(&k.as_str())) {
         entry(
             key,
-            old.get(key),
-            new.get(key),
+            old.get(key).copied(),
+            new.get(key).copied(),
             top,
             &mut fields,
             &mut objects,
@@ -316,22 +338,24 @@ fn walk(
 /// Adds what `key` contributes on both sides.
 fn entry(
     key: &str,
-    old: Option<&Value>,
-    new: Option<&Value>,
+    old: Option<&RawValue>,
+    new: Option<&RawValue>,
     top: bool,
     fields: &mut Vec<FieldDiff>,
     objects: &mut Vec<ObjectDiff>,
 ) {
     if FLAT_MAPS.contains(&key) {
-        // Anything but a map counts as an empty one.
-        let empty = Map::new();
-        let (o, n) = (as_map(old, &empty), as_map(new, &empty));
+        let (o, n) = (members(old), members(new));
         let mut names: Vec<&String> = o.keys().chain(n.keys()).collect();
         names.sort();
         names.dedup();
         for k in names {
-            let text = |m: &Map<String, Value>| m.get(k).map(render).unwrap_or_default();
-            fields.extend(field(&format!("{key}[{k}]"), &text(o), &text(n)));
+            let text = |v: Option<&&RawValue>| v.map(|v| render(v)).unwrap_or_default();
+            fields.extend(field(
+                &format!("{key}[{k}]"),
+                &text(o.get(k)),
+                &text(n.get(k)),
+            ));
         }
         return;
     }
@@ -383,7 +407,7 @@ fn field(name: &str, old: &str, new: &str) -> Option<FieldDiff> {
 }
 
 /// The object `name` of `old` and `new`; `None` when unchanged.
-fn object(name: &str, old: Option<&Value>, new: Option<&Value>) -> Option<ObjectDiff> {
+fn object(name: &str, old: Option<&RawValue>, new: Option<&RawValue>) -> Option<ObjectDiff> {
     let (fields, objects) = walk(old, new, &[], false);
     let r#type = side_type(old.is_some(), new.is_some(), &fields, &objects);
     (r#type != DIFF_NONE).then(|| ObjectDiff {
@@ -424,15 +448,21 @@ fn scalar_set(name: &str, old: &[String], new: &[String]) -> Option<ObjectDiff> 
 
 /// One object per element only one side has; equal ones match one to one, the
 /// first ones first.
-fn object_list(name: &str, old: &[Value], new: &[Value]) -> Vec<ObjectDiff> {
+fn object_list(name: &str, old: &[&RawValue], new: &[&RawValue]) -> Vec<ObjectDiff> {
+    if old.is_empty() || new.is_empty() {
+        // Nothing can match, and the sorting takes long.
+        let old = old.iter().filter_map(|o| object(name, Some(o), None));
+        let new = new.iter().filter_map(|n| object(name, None, Some(n)));
+        return old.chain(new).collect();
+    }
     // Of each value: how many of `new` have no match yet, and how many have.
-    let mut counts = HashMap::<&Value, (usize, usize)>::new();
+    let mut counts = HashMap::<Cow<'_, str>, (usize, usize)>::new();
     for n in new {
-        counts.entry(n).or_default().0 += 1;
+        counts.entry(sorted(n)).or_default().0 += 1;
     }
     let mut out = Vec::new();
     for o in old {
-        match counts.get_mut(o) {
+        match counts.get_mut(&sorted(o)) {
             Some((free, matched)) if *free > 0 => {
                 *free -= 1;
                 *matched += 1;
@@ -441,7 +471,7 @@ fn object_list(name: &str, old: &[Value], new: &[Value]) -> Vec<ObjectDiff> {
         }
     }
     for n in new {
-        match counts.get_mut(n) {
+        match counts.get_mut(&sorted(n)) {
             Some((_, matched)) if *matched > 0 => *matched -= 1,
             _ => out.extend(object(name, None, Some(n))),
         }
@@ -475,20 +505,15 @@ fn scalars_of(k: Kind<'_>) -> Vec<String> {
     }
 }
 
-fn objects_of<'a>(k: &Kind<'a>) -> &'a [Value] {
+fn objects_of<'a, 'v>(k: &'a Kind<'v>) -> &'a [&'v RawValue] {
     match k {
         Kind::Objects(l) => l,
         _ => &[],
     }
 }
 
-fn as_map<'a>(v: Option<&'a Value>, empty: &'a Map<String, Value>) -> &'a Map<String, Value> {
-    match v {
-        Some(Value::Object(m)) => m,
-        _ => empty,
-    }
-}
-
-fn non_empty<T>(v: Vec<T>) -> Option<Vec<T>> {
+/// `v` without spare room, which is most of a list of one field.
+fn non_empty<T>(mut v: Vec<T>) -> Option<Vec<T>> {
+    v.shrink_to_fit();
     (!v.is_empty()).then_some(v)
 }

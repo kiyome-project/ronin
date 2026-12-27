@@ -12,7 +12,7 @@
 use ronin_scheduler::diff::{
     DIFF_ADDED, DIFF_DELETED, DIFF_EDITED, DIFF_NONE, diff_fields, diff_type,
 };
-use ronin_structs::{FieldDiff, ObjectDiff};
+use ronin_structs::{FieldDiff, ObjectDiff, Task};
 use serde_json::{Value, json};
 
 fn field(kind: &str, name: &str, old: &str, new: &str) -> FieldDiff {
@@ -881,4 +881,52 @@ fn changed_blocks_keep_their_order() {
     for _ in 0..3 {
         assert_eq!(diff_fields(Some(&old), Some(&new), &[]).1, objects);
     }
+}
+
+// req: SCH-006 (Q56: an element is equal whatever the order of its members)
+#[test]
+fn elements_match_in_any_order_of_their_members() {
+    let task = |meta: &str| -> Task {
+        let services = format!(r#"{{"Name": "s", "Meta": {{{meta}}}}}"#);
+        serde_json::from_str(&format!(r#"{{"Services": [{services}]}}"#)).unwrap()
+    };
+    let (one, other) = (task(r#""a": "1", "b": "2""#), task(r#""b": "2", "a": "1""#));
+    assert_ne!(
+        serde_json::to_string(&one).unwrap(),
+        serde_json::to_string(&other).unwrap()
+    );
+    assert_eq!(diff_fields(Some(&one), Some(&other), &[]), (vec![], vec![]));
+    let (_, objects) = diff_fields(Some(&one), Some(&task(r#""a": "1""#)), &[]);
+    assert_eq!(objects.len(), 2);
+}
+
+// req: SCH-006 (a job of the state may nest deeper than a JSON reader goes)
+#[test]
+fn deep_elements_match_too() {
+    let deep = (0..200).fold(json!(1), |v, _| json!({"a": v}));
+    let (one, both) = (
+        json!({"l": [deep]}),
+        json!({"l": [{"b": 2}, deep, {"b": 2}]}),
+    );
+    let (fields, objects) = diff_fields(Some(&one), Some(&both), &[]);
+    assert!(fields.is_empty());
+    assert_eq!(objects.len(), 2);
+    let (_, objects) = diff_fields(None, Some(&one), &[]);
+    let text = serde_json::to_string(&objects).unwrap();
+    assert_eq!(text.matches(r#""Name":"a""#).count(), 200);
+}
+
+// req: SCH-006 (Q55: a value is its text, not its JSON)
+#[test]
+fn escaped_text_is_shown_as_it_is() {
+    assert_eq!(
+        fields_of(
+            &json!({}),
+            &json!({"Meta": {"a\"b": "c\nd"}, "User": "\u{e9}\\\u{1}"})
+        ),
+        [
+            field(DIFF_ADDED, "Meta[a\"b]", "", "c\nd"),
+            field(DIFF_ADDED, "User", "", "\u{e9}\\\u{1}"),
+        ]
+    );
 }

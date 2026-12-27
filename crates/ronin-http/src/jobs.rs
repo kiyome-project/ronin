@@ -132,7 +132,7 @@ pub(crate) fn problems_of(api: &Api, job: &Job) -> Vec<Problem> {
 /// The job is canonicalized (its namespace per [`submitted_job`]: an
 /// explicit query wins, else the body's, else the default; plan Q84) and
 /// validated first; plans take turns, from the parse on, since each holds its
-/// job several times over ([`plan_turn`]), and scheduling runs on a blocking
+/// job several times over ([`plan_turn`]), and all of it runs on a blocking
 /// thread; see the module
 /// docs of [`crate::response`] for the error answers. The namespace need
 /// not exist: a plan writes nothing (provisional).
@@ -149,21 +149,23 @@ pub async fn plan(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let turn = plan_turn().await?;
-    let bad_body = || ApiError::BadRequest(ERR_BAD_BODY.to_owned());
-    let request: PlanBody = serde_json::from_slice(&body).map_err(|_| bad_body())?;
-    let job = submitted_job(request.job, scope, &given, &api.region)?;
-    if job.id != job_id {
-        return Err(ApiError::BadRequest(PLAN_ID_MISMATCH.to_owned()));
-    }
-    let problems = problems_of(&api, &job);
-    if !problems.is_empty() {
-        return Err(ApiError::Invalid(problems));
-    }
-    let now = i64::try_from(api.clock.now().as_nanosecond()).unwrap_or(i64::MAX);
-    // Scheduling is CPU-bound: off the async workers.
+    // Reading a large body and scheduling are CPU-bound: off the async workers.
+    // Both on one thread, whose allocator uses the memory of the one again for
+    // the other.
     tokio::task::spawn_blocking(move || {
         // Its turn lasts as long as the work, also when the request is gone.
         let _turn = turn;
+        let bad_body = || ApiError::BadRequest(ERR_BAD_BODY.to_owned());
+        let request: PlanBody = serde_json::from_slice(&body).map_err(|_| bad_body())?;
+        let job = submitted_job(request.job, scope, &given, &api.region)?;
+        if job.id != job_id {
+            return Err(ApiError::BadRequest(PLAN_ID_MISMATCH.to_owned()));
+        }
+        let problems = problems_of(&api, &job);
+        if !problems.is_empty() {
+            return Err(ApiError::Invalid(problems));
+        }
+        let now = i64::try_from(api.clock.now().as_nanosecond()).unwrap_or(i64::MAX);
         let state = api.reader().snapshot();
         let planned = plan_job(
             &state,
@@ -174,6 +176,7 @@ pub async fn plan(
             &*api.rng,
             &*api.ids,
         )?;
+        drop(job);
         Ok(with_index(api.answers.json(&planned)?, planned.index))
     })
     .await?
