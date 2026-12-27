@@ -76,6 +76,26 @@ fn regexp_matches_and_invalid_patterns_fail() {
     assert_eq!(m.cached_patterns(), 3);
 }
 
+// req: SCH-002, ARC-6 (request limits plan, Task 2: at most 100 compiled
+// patterns are kept, whether they stand in the job or come from a node; one
+// more is still read right, each time)
+#[test]
+fn at_most_100_patterns_are_kept() {
+    let mut m = Matcher::default();
+    for _ in 0..2 {
+        for i in 0..150 {
+            let text = format!("v{i}");
+            let pattern = format!("^v{i}$");
+            let n = node(&[("x", &text), ("p", &pattern)]);
+            assert!(m.matches(&c("${attr.x}", "regexp", &pattern), &n, "global"));
+            assert!(m.matches(&c("${attr.x}", "regexp", "${attr.p}"), &n, "global"));
+            assert!(!m.matches(&c("w", "regexp", &pattern), &n, "global"));
+            assert!(m.cached_patterns() <= 100, "{i}");
+        }
+    }
+    assert_eq!(m.cached_patterns(), 100);
+}
+
 // req: SCH-002, ARC-6 (request limits, Task 6: a pattern reads as Go's
 // `regexp` does, as in a filter; one that a filter has no room for still
 // matches, and one that would take long to compile matches nothing)

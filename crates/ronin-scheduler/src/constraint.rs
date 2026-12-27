@@ -34,10 +34,16 @@ use crate::version::VersionReq;
 /// matches no node any more, which stops the allocations of a system job.
 const REGEX_SIZE: usize = 10 << 20;
 
-/// Checks constraints against nodes, compiling each pattern once.
+/// The most compiled patterns that are kept, so that they take at most 1 GiB
+/// (request limits plan, Q2).
+const MAX_PATTERNS: usize = 100;
+
+/// Checks constraints against nodes, compiling each pattern once, but those
+/// behind the first [`MAX_PATTERNS`] at each use.
 #[derive(Debug, Default)]
 pub struct Matcher {
-    /// Pattern → compiled regex (`None` when it does not compile).
+    /// Pattern → compiled regex (`None` when it does not compile), at most
+    /// [`MAX_PATTERNS`].
     patterns: HashMap<String, Option<Regex>>,
     /// (`semver`?, requirement) → parsed requirement (`None` when it does
     /// not parse).
@@ -88,9 +94,7 @@ impl Matcher {
             ">=" => order(left, right).is_ge(),
             "<" => order(left, right).is_lt(),
             "<=" => order(left, right).is_le(),
-            "regexp" => self
-                .regex(right)
-                .is_some_and(|re| re.is_match(left.as_bytes())),
+            "regexp" => self.is_match(right, left),
             "version" => self
                 .version(false, right)
                 .is_some_and(|req| req.matches(left)),
@@ -109,7 +113,7 @@ impl Matcher {
         }
     }
 
-    /// The number of distinct patterns compiled so far.
+    /// The number of compiled patterns that are kept.
     #[must_use]
     pub fn cached_patterns(&self) -> usize {
         self.patterns.len()
@@ -134,11 +138,18 @@ impl Matcher {
             .as_ref()
     }
 
-    fn regex(&mut self, pattern: &str) -> Option<&Regex> {
-        self.patterns
-            .entry(pattern.to_owned())
-            .or_insert_with(|| filter::compile(pattern, REGEX_SIZE).ok())
-            .as_ref()
+    fn is_match(&mut self, pattern: &str, text: &str) -> bool {
+        let matches =
+            |re: &Option<Regex>| re.as_ref().is_some_and(|re| re.is_match(text.as_bytes()));
+        if let Some(re) = self.patterns.get(pattern) {
+            return matches(re);
+        }
+        let re = filter::compile(pattern, REGEX_SIZE).ok();
+        let found = matches(&re);
+        if self.patterns.len() < MAX_PATTERNS {
+            self.patterns.insert(pattern.to_owned(), re);
+        }
+        found
     }
 }
 
