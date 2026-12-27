@@ -1,12 +1,12 @@
 #!/bin/sh
 # What small requests cost a ronin agent in memory and time (request limits
-# plan, Tasks 1 and 6). Each case runs against a fresh `ronin agent -dev` on
+# plan, Tasks 1, 2 and 6). Each case runs against a fresh `ronin agent -dev` on
 # loopback, sizes going up; a series ends when the agent was killed or went
 # over 3 GiB. Prints a Markdown table.
 #   ./dev cargo build --release --locked --package ronin
 #   MEMORY=4g ./dev devenv/scripts/limits-measure.sh [CASE...]
 # Cases (default all): empty-tasks validate-update plan-count defaults
-# object-sizes children honest-save
+# object-sizes children honest-save lists
 #
 # MB are 10^6 bytes. "Before" and "after" are VmRSS, "peak" is VmHWM, the
 # kernel's own high-water mark, reset before each request through clear_refs.
@@ -22,7 +22,7 @@ bin="${CARGO_TARGET_DIR:-target}/release/ronin"
     echo "limits-measure: no $bin: ./dev cargo build --release --locked --package ronin" >&2
     exit 1
 }
-[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save
+[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save lists
 python3 -I - "$bin" "$@" <<'PY'
 import gzip, hashlib, http.client, io, json, subprocess, sys, tarfile, tempfile, time
 
@@ -277,6 +277,27 @@ def children():
             [("PUT", "/v1/jobs", as_json({"Job": parent}))] + [("PUT", "/v1/job/parent/dispatch", b"{}")] * 200)
 
 
+def lists():
+    """As many objects in lists as a job may have, 100 000 with its group and
+    its task, and the diff of two such jobs, which a registration makes too."""
+    n = 99_998
+    services = job("l", [{"Name": "g", "Tasks": [{**task("t"), "Services": [{}] * n}]}])
+    constraints = lambda items: job("l", [{"Name": "g", "Tasks": [task("t")]}], Constraints=items)
+    digits = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    number = lambda i: digits[i // 3844] + digits[i // 62 % 62] + digits[i % 62]
+    alike = constraints([{}] * n)
+    for what, body in (("Services", services), ("Constraints", alike)):
+        series([(f"validate, {n} {what}, all {{}}", "PUT", "/v1/validate/job", as_json({"Job": body})),
+                (f"plan with Diff, {n} {what}, all {{}}", "PUT", "/v1/job/l/plan", as_json({"Job": body, "Diff": True}))])
+    first, second = (constraints([{key: number(i)} for i in range(n)]) for key in ("LTarget", "RTarget"))
+    for what, one, other in (("the same", alike, alike), ("different", first, second)):
+        with Agent() as agent:
+            measure(agent, f"register, {n} Constraints", "PUT", "/v1/jobs", as_json({"Job": one}))
+            agent.settle()
+            measure(agent, f"plan with Diff, {what} {n} Constraints", "PUT", "/v1/job/l/plan", as_json({"Job": other, "Diff": True}))
+            measure(agent, f"register, {what} {n} Constraints", "PUT", "/v1/jobs", as_json({"Job": other}))
+
+
 def honest_save():
     """10 000 copies of the capture's job `features`, with 3 allocations each."""
     capture = list(records(state_bin(open(CAPTURE, "rb").read())))
@@ -310,7 +331,8 @@ def honest_save():
 
 
 ALL = {"empty-tasks": empty_tasks, "validate-update": validate_update, "plan-count": plan_count, "defaults": defaults,
-       "object-sizes": object_sizes, "children": children, "honest-save": honest_save}
+       "object-sizes": object_sizes, "children": children, "honest-save": honest_save,
+       "lists": lists}
 unknown = [c for c in CASES if c not in ALL]
 if unknown:
     sys.exit(f"no such case: {unknown}")

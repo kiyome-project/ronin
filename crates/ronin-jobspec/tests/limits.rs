@@ -9,7 +9,7 @@
 
 use ronin_jobspec::canonical::canonicalize;
 use ronin_jobspec::limits::{
-    MAX_COPIES, MAX_GROUPS, MAX_NAME, MAX_PATTERNS, MAX_TASKS, check_count, check_job, check_shape,
+    MAX_COPIES, MAX_GROUPS, MAX_NAME, MAX_OBJECTS, MAX_TASKS, check_count, check_job, check_shape,
     check_total,
 };
 use ronin_jobspec::validate::Problem;
@@ -58,26 +58,27 @@ fn a_job_has_at_most_10000_tasks() {
     );
 }
 
-// req: JS-004 (Q2: at most 1024 bytes for the job's ID, name and namespace and
-// for a group's and a task's name; the text does not repeat the name)
+// req: JS-004 (Q2: at most 1024 bytes for the job's ID, name, namespace and type
+// and for a group's and a task's name; the text does not repeat the name)
 #[test]
 fn a_name_has_at_most_1024_bytes() {
     assert_eq!(MAX_NAME, 1024);
-    let named = |id: &str, name: &str, ns: &str, group: &str, task: &str| {
+    let named = |id: &str, name: &str, ns: &str, kind: &str, group: &str, task: &str| {
         job(
-            &json!({"ID": id, "Name": name, "Namespace": ns, "TaskGroups": [
+            &json!({"ID": id, "Name": name, "Namespace": ns, "Type": kind, "TaskGroups": [
                 {"Name": "g"}, {"Name": group, "Tasks": [{"Name": "t"}, {"Name": task}]},
             ]}),
         )
     };
     let (most, over) = ("é".repeat(512), "x".repeat(1025));
-    assert_eq!(named(&most, &most, &most, &most, &most), Ok(()));
+    assert_eq!(named(&most, &most, &most, &most, &most, &most), Ok(()));
     for (what, got) in [
-        ("job's ID", named(&over, "j", "n", "g", "t")),
-        ("job's name", named("j", &over, "n", "g", "t")),
-        ("job's namespace", named("j", "j", &over, "g", "t")),
-        ("task group's name", named("j", "j", "n", &over, "t")),
-        ("task's name", named("j", "j", "n", "g", &over)),
+        ("job's ID", named(&over, "j", "n", "y", "g", "t")),
+        ("job's name", named("j", &over, "n", "y", "g", "t")),
+        ("job's namespace", named("j", "j", &over, "y", "g", "t")),
+        ("job's type", named("j", "j", "n", &over, "g", "t")),
+        ("task group's name", named("j", "j", "n", "y", &over, "t")),
+        ("task's name", named("j", "j", "n", "y", "g", &over)),
     ] {
         assert_eq!(
             got,
@@ -173,60 +174,33 @@ fn honest_large_jobs_pass() {
     assert_eq!(job(&large), Ok(()));
 }
 
-// req: JS-004 (Q2: at most 100 different patterns that the scheduler compiles,
-// wherever they stand; other operands and equal patterns do not count)
+// req: JS-004 (Q2: at most 100 000 objects in lists over the whole job, at any
+// depth; a task's `Config` is the driver's and does not count, nor do scalars; an
+// array counts, since the decoder reads it as an object)
 #[test]
-fn a_job_has_at_most_100_patterns() {
-    assert_eq!(MAX_PATTERNS, 100);
-    let rules = |kind: &str, from: usize, n: usize| {
-        let rule = |i| json!({"LTarget": "${attr.a}", "Operand": kind, "RTarget": format!("p{i}")});
-        Value::Array((from..from + n).map(rule).collect())
-    };
-    // 16 patterns in each of the first six places, 4 in the last.
-    let mut raw = json!({
-        "Constraints": rules("regexp", 0, 16),
-        "Affinities": rules("regexp", 16, 16),
-        "TaskGroups": [{"Name": "a"}, {
-            "Name": "g",
-            "Constraints": rules("regexp", 32, 16),
-            "Affinities": rules("regexp", 48, 16),
-            "Tasks": [{"Name": "a"}, {
-                "Name": "t",
-                "Constraints": rules("regexp", 64, 16),
-                "Affinities": rules("regexp", 80, 16),
-                "Resources": {"Devices": [{"Name": "a"}, {
-                    "Name": "d",
-                    "Constraints": rules("regexp", 96, 4),
-                    // The scheduler does not read these.
-                    "Affinities": rules("regexp", 200, 50),
-                }]},
+fn a_job_has_at_most_100000_objects_in_lists() {
+    assert_eq!(MAX_OBJECTS, 100_000);
+    let raw = |n: usize| {
+        json!({
+            "Constraints": times(n, &json!({})),
+            "Datacenters": times(500, &json!("dc")),
+            "Update": {"x": times(10, &json!([]))},
+            "TaskGroups": [{}, {
+                "Constraints": times(20, &json!({})),
+                "Tasks": [{}, {
+                    "Services": [{"Checks": times(30, &json!({}))}],
+                    "Config": {"Constraints": times(500, &json!({}))},
+                }],
             }],
-        }],
-    });
-    assert_eq!(job(&raw), Ok(()));
-    raw["TaskGroups"][0]["Constraints"] = rules("=", 300, 200);
-    raw["TaskGroups"][0]["Affinities"] = rules("regexp", 0, 100);
-    assert_eq!(job(&raw), Ok(()));
-    for place in [
-        "/Constraints/0",
-        "/Affinities/0",
-        "/TaskGroups/1/Constraints/0",
-        "/TaskGroups/1/Affinities/0",
-        "/TaskGroups/1/Tasks/1/Constraints/0",
-        "/TaskGroups/1/Tasks/1/Affinities/0",
-        "/TaskGroups/1/Tasks/1/Resources/Devices/1/Constraints/0",
-    ] {
-        let mut one_more = raw.clone();
-        one_more.pointer_mut(place).unwrap()["RTarget"] = json!("another");
-        assert_eq!(
-            job(&one_more),
-            Err(
-                "job has 101 different regexp patterns, more than the 100 this server accepts"
-                    .to_owned()
-            ),
-            "{place}"
-        );
-    }
+        })
+    };
+    // Beside the constraints: 10, 2 groups, 20, 2 tasks, a service and 30.
+    let most = 100_000 - 65;
+    assert_eq!(check_shape(&raw(most)), Ok(()));
+    assert_eq!(
+        refused(&raw(most + 1)),
+        "job has 100001 objects in its lists, more than the 100000 this server accepts"
+    );
 }
 
 // req: JS-004 (`null` and wrong types pass: the decoder answers for them as

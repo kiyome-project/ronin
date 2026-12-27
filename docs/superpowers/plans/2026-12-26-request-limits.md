@@ -57,6 +57,21 @@ In a container of 1 GiB the first restore of (e) passes (peak 931) and the secon
 | (c) | the same, `Count` 50 000 | 166 B | 15 | 28 | 0.03 s |
 | (c) | `plan`, group name of 1024 bytes, `Count` 50 000 | 1.2 KB | 15 | 179 | 0.11 s |
 
+Lists at the limit of 100 000 objects in a job, one group and one task among them (case `lists`; each block one agent; no node):
+
+| Request | Sent | Before | Peak | Time |
+|---|---|---|---|---|
+| `validate`, `Services` of `{}` | 300 KB | 17 | 82 | 0.03 s |
+| `plan` with `Diff` of the same, an answer of 15 MB | 300 KB | 16 | 574 | 0.63 s |
+| `validate`, `Constraints` of `{}` | 300 KB | 17 | 31 | 0.01 s |
+| `plan` with `Diff` of the same, an answer of 7 MB | 300 KB | 17 | 143 | 0.14 s |
+| register `Constraints` of `{}` | 300 KB | 16 | 52 | 0.03 s |
+| `plan` with `Diff` of the same job again | 300 KB | 63 | 237 | 0.21 s |
+| register the same job again | 300 KB | 237 | 399 | 0.16 s |
+| register different `Constraints` | 1.8 MB | 16 | 173 | 0.13 s |
+| `plan` with `Diff` of others, an answer of 28 MB | 1.8 MB | 193 | 694 | 0.64 s |
+| register those others | 1.8 MB | 674 | 1045 | 0.35 s |
+
 What the codec charges for the saves of Task 1 (kiyome-crates v0.16.0), and for shapes made in a test:
 
 | Save | `state.bin` | Charged | Times |
@@ -119,7 +134,7 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
   - *After Task 2:* stands. The scale of a job that is over the limit already is refused only when it raises its group's count. `Api::job_max_count` and `AgentArgs::job_max_count` carry the value, but nothing reads a configuration file yet (`-config` is refused), so no operator can set it.
 - **Q2. The shape of a job**, checked on the submitted JSON before any default is filled, in `submitted_job`, so for register, plan and validate: at most 1000 groups; at most 10 000 tasks over all groups; at most 1024 bytes for the job's ID, name and namespace and for a group's and a task's name; at most 16 MiB of copies (size of the job's `Update` × groups, plus size of each group's `RestartPolicy` × its tasks). At most 100 different `regexp` patterns in a job, since the scheduler keeps each compiled, up to 10 MiB, for as long as it evaluates the job. `id_prefix_template` of a dispatch: 1024 bytes. A recorded limit of the reference that is lower wins.
   - *After Task 1:* all values stand, and all are deviations: the reference accepts 4096 bytes for a job's ID and a group's and a task's name (the job's name was as long as its ID), 1001 groups and a prefix of 1024 bytes. The namespace is another matter: the reference limits a namespace's name to 128 characters (`namespaces` recording), so no longer one can exist. At one limit at a time (all of them together were not measured) a request costs about 55 MB (10 000 tasks), 25 MB (16 MiB of copies, 1.6 times their size) or 165 MB (`Count` 50 000 with a name of 1024 bytes). Not bounded by them: repeated evaluates of a job of 1000 groups, 3.9 MB each on the agent that took them. Of that 1.8 MB is there after a restore; what holds the rest, and whether GC frees it, was not measured.
-  - *After Task 2:* the values stand. The names and the patterns are checked on the decoded job (`check_job`), not on the JSON: by then its size is bounded, and it needs no second reading of every type. The 16 MiB count what a copy takes in memory, not the length of its JSON: a list of `{"a":0}` takes about 90 times its text. An array where a job, a group or a task belongs is a 400 too, since the decoder takes its items for the fields in their order. The patterns are those the scheduler reads: `regexp` in constraints and affinities of the job, its groups and its tasks, and in the constraints of their devices. Not bounded: other lists of small objects inside a task, such as `Services` of `{}`, which should grow as the empty tasks of (9) did (not measured), up to what a body of 2 MiB holds. That body limit was there before; with it the honest job of the Review Focus can have no 10 KB of configuration in each of its 5000 tasks: that is a 413, before this task too. The test has 200 bytes in each.
+  - *After Task 2:* the values stand. The names and the patterns are checked on the decoded job (`check_job`), not on the JSON: by then its size is bounded, and it needs no second reading of every type. The 16 MiB count what a copy takes in memory, not the length of its JSON: a list of `{"a":0}` takes about 90 times its text. An array where a job, a group or a task belongs is a 400 too, since the decoder takes its items for the fields in their order. *After its review:* there is no limit on the patterns of a job any more; the scheduler keeps at most 100 compiled ones instead, which also covers patterns that come from node attributes, and compiles any further one at each use. The type of a job has the 1024 bytes too, since its error repeats it. New: at most 100 000 objects in the lists of a job, groups and tasks included, without what is in a task's `Config`. A registration makes the diff with the stored job while its entry is applied, so the diff no longer costs the square of a list's length, for a job over the limits in the log neither. A body can have 2 MiB. That body limit was there before; with it the honest job of the Review Focus can have no 10 KB of configuration in each of its 5000 tasks: that is a 413, before this task too. The test has 200 bytes in each.
 - **Q3. Answers of Q2:** 400 with a plain text that names the limit and the value, for example `job has 1001 task groups, more than the 1000 this server accepts`.
   - *After Task 1:* stands, for the limits of Q2 only. Q1 has the recorded answers.
 - **Q4. Plans take turns**, half the cores at once like filters, with a wait of 10 s, then 503.

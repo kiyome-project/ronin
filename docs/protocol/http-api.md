@@ -470,12 +470,18 @@ What a request may grow to. `job_max_count` is Nomad's, with the recorded answer
 | The count of a scaled `system` job | 1 | 400 `jobs of type "system" can only be scaled between 0 and 1`, before the total count | Nomad's (`job-limits` `scale-system-*`) |
 | Task groups in a job | 1000 | 400 `job has 1001 task groups, more than the 1000 this server accepts` | `{}` becomes a whole group with its defaults |
 | Tasks in a job, over all groups | 10 000 | 400 `job has 10001 tasks, more than the 10000 this server accepts` | the same for a task: 600 000 of them, 1.8 MB, took 3.1 GB |
-| Bytes in a job's ID, name and namespace, in a group's name and in a task's | 1024 each | 400 `a job's ID has 1025 bytes, more than the 1024 this server accepts`; or `a job's name`, `a job's namespace`, `a task group's name`, `a task's name` | they are repeated for each allocation and evaluation. The reference takes 4096 bytes (`job-limits-deviations`) |
+| Bytes in a job's ID, name, namespace and type, in a group's name and in a task's | 1024 each | 400 `a job's ID has 1025 bytes, more than the 1024 this server accepts`; or `a job's name`, `a job's namespace`, `a job's type`, `a task group's name`, `a task's name` | they are repeated for each allocation and evaluation. The reference takes 4096 bytes (`job-limits-deviations`) |
 | Copies of a job's `Update`, one for each group, and of a group's `RestartPolicy`, one for each of its tasks | 16 MiB together, as they lie in memory: at least 32 bytes for each value, and 640 for each six members of an object | 400 `job has <n> bytes in the copies of its Update and RestartPolicy blocks, more than the 16777216 this server accepts` | 160 KB of `Update` in 1000 groups are 160 MB |
-| Different `regexp` patterns in a job's constraints and affinities, its groups', its tasks' and the constraints of their devices | 100 | 400 `job has 101 different regexp patterns, more than the 100 this server accepts` | the scheduler keeps each compiled, in up to 10 MiB |
+| Objects in the lists of a job, its groups and tasks among them, at any depth, but without what is in its tasks' `Config` | 100 000 | 400 `job has 100001 objects in its lists, more than the 100000 this server accepts` | `{}` becomes a whole object with its defaults, and a registration compares the lists with those of the stored job while its log entry is applied |
 | An array where a job, a task group or a task belongs | none | 400 `a job, a task group or a task is an array, not an object` | the limits above would not see what is in it |
 | Job plans at once, on one server | half the cores of its machine, at least one; another one waits up to 10 s for its turn | 503 `too many job plans at once; no turn within 10s` | a plan holds its job several times over, and takes a core |
 | A pattern of a job's `regexp` constraint | 10 MiB compiled, and the work of a filter's patterns, about 16 wide classes or 16 KiB ("A filter that takes long") | none: it matches no node, in a stored job too | the time and the memory to compile it |
+| Compiled patterns that an evaluation keeps | 100, the first ones it uses | none: a further one is compiled again at each use | 100 of them take up to 1 GiB. Patterns can come from node attributes too |
+
+What stays unlimited:
+- *Within a body of 2 MiB:* lists of strings, maps such as `Meta`, `Env` and `Volumes`, and a task's `Config`. They take memory in proportion to what is sent.
+- *The warnings of a registration:* one line for each task and each group that has services but no `ShutdownDelay`, so up to 11 000 lines, each with the names of its task and its group.
+- *The number of patterns in a job.* One with more than 100 of them makes its evaluations slower, for each node that is looked at.
 
 See "Snapshot, Raft and autopilot" for what the limits of a restore do not hold for.
 

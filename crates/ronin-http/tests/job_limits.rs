@@ -10,6 +10,8 @@
 
 mod common;
 
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -116,6 +118,56 @@ async fn plans_take_turns() {
     }
 }
 
+/// IDs that a plan has to wait for: it says that it began, then waits for a word
+/// or the end of the channel. `true` gives it an ID, `false` a panic.
+#[derive(Debug)]
+struct Gate(Mutex<Sender<()>>, Mutex<Receiver<bool>>);
+
+impl kiyome_core::IdGen for Gate {
+    fn generate(&self) -> uuid::Uuid {
+        self.0.lock().unwrap().send(()).unwrap();
+        let go = self.1.lock().unwrap().recv().unwrap();
+        assert!(go, "a panic in a plan");
+        uuid::Uuid::nil()
+    }
+}
+
+// req: SCH-006, API-003 (Q4: a turn lasts as long as the plan's work, also when
+// its client has gone, and comes back after it, also after a panic)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_comes_back() {
+    let mut held = Vec::new();
+    for _ in 1..(std::thread::available_parallelism().unwrap().get() / 2).max(1) {
+        held.push(plan_turn().await.unwrap());
+    }
+    let free = async || {
+        let turn = tokio::time::timeout(Duration::from_secs(5), plan_turn()).await;
+        turn.expect("the turn comes back").unwrap();
+    };
+    for (gone, go) in [(false, false), (true, true), (true, false)] {
+        let (begin, began) = channel();
+        let (go_on, wait) = channel();
+        let (mut api, _log) = writable_api();
+        api.ids = Arc::new(Gate(Mutex::new(begin), Mutex::new(wait)));
+        // Without a node it draws an ID for the blocked evaluation.
+        let body = job("batch", &[("g", 1)]);
+        let plan = tokio::spawn(async move { put(&api, "/v1/job/j/plan", &body).await });
+        tokio::task::spawn_blocking(move || began.recv().unwrap())
+            .await
+            .unwrap();
+        if gone {
+            plan.abort();
+        }
+        let early = tokio::time::timeout(Duration::from_millis(100), plan_turn()).await;
+        assert!(early.is_err(), "the work still has its turn");
+        go_on.send(go).unwrap();
+        free().await;
+        if !gone {
+            assert_eq!(plan.await.unwrap(), (500, "internal error".to_owned()));
+        }
+    }
+}
+
 /// A registration of `j`, a job of `kind` with a group for each of `groups`:
 /// its name and its count.
 fn job(kind: &str, groups: &[(&str, i64)]) -> Value {
@@ -177,7 +229,6 @@ async fn a_job_that_grows_too_large_is_a_400() {
     let empty = |n: usize| Value::Array(vec![json!({}); n]);
     let mut copies = with("TaskGroups", empty(1000));
     copies["Job"]["Update"] = json!({"HealthCheck": "x".repeat(160_000)});
-    let patterns = (0..101).map(|i| json!({"Operand": "regexp", "RTarget": format!("p{i}")}));
     for (body, want) in [
         (
             with("TaskGroups", empty(1001)),
@@ -197,8 +248,8 @@ async fn a_job_that_grows_too_large_is_a_400() {
              more than the 16777216 this server accepts",
         ),
         (
-            with("Constraints", patterns.collect()),
-            "job has 101 different regexp patterns, more than the 100 this server accepts",
+            with("Constraints", empty(99_999)),
+            "job has 100001 objects in its lists, more than the 100000 this server accepts",
         ),
     ] {
         for uri in ROUTES {
@@ -365,8 +416,7 @@ async fn a_stored_job_over_the_limits_still_works() {
     groups.extend((0..1000).map(|g| json!({"Name": format!("{g}"), "Count": 0})));
     groups[2]["Name"] = json!("n".repeat(4096));
     groups[2]["Tasks"] = Value::Array(vec![json!({"Name": "t", "Driver": "raw_exec"}); 10_001]);
-    let patterns = (0..101).map(|i| json!({"Operand": "regexp", "RTarget": format!("p{i}")}));
-    body["Job"]["Constraints"] = patterns.collect();
+    body["Job"]["Constraints"] = Value::Array(vec![json!({}); 100_001]);
     assert_eq!(put(&api, "/v1/jobs", &body).await.0, 400);
     stored(&log, &body).await;
     body["Job"]["Priority"] = json!(60);
