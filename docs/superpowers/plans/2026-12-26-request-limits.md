@@ -125,6 +125,7 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 **Out, and why:**
 - *Allocations that each own a copy of their job, streaming `state.bin` and `/v1/node/:id/allocations`:* no client can register a node before Phase 2. First task of Phase 2's plan.
 - *Entries over 16 MiB from drains and deployments, which halt the log:* need allocations; same plan.
+- *A job with very many different `regexp` patterns:* it cannot fill the memory (100 compiled ones are kept), but each further one is compiled again for every node that a placement looks at, which can hold a scheduler worker for hours once there are nodes. A bound on the different patterns that one placement reads, and a budget for those from node attributes; same plan.
 - *The total size of the state:* it grows with what clients send, one to one. That needs ACLs or quotas, not limits.
 
 ## Decisions (provisional)
@@ -198,6 +199,10 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 - Consumes: `limits::MAX_NAME`; `State::children(ns, id)`.
 - Produces: `ronin_server::dispatch::room_for_child(state: &State, parent: &Job) -> Result<(), ChildrenFull>`, used by dispatch, launch and force.
 
+- [ ] **Step 0: What Task 2's review left**, a commit of its own:
+  - `http-api.md`, "Limits", and the comment in `ronin-scheduler/src/constraint.rs`: the 100 compiled patterns hold for each matcher, and a placement has two, so it can hold 2 GiB;
+  - `http-api.md`, "What stays unlimited": a list or a `Config` of small objects takes about 90 times its text. A case with 2 MB of `Config` in `limits-measure.sh` and in the table;
+  - `a_halted_follower_that_comes_to_lead_gives_way` (`ronin/tests/cluster_ops.rs`) also requires that the transfer was answered with 200 and that the blocking query is still open when Raft has ended.
 - [ ] **Step 1: Failing tests**, with the budget as a parameter of an inner function so that no test needs 256 MiB: the child that fills the budget passes, the next is refused; a dead child does not count; a repeated idempotency token still answers its earlier child when the budget is full; a periodic launch over it is skipped, said once, and launched again after a child died; a force over it is refused; a prefix over `MAX_NAME` is a 400.
 - [ ] **Step 2 to 4:** see them fail, implement, see them pass. The parent is encoded once per check; the children are counted, not encoded.
 - [ ] **Step 5:** Documents, gates, commit.
