@@ -21,6 +21,8 @@ use ronin_fsm::archive::{Configuration, SnapshotMeta, read_archive};
 use ronin_gossip::{ServerPool, raft_id};
 use ronin_rpc::{HttpRequest, HttpResponse, MAX_VALUE, METHOD_HTTP, SESSION_BYTE};
 use ronin_server::log::Log as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpSocket, TcpStream};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -61,6 +63,60 @@ async fn a_left_server_is_removed_from_raft() {
     })
     .await
     .expect("the leader lists two peers within 10 s");
+    stop_all(agents).await;
+}
+
+/// Takes every connection that the RPC listener at `addr` has for strangers:
+/// 256 from each of four addresses, each a session.
+async fn strangers(addr: SocketAddr) -> Vec<TcpStream> {
+    let mut held = Vec::new();
+    for from in 2..=5 {
+        for _ in 0..256 {
+            let socket = TcpSocket::new_v4().unwrap();
+            socket.bind(([127, 0, 0, from], 0).into()).unwrap();
+            let mut stream = socket.connect(addr).await.unwrap();
+            stream.write_all(&[SESSION_BYTE]).await.unwrap();
+            held.push(stream);
+        }
+    }
+    held
+}
+
+/// Whether the RPC listener at `addr` closes a connection of `from` at once.
+async fn closes(addr: SocketAddr, from: [u8; 4]) -> bool {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.bind((from, 0).into()).unwrap();
+    let mut stream = socket.connect(addr).await.unwrap();
+    let read = stream.read_u8();
+    tokio::time::timeout(Duration::from_millis(500), read)
+        .await
+        .is_ok()
+}
+
+// req: RFT-002, WIRE-005 (request limits, Task 5: strangers that hold every
+// connection of the RPC port keep no server from its group: the leader stays,
+// and writes go on)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn strangers_do_not_part_a_group() {
+    let (_dirs, agents) = three().await;
+    let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
+    voters(&agents[leader], 3).await;
+    let term = |agent: &Agent| agent.raft_log().raft().metrics().borrow().current_term;
+    let before = term(&agents[leader]);
+    let mut held = Vec::new();
+    for agent in &agents {
+        held.push(strangers(agent.rpc_addr()).await);
+        assert!(closes(agent.rpc_addr(), [127, 0, 0, 6]).await, "it is full");
+    }
+    // Longer than a follower waits before it calls an election.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let terms: Vec<u64> = agents.iter().map(term).collect();
+    assert_eq!(terms, [before; 3]);
+    register(&agents[leader], "beside-strangers").await;
+    for agent in &agents {
+        has_job(agent, "beside-strangers", 5).await;
+    }
+    drop(held);
     stop_all(agents).await;
 }
 

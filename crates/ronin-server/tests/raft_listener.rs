@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,7 +32,7 @@ use ronin_server::raft::{
     serve_rpc_with,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -378,6 +379,21 @@ async fn a_value_over_16_mib_is_refused() {
     assert_eq!(until_flag(&mut client, 4).await, b"");
 }
 
+/// A connection to `addr` from an address that is no server's.
+async fn stranger(addr: &str) -> TcpStream {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.bind(([127, 0, 0, 2], 0).into()).unwrap();
+    socket.connect(addr.parse().unwrap()).await.unwrap()
+}
+
+/// Whether the listener closed `conn`, a [`stranger`]'s, at once.
+async fn is_closed(mut conn: TcpStream) -> bool {
+    let read = tokio::time::timeout(Duration::from_millis(500), conn.read_u8());
+    read.await.is_ok()
+}
+
+const TWO_CONNECTIONS: NonZeroUsize = NonZeroUsize::new(2).unwrap();
+
 // req: WIRE-005 (a connection over the listener's limit is closed; a slot
 // frees when one closes)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -385,25 +401,61 @@ async fn connections_over_the_limit_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let s = single(dir.path()).await;
     let limits = RpcLimits {
-        max_conns: 2.try_into().unwrap(),
+        max_conns: TWO_CONNECTIONS,
         ..RpcLimits::default()
     };
     let (addr, stop, task) = limited(&s, Big, limits).await;
-    let held = [
-        TcpStream::connect(&addr).await.unwrap(),
-        TcpStream::connect(&addr).await.unwrap(),
-    ];
-    assert!(ask(&addr).await.is_err(), "the third is closed");
+    let held = [stranger(&addr).await, stranger(&addr).await];
+    assert!(is_closed(stranger(&addr).await).await, "the third");
     drop(held);
     tokio::time::timeout(WAIT, async {
-        while ask(&addr).await.is_err() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        while is_closed(stranger(&addr).await).await {}
     })
     .await
     .expect("a slot is free again");
     stop.cancel();
     task.await.unwrap();
+}
+
+// req: RFT-002, WIRE-005 (request limits, Task 5: strangers that hold every
+// connection keep no server of the group out: one that joins gets in while
+// there is room, and always once it is in the membership, also right after a
+// restart)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn strangers_do_not_shut_out_the_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let limits = RpcLimits {
+        max_conns: TWO_CONNECTIONS,
+        ..RpcLimits::default()
+    };
+    let ours = Some([0x11; GROUP_LEN]);
+    let mut s = Server::start(2, dir.path(), default_policy()).await;
+    let (addr, ..) = limited(&s, Big, limits).await;
+    let mut held = vec![stranger(&addr).await, stranger(&addr).await];
+    let first = async || append_as(&addr, ours, 1, (None, vec![first_entry()])).await;
+    assert!(first().await.is_err(), "it knows no leader yet");
+    held.pop();
+    tokio::time::timeout(WAIT, async {
+        while first().await.is_err() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the leader gets in while there is room");
+    held.push(stranger(&addr).await);
+    assert!(is_closed(stranger(&addr).await).await, "it is full");
+    // The membership has the leader at 127.0.0.1, where this comes from.
+    let last = Some(first_entry().log_id);
+    let beat = append_as(&addr, ours, 1, (last, vec![])).await;
+    beat.expect("the leader gets in");
+
+    s.log.shutdown().await;
+    drop(s);
+    s = Server::start(2, dir.path(), default_policy()).await;
+    let (addr, ..) = limited(&s, Big, limits).await;
+    let _held = [stranger(&addr).await, stranger(&addr).await];
+    let beat = append_as(&addr, ours, 1, (last, vec![])).await;
+    beat.expect("the leader gets in after a restart");
 }
 
 // req: WIRE-004 (a stopping listener lets a call in progress finish for up

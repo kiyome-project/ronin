@@ -29,6 +29,12 @@
 //! leader repeats it with every heartbeat. "Once" holds for 1024
 //! refusals.
 //!
+//! **Connections (request limits plan, Task 5).** The listener has 1024
+//! connections at once, 256 for each address. Those of an address that is a
+//! server's in the present membership are not among the 1024 and are never
+//! refused for them: strangers cannot keep a leader's heartbeat out. The 256
+//! hold for them too.
+//!
 //! **Gate (raft restore plan Q5).** No server takes a restore's entry into its
 //! log before it holds the archive the entry names: then a majority holds the
 //! archive before the entry commits, and so does every server that can be
@@ -104,7 +110,7 @@ pub struct RpcLimits {
     pub write: Duration,
     /// Shared by every session.
     pub read_budget: usize,
-    /// Open connections in all.
+    /// Open connections in all, but for those of the group's own servers.
     pub max_conns: NonZeroUsize,
 }
 
@@ -206,11 +212,13 @@ pub fn serve_rpc_with(
     let cfg = ListenerConfig {
         max_conns: Some(limits.max_conns),
         max_conns_per_ip: NonZeroUsize::new(256),
+        uncounted: Some(Arc::new(own_servers(log.raft()))),
         drain: Duration::from_secs(1),
         ..ListenerConfig::default()
     };
     let report = Arc::clone(&lines);
-    tokio::spawn(kiyome_rpc::serve(
+    let raft = log.raft().clone();
+    let serving = kiyome_rpc::serve(
         TokioNet,
         listener,
         Arc::new(dispatch_table()),
@@ -234,7 +242,27 @@ pub fn serve_rpc_with(
             }
         },
         stop,
-    ))
+    );
+    tokio::spawn(async move {
+        // Raft answers once its metrics show the membership it started with.
+        let _ = raft.with_raft_state(|_| ()).await;
+        serving.await;
+    })
+}
+
+/// Whether an IP address is that of a server in the membership that `raft` has
+/// now: what the listener does not count (module docs). Asked for each
+/// connection.
+fn own_servers(raft: &Raft<TypeConfig>) -> impl Fn(IpAddr) -> bool + Send + Sync + use<> {
+    let metrics = raft.metrics();
+    move |ip| {
+        let metrics = metrics.borrow();
+        let mut nodes = metrics.membership_config.membership().nodes();
+        nodes.any(|(_, node)| {
+            let addr = node.addr.parse::<SocketAddr>();
+            addr.is_ok_and(|addr| addr.ip().to_canonical() == ip)
+        })
+    }
 }
 
 /// The line for a connection the listener closed: `None` when it was
