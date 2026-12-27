@@ -378,11 +378,11 @@ async fn a_failed_install_leaves_what_opens(entry: Entry) {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Server::start(2, dir.path(), default_policy()).await;
     commit_as(&s, vec![first_entry()], 1, entry).await;
-    let failed = install_as(&s.addr, b"x".to_vec()).await;
+    let failed = install_as(&s.addr, None, b"x".to_vec()).await;
     assert!(failed.is_err(), "{failed:?}");
 
     s.reopen().await;
-    install_as(&s.addr, captured()).await.unwrap();
+    install_as(&s.addr, None, captured()).await.unwrap();
     let after = encode(&eval_write("after"), 0, None).unwrap();
     commit_as(&s, vec![], 11, after).await;
     let state = s.log.reader().snapshot();
@@ -425,7 +425,7 @@ async fn a_snapshot_that_cannot_be_stored_leaves_the_old_state() {
     let snapshots = dir.path().join("server/snapshots");
     std::fs::remove_dir_all(&snapshots).unwrap();
     std::fs::write(&snapshots, b"x").unwrap();
-    install_as(&s.addr, captured()).await.unwrap_err();
+    install_as(&s.addr, None, captured()).await.unwrap_err();
     assert!(s.log.reader().snapshot().eval("e1").is_none(), "replaced");
     let halted = tokio::time::timeout(WAIT, s.log.halted()).await.unwrap();
     assert!(halted.contains("snapshot"), "{halted}");
@@ -434,7 +434,7 @@ async fn a_snapshot_that_cannot_be_stored_leaves_the_old_state() {
     std::fs::remove_file(&snapshots).unwrap();
     s.reopen().await;
     assert!(s.state() == old, "the old state");
-    install_as(&s.addr, captured()).await.unwrap();
+    install_as(&s.addr, None, captured()).await.unwrap();
 }
 
 // req: SNAP-001, RFT-003 (a restore and its index survive a restart; what

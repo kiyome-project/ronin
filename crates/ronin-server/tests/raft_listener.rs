@@ -40,8 +40,8 @@ mod support;
 
 use support::{
     Server, Serving, WAIT, ask, assert_identical, captured, default_policy, dialler, dirs,
-    eval_write, first_entry, group, group_file, id_of, leader, log_id, name_of, put_archive,
-    restore_entry, restores, settle, single, stored, vote_as,
+    eval_write, first_entry, group, group_file, id_of, install_as, leader, log_id, name_of,
+    put_archive, restore_entry, restores, settle, single, stored, vote_as,
 };
 
 /// Sends node 2 at `addr` the append of leader 9 in `term` as a member of
@@ -728,6 +728,73 @@ async fn a_server_adopts_the_group_of_its_leader() {
     let group = grouped(&y).await;
     assert_eq!(Some(group), x.log.group().get());
     stored(dy.path(), &group).await;
+}
+
+/// Has `s` take `first`, then `then`, before it goes on with either.
+async fn in_one_go<A: Send + 'static, B: Send + 'static>(
+    s: &Server,
+    first: impl Future<Output = A> + Send + 'static,
+    then: impl Future<Output = B> + Send + 'static,
+) -> (A, B) {
+    // openraft's core takes what waits for it in order.
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    s.raft().external_request(move |_| {
+        let _ = held.recv_timeout(WAIT);
+    });
+    let first = tokio::spawn(first);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let then = tokio::spawn(then);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    go.send(()).unwrap();
+    (first.await.unwrap(), then.await.unwrap())
+}
+
+// req: RFT-002, RFT-004 (request limits, Task 5: a server whose leader changed
+// while it answered joins the group of neither by the other one's lead, and
+// does not tell the first one that it holds what it sent: that one would make
+// it a voter before it is of its group)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leader_that_was_overtaken_gets_no_member() {
+    let (ours, foreign) = (Some([0x11; GROUP_LEN]), Some([0x22; GROUP_LEN]));
+    let beat = |addr: &str, group, term, last| {
+        let addr = addr.to_owned();
+        async move { append_as(&addr, group, term, (last, vec![])).await }
+    };
+    let last = Some(first_entry().log_id);
+
+    // A stranger, then the leader of its membership, in a group without an ID.
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(2, dir.path(), default_policy()).await;
+    let sent = append_as(&s.addr, None, 1, (None, vec![first_entry()])).await;
+    sent.unwrap();
+    let stranger = beat(&s.addr, foreign, 2, None);
+    let (_, led) = in_one_go(&s, stranger, beat(&s.addr, None, 3, last)).await;
+    assert!(matches!(led, Ok(AppendEntriesResponse::Success)), "{led:?}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(s.log.group().get(), None);
+
+    // The other way round.
+    let (led, _) = in_one_go(
+        &s,
+        beat(&s.addr, ours, 4, last),
+        beat(&s.addr, foreign, 5, None),
+    )
+    .await;
+    assert!(
+        !matches!(led, Ok(AppendEntriesResponse::Success)),
+        "{led:?}"
+    );
+}
+
+// req: RFT-002, RFT-004 (request limits, Task 5: a server is of its leader's
+// group before it answers that it holds a snapshot)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_snapshot_brings_its_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(2, dir.path(), default_policy()).await;
+    let ours = Some([0x11; GROUP_LEN]);
+    install_as(&s.addr, ours, captured()).await.unwrap();
+    assert_eq!(s.log.group().get(), ours);
 }
 
 // req: RFT-002 (Q2: connections with different IDs at once leave one ID,

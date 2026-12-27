@@ -270,7 +270,7 @@ async fn a_log_that_cannot_open_says_why() {
 async fn a_purged_log_without_its_snapshot_is_refused_clearly() {
     let dir = tempfile::tempdir().unwrap();
     let s = Server::start(2, dir.path(), default_policy()).await;
-    install_as(&s.addr, captured()).await.unwrap();
+    install_as(&s.addr, None, captured()).await.unwrap();
     s.stop().await;
     std::fs::remove_dir_all(dir.path().join("server/snapshots")).unwrap();
     let why = s.refused().await.to_string();

@@ -566,9 +566,14 @@ pub fn log_id(index: u64) -> LogId<u64> {
     LogId::new(CommittedLeaderId::new(1, 9), index)
 }
 
-/// Sends node 2 at `addr` `archive` as leader 9's snapshot up to entry 10.
+/// Sends node 2 at `addr` `archive` as leader 9's snapshot up to entry 10, as a
+/// member of `group`.
 #[allow(dead_code)] // not used by every binary that takes this module
-pub async fn install_as(addr: &str, archive: Vec<u8>) -> Result<(), String> {
+pub async fn install_as(
+    addr: &str,
+    group: Option<[u8; GROUP_LEN]>,
+    archive: Vec<u8>,
+) -> Result<(), String> {
     let EntryPayload::Membership(members) = first_entry().payload else {
         unreachable!("the first entry is a membership");
     };
@@ -583,7 +588,7 @@ pub async fn install_as(addr: &str, archive: Vec<u8>) -> Result<(), String> {
         data: archive,
         done: true,
     };
-    let mut client = dialler((addr, 2), None).await;
+    let mut client = dialler((addr, 2), group).await;
     let sent = client.install_snapshot(request, RPCOption::new(WAIT)).await;
     sent.map(drop).map_err(|e| e.to_string())
 }

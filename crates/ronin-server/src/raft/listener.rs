@@ -15,9 +15,13 @@
 //! knows one closes a request of another unanswered, and reports
 //! `Raft group <hex> is not ours` once per peer IP; every other request is
 //! served. A server that knows none adopts the sender's
-//! (`raft: joined group <hex>`) only after it accepted an `AppendEntries`,
-//! and only while the leader it then follows is in its own membership
-//! ([`follows_member`]): the first heartbeat of any leader succeeds.
+//! (`raft: joined group <hex>`) only after it accepted an `AppendEntries` or a
+//! whole snapshot, and only while it still follows that leader and has it in
+//! its own membership ([`follows_member`]): the first heartbeat of any leader
+//! succeeds. It does so before it answers, and does not answer a leader that
+//! another one overtook meanwhile: a leader makes a server a voter once that
+//! said it holds the latest membership, and one that is of no group yet could
+//! still join another (request limits plan, Task 5).
 //!
 //! **Target.** A request names the server it is for. One for another ID, as
 //! a leader sends that dials a server replaced at its address, is closed
@@ -342,9 +346,10 @@ impl<R> Serve<R> {
         }
         let mut envelope: Envelope<TypeConfig> = network::read_frame(&mut io).await?;
         network::check_target(&envelope, &self.node)?;
-        let chunk_vote = match &envelope.request {
-            Request::Snapshot(chunk) => Some(chunk.vote),
-            _ => None,
+        let (vote, done) = match &envelope.request {
+            Request::Append(rpc) => (Some(rpc.vote), false),
+            Request::Snapshot(chunk) => (Some(chunk.vote), chunk.done),
+            Request::Vote(_) => (None, false),
         };
         let (names, lacking) = match &mut envelope.request {
             Request::Append(rpc) => self.gate(rpc),
@@ -354,7 +359,7 @@ impl<R> Serve<R> {
         let accepted = match &response {
             Response::Append(Ok(a)) => !matches!(a, AppendEntriesResponse::HigherVote(_)),
             // The answer to a refused chunk carries the higher vote.
-            Response::Snapshot(Ok(a)) => Some(a.vote) <= chunk_vote,
+            Response::Snapshot(Ok(a)) => Some(a.vote) <= vote,
             _ => false,
         };
         if accepted {
@@ -373,6 +378,11 @@ impl<R> Serve<R> {
                 self.pulls.archives.name(index, id);
             }
         }
+        if let (None, Some(theirs), true) = (ours, theirs, matched || (accepted && done))
+            && !self.join(theirs, vote).await
+        {
+            return Ok(());
+        }
         if let (Some(lacking), Response::Append(Ok(success @ AppendEntriesResponse::Success))) =
             (lacking, &mut response)
         {
@@ -381,20 +391,30 @@ impl<R> Serve<R> {
                 return Ok(());
             }
         }
-        network::write_frame(&mut io, &response).await?;
-        if let (None, Some(theirs), true) = (ours, theirs, matched) {
-            let me = self.node;
-            let member = self.raft.with_raft_state(move |st| {
-                let members = st.membership_state.effective().membership();
-                follows_member(st.vote_ref(), members, me)
-            });
-            // A Raft that stopped follows nobody.
-            if member.await.unwrap_or(false) {
+        network::write_frame(&mut io, &response).await
+    }
+
+    /// Joins group `theirs` of the leader with `vote`, whose request this
+    /// server without a group just took, if it follows it as a member (module
+    /// docs). `false` once it follows another one: then the request gets no
+    /// answer.
+    async fn join(&self, theirs: [u8; GROUP_LEN], vote: Option<Vote<u64>>) -> bool {
+        let me = self.node;
+        let member = self.raft.with_raft_state(move |st| {
+            let members = st.membership_state.effective().membership();
+            let ours = st.vote_ref();
+            (vote == Some(*ours)).then(|| follows_member(ours, members, me))
+        });
+        match member.await {
+            Ok(None) => return false,
+            Ok(Some(true)) => {
                 self.groups
                     .join(theirs, |line| (self.lines)(line.to_owned()));
             }
+            // A Raft that stopped follows nobody.
+            Ok(Some(false)) | Err(_) => {}
         }
-        Ok(())
+        true
     }
 
     /// Cuts `rpc` before the first restore entry whose archive this server
