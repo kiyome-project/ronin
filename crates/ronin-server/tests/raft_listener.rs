@@ -782,23 +782,37 @@ async fn a_server_adopts_the_group_of_its_leader() {
     stored(dy.path(), &group).await;
 }
 
-/// Has `s` take `first`, then `then`, before it goes on with either.
+/// Has `s` take the `first` heartbeat, then the `other`, each of the term
+/// before it, before it goes on with either. `None` when a slow machine did not
+/// have them wait in that order.
 async fn in_one_go<A: Send + 'static, B: Send + 'static>(
     s: &Server,
-    first: impl Future<Output = A> + Send + 'static,
-    then: impl Future<Output = B> + Send + 'static,
-) -> (A, B) {
-    // openraft's core takes what waits for it in order.
+    (first_term, first): (u64, impl Future<Output = A> + Send + 'static),
+    (other_term, other): (u64, impl Future<Output = B> + Send + 'static),
+) -> Option<(A, B)> {
+    // openraft's core takes what waits for it in order. After each heartbeat a
+    // look at whose vote it has by then.
+    let (tell, terms) = std::sync::mpsc::channel();
+    let look = || {
+        let tell = tell.clone();
+        s.raft().external_request(move |st| {
+            let _ = tell.send(st.vote_ref().leader_id().term);
+        });
+    };
     let (go, held) = std::sync::mpsc::channel::<()>();
     s.raft().external_request(move |_| {
         let _ = held.recv_timeout(WAIT);
     });
     let first = tokio::spawn(first);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let then = tokio::spawn(then);
+    look();
+    let other = tokio::spawn(other);
     tokio::time::sleep(Duration::from_millis(300)).await;
+    look();
     go.send(()).unwrap();
-    (first.await.unwrap(), then.await.unwrap())
+    let answers = (first.await.unwrap(), other.await.unwrap());
+    let terms = [terms.recv().unwrap(), terms.recv().unwrap()];
+    (terms == [first_term, other_term]).then_some(answers)
 }
 
 // req: RFT-002, RFT-004 (request limits, Task 5: a server whose leader changed
@@ -814,28 +828,41 @@ async fn a_leader_that_was_overtaken_gets_no_member() {
     };
     let last = Some(first_entry().log_id);
 
-    // A stranger, then the leader of its membership, in a group without an ID.
-    let dir = tempfile::tempdir().unwrap();
-    let s = Server::start(2, dir.path(), default_policy()).await;
-    let sent = append_as(&s.addr, None, 1, (None, vec![first_entry()])).await;
-    sent.unwrap();
-    let stranger = beat(&s.addr, foreign, 2, None);
-    let (_, led) = in_one_go(&s, stranger, beat(&s.addr, None, 3, last)).await;
-    assert!(matches!(led, Ok(AppendEntriesResponse::Success)), "{led:?}");
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(s.log.group().get(), None);
-
-    // The other way round.
-    let (led, _) = in_one_go(
-        &s,
-        beat(&s.addr, ours, 4, last),
-        beat(&s.addr, foreign, 5, None),
-    )
-    .await;
-    assert!(
-        !matches!(led, Ok(AppendEntriesResponse::Success)),
-        "{led:?}"
-    );
+    // A server with the membership, and the answers of both heartbeats, one of
+    // each group and term.
+    let overtaken = async |dir: &Path, first: (_, _, _), other: (_, _, _)| {
+        let s = Server::start(2, dir, default_policy()).await;
+        let sent = append_as(&s.addr, None, 1, (None, vec![first_entry()])).await;
+        sent.unwrap();
+        let of = |(group, term, last)| (term, beat(&s.addr, group, term, last));
+        let answers = in_one_go(&s, of(first), of(other)).await;
+        answers.map(|answers| (s, answers))
+    };
+    let mut done = [false; 2];
+    for _ in 0..5 {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        // A stranger, then the leader of its membership, in a group without an ID.
+        let stranger = (foreign, 2, None);
+        if let Some((s, (_, led))) = overtaken(dirs[0].path(), stranger, (None, 3, last)).await {
+            assert!(matches!(led, Ok(AppendEntriesResponse::Success)), "{led:?}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(s.log.group().get(), None);
+            done[0] = true;
+        }
+        // The other way round.
+        let stranger = (foreign, 3, None);
+        if let Some((_, (led, _))) = overtaken(dirs[1].path(), (ours, 2, last), stranger).await {
+            assert!(
+                !matches!(led, Ok(AppendEntriesResponse::Success)),
+                "{led:?}"
+            );
+            done[1] = true;
+        }
+        if done == [true; 2] {
+            return;
+        }
+    }
+    panic!("too slow: the heartbeats never waited in their order, {done:?}");
 }
 
 // req: RFT-002, RFT-004 (request limits, Task 5: a server is of its leader's
