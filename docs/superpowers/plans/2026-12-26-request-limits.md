@@ -94,7 +94,7 @@ Lists of the state of (e), before and after Task 4 (2026-12-27, the same contain
 
 So a list takes 1.0 to 1.2 times its answer, uncompressed also when it is sent compressed.
 
-**The final tree** (after Task 5, 2026-12-27, the same script and container, all cases on the tree of 0bd723b; `lists`, `config` and `full-body` three times each after the diff was changed, the highest of them). "On top" is the peak less what the agent had before. 1 GiB is 1074 MB. The last column says whether a request of 2 MB stays under it:
+**The final tree** (after Task 5, 2026-12-27, the same script and container, all cases on the tree of 0bd723b; `lists`, `config`, `full-body` and `versions` three times each after the last change to the diffs, the highest of them). "On top" is the peak less what the agent had before. 1 GiB is 1074 MB. The last column says whether a request of 2 MB stays under it:
 
 | Case | Heaviest request | Sent | On top | 2 MB under 1 GiB? |
 |---|---|---|---|---|
@@ -106,11 +106,14 @@ So a list takes 1.0 to 1.2 times its answer, uncompressed also when it is sent c
 | (d) `children` | restore of 200 children | 2.4 MB | 799 | a restore: excepted |
 | (e) `honest-save` | restore over that state | 2.6 MB | 915 | a restore: excepted |
 | (f) `honest-save` | one save; the list of 30 000 allocations | | 288; 119 | no body: it follows the size of the state |
-| `lists` | `plan` with `Diff`, `Services` of `{}`; register others, 1.8 MB | 300 KB | 160; 176 | yes |
+| `lists` | `plan` with `Diff`, `Services` of `{}`; register others, 1.8 MB | 300 KB | 139; 192 | yes |
 | `config` | register, a `Config` of 250 000 objects | 2.0 MB | 385 | yes |
 | `full-body` | `validate`; `plan`, 99 997 empty checks and a `Config` of 223 000 objects | 2.1 MB | 375; 376 | yes |
-| | `plan` with `Diff` of the same, an answer of 88 MB in 1.5 s | 2.1 MB | 538 | yes |
-| | `plan` with `Diff` against another stored job of 2.1 MB, in 4.7 s | 2.0 MB | 838 | yes |
+| | `plan` with `Diff` of the same, an answer of 88 MB in 1.5 s | 2.1 MB | 495 | yes |
+| | `plan` with `Diff` against another stored job of 2.1 MB, in 5.2 s | 2.0 MB | 742 | yes |
+| `versions` | the 6 versions of a job, each of 2 MB and unlike the one before; an answer of 139 MB | | 139 | yes |
+| | the same with `diffs`, an answer of 762 MB in 10 s | | 1051 | yes |
+| | the same with `diff_version`, an answer of 513 MB in 8 s | | 804 | yes |
 
 The older rows above stand, but for `plan` with `Diff`. Most cases send far less than 2 MB, so bodies of 2 MB were tried too, by hand but for `full-body`. That showed `plan` with `Diff` over 1 GiB on the tree of 0bd723b, up to 1.7 GB. The most on top, before and after the change (three runs after it, one to three before):
 
@@ -123,7 +126,17 @@ The older rows above stand, but for `plan` with `Diff`. Most cases send far less
 | the same against the largest job that can be registered: empty checks; checks with a name | 1749; 1566 | 834; 769 |
 | a `Config` of small objects | 828 | 379 |
 
-Where the 1444 were, live at the peak: the wire form of the job as a JSON tree 503, the diff 350, the texts by which it is sorted 107, the job 90, its copy with the next version 80, and some 275 that the parsed body had left to another thread's allocator. Now the wire form stays text and is parsed level by level, the copy does not live beside a diff, and body and plan share one thread. The answers are the same, byte for byte, in the eleven large diffs that were compared. So no limit on a diff is needed. A diff of two such jobs takes a quarter longer (4.7 s instead of 4.1 s, and 4.6 s instead of 3.8 s), one of a new job a little less than before. Up to half as many plans as there are cores run at once, each with that much. `a_plan_with_a_large_diff_keeps_its_memory` notices a later regression: a quarter of `full-body`, 134 MB of the 180 it may take, 355 before the change.
+Where the 1444 were, live at the peak: the wire form of the job as a JSON tree 503, the diff 350, the texts by which it is sorted 107, the job 90, its copy with the next version 80, and some 275 that the parsed body had left to another thread's allocator. Now the wire form stays text and is parsed level by level, the copy does not live beside a diff, and body and plan share one thread. The answers are the same, byte for byte, in the eleven large diffs that were compared. So no limit on a diff is needed. A diff of two such jobs takes a quarter longer (4.7 s instead of 4.1 s, and 4.6 s instead of 3.8 s), one of a new job a little less than before. Up to half as many plans as there are cores run at once, each with that much. `a_plan_with_a_large_diff_keeps_its_memory` notices a later regression: a quarter of `full-body`, 120 MB of the 150 it may take, 355 before the change.
+
+The versions of a job with their diffs broke the same limit, with a `GET` that sends nothing. Six versions are kept, so there are up to five diffs. The case `versions` reads them on an agent that has restored them: one that took the registrations has freed memory left to use again, which hides a part. On top:
+
+| Read of 6 versions, 2 MB each | Answer | Before | After |
+|---|---|---|---|
+| without `diffs` | 139 MB | 486 | 139 |
+| `diffs=true` | 762 MB | 3100 | 1051 |
+| `diffs=true&diff_version=0` | 513 MB | 2142 | 804 |
+
+Now the versions are read where they are, each diff is made while the answer is written and freed before the next, and a diff keeps its objects as their JSON, by which they are sorted anyway. As structs they were 420 MB for one such diff, and `diffs=true` stayed at 1376 MB. The texts lowered `plan` with `Diff` too, from 538 and 838 MB to the 495 and 742 above; the other rows of its table were not measured again. A plan with such a diff takes about a tenth longer, a registration against another stored job of 2 MB 2.2 s instead of 1.9 s. The answers are the same, byte for byte. The answer is charged to the budget of Q6, which does not count some 290 MB beside it, so a read with diffs takes the turn of a plan and answers as a plan does when it finds none. `the_versions_with_large_diffs_keep_their_memory` notices a regression: a tenth of the case, 67 MB of the 110 it may take, up to 196 before.
 
 What the codec charges for the saves of Task 1 (kiyome-crates v0.16.0), and for shapes made in a test:
 
@@ -199,7 +212,7 @@ The eleven: (1) a restore counts elements, not bytes; (2) `Count` times the leng
 - **Q6. Answers:** 1 GiB for all HTTP answers held at once. A read without room gets 503; the answer of a write goes out uncharged, as on the RPC side; an answer larger than the whole budget passes when nothing else is held. What counts is what is held: a gzip answer holds its uncompressed size until it is sent (Task 4). A connection on which nothing could be written for 30 s is closed. At most 100 connections per client address (`limits.http_max_conns_per_client`, documented, 0 for none), loopback included. One snapshot save is built at a time.
   - *After Task 1:* the values stand; the answer to connection 101 is recorded above. Whether the reference counts loopback was not tried. A save took 1.0 times its `state.bin` on top (an archive that compresses badly adds its own size), so one at a time is right. **Open:** the budget counts the bytes of an answer, but building a list takes 10 to 16 times that, and glibc keeps the memory for each of its arenas: 25 lists of 35 MB one after the other left an agent at 1237 MB instead of 207 MB, and at 549 MB with `MALLOC_ARENA_MAX=1`. Task 4 or 5 has to say what bounds it.
   - *After Task 4:* a list takes 1.0 to 1.2 times its answer and gives it back, so the bytes of the answer are the right thing to count. For a compressed answer that is its size before the compression (117 MB for 0.9 MB sent), which Task 5 has to charge until it is compressed.
-  - *After Task 5:* the values stand. An answer is charged while it is written, so one without room is given up before it is complete, and at most as many are built at once as there are cores (with a filter: half of them). `plan`, `validate` and search count as reads. A `pretty` answer whose formatted text has no room is sent as it is. A forwarded answer counts on each server for what it holds there; a read without room in the leader's budget for replies is a 503 too. The error text of a refused write does not count; it has under 7 MB. Measured over loopback: a client that reads 128 KiB in each 30 s (4.4 KB/s) keeps its connection, one that reads 64 KiB does not; without the last try past tokio it had to read 1 MiB. The diff of a plan is built before its answer is charged, and takes up to some 6 times the answer ("The final tree"). `AgentArgs::http_max_conns_per_client` carries the limit of the connections, but no operator can set it yet, as with `job_max_count`.
+  - *After Task 5:* the values stand. An answer is charged while it is written, so one without room is given up before it is complete, and at most as many are built at once as there are cores (with a filter: half of them). `plan`, `validate` and search count as reads. A `pretty` answer whose formatted text has no room is sent as it is. A forwarded answer counts on each server for what it holds there; a read without room in the leader's budget for replies is a 503 too. The error text of a refused write does not count; it has under 7 MB. Measured over loopback: a client that reads 128 KiB in each 30 s (4.4 KB/s) keeps its connection, one that reads 64 KiB does not; without the last try past tokio it had to read 1 MiB. The diff of a plan is built before its answer is charged, and takes up to some 6 times the answer ("The final tree"); those of a job's versions are built one at a time while theirs is charged. `AgentArgs::http_max_conns_per_client` carries the limit of the connections, but no operator can set it yet, as with `job_max_count`.
 - **Q7. The own snapshot has no limit when it is read:** a server that wrote it can read it. An archive that a client uploads keeps `Limits::DEFAULT`.
   - *After Task 1:* stands; nothing measured speaks against it.
   - *After Task 6:* wider. No limit holds either for a leader's snapshot, for an archive taken from another server, nor for one read again for its entry: a client's archive is checked by the server it is sent to, and by the leader if that is another one, before anything is proposed. That covers all limits, not only the new one: a state of many small records could be written as a snapshot and not be read again, since it had more than one record for each 16 bytes. A leader's snapshot is no longer capped as it arrives, but a part that begins behind the end is refused, so it takes no more memory than was sent.
@@ -309,5 +322,5 @@ Needs kiyome-crates v0.16.0, which has the budget in bytes: `Options::max_bytes`
 ## Done when
 
 - All tasks and the final review are clean, and ci is green.
-- The six measurements are repeated on the final tree, and no request of 2 MB raises a server by more than 1 GiB, a restore excepted: it is bounded by Q8, so by the size of its `state.bin`, which gzip can make far larger than the archive. `http-api.md` says so.
+- The six measurements are repeated on the final tree, and no request of 2 MB, nor the read of a job's versions, raises a server by more than 1 GiB, a restore excepted: it is bounded by Q8, so by the size of its `state.bin`, which gzip can make far larger than the archive. `http-api.md` says so.
 - `http-api.md`, "Limits", names every limit with its value, its answer, and whether it is Nomad's or ronin's own.

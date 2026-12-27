@@ -6,7 +6,7 @@
 #   ./dev cargo build --release --locked --package ronin
 #   MEMORY=4g ./dev devenv/scripts/limits-measure.sh [CASE...]
 # Cases (default all): empty-tasks validate-update plan-count defaults
-# object-sizes children honest-save lists config full-body
+# object-sizes children honest-save lists config full-body versions
 #
 # MB are 10^6 bytes. "Before" and "after" are VmRSS, "peak" is VmHWM, the
 # kernel's own high-water mark, reset before each request through clear_refs.
@@ -22,7 +22,7 @@ bin="${CARGO_TARGET_DIR:-target}/release/ronin"
     echo "limits-measure: no $bin: ./dev cargo build --release --locked --package ronin" >&2
     exit 1
 }
-[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save lists config full-body
+[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save lists config full-body versions
 python3 -I - "$bin" "$@" <<'PY'
 import gzip, hashlib, http.client, io, json, subprocess, sys, tarfile, tempfile, time
 
@@ -306,21 +306,39 @@ def config():
         series([(f'{what}, a Config of 250000 objects {{"a":0}}', method, path, body)])
 
 
+def full_job(checks, config):
+    return job("f", [{"Name": "g", "Tasks": [{**task("t"), "Services": [{"Checks": checks}], "Config": {"l": config}}]}])
+
+
 def full_body():
     """The most that was found for a body of 2 MB: all the objects in lists that
     a job may have, as empty checks, and the rest of the body in a Config. Then
     the diff with a stored job that is as large as a registration may be."""
-    full = lambda checks, config: job("f", [{"Name": "g", "Tasks": [
-        {**task("t"), "Services": [{"Checks": checks}], "Config": {"l": config}}]}])
-    body = full([{}] * 99_997, [{"a": 0}] * 223_000)
+    body = full_job([{}] * 99_997, [{"a": 0}] * 223_000)
     for what, path, more in (("validate", "/v1/validate/job", {}), ("plan", "/v1/job/f/plan", {}),
                              ("plan with Diff", "/v1/job/f/plan", {"Diff": True})):
         series([(f"{what}, 99997 empty Checks and a Config", "PUT", path, as_json({"Job": body, **more}))])
-    stored, other = full([{}] * 58_000, [{"a": 0}] * 239_000), full([{"Name": "x"}] * 99_997, [{"b": 0}] * 85_000)
+    stored, other = full_job([{}] * 58_000, [{"a": 0}] * 239_000), full_job([{"Name": "x"}] * 99_997, [{"b": 0}] * 85_000)
     with Agent() as agent:
         measure(agent, "register 58000 empty Checks and a Config", "PUT", "/v1/jobs", as_json({"Job": stored}))
         agent.settle()
         measure(agent, "plan with Diff, 99997 other Checks and a Config", "PUT", "/v1/job/f/plan", as_json({"Job": other, "Diff": True}))
+
+
+def versions():
+    """All the versions that are kept of a job, 6, each as large as it can be
+    registered and unlike the one before; read by an agent that restored them,
+    so that it has no freed memory of the registrations to use again."""
+    jobs = full_job([{}] * 58_000, [{"a": 0}] * 239_000), full_job([{"Name": "x"}] * 57_000, [{"b": 0}] * 165_000)
+    with Agent() as agent:
+        for i in range(6):
+            measure(agent, f"register version {i}", "PUT", "/v1/jobs", as_json({"Job": jobs[i % 2]}))
+        agent.settle()
+        snap = agent.ok("GET", "/v1/operator/snapshot")
+    for query in ("", "?diffs=true", "?diffs=true&diff_version=0"):
+        with Agent() as agent:
+            agent.ok("PUT", "/v1/operator/snapshot", snap)
+            measure(agent, f"6 versions{query}", "GET", "/v1/job/f/versions" + query, None)
 
 
 def honest_save():
@@ -362,7 +380,7 @@ def honest_save():
 
 ALL = {"empty-tasks": empty_tasks, "validate-update": validate_update, "plan-count": plan_count, "defaults": defaults,
        "object-sizes": object_sizes, "children": children, "honest-save": honest_save,
-       "lists": lists, "config": config, "full-body": full_body}
+       "lists": lists, "config": config, "full-body": full_body, "versions": versions}
 unknown = [c for c in CASES if c not in ALL]
 if unknown:
     sys.exit(f"no such case: {unknown}")
