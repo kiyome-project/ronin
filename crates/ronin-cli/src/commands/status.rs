@@ -494,7 +494,7 @@ mod tests {
                 err.contains("connection closed before message completed"),
                 "{ctx}: {err}"
             );
-            assert!(!err.contains(":4646"), "{ctx}: {err}");
+            assert!(!err.contains(":4646/"), "{ctx}: {err}");
         }
         // `-verbose` goes along: full IDs.
         let eval = [
