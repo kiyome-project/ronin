@@ -626,6 +626,47 @@ async fn a_halted_leader_is_replaced() {
     stop_all(agents).await;
 }
 
+// req: RFT-004, ARC-1 (request limits plan, Task 2: a follower that halted and
+// comes to lead while it waits for a request in flight ends its Raft at once, so
+// that another server leads)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_halted_follower_that_comes_to_lead_gives_way() {
+    let (_dirs, mut agents) = three().await;
+    let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
+    let path = format!(
+        "/v1/operator/raft/transfer-leadership?id={}",
+        uuid_of(&agents[follower(leader)])
+    );
+    let old = agents[leader].http_addr;
+    let halted = agents.remove(follower(leader));
+    let addr = halted.http_addr;
+    let query = "/v1/jobs?index=100000&wait=5m";
+    let query = tokio::spawn(async move { request(addr, "GET", query, "").await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let log = halted.raft_log();
+    log.halt("boom");
+    let ended = tokio::spawn(ronin::agent::serve_until(
+        halted,
+        Box::pin(std::future::pending()),
+        Box::pin(std::future::pending()),
+    ));
+    let transfer = tokio::spawn(async move { request(old, "PUT", &path, "").await });
+    let mut metrics = log.raft().metrics();
+    // The metrics may skip the moment in which it leads. A Raft that does not
+    // lead ends once the 3 s for the requests in flight are over.
+    let over = metrics.wait_for(|m| m.running_state.is_err());
+    tokio::time::timeout(Duration::from_millis(2500), over)
+        .await
+        .expect("its Raft ends once it leads")
+        .unwrap();
+    transfer.await.unwrap();
+    formed(&agents.iter().collect::<Vec<_>>(), 15).await;
+    let ended = tokio::time::timeout(Duration::from_secs(15), ended).await;
+    assert_eq!(ended.expect("the halted agent ends").unwrap(), 1);
+    query.abort();
+    stop_all(agents).await;
+}
+
 // req: RFT-004 (transfer-leadership to a follower answers `Noop: false`
 // from the old leader to the target, and every server follows the target)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

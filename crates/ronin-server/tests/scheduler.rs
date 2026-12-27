@@ -391,6 +391,47 @@ async fn an_evaluation_places_its_job_end_to_end() {
     assert_eq!(ids, first);
 }
 
+// req: SCH-001, JS-004 (request limits plan, Task 2: a stored job over the limits
+// on groups, tasks, names, patterns and objects is placed as any other)
+#[tokio::test]
+async fn a_stored_job_over_the_limits_is_placed() {
+    let mut j = job("service", 1, 0);
+    let is = |l_target: &str, operand: &str, r_target: String| Constraint {
+        l_target: l_target.into(),
+        operand: operand.into(),
+        r_target,
+    };
+    let mut constraints = vec![is("${attr.none}", "is_not_set", String::new()); 100_001];
+    constraints.extend((0..101).map(|i| is("n1", "regexp", format!("^n1$|{i}"))));
+    j.constraints = Some(constraints);
+    let groups = j.task_groups.as_mut().unwrap();
+    let mut one = groups.remove(0);
+    let tasks = one.tasks.as_mut().unwrap();
+    tasks[0].resources.as_mut().unwrap().memory_mb = 0;
+    // One allocation: each has a copy of the whole job.
+    for i in 0..1001 {
+        groups.push(TaskGroup {
+            name: format!("{i}-{}", "g".repeat(1025)),
+            count: i64::from(i == 0),
+            ..one.clone()
+        });
+    }
+    let more = groups[0].tasks.as_mut().unwrap();
+    for i in 0..10_000 {
+        more.push(Task {
+            name: i.to_string(),
+            ..more[0].clone()
+        });
+    }
+    let sink = Sink::new(store(&["n1"], Some(j), vec![]), Mode::Apply);
+    run_eval(&sink, eval("pending")).await.unwrap();
+    let s = sink.snapshot();
+    let allocs = job_allocs(&s);
+    assert_eq!(allocs.len(), 1);
+    assert_eq!(allocs[0].node_id, "n1");
+    assert_eq!(s.eval("e1").unwrap().status, "complete");
+}
+
 // req: STS-4 (a rejected node is planned again on fresh state)
 #[tokio::test]
 async fn a_rejected_node_is_retried_on_fresh_state() {
