@@ -972,6 +972,13 @@ async fn a_forwarded_answer_needs_room() {
         ("POST", "/v1/search/fuzzy", 503),
         ("PUT", "/v1/validate/job", 503),
         ("PUT", "/v1/job/a/plan", 503),
+        ("PUT", "/v1/job/a/b/plan", 503),
+        ("POST", "/v1/job/plan/plan", 503),
+        // The job `plan`, which no `PUT` names.
+        ("DELETE", "/v1/job/plan", 200),
+        ("DELETE", "/v1/job/a%2Fplan", 200),
+        ("POST", "/v1/job/plan", 405),
+        ("DELETE", "/v1/search", 405),
         ("PUT", "/v1/jobs", 200),
         ("PUT", "/v1/var/v1/job/plan", 200),
         ("DELETE", "/v1/job/a", 200),

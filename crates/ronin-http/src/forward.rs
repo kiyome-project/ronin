@@ -149,13 +149,21 @@ pub async fn forward(State(api): State<Api>, request: Request, next: Next) -> Re
 }
 
 /// Whether `request` may write: every one but the reads and the `PUT`s and
-/// `POST`s that only ask.
+/// `POST`s that only ask. `/v1/job/plan` is the job `plan` itself.
 fn may_write(request: &Request) -> bool {
     let path = request.uri().path();
-    let asks = path.starts_with("/v1/search")
-        || path == "/v1/validate/job"
-        || path.starts_with("/v1/job/") && path.ends_with("/plan");
-    !asks && !matches!(*request.method(), Method::GET | Method::HEAD)
+    match *request.method() {
+        Method::GET | Method::HEAD => false,
+        Method::PUT | Method::POST => {
+            let planned = path.strip_prefix("/v1/job/").unwrap_or_default();
+            let asks = ["/v1/search", "/v1/search/fuzzy", "/v1/validate/job"].contains(&path)
+                || planned
+                    .strip_suffix("/plan")
+                    .is_some_and(|id| !id.is_empty());
+            !asks
+        }
+        _ => true,
+    }
 }
 
 /// `request` as it is forwarded; `None` when its body is over
