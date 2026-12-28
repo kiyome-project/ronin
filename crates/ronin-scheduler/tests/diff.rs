@@ -582,6 +582,33 @@ mod jobs {
         assert!(took.as_secs() < 15, "{took:?}");
     }
 
+    // req: SCH-006, API-002 (the same: what is counted for a field and for an
+    // object: the struct and its texts, as the allocator rounds them, and twice
+    // its JSON)
+    #[test]
+    fn a_diff_counts_its_fields_and_objects() {
+        let field = size_of::<ronin_structs::FieldDiff>() + 32;
+        let priority = |priority| Job { priority, ..job(1) };
+        // `Priority` and its two values.
+        let edited = field + 3 * 32 + 2 * (66 + 8 + 1 + 2);
+        // The object `Config`, with one field that JSON writes with 9 bytes.
+        let config = field + 32 + 2 * (66 + 6);
+        let added = field + 32 + (40 + 24) + 2 * (66 + 9 + 40);
+        for (what, old, new, bytes) in [
+            ("a field", priority(1), priority(22), edited),
+            (
+                "an object",
+                with_config(json!({})),
+                with_config(json!({"a\"\u{1}": "x".repeat(40)})),
+                config + added,
+            ),
+        ] {
+            let within = |bytes| job_diff_within(Some(&old), &new, None, bytes);
+            assert!(within(bytes).is_some(), "{what}");
+            assert!(within(bytes - 1).is_none(), "{what}");
+        }
+    }
+
     // req: SCH-006, API-002 (the same: a diff that would be 3000 times one long
     // name is given up at once)
     #[test]
