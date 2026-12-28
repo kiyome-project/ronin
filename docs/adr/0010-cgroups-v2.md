@@ -1,6 +1,6 @@
 # ADR-0010: cgroups v2 only
 
-- Status: Proposed (OQ-05)
+- Status: Accepted (OQ-05, 2026-12-28)
 - Date: 2026-10-15
 - Spec: [12-decisions.md](../spec/12-decisions.md)
 

@@ -61,7 +61,7 @@ Scenarios: leader kill, partition (majority/minority), clock skew, disk-full, sl
 
 ## 7. CI
 
-- **GitHub Actions** (assumption, see OQ-08). Every compile/test job runs in the pinned dev image digest from `devenv/image.lock` (DEV-009). Testcontainers and compose profiles use the Podman socket (DEV-006).
+- **GitHub Actions**, with self-hosted runners for privileged tests (OQ-08). Every compile/test job runs in the pinned dev image digest from `devenv/image.lock` (DEV-009). Testcontainers and compose profiles use the Podman socket (DEV-006).
   - PR: fmt, clippy, deny, unit+integration (Linux only for now; macOS/Windows jobs for non-client crates are added when those platforms are scheduled, spec 01 §4), coverage gates, patch coverage, fuzz smoke (60 s/target), UI E2E, compat-api/cli/jobspec subsets, similarity scanner (CR-4).
   - Nightly: full compat suites, mixed clusters, system VMs (privileged runners, cgroups v2, Docker, Consul, Vault), mutation testing, fuzz (1 h/target, corpus persisted), chaos, benchmarks.
 - Required checks block merge. Flaky tests are quarantined only with an issue and a 14-day expiry. `nextest` retries are not allowed for gating.

@@ -73,7 +73,7 @@ The **protocol team** (see [02](02-clean-room.md)) MUST confirm this inventory a
 | Server | Phase 1 | Phase 1 | Phase 1 (dev only) | Phase 5 |
 | Client | Phase 2 (reference) | Phase 2 | Phase 5 (`raw_exec`, `docker` only) | Phase 5 |
 
-Linux client requirements: kernel ≥ 5.15, **cgroups v2 only**. Cgroups v1 is out of scope; this needs confirmation (OQ-05).
+Linux client requirements: kernel ≥ 5.15, **cgroups v2 only**. Cgroups v1 is out of scope (OQ-05).
 
 ## 5. Non-functional targets
 
