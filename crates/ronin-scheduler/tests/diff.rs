@@ -340,12 +340,12 @@ mod jobs {
 
     // req: SCH-006, RFT-002 (request limits plan, Task 2: a registration diffs
     // its job while its entry is applied, so no list may cost the square of its
-    // length; a job over the limits may be in the log already)
+    // length; a job over the limits may be in the log already. Groups and tasks
+    // are paired by name: `diff::tests`)
     #[test]
     fn long_lists_are_quick() {
-        use ronin_structs::{Constraint, Job, Task, TaskGroup};
-        const N: usize = 100_000;
-        let same = |_| Constraint::default();
+        use ronin_structs::{Constraint, Job};
+        const N: usize = 10_000;
         let other = |from: usize| {
             move |i: usize| Constraint {
                 r_target: (from + i).to_string(),
@@ -357,33 +357,16 @@ mod jobs {
             ..Job::default()
         };
         let datacenters = |from: usize| Job {
-            datacenters: Some(many(N, |i| (from + i).to_string())),
+            datacenters: Some(many(4 * N, |i| (from + i).to_string())),
             ..Job::default()
         };
-        let group = |i: usize| TaskGroup {
-            name: i.to_string(),
-            ..TaskGroup::default()
-        };
-        let task = |i: usize| Task {
-            name: i.to_string(),
-            ..Task::default()
-        };
-        let tasks = || Job {
-            task_groups: Some(vec![TaskGroup {
-                tasks: Some(many(N, task)),
-                ..TaskGroup::default()
-            }]),
-            ..Job::default()
-        };
-        let groups = || Job {
-            task_groups: Some(many(N, group)),
-            ..Job::default()
-        };
+        let numbers = many(8 * N, |i| json!({"a": i}));
+        let backwards: Vec<_> = numbers.iter().rev().cloned().collect();
         for (what, old, new, kind) in [
             (
-                "equal",
-                constraints(many(N, same)),
-                constraints(many(N, same)),
+                "backwards",
+                with_config(json!({"l": numbers})),
+                with_config(json!({"l": backwards})),
                 DIFF_NONE,
             ),
             (
@@ -392,15 +375,14 @@ mod jobs {
                 constraints(many(N, other(N))),
                 DIFF_EDITED,
             ),
-            ("scalars", datacenters(0), datacenters(N), DIFF_EDITED),
-            ("groups", groups(), groups(), DIFF_NONE),
-            ("tasks", tasks(), tasks(), DIFF_NONE),
+            ("scalars", datacenters(0), datacenters(4 * N), DIFF_EDITED),
         ] {
             let started = std::time::Instant::now();
             let d = job_diff(Some(&old), &new, None);
             let took = started.elapsed();
             assert_eq!(d.r#type, kind, "{what}");
-            assert!(took.as_secs() < 20, "{what}: {took:?}");
+            // Ten times what it takes here with coverage; the square takes over 10 s.
+            assert!(took.as_secs() < 6, "{what}: {took:?}");
         }
     }
 
@@ -563,23 +545,29 @@ mod jobs {
     // depth of a job must not multiply its size)
     #[test]
     fn deep_jobs_are_compared_quickly() {
-        let of = |c: &str| with_config(deep(90, json!({c.repeat(1000): vec![0; 100_000]})));
+        let of = |c: &str| with_config(deep(90, json!({c.repeat(1000): vec![0; 10_000]})));
         let (old, new) = (of("k"), of("l"));
         let started = std::time::Instant::now();
         assert!(!same_job(&old, &new));
         let took = started.elapsed();
-        assert!(took.as_secs() < 10, "{took:?}");
+        assert!(took.as_secs() < 2, "{took:?}");
     }
 
     // req: SCH-006, RFT-002 (the same: a name is not copied for each item under
-    // it that is as it was: that is 4 TB here)
+    // it that is as it was: that is 400 GB here. Copying is so fast that no limit
+    // in seconds fits all machines, so the name and the items must cost what they
+    // cost apart)
     #[test]
     fn an_unchanged_list_is_compared_quickly() {
-        let old = with_config(json!({"k".repeat(8_000_000): vec![0; 500_000]}));
-        let started = std::time::Instant::now();
-        assert!(same_job(&old, &old));
-        let took = started.elapsed();
-        assert!(took.as_secs() < 15, "{took:?}");
+        let took = |name: usize, items: usize| {
+            let old = with_config(json!({"k".repeat(name): vec![0; items]}));
+            let started = std::time::Instant::now();
+            assert!(same_job(&old, &old));
+            started.elapsed()
+        };
+        let apart = took(4_000_000, 1) + took(1, 100_000);
+        let together = took(4_000_000, 100_000);
+        assert!(together < 3 * apart, "{together:?}, apart {apart:?}");
     }
 
     // req: SCH-006, API-002 (the same: what is counted for a field and for an

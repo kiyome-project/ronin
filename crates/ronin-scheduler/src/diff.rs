@@ -660,3 +660,24 @@ fn non_empty<T>(mut v: Vec<T>) -> Option<Vec<T>> {
     v.shrink_to_fit();
     (!v.is_empty()).then_some(v)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // req: SCH-006, RFT-002 (request limits plan, Task 2: groups and tasks are
+    // paired while a log entry is applied, so not at the square of their number;
+    // tried without their diffs, which take most of the time)
+    #[test]
+    fn many_names_are_paired_quickly() {
+        let names: Vec<String> = (0..40_000).map(|i| i.to_string()).collect();
+        let started = std::time::Instant::now();
+        let pairs = by_name(Some(&names), Some(&names), |n| n);
+        let took = started.elapsed();
+        assert_eq!(pairs.len(), names.len());
+        assert!(pairs.iter().all(|(name, old, new)| {
+            [old, new].map(|side| side.map(String::as_str)) == [Some(*name); 2]
+        }));
+        assert!(took.as_secs() < 1, "{took:?}");
+    }
+}

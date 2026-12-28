@@ -132,7 +132,7 @@ async fn plans_take_turns() {
 // req: SCH-006, RFT-002 (request limits plan, "Done when": a registration
 // compares its job with the stored one while its entry is applied, on every
 // server and at each replay, so it must not read a long name once for each item
-// under it: that is 330 GB here, which took minutes. How often a name is copied
+// under it: that is 5 GB here, which took 25 s. How often a name is copied
 // for items that are as they were is seen in `ronin-scheduler`)
 #[tokio::test]
 async fn a_long_name_is_not_read_for_each_item() {
@@ -142,8 +142,8 @@ async fn a_long_name_is_not_read_for_each_item() {
             {"Name": "g", "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": config}]},
         ]}})
     };
-    let numbers = job(json!({&name: vec![0; 490_000]}));
-    let objects = job(json!({&name: vec![json!({}); 330_000]}));
+    let numbers = job(json!({&name: vec![0; 50_000]}));
+    let objects = job(json!({&name: vec![json!({}); 5000]}));
     for (what, bodies, version) in [
         ("the same numbers", [&numbers, &numbers], 0),
         ("objects against numbers", [&numbers, &objects], 1),
@@ -160,7 +160,7 @@ async fn a_long_name_is_not_read_for_each_item() {
             assert_eq!(r.status(), StatusCode::OK, "{what}");
         }
         let took = started.elapsed();
-        assert!(took.as_secs() < 30, "{what}: {took:?}");
+        assert!(took.as_secs() < 5, "{what}: {took:?}");
         let stored = log.reader().snapshot().job("default", "j").unwrap().version;
         assert_eq!(stored, version, "{what}");
     }
