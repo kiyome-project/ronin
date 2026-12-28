@@ -636,11 +636,11 @@ async fn a_plan_with_a_too_large_diff_is_refused() {
         "Config": {"l": vec![0; 1000]},
     });
     let job = serde_json::json!({"ID": "f", "TaskGroups": [{"Name": "g", "Tasks": [task]}]});
-    // The diff has 80 KB and takes 300 while it is made.
+    // The diff has 80 KB and takes 370 while it is made.
     for (size, diff, status) in [
         (300_000, true, 400),
         (300_000, false, 200),
-        (500_000, true, 200),
+        (600_000, true, 200),
     ] {
         let (mut leader, ..) = common::leading_api();
         leader.answers = Answers::new(size);

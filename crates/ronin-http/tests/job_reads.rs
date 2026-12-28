@@ -165,16 +165,16 @@ async fn versions_with_too_large_diffs_are_refused() {
     let (all, by_one) = ("?diffs=true", "?diffs=true&diff_version=1");
     let (status, whole) = read(8_000_000, all).await;
     assert_eq!(status, StatusCode::OK);
-    // One diff has some 150 KB and takes 610 beside what is written: there is
+    // One diff has some 150 KB and takes 730 beside what is written: there is
     // room for the first, not for the second.
     assert!(whole.len() > 300_000, "{}", whole.len());
     let refused = (StatusCode::BAD_REQUEST, ERR_DIFFS_TOO_LARGE.to_owned());
     for query in [all, by_one] {
-        assert_eq!(read(900_000, query).await, refused, "{query}");
+        assert_eq!(read(1_100_000, query).await, refused, "{query}");
     }
-    assert_eq!(read(900_000, "").await.0, StatusCode::OK);
+    assert_eq!(read(1_100_000, "").await.0, StatusCode::OK);
     // Version 0 is like version 2, and nothing is to be told of the third.
-    let (status, _) = read(1_000_000, "?diffs=true&diff_version=0").await;
+    let (status, _) = read(1_100_000, "?diffs=true&diff_version=0").await;
     assert_eq!(status, StatusCode::OK);
 }
 

@@ -122,19 +122,27 @@ impl Room {
     }
 
     /// Whether there is room for a field with these texts, or for an object with
-    /// its name: for their JSON, and beside it for the field itself while its
-    /// object is not text yet, or for the copy of the JSON in the object around
-    /// it, whichever is more. Only one of the two is there at a time.
+    /// its name: for the field itself, for their JSON, and for its copy in the
+    /// object around it or in the answer. The field is freed before the copy is
+    /// made, but the allocator does not give so many small pieces back.
     fn take(&self, name: &str, old: &str, new: &str) -> bool {
         // Before the texts are read: a name may be long, and asked for again
         // for each item under it.
         let Some(left) = self.0.get() else {
             return false;
         };
-        // The struct, and what the allocator adds to its four texts.
-        let held = size_of::<FieldDiff>() + 96 + name.len() + old.len() + new.len();
-        let json = 72 + escaped(name) + escaped(old) + escaped(new);
-        self.0.set(left.checked_sub(json + json.max(held)));
+        // What the allocator takes for a text, the type's 32 bytes among them.
+        let text = |t: &str| {
+            if t.is_empty() {
+                0
+            } else {
+                (t.len() + 24).max(32)
+            }
+        };
+        let held = size_of::<FieldDiff>() + 32 + text(name) + text(old) + text(new);
+        // 66 bytes are the names of the members and all between them.
+        let json = 66 + escaped(name) + escaped(old) + escaped(new);
+        self.0.set(left.checked_sub(held + 2 * json));
         !self.is_full()
     }
 }
