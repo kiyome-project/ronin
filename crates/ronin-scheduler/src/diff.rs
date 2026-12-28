@@ -126,12 +126,15 @@ impl Room {
     /// object is not text yet, or for the copy of the JSON in the object around
     /// it, whichever is more. Only one of the two is there at a time.
     fn take(&self, name: &str, old: &str, new: &str) -> bool {
+        // Before the texts are read: a name may be long, and asked for again
+        // for each item under it.
+        let Some(left) = self.0.get() else {
+            return false;
+        };
         // The struct, and what the allocator adds to its four texts.
         let held = size_of::<FieldDiff>() + 96 + name.len() + old.len() + new.len();
         let json = 72 + escaped(name) + escaped(old) + escaped(new);
-        let left = self.0.get();
-        self.0
-            .set(left.and_then(|left| left.checked_sub(json + json.max(held))));
+        self.0.set(left.checked_sub(json + json.max(held)));
         !self.is_full()
     }
 }
@@ -413,6 +416,9 @@ fn walk(
     let mut fields = Vec::new();
     let mut objects = Vec::new();
     for key in keys.into_iter().filter(|k| !skip.contains(&k.as_str())) {
+        if room.is_full() {
+            break;
+        }
         entry(
             key,
             old.get(key).copied(),
@@ -470,12 +476,14 @@ fn entry(
                 objects.extend(scalar_set(key, &o, &n, room));
             } else {
                 for i in 0..o.len().max(n.len()) {
-                    // The name of the next one may be long.
                     if room.is_full() {
                         break;
                     }
-                    let at = |l: &[String]| l.get(i).cloned().unwrap_or_default();
-                    fields.extend(field(&format!("{key}[{i}]"), &at(&o), &at(&n), room));
+                    let (o, n) = (item(&o, i), item(&n, i));
+                    // Before its name is made, which may be long.
+                    if o != n {
+                        fields.extend(field(&format!("{key}[{i}]"), o, n, room));
+                    }
                 }
             }
         }
@@ -493,6 +501,11 @@ fn entry(
             entry(key, None, new, top, fields, objects, room);
         }
     }
+}
+
+/// The text at `i`, empty behind the last one.
+fn item(texts: &[String], i: usize) -> &str {
+    texts.get(i).map_or("", String::as_str)
 }
 
 fn field(name: &str, old: &str, new: &str, room: &Room) -> Option<FieldDiff> {
@@ -563,13 +576,17 @@ fn scalar_set(name: &str, old: &[String], new: &[String], room: &Room) -> Option
 }
 
 /// One object per element only one side has; equal ones match one to one, the
-/// first ones first.
+/// first ones first. It stops once `room` is full.
 fn object_list(name: &str, old: &[&RawValue], new: &[&RawValue], room: &Room) -> Vec<ObjectText> {
     if old.is_empty() || new.is_empty() {
         // Nothing can match, and the sorting takes long.
-        let old = old.iter().filter_map(|o| object(name, Some(o), None, room));
-        let new = new.iter().filter_map(|n| object(name, None, Some(n), room));
-        return old.chain(new).collect();
+        let old = old.iter().map(|o| (Some(*o), None));
+        let new = new.iter().map(|n| (None, Some(*n)));
+        return old
+            .chain(new)
+            .take_while(|_| !room.is_full())
+            .filter_map(|(o, n)| object(name, o, n, room))
+            .collect();
     }
     // Of each value: how many of `new` have no match yet, and how many have.
     let mut counts = HashMap::<Cow<'_, str>, (usize, usize)>::new();
@@ -578,6 +595,9 @@ fn object_list(name: &str, old: &[&RawValue], new: &[&RawValue], room: &Room) ->
     }
     let mut out = Vec::new();
     for o in old {
+        if room.is_full() {
+            break;
+        }
         match counts.get_mut(&sorted(o)) {
             Some((free, matched)) if *free > 0 => {
                 *free -= 1;
@@ -587,6 +607,9 @@ fn object_list(name: &str, old: &[&RawValue], new: &[&RawValue], room: &Room) ->
         }
     }
     for n in new {
+        if room.is_full() {
+            break;
+        }
         match counts.get_mut(&sorted(n)) {
             Some((_, matched)) if *matched > 0 => *matched -= 1,
             _ => out.extend(object(name, None, Some(n), room)),

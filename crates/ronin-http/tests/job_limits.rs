@@ -129,6 +129,43 @@ async fn plans_take_turns() {
     }
 }
 
+// req: SCH-006, RFT-002 (request limits plan, "Done when": a registration
+// compares its job with the stored one while its entry is applied, on every
+// server and at each replay, so it must not read a long name once for each item
+// under it: that is 330 GB here, which took minutes. How often a name is copied
+// for items that are as they were is seen in `ronin-scheduler`)
+#[tokio::test]
+async fn a_long_name_is_not_read_for_each_item() {
+    let name = "k".repeat(1_000_000);
+    let job = |config: Value| {
+        json!({"Job": {"ID": "j", "Type": "batch", "TaskGroups": [
+            {"Name": "g", "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": config}]},
+        ]}})
+    };
+    let numbers = job(json!({&name: vec![0; 490_000]}));
+    let objects = job(json!({&name: vec![json!({}); 330_000]}));
+    for (what, bodies, version) in [
+        ("the same numbers", [&numbers, &numbers], 0),
+        ("objects against numbers", [&numbers, &objects], 1),
+        (
+            "objects against a job without",
+            [&job(json!({})), &objects],
+            1,
+        ),
+    ] {
+        let (api, log) = writable_api();
+        let started = std::time::Instant::now();
+        for body in bodies {
+            let r = send(api.clone(), "PUT", "/v1/jobs", body).await;
+            assert_eq!(r.status(), StatusCode::OK, "{what}");
+        }
+        let took = started.elapsed();
+        assert!(took.as_secs() < 30, "{what}: {took:?}");
+        let stored = log.reader().snapshot().job("default", "j").unwrap().version;
+        assert_eq!(stored, version, "{what}");
+    }
+}
+
 /// IDs that a plan has to wait for: it says that it began, then waits for a word
 /// or the end of the channel. `true` gives it an ID, `false` a panic.
 #[derive(Debug)]

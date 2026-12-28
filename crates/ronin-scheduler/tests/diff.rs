@@ -571,6 +571,17 @@ mod jobs {
         assert!(took.as_secs() < 10, "{took:?}");
     }
 
+    // req: SCH-006, RFT-002 (the same: a name is not copied for each item under
+    // it that is as it was: that is 4 TB here)
+    #[test]
+    fn an_unchanged_list_is_compared_quickly() {
+        let old = with_config(json!({"k".repeat(8_000_000): vec![0; 500_000]}));
+        let started = std::time::Instant::now();
+        assert!(same_job(&old, &old));
+        let took = started.elapsed();
+        assert!(took.as_secs() < 15, "{took:?}");
+    }
+
     // req: SCH-006, API-002 (the same: a diff that would be 3000 times one long
     // name is given up at once)
     #[test]
