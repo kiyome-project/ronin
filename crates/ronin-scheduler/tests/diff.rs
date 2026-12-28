@@ -484,13 +484,19 @@ mod jobs {
             let json = serde_json::to_string(&diff).unwrap();
             assert!(json.len() > 100_000, "{what}");
             assert!(
-                job_diff_within(&old, &new, usize::MAX) == Some(diff),
+                job_diff_within(Some(&old), &new, None, usize::MAX) == Some(diff),
                 "{what}"
             );
             // The job, its group and its task have some 400 bytes of their own.
             let twice = 2 * (json.len() - 400);
-            assert!(job_diff_within(&old, &new, twice).is_none(), "{what}");
-            assert!(job_diff_within(&old, &new, 12 * twice).is_some(), "{what}");
+            assert!(
+                job_diff_within(Some(&old), &new, None, twice).is_none(),
+                "{what}"
+            );
+            assert!(
+                job_diff_within(Some(&old), &new, None, 12 * twice).is_some(),
+                "{what}"
+            );
         }
     }
 
@@ -571,7 +577,12 @@ mod jobs {
     fn a_diff_without_room_is_given_up() {
         let list = json!({"k".repeat(1_000_000): vec![0; 3000]});
         let started = std::time::Instant::now();
-        let diff = job_diff_within(&with_config(json!({})), &with_config(list), 50_000_000);
+        let diff = job_diff_within(
+            Some(&with_config(json!({}))),
+            &with_config(list),
+            None,
+            50_000_000,
+        );
         assert!(diff.is_none());
         assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }

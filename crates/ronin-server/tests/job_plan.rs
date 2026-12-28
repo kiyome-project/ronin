@@ -153,7 +153,7 @@ fn the_recorded_scale_up_plan() {
     let r = plan_job(
         &s,
         &job(2, 50),
-        true,
+        Some(usize::MAX),
         "global",
         NOW,
         &SeededRng::new(1),
@@ -192,7 +192,7 @@ fn an_unchanged_job_plans_nothing() {
         stable: true,
         ..job(1, 50)
     };
-    let r = plan_job(&s, &same, false, "global", NOW, &SeededRng::new(1), &ids()).unwrap();
+    let r = plan_job(&s, &same, None, "global", NOW, &SeededRng::new(1), &ids()).unwrap();
     assert_eq!(
         updates(&r),
         DesiredUpdates {
@@ -209,7 +209,7 @@ fn a_new_job_places_its_count() {
     let r = plan_job(
         &s,
         &job(3, 50),
-        false,
+        None,
         "global",
         NOW,
         &SeededRng::new(1),
@@ -229,7 +229,7 @@ fn failed_placements_are_reported() {
     let r = plan_job(
         &s,
         &job(1, 5000),
-        false,
+        None,
         "global",
         NOW,
         &SeededRng::new(1),
@@ -261,7 +261,7 @@ fn a_failed_placement_would_create_a_blocked_evaluation() {
         let r = plan_job(
             &s,
             &job(2, 5000),
-            false,
+            None,
             "global",
             NOW,
             &SeededRng::new(1),
@@ -302,7 +302,7 @@ fn plan_writes_nothing() {
     let a = plan_job(
         &s,
         &job(2, 50),
-        false,
+        None,
         "global",
         NOW,
         &SeededRng::new(1),
@@ -312,7 +312,7 @@ fn plan_writes_nothing() {
     let b = plan_job(
         &s,
         &job(2, 50),
-        false,
+        None,
         "global",
         NOW,
         &SeededRng::new(1),
@@ -324,7 +324,7 @@ fn plan_writes_nothing() {
     assert_eq!(s.job("default", "fixture-jobs").unwrap().version, 0);
     let mut odd = job(1, 50);
     odd.r#type = "foo".into();
-    assert!(plan_job(&s, &odd, false, "global", NOW, &SeededRng::new(1), &ids()).is_err());
+    assert!(plan_job(&s, &odd, None, "global", NOW, &SeededRng::new(1), &ids()).is_err());
 }
 
 // req: SCH-006 (job plan lists preemptions)
@@ -371,7 +371,7 @@ fn job_plan_lists_preemptions() {
         r#type: "system".into(),
         ..job(1, 100)
     };
-    let r = plan_job(&s, &sys, false, "global", NOW, &SeededRng::new(1), &ids()).unwrap();
+    let r = plan_job(&s, &sys, None, "global", NOW, &SeededRng::new(1), &ids()).unwrap();
     assert_eq!(updates(&r).preemptions, 1);
     let stubs = r.annotations.unwrap().preempted_allocs.unwrap();
     assert_eq!(stubs.len(), 1);
@@ -392,7 +392,7 @@ fn no_diff_unless_asked() {
     let r = plan_job(
         &s,
         &job(2, 50),
-        false,
+        None,
         "global",
         NOW,
         &SeededRng::new(1),
@@ -409,7 +409,7 @@ fn a_new_job_diffs_as_added() {
     let r = plan_job(
         &s,
         &job(3, 50),
-        true,
+        Some(usize::MAX),
         "global",
         NOW,
         &SeededRng::new(1),
@@ -431,7 +431,16 @@ fn what_the_diff_ignores_keeps_the_version() {
     let s = state(true);
     let mut same = job(1, 50);
     same.meta = Some(IndexMap::new());
-    let r = plan_job(&s, &same, true, "global", NOW, &SeededRng::new(1), &ids()).unwrap();
+    let r = plan_job(
+        &s,
+        &same,
+        Some(usize::MAX),
+        "global",
+        NOW,
+        &SeededRng::new(1),
+        &ids(),
+    )
+    .unwrap();
     assert_eq!(r.diff.as_ref().unwrap().r#type, "None");
     assert_eq!(
         updates(&r),

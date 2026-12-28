@@ -12,10 +12,10 @@
 //! (`CreatedEvals`; recorded `job-limits`, `cli-job-plan`) and the stored
 //! job's `JobModifyIndex`, as its `Index` too, 0 without one; when asked, the
 //! `Diff` of the stored and the submitted job with each group's planned
-//! `Updates` ([`job_diff`], plan Q32, Q55–Q60).
+//! `Updates` ([`job_diff_within`], plan Q32, Q55–Q60).
 
 use kiyome_core::{IdGen, Rng};
-use ronin_scheduler::diff::{job_diff, same_job};
+use ronin_scheduler::diff::{job_diff_within, same_job};
 use ronin_scheduler::generic::Unsupported;
 use ronin_state::State;
 use ronin_structs::{Evaluation, Job, JobPlanResponse};
@@ -24,7 +24,8 @@ use crate::eval_writes::blocked_eval;
 use crate::scheduler::run_scheduler;
 
 /// Plans `job` against `state` for the servers of `region` at `now`; with
-/// `diff`, the response carries the job diff. `ids` names the evaluations,
+/// `diff`, the response carries the job diff, or none when that takes more than
+/// so many bytes ([`job_diff_within`]). `ids` names the evaluations,
 /// which are written nowhere.
 ///
 /// # Errors
@@ -32,7 +33,7 @@ use crate::scheduler::run_scheduler;
 pub fn plan_job(
     state: &State,
     job: &Job,
-    diff: bool,
+    diff: Option<usize>,
     region: &str,
     now: i64,
     rng: &dyn Rng,
@@ -64,12 +65,12 @@ pub fn plan_job(
     // Recorded without a `SnapshotIndex`.
     let blocked = blocked_eval(&eval, &outcome, &ids.generate().to_string(), 0, now);
     let job_modify_index = stored.map_or(0, |s| s.job_modify_index);
-    let diff = diff.then(|| {
+    let diff = diff.and_then(|bytes| {
         let updates = plan
             .annotations
             .as_ref()
             .and_then(|a| a.desired_tg_updates.as_ref());
-        Box::new(job_diff(stored.map(AsRef::as_ref), job, updates))
+        job_diff_within(stored.map(AsRef::as_ref), job, updates, bytes).map(Box::new)
     });
     Ok(JobPlanResponse {
         diff,

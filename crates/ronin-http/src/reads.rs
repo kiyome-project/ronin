@@ -129,7 +129,7 @@ fn versions_text(
             text.raw(lead)?;
             lead = b",";
             let room = most.saturating_sub(text.len());
-            text.json(&job_diff_within(old, new, room).ok_or_else(too_large)?)?;
+            text.json(&job_diff_within(Some(old), new, None, room).ok_or_else(too_large)?)?;
         }
         text.raw(if diffs.is_empty() { b"[]" } else { b"]" })?;
     } else {

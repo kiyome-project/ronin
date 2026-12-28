@@ -623,6 +623,50 @@ async fn a_dispatch_without_room_through_a_follower() {
     assert!(text.contains("children that are not dead"), "{text}");
 }
 
+// req: SCH-006, WIRE-004 (request limits plan, "Done when": the diff of a plan
+// has three quarters of the room of all answers; over it the plan is refused,
+// through a follower too, and holds nothing any more)
+#[tokio::test]
+async fn a_plan_with_a_too_large_diff_is_refused() {
+    use ronin_http::answers::Answers;
+    use ronin_http::jobs::ERR_PLAN_DIFF_TOO_LARGE;
+    let task = serde_json::json!({
+        "Name": "t",
+        "Driver": "raw_exec",
+        "Config": {"l": vec![0; 1000]},
+    });
+    let job = serde_json::json!({"ID": "f", "TaskGroups": [{"Name": "g", "Tasks": [task]}]});
+    // The diff has 80 KB and takes 300 while it is made.
+    for (size, diff, status) in [
+        (300_000, true, 400),
+        (300_000, false, 200),
+        (500_000, true, 200),
+    ] {
+        let (mut leader, ..) = common::leading_api();
+        leader.answers = Answers::new(size);
+        let body = serde_json::json!({"Job": job, "Diff": diff});
+        let direct = common::send(leader.clone(), "PUT", "/v1/job/f/plan", &body).await;
+        assert_eq!(direct.status(), status, "{size} {diff}");
+        let request = HttpRequest {
+            method: "PUT".into(),
+            path_and_query: "/v1/job/f/plan".into(),
+            body: serde_json::to_vec(&body).unwrap(),
+            ..HttpRequest::default()
+        };
+        let answer = Local::new(leader.clone()).answer(request).await;
+        let f = leader_answers(Ok(answer));
+        let r = common::send(api_with(&f), "PUT", "/v1/job/f/plan", &body).await;
+        assert_eq!(r.status(), status, "{size} {diff}");
+        if status == 400 {
+            assert_eq!(text(direct).await, ERR_PLAN_DIFF_TOO_LARGE);
+            assert_eq!(text(r).await, ERR_PLAN_DIFF_TOO_LARGE);
+        } else {
+            drop(text(direct).await);
+        }
+        assert_eq!(leader.answers.free(), size, "{size} {diff}");
+    }
+}
+
 /// A forwarded `GET path`.
 fn get_req(path: &str) -> HttpRequest {
     HttpRequest {

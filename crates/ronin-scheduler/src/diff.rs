@@ -189,13 +189,18 @@ pub fn job_diff(
     diff_in(&Room::new(usize::MAX), old, new, updates)
 }
 
-/// [`job_diff`] of two stored jobs, or `None` when it would take more than
+/// [`job_diff`], or `None` when it would take more than
 /// `bytes` with its JSON; it is given up as soon as it does. That does not count
 /// the wire forms of the jobs, which follow their size.
 #[must_use]
-pub fn job_diff_within(old: &Job, new: &Job, bytes: usize) -> Option<JobDiff> {
+pub fn job_diff_within(
+    old: Option<&Job>,
+    new: &Job,
+    updates: Option<&IndexMap<String, Option<DesiredUpdates>>>,
+    bytes: usize,
+) -> Option<JobDiff> {
     let room = Room::new(bytes);
-    let diff = diff_in(&room, Some(old), new, None);
+    let diff = diff_in(&room, old, new, updates);
     (!room.is_full()).then_some(diff)
 }
 
@@ -203,7 +208,7 @@ pub fn job_diff_within(old: &Job, new: &Job, bytes: usize) -> Option<JobDiff> {
 /// The first difference ends it.
 #[must_use]
 pub fn same_job(old: &Job, new: &Job) -> bool {
-    job_diff_within(old, new, 0).is_some_and(|d| d.r#type == DIFF_NONE)
+    job_diff_within(Some(old), new, None, 0).is_some_and(|d| d.r#type == DIFF_NONE)
 }
 
 fn diff_in(

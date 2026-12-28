@@ -49,6 +49,10 @@ pub const PLAN_NO_JOB: &str = "Job must be specified";
 /// 400: the job's ID is not the one in the path (provisional, plan Q2).
 pub const PLAN_ID_MISMATCH: &str = "Job ID does not match";
 
+/// 400: the diff of a plan takes more than a plan may have (provisional text, not
+/// in the reference).
+pub const ERR_PLAN_DIFF_TOO_LARGE: &str = "the diff of this job takes more memory than one plan may have; plan the job without it (\"Diff\": false)";
+
 /// How long a plan waits for its turn ([`plan_turn`]; provisional, not in the
 /// reference).
 pub const PLAN_WAIT: Duration = Duration::from_secs(10);
@@ -140,7 +144,8 @@ pub(crate) fn problems_of(api: &Api, job: &Job) -> Vec<Problem> {
 /// # Errors
 /// [`ApiError::BadRequest`] for a malformed body, a missing job or another
 /// job ID than the path's; [`ApiError::Invalid`] for a job that fails
-/// validation; [`ApiError::Busy`] without a turn.
+/// validation; [`ApiError::BadRequest`] ([`ERR_PLAN_DIFF_TOO_LARGE`]);
+/// [`ApiError::Busy`] without a turn.
 pub async fn plan(
     State(api): State<Api>,
     Path(job_id): Path<String>,
@@ -170,13 +175,16 @@ pub async fn plan(
         let planned = plan_job(
             &state,
             &job,
-            request.diff,
+            request.diff.then(|| api.answers.diffs()),
             &api.region,
             now,
             &*api.rng,
             &*api.ids,
         )?;
         drop(job);
+        if request.diff && planned.diff.is_none() {
+            return Err(ApiError::BadRequest(ERR_PLAN_DIFF_TOO_LARGE.to_owned()));
+        }
         Ok(with_index(api.answers.json(&planned)?, planned.index))
     })
     .await?
