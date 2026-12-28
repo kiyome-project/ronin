@@ -175,6 +175,26 @@ async fn an_idle_session_is_closed() {
         .unwrap();
 }
 
+// req: WIRE-004, RFT-002 (a listener ends when it is told to, also while Raft
+// has not answered its first question: Raft can lose that when it ends, and the
+// agent waits for the listener)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_listener_that_raft_does_not_answer_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = single(dir.path()).await;
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    s.raft().external_request(move |_| {
+        let _ = wait.recv();
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stop = CancellationToken::new();
+    let task = serve_raft(listener, &s.log, stop.clone());
+    stop.cancel();
+    let ended = tokio::time::timeout(WAIT, task).await;
+    drop(go_on);
+    ended.expect("the listener ends").unwrap();
+}
+
 /// Serves `s`'s Raft and sessions with `router` within `limits` on a
 /// second listener: its address, the token that stops it and its task.
 async fn limited(

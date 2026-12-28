@@ -241,11 +241,15 @@ pub fn serve_rpc_with(
                 report(line);
             }
         },
-        stop,
+        stop.clone(),
     );
     tokio::spawn(async move {
-        // Raft answers once its metrics show the membership it started with.
-        let _ = raft.with_raft_state(|_| ()).await;
+        // Raft answers once its metrics show the membership it started with. If it
+        // loses the question, it never does: the end must not wait for it.
+        tokio::select! {
+            _ = raft.with_raft_state(|_| ()) => {}
+            () = stop.cancelled() => {}
+        }
         serving.await;
     })
 }
