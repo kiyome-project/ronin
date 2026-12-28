@@ -66,7 +66,9 @@ pub fn run(root: &Path, check: bool) -> Result<String> {
     let codec = Codec::from_config(config.codec.as_deref())?;
     let schema = Schema::from_config(root, config)?;
     let source = override_fields(render(&schema, &config.title, codec)?, FIELD_TYPES)?;
-    // An `Arc` has no `GoZero`; a pointer is Go's zero when there is none.
+    // An `Arc` has no `GoZero`; a pointer is Go's zero when there is none. This
+    // takes every field `job` for a pointer: in a slice or map, which is zero
+    // when empty too, it would encode an empty one.
     let source = source
         .replace("!self.job.is_go_zero()", "self.job.is_some()")
         .replace("self.job.is_go_zero()", "self.job.is_none()");

@@ -91,7 +91,7 @@ If the client does not stay `ready`, signing becomes a task of this plan; if onl
 - [x] **Step 3:** Measure with `devenv/scripts/limits-measure.sh`, a new case: a job of 2 MB with `Count` 20 on a node put in by a test route or a restore. The rise stays under 1 GiB, at the plan, after a restart and after a restore. Add the numbers here.
 - [x] **Step 4:** Gates, commit.
 
-**As built.** `share_job` runs at every write (`Txn::upsert_alloc`). The decode of a snapshot shares by a table of the jobs that it has decoded so far, since allocations come before the versions of their jobs there. Two equal jobs whose maps have different orders stay two, because the order is part of the encoded form. The first plan of a job changes its status, and so its stored version: its allocations then hold one copy among them, not the state's.
+**As built.** `share_job` runs at every write (`Txn::upsert_alloc`); a changed clone of the stored allocation keeps the copy that it holds, without a comparison. The decode of a snapshot shares by a table of the jobs that it has decoded so far, since allocations come before the versions of their jobs there. Two equal jobs whose maps have different orders stay two, because the order is part of the encoded form. The first plan of a job changes its status, and so its stored version: its allocations then hold one copy among them, not the state's.
 
 **Measured** (2026-12-28, release build, `MEMORY=6g ./dev devenv/scripts/limits-measure.sh shared-job`, MB of 10^6 bytes resident, 14 to 19 before; a job of 2 MB of small objects, `Count` 20):
 

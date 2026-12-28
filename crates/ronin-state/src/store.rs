@@ -727,10 +727,17 @@ impl Txn<'_> {
 
     /// Lets `alloc` hold the copy of its job that the state has already: of the
     /// job itself, else of the allocation it replaces, of one of its evaluation
-    /// or of its node. Only one that is [`identical`] is taken.
+    /// or of its node. Only one that is [`identical`] is taken. A changed clone
+    /// of the stored allocation keeps the copy that it holds.
     fn share_job(&self, alloc: &mut Allocation) {
         let Some(job) = &alloc.job else { return };
         let state = self.state();
+        let replaced = state.alloc(&alloc.id).and_then(|a| a.job.as_ref());
+        // Before any comparison: most writes are such clones, and a large job
+        // takes tens of ms to compare.
+        if replaced.is_some_and(|j| Arc::ptr_eq(j, job)) {
+            return;
+        }
         let its_job = |a: &Arc<Allocation>| {
             let own = a.job.as_ref().filter(|j| identical(j, job));
             own.cloned()

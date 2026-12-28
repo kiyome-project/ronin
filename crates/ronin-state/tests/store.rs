@@ -716,6 +716,41 @@ fn a_job_with_its_keys_in_another_order_is_not_shared() {
     };
     let saved = bytes(&store);
     let mut again = StateStore::new();
-    again.restore(2, &saved).unwrap();
+    let state = again.restore(2, &saved).unwrap();
     assert_eq!(bytes(&again), saved);
+    // Nor when the restored allocation is written again.
+    let restored = state.alloc("a").unwrap();
+    let written = held(&mut again, 3, Allocation::clone(restored));
+    assert!(Arc::ptr_eq(&written, restored.job.as_ref().unwrap()));
+}
+
+// req: STS-4 (a changed clone of a stored allocation keeps the copy of the job
+// that it holds: with its version marked stable, which keeps its ModifyIndex,
+// and with the same version stored only later)
+#[test]
+fn a_clone_of_a_stored_allocation_keeps_its_copy_of_the_job() {
+    let own = Arc::new(Job {
+        modify_index: 1,
+        ..job("default", "web", 1)
+    });
+    let marked = Job {
+        stable: true,
+        ..Job::clone(&own)
+    };
+    for version in [marked, Job::clone(&own)] {
+        let mut store = StateStore::new();
+        let a = Allocation {
+            job: Some(Arc::clone(&own)),
+            ..alloc("a", "n1", "web", "e1", "")
+        };
+        held(&mut store, 1, a.clone());
+        let mut txn = store.txn(2).unwrap();
+        txn.upsert_job_version(version);
+        txn.commit();
+        let stopped = Allocation {
+            desired_status: "stop".into(),
+            ..a
+        };
+        assert!(Arc::ptr_eq(&held(&mut store, 3, stopped), &own));
+    }
 }

@@ -25,7 +25,8 @@ pub(crate) type Index<G> = OrdSet<(G, String)>;
 pub(crate) fn identical(a: &Arc<Job>, b: &Arc<Job>) -> bool {
     let encoded = |job: &Arc<Job>| kiyome_codec::to_vec(job.as_ref()).ok();
     Arc::ptr_eq(a, b)
-        // Of a job whose status was written since, nothing more is compared.
+        // Cheap, and enough where the job's status was written since. A version
+        // marked stable keeps its index, and is compared whole.
         || (a.modify_index == b.modify_index
             && a == b
             && encoded(a).is_some_and(|a| Some(a) == encoded(b)))
