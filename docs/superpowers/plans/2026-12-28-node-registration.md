@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** planned 2026-12-28. First milestone of Phase 2. It follows the request limits (`2026-12-26-request-limits.md`).
+**Status:** planned 2026-12-28. Task 1 done 2026-12-28: a client stays `ready` without a signed identity (`rpc.md` §4), so signing is no task of this plan. First milestone of Phase 2. It follows the request limits (`2026-12-26-request-limits.md`).
 
 **Goal:** A Go client of Nomad 2.0.7 registers with a ronin server, is `ready`, stays so, goes `down` when it stops, and keeps its drain across a restart, without a way for one job or one node to take the server down.
 
@@ -44,7 +44,7 @@ The Global Constraints of `2026-12-23-raft-safety.md` and the additions in `2026
 - *`Alloc.GetAllocs`, `Node.UpdateAlloc`:* M3. Until then a client is told of allocations that it cannot fetch, so they stay `pending`.
 - *Splitting drain and deployment entries over 16 MiB, streaming `state.bin` and `/v1/node/:id/allocations`:* they matter under load; first tasks of M3.
 - *mTLS:* M9, after its recording. Until then whoever reaches the RPC port can register nodes: Go clients join only on test networks, and `README.md` says so.
-- *Signed node identities:* Task 1 decides. If a client needs one, signing and its key come into this plan as a task of their own before Task 8.
+- *Signed identities:* a task of M3 (Task 1). A client that has registered again, after a purge or another refusal, sets up no Nomad service and no second identity of a task without them, until it restarts.
 - *Fingerprint updates by dynamic metadata, `default_ineligible`, `drain_on_shutdown`:* client side, M5.
 
 ## Decisions (provisional)
@@ -54,7 +54,7 @@ The Global Constraints of `2026-12-23-raft-safety.md` and the additions in `2026
 - **Q3. The work of one evaluation** is counted in steps, not in time, so that the result is the same everywhere: one for each constraint check of a node, and for compiling a pattern one for each 1 KiB of its compiled size. The bound is set by measurement in Task 4: at least ten times what 50 000 placements of a job with ten constraints on 5000 nodes take, and under 60 s in a release build, the broker's time for a delivery. When it is spent, the evaluation fails with `evaluation takes more than <n> steps`; it is not tried again.
 - **Q4. Framing.** Every stream of a session starts with `0x01`, between ronin servers too (`StreamByte::Required`). One rule, no guessing from the first byte.
 - **Q5. Registration merges.** What the client sends replaces the node but for: drain strategy, `LastDrain`, scheduling eligibility, `CreateIndex`, and events. A node that is `down` or `disconnected` and registers gets the status that it sends. The first registration sets the secret. A later one with another secret is refused (text provisional until M2), before the write and once more at the apply, since the state decides there.
-- **Q6. Who may call.** `Node.UpdateStatus` and `Node.GetClientAllocs` need the node's secret, as `SecretID` or `AuthToken`, compared in constant time. An unknown node and a wrong secret give the same answer, the recorded one for a purged node (Task 1), since a client registers again when it gets it.
+- **Q6. Who may call.** `Node.UpdateStatus` and `Node.GetClientAllocs` need the node's secret, as `SecretID` or `AuthToken`, compared in constant time. An unknown node and a wrong secret give the same answer, `Permission denied`, as recorded for a purged node whose client sends its secret (Task 1). The client then registers again, first with the secret as `AuthToken`, which the reference refuses, later with an empty one. `Node.Register` is judged by the `SecretID` of the node that it carries, not by the token, so a purged node may come back at the first try.
 - **Q7. `ComputedClass`** is `v1:` and a hash that ronin computes over datacenter, pool, class, attributes, metadata, drivers, devices and host volumes, without what is under `unique.`. The reference's own number is unknown; only servers compare it. The leader computes it before the write, and the entry carries it.
 - **Q8. Limits.** A node is at most 1 MiB encoded, with at most 10 000 attributes and metadata together. At most 100 000 nodes are held. A `Node.Register` over a limit is an error to the client, never a halt.
 - **Q9. Blocking reads.** `Node.GetClientAllocs` waits at most 300 s (as recorded) plus a sixteenth. Its waits count in no turn of plans or filters.
@@ -71,12 +71,12 @@ The Global Constraints of `2026-12-23-raft-safety.md` and the additions in `2026
 
 ## Task 1: Does a Go client live without a signed identity?
 
-**Files:** Create `devenv/scripts/client-interop.sh`, `fixtures/wire/rpc/null-identity.json`. Modify `spikes/codec-msgpack/src/bin/proxy.rs` (or a second binary beside it), `spikes/codec-msgpack/capture/capture.sh` (it mounts the old volume `rsmad-target`; now `ronin-target`), `docs/protocol/rpc.md` §4.
+**Files:** Create `devenv/scripts/client-interop.sh`, `fixtures/wire/rpc/nomad-2.0.7/null-identity.json`. Modify `spikes/codec-msgpack/src/bin/proxy.rs` (or a second binary beside it), `spikes/codec-msgpack/capture/capture.sh` (it mounts the old volume `rsmad-target`; now `ronin-target`), `docs/protocol/rpc.md` §4.
 
-- [ ] **Step 1:** The proxy gets a mode that sets `SignedIdentity` to nil in the answers of `Node.Register` and `Node.UpdateStatus` and leaves every other byte as it is. A unit test on the recorded answer: only that field differs.
-- [ ] **Step 2:** `client-interop.sh` runs server, proxy and client of the 2.0.7 image as `capture.sh` does: internal network, no search domain, IPs only, probe first, everything removed at every exit.
-- [ ] **Step 3:** Record for 5 minutes with the nil identity: does the node become and stay `ready`, which `AuthToken` do its calls carry, what does the client log, does a `raw_exec` job run and report? The same once without the change, as a control. In the control also purge the node on the server while its client runs: record the error that its next heartbeat gets, and what the client does then. Q6 uses that text.
-- [ ] **Step 4:** Write the answer to `rpc.md` §4 (add `Alloc.SignIdentities`, which the list omits) and the raw facts to the fixture. Look through it for host names and addresses that are not the test network's. Commit.
+- [x] **Step 1:** The proxy gets a mode that sets `SignedIdentity` to nil in the answers of `Node.Register` and `Node.UpdateStatus` and leaves every other byte as it is. A unit test on the recorded answer: only that field differs.
+- [x] **Step 2:** `client-interop.sh` runs server, proxy and client of the 2.0.7 image as `capture.sh` does: internal network, no search domain, IPs only, probe first, everything removed at every exit.
+- [x] **Step 3:** Record for 5 minutes with the nil identity: does the node become and stay `ready`, which `AuthToken` do its calls carry, what does the client log, does a `raw_exec` job run and report? The same once without the change, as a control. In the control also purge the node on the server while its client runs: record the error that its next heartbeat gets, and what the client does then. Q6 uses that text.
+- [x] **Step 4:** Write the answer to `rpc.md` §4 (add `Alloc.SignIdentities`, which the list omits) and the raw facts to the fixture. Look through it for host names and addresses that are not the test network's. Commit.
 
 If the client does not stay `ready`, signing becomes a task of this plan; if only its allocations need identities, a task of M3.
 
@@ -148,7 +148,7 @@ If the client does not stay `ready`, signing becomes a task of this plan; if onl
 
 ## Task 8: `Node.GetClientAllocs`, and a real client
 
-**Files:** Modify `crates/ronin/src/node_rpc.rs`, `devenv/scripts/client-interop.sh`, `docs/protocol/rpc.md`, `README.md`. Create `fixtures/wire/rpc/client-on-ronin.json`.
+**Files:** Modify `crates/ronin/src/node_rpc.rs`, `devenv/scripts/client-interop.sh`, `docs/protocol/rpc.md`, `README.md`. Create `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`.
 
 - [ ] **Step 1: Failing tests.** The answer has `Allocs` as allocation ID to `AllocModifyIndex` and an empty `MigrateTokens`, as recorded; a blocking call returns when an allocation of this node is written, and not for another node's; it ends at Q9's time with the same index; a caller that goes away frees its stream at once; a wrong secret and an unknown node give the same error; a stale read is answered by a follower.
 - [ ] **Step 2:** Implement.
