@@ -1519,6 +1519,11 @@ async fn a_leader_lost_after_proposing_leaves_all_or_nothing() {
             proposed(servers[i].raft(), last).await;
         }
         servers[l].stop().await;
+        // openraft does not wait for a request on its way, which would bring the
+        // entry to a server that is back; until it ended the log's file is open.
+        let db = dirs[l].path().join("server/raft.db");
+        let open = || std::future::ready(RedbLogStore::<TypeConfig>::open(&db));
+        drop(once_closed(open).await);
         let answer = restore.await.unwrap();
         for &i in &rest[followers..] {
             servers[i].reopen().await;
