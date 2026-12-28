@@ -259,7 +259,7 @@ fn one<S: Serializer, T: Serialize + ?Sized>(
 /// frame would also keep a job in memory that its size does not count.
 fn without_job(object: &Object) -> Object {
     match object {
-        Object::Alloc(a) if a.job.is_some() => Object::Alloc(Arc::new(Allocation {
+        Object::Alloc(a) => Object::Alloc(Arc::new(Allocation {
             job: None,
             ..Allocation::clone(a)
         })),
