@@ -28,10 +28,13 @@ struct Stream {
     header: Option<Value>,
 }
 
-/// shortcut: with `null_identity` a value is held back until it is whole, and the bytes that an
-/// identity had are never given back to the server's yamux window, so one
-/// stream carries values under 256 KiB and about 250 identities; send window
-/// updates of our own if a run needs more.
+/// shortcut: with `null_identity` a value is held back until it is whole, and
+/// the bytes that an identity had are never given back to the server's yamux
+/// window, so one stream carries values under 256 KiB and about 250
+/// identities; send window updates of our own if a run needs more. And only
+/// the opener's side of a stream knows its type, so the answers on a stream
+/// that is not msgpack RPC are still read as msgpack; share the type between
+/// the two directions before a run streams logs, files or exec.
 pub struct Tap {
     dir: Dir,
     null_identity: bool,

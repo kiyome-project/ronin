@@ -11,6 +11,7 @@ RAW=$(mktemp -d)
 # shellcheck source=spikes/codec-msgpack/capture/isolated.sh
 . "$ROOT/spikes/codec-msgpack/capture/isolated.sh"
 
+isolated_prepare
 rm -rf "$OUT/conns" "$OUT/snapshot.snap"
 mkdir -p "$OUT/conns"
 isolated_up "$OUT" ""

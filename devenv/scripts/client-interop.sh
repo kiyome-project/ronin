@@ -70,6 +70,7 @@ run() {
   RAW="$ROOT/target/client-interop/$1"
   rm -rf "$RAW"
   mkdir -p "$RAW"
+  isolated_prepare
   isolated_up "$RAW" "$1" -log-level=DEBUG
   wait_for "leader" nomad operator raft list-peers
   wait_for "client node ready" sh -c "podman exec codec-server nomad node status | grep -q ready"

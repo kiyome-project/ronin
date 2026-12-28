@@ -18,6 +18,10 @@ ISOLATED=(--pull never --network "$NET" --dns-search .)
 cleanup() {
   podman rm -f codec-server codec-proxy codec-client codec-control >/dev/null 2>&1 || true
   podman network rm -f "$NET" >/dev/null 2>&1 || true
+  local name
+  for name in codec-server codec-proxy codec-client codec-control; do
+    ! podman container exists "$name" || echo "WARNING: $name is still there after the clean-up" >&2
+  done
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -31,15 +35,13 @@ start_agent() {
   podman create --name "$name" "${ISOLATED[@]}" "$@" >/dev/null
   got=$(podman container inspect --format \
     '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}|{{.HostConfig.DnsSearch}}|{{.HostConfig.PortBindings}}' "$name")
-  [ "$got" = "$NET |[.]|map[]" ] || egress_abort "$name was created with a way out: $got"
+  [ "$got" = "$NET |[.]|map[]" ] ||
+    { echo "ABORT: $name was created with a way out: $got; it was not started" >&2; exit 1; }
   podman start "$name" >/dev/null
 }
 
-# isolated_up <out dir, /out in the containers> <proxy mode, may be empty> <client flags...>
-isolated_up() {
-  # Not `out`: egress_run sets that one.
-  local dir=$1 mode=$2
-  shift 2
+# The proxy built, the network there and the probe passed; no agent yet.
+isolated_prepare() {
   cleanup
   "$ROOT/dev" sh -c 'cd spikes/codec-msgpack && CARGO_TARGET_DIR=/cache/target/spike-codec cargo build -q --bin proxy'
   podman network create --internal --subnet 10.89.77.0/24 "$NET" >/dev/null
@@ -47,7 +49,13 @@ isolated_up() {
   podman run -d --name codec-control "${ISOLATED[@]}" --ip 10.89.77.5 --entrypoint tcpsvd "$NOMAD_IMAGE" \
     0.0.0.0 4646 true >/dev/null
   egress_probe_podman codec-capture -e EGRESS_RELAY=codec-control -e EGRESS_SUBNETS=77 "${ISOLATED[@]}" "$NOMAD_IMAGE"
+}
 
+# isolated_up <out dir, /out in the containers> <proxy mode, may be empty> <client flags...>
+# After isolated_prepare.
+isolated_up() {
+  local dir=$1 mode=$2
+  shift 2
   start_agent codec-server --ip 10.89.77.10 \
     -v "$HERE:/capture:ro,Z" -v "$dir:/out:Z" --entrypoint nomad "$NOMAD_IMAGE" \
     agent -config /capture/server.hcl -encrypt "$(head -c 32 /dev/urandom | base64)"
