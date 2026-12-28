@@ -10,6 +10,8 @@
     clippy::assert_is_empty
 )] // test-only
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use ronin_scheduler::overlay::Overlay;
 use ronin_scheduler::place::{Placed, place_all};
@@ -472,7 +474,7 @@ fn a_full_node_does_not_stop_the_groups_other_nodes() {
 /// A running allocation of job `job_id` at `priority` holding `cpu` MHz.
 fn low(id: &str, job_id: &str, cpu: i64, priority: i64) -> Allocation {
     Allocation {
-        job: Some(Box::new(Job {
+        job: Some(Arc::new(Job {
             id: job_id.into(),
             namespace: "default".into(),
             priority,

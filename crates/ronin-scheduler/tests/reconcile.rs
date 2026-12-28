@@ -9,6 +9,8 @@
     clippy::assert_is_empty
 )] // test-only
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use ronin_scheduler::reconcile::{Reconciled, StopReason, reconcile};
 use ronin_scheduler::testing::MemView;
@@ -63,7 +65,7 @@ fn alloc(id: &str, index: usize, version: u64, node: &str) -> Allocation {
         node_id: node.into(),
         desired_status: "run".into(),
         client_status: "running".into(),
-        job: Some(Box::new(j)),
+        job: Some(Arc::new(j)),
         ..Default::default()
     }
 }
@@ -454,7 +456,7 @@ fn in_place_updates_touch_every_allocation() {
     let mut a = alloc("a", 0, 1, "n1");
     let mut b = alloc("b", 1, 1, "n1");
     for x in [&mut a, &mut b] {
-        x.job.as_mut().unwrap().version = 1;
+        Arc::make_mut(x.job.as_mut().unwrap()).version = 1;
     }
     let v = cluster(vec![a, b]);
     let mut j = in_place_job();
@@ -518,7 +520,7 @@ fn destructive_updates_roll_with_a_deployment() {
         .collect();
     for i in 0..2 {
         let mut n = alloc(&format!("n{i}"), i, 2, "n1");
-        n.job = Some(Box::new(j.clone()));
+        n.job = Some(Arc::new(j.clone()));
         n.deployment_id = "d1".into();
         allocs.push(n);
     }
@@ -595,7 +597,7 @@ fn canaries_wait_for_promotion() {
     // The canary is placed: nothing more until promotion, and the canary
     // does not count towards count.
     let mut canary = alloc("c", 0, 2, "n1");
-    canary.job = Some(Box::new(j.clone()));
+    canary.job = Some(Arc::new(j.clone()));
     canary.deployment_id = "d1".into();
     canary.deployment_status = Some(Box::new(AllocDeploymentStatus {
         canary: true,
@@ -800,7 +802,7 @@ fn canary_rollout() -> (Job, Vec<Allocation>, Deployment) {
         .map(|i| alloc(&format!("a{i}"), i, 1, "n1"))
         .collect();
     let mut c = failed("c", 0, NOW);
-    c.job = Some(Box::new(j.clone()));
+    c.job = Some(Arc::new(j.clone()));
     c.deployment_id = "d1".into();
     c.deployment_status = Some(Box::new(AllocDeploymentStatus {
         canary: true,
@@ -924,7 +926,7 @@ fn delayed_reschedules_are_requested_once() {
 
 fn waiting_canary(id: &str, node: &str, j: &Job) -> Allocation {
     let mut c = alloc(id, 0, 2, node);
-    c.job = Some(Box::new(j.clone()));
+    c.job = Some(Arc::new(j.clone()));
     c.deployment_id = "d1".into();
     c.deployment_status = Some(Box::new(AllocDeploymentStatus {
         canary: true,
@@ -1062,7 +1064,7 @@ fn shrinking_at_a_shared_index_follows_the_rank() {
     // The promoted canary listed first: the old allocation at its index goes.
     let j = rolling(3, 1, 1);
     let mut c = alloc("c", 0, 2, "n1");
-    c.job = Some(Box::new(j.clone()));
+    c.job = Some(Arc::new(j.clone()));
     c.deployment_id = "d1".into();
     c.deployment_status = Some(Box::new(AllocDeploymentStatus {
         canary: true,

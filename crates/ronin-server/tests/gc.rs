@@ -568,7 +568,7 @@ fn allocations_left_without_evaluation_and_job_are_collected_on_their_own() {
         ..Job::default()
     };
     let orphan = |id: &str, changed: i64| Allocation {
-        job: Some(Box::new(batch.clone())),
+        job: Some(Arc::new(batch.clone())),
         ..alloc(id, "gone-eval", "gone-job", "complete", changed)
     };
     let p = rest(World {

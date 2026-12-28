@@ -12,6 +12,12 @@ use kiyome_xtask::structs_gen::{Codec, render, rustfmt};
 /// (struct, field as generated, field as ronin types it).
 const FIELD_TYPES: &[(&str, &str, &str)] = &[
     (
+        // The state holds one copy of a job for all its allocations.
+        "Allocation",
+        "    pub job: Option<Box<Job>>,\n",
+        "    pub job: Option<std::sync::Arc<Job>>,\n",
+    ),
+    (
         // Raw bytes in msgpack, a number list in JSON (schema overlay evidence).
         "NumaTopology",
         "    pub nodes: Option<Bytes>,\n",
@@ -60,6 +66,10 @@ pub fn run(root: &Path, check: bool) -> Result<String> {
     let codec = Codec::from_config(config.codec.as_deref())?;
     let schema = Schema::from_config(root, config)?;
     let source = override_fields(render(&schema, &config.title, codec)?, FIELD_TYPES)?;
+    // An `Arc` has no `GoZero`; a pointer is Go's zero when there is none.
+    let source = source
+        .replace("!self.job.is_go_zero()", "self.job.is_some()")
+        .replace("self.job.is_go_zero()", "self.job.is_none()");
     let source = rustfmt(&source)?;
     let output = config.output.display();
     let path = root.join(&config.output);

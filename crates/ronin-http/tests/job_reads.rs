@@ -9,6 +9,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use axum::http::StatusCode;
 use common::{get, matches_recording, recorded_state, text};
 use ronin_http::reads::ERR_DIFFS_TOO_LARGE;
@@ -427,7 +429,7 @@ async fn allocations_of_an_earlier_job_are_not_listed() {
         .as_ref()
         .clone();
     let mut old_job = current.job.clone().unwrap();
-    old_job.create_index = 0;
+    Arc::make_mut(&mut old_job).create_index = 0;
     let earlier = ronin_structs::Allocation {
         id: "00000000-0000-0000-0000-0000000000ee".into(),
         job: Some(old_job),

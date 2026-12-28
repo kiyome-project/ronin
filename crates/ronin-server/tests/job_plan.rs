@@ -9,6 +9,8 @@
     clippy::indexing_slicing
 )] // test-only
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use kiyome_testkit::{SeededRng, SeqIdGen};
 use ronin_server::job_plan::plan_job;
@@ -109,7 +111,7 @@ fn state(with_job: bool) -> Snapshot {
             node_id: "n1".into(),
             desired_status: "run".into(),
             client_status: "running".into(),
-            job: Some(Box::new(j.clone())),
+            job: Some(Arc::new(j.clone())),
             create_index: 6,
             ..Default::default()
         });
@@ -348,7 +350,7 @@ fn job_plan_lists_preemptions() {
         node_id: "n1".into(),
         desired_status: "run".into(),
         client_status: "running".into(),
-        job: Some(Box::new(low.clone())),
+        job: Some(Arc::new(low.clone())),
         allocated_resources: Some(Box::new(ronin_structs::AllocatedResources {
             tasks: Some(IndexMap::from([(
                 "t".to_string(),

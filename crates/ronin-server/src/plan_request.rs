@@ -227,7 +227,7 @@ pub fn materialize(
         }
         for id in &plan.in_place {
             if let Some(mut a) = existing(id) {
-                a.job = Some(Box::new((**job).clone()));
+                a.job = Some(Arc::clone(job));
                 a.modify_time = now;
                 r.upsert.entry(a.node_id.clone()).or_default().push(a);
             }
@@ -302,7 +302,7 @@ fn latest_deployment(state: &State, job: &Job) -> Option<String> {
 fn new_alloc(
     state: &State,
     eval: &Evaluation,
-    job: &Job,
+    job: &Arc<Job>,
     p: &PlannedAlloc,
     deployment_id: Option<&str>,
     ids: &dyn IdGen,
@@ -329,7 +329,7 @@ fn new_alloc(
         node_id: p.placement.node_id.clone(),
         node_name: node.map(|n| n.name.clone()).unwrap_or_default(),
         job_id: job.id.clone(),
-        job: Some(Box::new(job.clone())),
+        job: Some(Arc::clone(job)),
         task_group: p.place.group.clone(),
         allocated_resources: group
             .map(|g| Box::new(allocated_resources(g, &p.placement, mhz_per_core))),

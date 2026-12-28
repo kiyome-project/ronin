@@ -46,7 +46,7 @@ fn alloc(id: &str, create: u64) -> Allocation {
         task_group: "g".into(),
         desired_status: "run".into(),
         client_status: "pending".into(),
-        job: Some(Box::new(job())),
+        job: Some(Arc::new(job())),
         create_index: create,
         modify_index: create,
         alloc_modify_index: create,
@@ -650,7 +650,7 @@ mod outbox_parts {
                 job_id: "keep".into(),
                 node_id: "n3".into(),
                 client_status: "running".into(),
-                job: Some(Box::new(disconnecting)),
+                job: Some(Arc::new(disconnecting)),
                 ..alloc("k", 4)
             });
         });
@@ -1854,7 +1854,7 @@ mod eligibility_and_alloc_stop {
     fn an_allocation_stop_without_its_job() {
         for (carried, priority) in [
             (
-                Some(Box::new(Job {
+                Some(Arc::new(Job {
                     priority: 60,
                     ..job()
                 })),
@@ -1976,7 +1976,7 @@ mod review_fixes {
         let result = PlanResult {
             committed: PlanRequest {
                 upsert: by_node(vec![Allocation {
-                    job: Some(Box::new(new_job)),
+                    job: Some(Arc::new(new_job)),
                     followup_eval_id: "f1".into(),
                     ..stale("a0")
                 }]),
@@ -4067,7 +4067,7 @@ mod jobs_once {
 
     fn of_job(id: &str, create: u64, job: &Job) -> Allocation {
         Allocation {
-            job: Some(Box::new(job.clone())),
+            job: Some(Arc::new(job.clone())),
             ..alloc(id, create)
         }
     }
@@ -4210,7 +4210,7 @@ mod jobs_once {
                     ..of_job("placed", 0, &new)
                 },
                 Allocation {
-                    job: Some(Box::new(new.clone())),
+                    job: Some(Arc::new(new.clone())),
                     modify_time: NOW,
                     ..at("in-place")
                 },
@@ -4308,5 +4308,141 @@ mod jobs_once {
         replay(&mut store, &from_outbox(plan));
         let state = store.reader().snapshot();
         assert_eq!(state.alloc("jobless").unwrap().job, None);
+    }
+
+    /// The store of [`store`] with `jobs`, each its job's current version and
+    /// a stored one, the last of a job the current one.
+    fn store_of(jobs: &[&Arc<Job>]) -> StateStore {
+        let mut store = store();
+        let mut txn = store.txn(4).unwrap();
+        for job in jobs {
+            txn.upsert_job(Arc::clone(job));
+            txn.upsert_job_version(Arc::clone(job));
+        }
+        txn.commit();
+        store
+    }
+
+    /// Version `version` of the job as a running one has it, so that a plan
+    /// does not write its status.
+    fn running_job(version: u64) -> Arc<Job> {
+        Arc::new(Job {
+            status: "running".into(),
+            ..large_job(version)
+        })
+    }
+
+    /// 20 new allocations of `job`, each with a copy of it.
+    fn twenty(job: &Job) -> PlanRequest {
+        let list = |i| Allocation {
+            eval_id: "e1".into(),
+            ..of_job(&format!("a-{i}"), 0, job)
+        };
+        PlanRequest {
+            eval_id: "e1".into(),
+            job: Some(Arc::new(job.clone())),
+            upsert: by_node((0..20).map(list).collect()),
+            ..Default::default()
+        }
+    }
+
+    /// The jobs that the allocations `a-<i>` of `state` hold.
+    fn held(state: &ronin_state::State) -> Vec<Arc<Job>> {
+        let jobs: Vec<_> = state
+            .allocs()
+            .filter(|a| a.id.starts_with("a-"))
+            .map(|a| Arc::clone(a.job.as_ref().unwrap()))
+            .collect();
+        assert_eq!(jobs.len(), 20);
+        jobs
+    }
+
+    fn restored(store: &StateStore) -> StateStore {
+        let mut again = StateStore::new();
+        let saved = bytes(store);
+        again.restore(10, &saved).unwrap();
+        assert!(bytes(&again) == saved, "a save of it is another");
+        again
+    }
+
+    // req: STS-4, SNAP-001 (the allocations of a job hold the state's copy of
+    // its version: after a plan, after a replay of its entry, of either kind,
+    // and after a restore)
+    #[test]
+    fn allocations_hold_the_states_copy_of_their_job() {
+        let job = running_job(2);
+        for write in [from_outbox(twenty(&job)), as_before(twenty(&job))] {
+            let mut planned = store_of(&[&job]);
+            commit(&mut planned, write.clone());
+            let mut replayed = store_of(&[&job]);
+            replay(&mut replayed, &write);
+            let restored = restored(&replayed);
+            for (what, store) in [
+                ("plan", planned),
+                ("replay", replayed),
+                ("restore", restored),
+            ] {
+                let state = store.reader().snapshot();
+                let version = state.job_version("default", "web", 2).unwrap();
+                assert_eq!(**version, *job, "{what}");
+                assert!(
+                    held(&state).iter().all(|j| Arc::ptr_eq(j, version)),
+                    "{what}"
+                );
+            }
+        }
+    }
+
+    // req: STS-4, SNAP-001 (a plan's first allocations change the status of
+    // their job, and so its stored version: they keep the job as it was, one
+    // copy for all)
+    #[test]
+    fn allocations_of_a_job_whose_status_changed_hold_one_copy() {
+        let pending = Arc::new(Job {
+            status: "pending".into(),
+            ..large_job(2)
+        });
+        for write in [from_outbox(twenty(&pending)), as_before(twenty(&pending))] {
+            let mut store = store_of(&[&pending]);
+            replay(&mut store, &write);
+            for store in [restored(&store), store] {
+                let state = store.reader().snapshot();
+                let version = state.job_version("default", "web", 2).unwrap();
+                assert_eq!(version.status, "running");
+                let jobs = held(&state);
+                assert_eq!(*jobs[0], *pending);
+                assert!(jobs.iter().all(|j| Arc::ptr_eq(j, &jobs[0])));
+            }
+        }
+    }
+
+    // req: STS-4, SNAP-001 (allocations of an older version hold the state's
+    // copy of that one, also after a mark whose entry carries their job)
+    #[test]
+    fn allocations_of_an_older_version_hold_the_states_copy_of_it() {
+        let (old, new) = (running_job(1), running_job(2));
+        let mut store = store_of(&[&old, &new]);
+        // No two on one node or of one evaluation.
+        let mut plan = twenty(&old);
+        for (i, a) in plan.upsert.values_mut().flatten().enumerate() {
+            a.node_id = format!("n-{i}");
+            a.eval_id = format!("e-{i}");
+        }
+        replay(&mut store, &from_outbox(plan.clone()));
+        for a in plan.upsert.values_mut().flatten() {
+            a.create_index = 10;
+            a.followup_eval_id = "f1".into();
+        }
+        plan.job = Some(new);
+        let mut txn = store.txn(11).unwrap();
+        let entry = encode(&from_outbox(plan), NOW, None).unwrap();
+        apply(&mut txn, decode(&entry).unwrap().unwrap(), NOW).unwrap();
+        txn.commit();
+        for store in [restored(&store), store] {
+            let state = store.reader().snapshot();
+            assert_eq!(state.alloc("a-0").unwrap().followup_eval_id, "f1");
+            let version = state.job_version("default", "web", 1).unwrap();
+            assert!(held(&state).iter().all(|j| Arc::ptr_eq(j, version)));
+        }
     }
 }

@@ -71,7 +71,7 @@ fn alloc() -> Allocation {
         node_id: "n1".into(),
         client_status: "pending".into(),
         desired_status: "run".into(),
-        job: Some(Box::new(job())),
+        job: Some(Arc::new(job())),
         create_index: 4,
         modify_index: 4,
         ..Default::default()

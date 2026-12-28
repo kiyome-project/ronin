@@ -10,6 +10,8 @@
     clippy::assert_is_empty
 )] // test-only
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use ronin_scheduler::generic::{EvalInput, Unsupported, process};
 use ronin_scheduler::plan::{EvalStatus, FollowUp, Outcome, Plan, stop_description};
@@ -120,7 +122,7 @@ fn alloc(id: &str, index: usize, j: &Job, node: &str, cpu: i64) -> Allocation {
         node_id: node.into(),
         desired_status: "run".into(),
         client_status: "running".into(),
-        job: Some(Box::new(j.clone())),
+        job: Some(Arc::new(j.clone())),
         allocated_resources: Some(Box::new(AllocatedResources {
             tasks: Some(IndexMap::from([(
                 "t".to_string(),
@@ -567,7 +569,7 @@ fn a_preempting_plan_is_annotated() {
         id: "victim".into(),
         name: "low.g[0]".into(),
         job_id: "low".into(),
-        job: Some(Box::new(low_job)),
+        job: Some(Arc::new(low_job)),
         create_index: 7,
         ..alloc("victim", 0, &job(vec![]), "n0", 1000)
     };

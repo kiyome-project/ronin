@@ -11,6 +11,8 @@
     clippy::assert_is_empty
 )] // test-only
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use ronin_scheduler::reconcile::{Delayed, Place, Reconciled, StopReason};
 use ronin_scheduler::system::reconcile_system;
@@ -104,7 +106,7 @@ fn alloc(id: &str, j: &Job, node: &str, client: &str) -> Allocation {
         node_id: node.into(),
         desired_status: "run".into(),
         client_status: client.into(),
-        job: Some(Box::new(j.clone())),
+        job: Some(Arc::new(j.clone())),
         allocated_resources: Some(Box::new(AllocatedResources {
             tasks: Some(IndexMap::from([(
                 "t".to_string(),
@@ -945,7 +947,7 @@ fn a_system_job_preempts_by_default() {
         id: "victim".into(),
         name: "low.g[0]".into(),
         job_id: "low".into(),
-        job: Some(Box::new(batch)),
+        job: Some(Arc::new(batch)),
         allocated_resources: Some(Box::new(AllocatedResources {
             tasks: Some(IndexMap::from([(
                 "t".to_string(),

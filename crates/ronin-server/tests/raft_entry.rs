@@ -59,7 +59,7 @@ fn alloc(id: &str) -> Allocation {
         job_id: "web".into(),
         node_id: "n1".into(),
         desired_status: "run".into(),
-        job: Some(Box::new(job())),
+        job: Some(Arc::new(job())),
         ..Default::default()
     }
 }

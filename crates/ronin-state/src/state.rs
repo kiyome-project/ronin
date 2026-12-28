@@ -20,6 +20,17 @@ pub(crate) type NsKey = (String, String);
 /// A secondary index: `(group, primary id)` pairs, ordered by group then id.
 pub(crate) type Index<G> = OrdSet<(G, String)>;
 
+/// Whether one job can stand for the other. Equal ones may have their maps in
+/// different orders, which the encoded form keeps.
+pub(crate) fn identical(a: &Arc<Job>, b: &Arc<Job>) -> bool {
+    let encoded = |job: &Arc<Job>| kiyome_codec::to_vec(job.as_ref()).ok();
+    Arc::ptr_eq(a, b)
+        // Of a job whose status was written since, nothing more is compared.
+        || (a.modify_index == b.modify_index
+            && a == b
+            && encoded(a).is_some_and(|a| Some(a) == encoded(b)))
+}
+
 /// The product data of a [`State`]: its tables and secondary indexes.
 ///
 /// Every table is a persistent map, so cloning is cheap and the clone
@@ -198,6 +209,17 @@ impl Data {
     pub fn job_version(&self, namespace: &str, id: &str, version: u64) -> Option<&Arc<Job>> {
         self.job_versions
             .get(&(namespace.to_owned(), id.to_owned(), version))
+    }
+
+    /// The state's own copy of `job`, its stored version or the current one, if
+    /// that is the same to the byte: two of a large job take twice the memory.
+    #[must_use]
+    pub fn held_job(&self, job: &Arc<Job>) -> Option<&Arc<Job>> {
+        let (ns, id) = (&job.namespace, &job.id);
+        [self.job_version(ns, id, job.version), self.job(ns, id)]
+            .into_iter()
+            .flatten()
+            .find(|held| identical(held, job))
     }
 
     /// Stored versions of the job `id` in `namespace`, oldest first.

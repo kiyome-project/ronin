@@ -1878,9 +1878,12 @@ fn plan_write(ticket: Ticket, mut result: PlanResult) -> Write {
     for a in request.stop.values_mut().flatten() {
         a.job = None;
     }
-    let of_the_plan = request.job.as_deref();
+    let same = |a: &Allocation| {
+        let both = a.job.as_ref().zip(request.job.as_ref());
+        both.is_some_and(|(own, plans)| Arc::ptr_eq(own, plans) || own == plans)
+    };
     for a in request.upsert.values_mut().flatten() {
-        if a.job.as_deref() == of_the_plan {
+        if same(a) {
             a.job = None;
         }
     }
@@ -1894,9 +1897,13 @@ fn with_its_jobs(state: &State, mut result: PlanResult) -> PlanResult {
     for list in request.upsert.values_mut().chain(request.stop.values_mut()) {
         list.retain(|a| a.create_index == 0 || state.alloc(&a.id).is_some());
     }
-    if let Some(job) = &request.job {
+    if let Some(job) = &mut request.job {
+        // Here once, not for each allocation: the two are compared whole.
+        if let Some(held) = state.held_job(job) {
+            *job = Arc::clone(held);
+        }
         for a in request.upsert.values_mut().flatten() {
-            a.job.get_or_insert_with(|| Box::new(job.as_ref().clone()));
+            a.job.get_or_insert_with(|| Arc::clone(job));
         }
     }
     result

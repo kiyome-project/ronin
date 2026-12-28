@@ -90,7 +90,7 @@ fn old(id: &str, node: &str, j: &Job) -> Allocation {
         node_id: node.into(),
         desired_status: "run".into(),
         client_status: "running".into(),
-        job: Some(Box::new(j.clone())),
+        job: Some(Arc::new(j.clone())),
         ..Default::default()
     }
 }

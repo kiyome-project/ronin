@@ -1027,7 +1027,7 @@ async fn the_dev_agent_drains_a_node() {
                     node_id: node_id.into(),
                     desired_status: "run".into(),
                     client_status: "running".into(),
-                    job: Some(Box::new(job)),
+                    job: Some(Arc::new(job)),
                     ..Default::default()
                 }],
             )]),

@@ -672,7 +672,7 @@ impl Serialize for AllocUpdateRequest {
         st.serialize_field("Evals", &self.evals)?;
         st.serialize_field("Forwarded", &self.forwarded)?;
         st.serialize_field("IdempotencyToken", &self.idempotency_token)?;
-        if !self.job.is_go_zero() {
+        if self.job.is_some() {
             st.serialize_field("Job", &self.job)?;
         }
         st.serialize_field("Namespace", &self.namespace)?;
@@ -690,7 +690,7 @@ impl GoZero for AllocUpdateRequest {
             && self.evals.is_go_zero()
             && self.forwarded.is_go_zero()
             && self.idempotency_token.is_go_zero()
-            && self.job.is_go_zero()
+            && self.job.is_none()
             && self.namespace.is_go_zero()
             && self.region.is_go_zero()
     }
@@ -980,7 +980,7 @@ pub struct Allocation {
     pub id: String,
     /// Wire key `Job`, Go type `*Job`; omitted when zero.
     #[serde(rename = "Job")]
-    pub job: Option<Box<Job>>,
+    pub job: Option<std::sync::Arc<Job>>,
     /// Wire key `JobID`, Go type `string`; omitted when zero.
     #[serde(rename = "JobID")]
     pub job_id: String,
@@ -1090,7 +1090,7 @@ impl Serialize for Allocation {
             st.serialize_field("FollowupEvalID", &self.followup_eval_id)?;
         }
         st.serialize_field("ID", &self.id)?;
-        if !self.job.is_go_zero() {
+        if self.job.is_some() {
             st.serialize_field("Job", &self.job)?;
         }
         if !self.job_id.is_go_zero() {
@@ -1175,7 +1175,7 @@ impl GoZero for Allocation {
             && self.eval_id.is_go_zero()
             && self.followup_eval_id.is_go_zero()
             && self.id.is_go_zero()
-            && self.job.is_go_zero()
+            && self.job.is_none()
             && self.job_id.is_go_zero()
             && self.metrics.is_go_zero()
             && self.modify_index.is_go_zero()

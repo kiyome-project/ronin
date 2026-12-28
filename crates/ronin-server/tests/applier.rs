@@ -282,7 +282,7 @@ fn updates_rebase_on_the_latest_allocation() {
     lost.desired_status = "stop".into();
     lost.client_status = "lost".into();
     let mut in_place = copy("b", "n1");
-    in_place.job = Some(Box::new(Job {
+    in_place.job = Some(Arc::new(Job {
         version: 2,
         ..Job::default()
     }));

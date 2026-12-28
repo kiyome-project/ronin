@@ -8,6 +8,8 @@
     clippy::indexing_slicing
 )] // test-only
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use ronin_scheduler::ask::{Ask, DeviceAsk, PortAsk};
 use ronin_scheduler::capacity::Usage;
@@ -75,7 +77,7 @@ fn alloc(id: &str, job: &str, priority: i64, cpu: i64) -> Allocation {
         node_id: "n1".into(),
         namespace: "default".into(),
         job_id: job.into(),
-        job: Some(Box::new(Job {
+        job: Some(Arc::new(Job {
             id: job.into(),
             namespace: "default".into(),
             priority,

@@ -14,6 +14,7 @@
 mod compat;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use compat::chi2::{chi2_sf, homogeneity};
 use compat::compare::{
@@ -669,7 +670,7 @@ fn ronin_counts_its_preemptions() {
         .map(|n| ronin_structs::Allocation {
             job_id: "low".into(),
             client_status: "running".into(),
-            job: Some(Box::new(low.clone())),
+            job: Some(Arc::new(low.clone())),
             allocated_resources: Some(Box::new(ronin_structs::AllocatedResources {
                 tasks: Some(indexmap::IndexMap::from([(
                     "t".to_string(),

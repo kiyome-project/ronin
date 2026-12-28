@@ -1,7 +1,7 @@
 //! The store and its write transactions (STS-1, STS-3), on kiyome-state's
 //! engine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use kiyome_codec::Budget;
@@ -14,7 +14,7 @@ use ronin_structs::autopilot::AutopilotConfig;
 use ronin_structs::variable::Variable;
 
 use crate::snapshot::{MIN_RECORD_BYTES, RaftPart, Record, Records, SnapshotError, restore_budget};
-use crate::state::{Data, Index, NsKey};
+use crate::state::{Data, Index, NsKey, identical};
 use crate::table::Table;
 use crate::watch::WatchKey;
 use crate::{Error, Snapshot, State, StateReader};
@@ -224,11 +224,13 @@ impl StateStore {
         let mut scratch = StateStore::new();
         let mut txn = scratch.next_txn();
         let mut last = Last::default();
+        let mut jobs = Jobs::default();
         for (n, rec) in Records::new(state_bin, budget)?.enumerate() {
-            let rec = rec?;
+            let mut rec = rec?;
             if n >= max_records {
                 return Err(SnapshotError::TooManyRecords(max_records));
             }
+            jobs.share(&mut rec);
             txn.apply(rec, &mut last);
         }
         // The tables written so far have data; their index records, if any,
@@ -292,6 +294,34 @@ impl StateStore {
         Txn {
             inner: self.0.next_txn(),
             journal: Journal::default(),
+        }
+    }
+}
+
+/// What tells the jobs of a snapshot apart: namespace, ID, `Version` and
+/// `ModifyIndex`.
+type JobKey = (String, String, u64, u64);
+
+/// The jobs of the records decoded so far. Allocations come before the stored
+/// versions of their jobs, so the state cannot tell what they share.
+#[derive(Debug, Default)]
+struct Jobs(HashMap<JobKey, Arc<Job>>);
+
+impl Jobs {
+    /// Lets the job in `rec` be the first one that was decoded, if it is
+    /// [`identical`].
+    fn share(&mut self, rec: &mut Record) {
+        let (Record::Job(job)
+        | Record::JobVersion(job)
+        | Record::Alloc(Allocation { job: Some(job), .. })) = rec
+        else {
+            return;
+        };
+        let (namespace, id) = ns_key(&job.namespace, &job.id);
+        let key = (namespace, id, job.version, job.modify_index);
+        let first = self.0.entry(key).or_insert_with(|| Arc::clone(job));
+        if identical(first, job) {
+            *job = Arc::clone(first);
         }
     }
 }
@@ -387,7 +417,7 @@ impl Txn<'_> {
                 v.drain = v.drain_strategy.is_some();
                 self.upsert_node_arc(&Arc::new(v));
             }
-            Record::Job(v) => self.upsert_job_arc(Arc::new(v)),
+            Record::Job(v) => self.upsert_job_arc(v),
             Record::Eval(v) => self.upsert_eval_arc(&Arc::new(v)),
             Record::Alloc(v) => self.upsert_alloc_arc(&Arc::new(v)),
             Record::JobSummary(v) => self.upsert_job_summary(v),
@@ -695,9 +725,32 @@ impl Txn<'_> {
         unfile(&mut s.allocs_by_deployment, a.deployment_id.clone(), &a.id);
     }
 
-    /// Inserts or replaces an allocation.
+    /// Lets `alloc` hold the copy of its job that the state has already: of the
+    /// job itself, else of the allocation it replaces, of one of its evaluation
+    /// or of its node. Only one that is [`identical`] is taken.
+    fn share_job(&self, alloc: &mut Allocation) {
+        let Some(job) = &alloc.job else { return };
+        let state = self.state();
+        let its_job = |a: &Arc<Allocation>| {
+            let own = a.job.as_ref().filter(|j| identical(j, job));
+            own.cloned()
+        };
+        let held = state
+            .held_job(job)
+            .cloned()
+            .or_else(|| state.alloc(&alloc.id).and_then(its_job))
+            .or_else(|| state.allocs_by_eval(&alloc.eval_id).find_map(its_job))
+            .or_else(|| state.allocs_by_node(&alloc.node_id).find_map(its_job));
+        if held.is_some() {
+            alloc.job = held;
+        }
+    }
+
+    /// Inserts or replaces an allocation, which then shares its job with the
+    /// others that have the same.
     pub fn upsert_alloc(&mut self, alloc: impl Into<Arc<Allocation>>) {
-        let alloc = alloc.into();
+        let mut alloc = alloc.into();
+        self.share_job(Arc::make_mut(&mut alloc));
         self.upsert_alloc_arc(&alloc);
         self.journal.record(Object::Alloc(alloc), false);
     }
@@ -884,10 +937,10 @@ mod tests {
                 id: "n".into(),
                 ..Default::default()
             }),
-            Record::Job(Job {
+            Record::Job(Arc::new(Job {
                 id: "j".into(),
                 ..Default::default()
-            }),
+            })),
             Record::Eval(Evaluation {
                 id: "e".into(),
                 ..Default::default()

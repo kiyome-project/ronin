@@ -1,12 +1,14 @@
 #!/bin/sh
 # What small requests cost a ronin agent in memory and time (request limits
-# plan, Tasks 1 to 6). Each case runs against a fresh `ronin agent -dev` on
-# loopback, sizes going up; a series ends when the agent was killed or went
-# over 3 GiB. Prints a Markdown table.
+# plan, Tasks 1 to 6), and what allocations of a large job do (node
+# registration plan, Task 2: shared-job). Each case runs against a fresh
+# `ronin agent -dev` on loopback, sizes going up; a series ends when the agent
+# was killed or went over 3 GiB. Prints a Markdown table.
 #   ./dev cargo build --release --locked --package ronin
 #   MEMORY=4g ./dev devenv/scripts/limits-measure.sh [CASE...]
 # Cases (default all): empty-tasks validate-update plan-count defaults
 # object-sizes children honest-save lists config full-body versions names
+# shared-job
 #
 # MB are 10^6 bytes. "Before" and "after" are VmRSS, "peak" is VmHWM, the
 # kernel's own high-water mark, reset before each request through clear_refs.
@@ -22,9 +24,9 @@ bin="${CARGO_TARGET_DIR:-target}/release/ronin"
     echo "limits-measure: no $bin: ./dev cargo build --release --locked --package ronin" >&2
     exit 1
 }
-[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save lists config full-body versions names
+[ $# -gt 0 ] || set -- empty-tasks validate-update plan-count defaults object-sizes children honest-save lists config full-body versions names shared-job
 python3 -I - "$bin" "$@" <<'PY'
-import gzip, hashlib, http.client, io, json, subprocess, sys, tarfile, tempfile, time
+import glob, gzip, hashlib, http.client, io, json, subprocess, sys, tarfile, tempfile, time
 
 BIN, CASES = sys.argv[1], sys.argv[2:]
 CAPTURE = "fixtures/wire/rpc/nomad-2.0.7/snapshot.snap"
@@ -33,9 +35,12 @@ MB = 1e6
 
 
 class Agent:
+    def __init__(self, *flags):
+        self.flags = flags or ("-dev",)
+
     def __enter__(self):
         self.log = tempfile.NamedTemporaryFile("r")
-        self.p = subprocess.Popen([BIN, "agent", "-dev"], stderr=open(self.log.name, "w"))
+        self.p = subprocess.Popen([BIN, "agent", *self.flags], stderr=open(self.log.name, "w"))
         for _ in range(300):
             if "HTTP API on http://127.0.0.1:4646" in open(self.log.name).read():
                 return self
@@ -78,6 +83,14 @@ class Agent:
         if status != 200:
             sys.exit(f"{request[:2]}: {status} {answer[:300]!r}")
         return answer
+
+    def lead(self):
+        """Waits until the server leads and has applied its log."""
+        for _ in range(600):
+            if self.ask("GET", "/v1/operator/snapshot")[0] == 200:
+                return
+            time.sleep(0.5)
+        sys.exit("no leader")
 
     def settle(self):
         """Waits until no evaluation is pending."""
@@ -384,6 +397,66 @@ def names():
             measure(agent, f"register, 490000 numbers with a name of 1 MB, then {what}", "PUT", "/v1/jobs", second)
 
 
+def shared_job():
+    """A job of 2 MB with 20 allocations on a node of the capture: when they are
+    placed; when a server starts again on its log, when each is stopped and
+    replaced, and when the server starts on a snapshot of its own; and when a
+    client restores its save. A job of small objects is over the limit of that."""
+    node = b"".join(b"\x00" + r for k, r in records(state_bin(open(CAPTURE, "rb").read())) if k == 0)
+
+    def place(agent, config):
+        """The evaluated registration on that node; the MB before it."""
+        t = {**task("t"), "Resources": {"CPU": 1, "MemoryMB": 10}, "Config": {"l": config}}
+        group = {"Name": "g", "Count": 20, "EphemeralDisk": {"SizeMB": 10}, "Tasks": [t]}
+        agent.ok("PUT", "/v1/operator/snapshot", archive(b"\x80" + node))
+        before = agent.rest()
+        measure(agent, "register a job of 2 MB with Count 20", "PUT", "/v1/jobs", as_json({"Job": job("s", [group])}))
+        agent.settle()
+        return before
+
+    def held(agent, what, before, count=20):
+        allocs = json.loads(agent.ok("GET", "/v1/job/s/allocations"))
+        assert len(allocs) == count, f"{len(allocs)} allocations"
+        print(f"\n{what}: {before:.0f} MB before, {agent.mem('VmHWM'):.0f} at the peak, {agent.rest():.0f} at rest\n", flush=True)
+        return allocs
+
+    with tempfile.TemporaryDirectory() as data:
+        server = lambda: Agent("-server", "-bootstrap-expect=1", "-bind=127.0.0.1", "-data-dir=" + data)
+        with server() as agent:
+            agent.lead()
+            before = place(agent, [{"a": 0}] * 249_000)
+            allocs = held(agent, "20 allocations placed", before)
+        with server() as agent:
+            agent.lead()
+            held(agent, "started again on the log", before)
+            for a in allocs:
+                agent.ok("PUT", f"/v1/allocation/{a['ID']}/stop", b"")
+                agent.settle()
+            held(agent, "each stopped and replaced", before, 40)
+            # As many entries as start a snapshot (`snapshot_threshold`).
+            for _ in range(8200):
+                agent.ok("PUT", "/v1/operator/scheduler/configuration", b"{}")
+            # The pairs of a snapshot end with the .json (`raft/machine.rs`).
+            for _ in range(600):
+                if snaps := glob.glob(f"{data}/**/{'[0-9]' * 20}.json", recursive=True):
+                    break
+                time.sleep(0.5)
+            else:
+                sys.exit("no snapshot")
+            held(agent, "a snapshot of its own written", before, 40)
+        print("its snapshot:", len(state_bin(open(max(snaps)[:-4] + "snap", "rb").read())), "bytes of state.bin")
+        with server() as agent:
+            agent.lead()
+            held(agent, "started again on that snapshot", before, 40)
+    with Agent() as agent:
+        held(agent, "20 allocations of a job of texts placed", place(agent, ["x" * 16] * 100_000))
+        snap = agent.ok("GET", "/v1/operator/snapshot")
+    with Agent() as agent:
+        before = agent.rest()
+        measure(agent, "restore of its save", "PUT", "/v1/operator/snapshot", snap)
+        held(agent, "its save restored", before)
+
+
 def honest_save():
     """10 000 copies of the capture's job `features`, with 3 allocations each."""
     capture = list(records(state_bin(open(CAPTURE, "rb").read())))
@@ -423,7 +496,8 @@ def honest_save():
 
 ALL = {"empty-tasks": empty_tasks, "validate-update": validate_update, "plan-count": plan_count, "defaults": defaults,
        "object-sizes": object_sizes, "children": children, "honest-save": honest_save,
-       "lists": lists, "config": config, "full-body": full_body, "versions": versions, "names": names}
+       "lists": lists, "config": config, "full-body": full_body, "versions": versions, "names": names,
+       "shared-job": shared_job}
 unknown = [c for c in CASES if c not in ALL]
 if unknown:
     sys.exit(f"no such case: {unknown}")

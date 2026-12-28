@@ -417,7 +417,7 @@ async fn a_drain_deadline_reaches_the_outbox() {
         job_id: "report".into(),
         desired_status: "run".into(),
         client_status: "running".into(),
-        job: Some(Box::new(Job {
+        job: Some(Arc::new(Job {
             id: "report".into(),
             r#type: "batch".into(),
             ..Default::default()

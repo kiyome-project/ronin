@@ -1066,7 +1066,7 @@ fn full_store() -> StateStore {
         task_groups: None,
         ..api.clone()
     });
-    for (id, job) in [("a1", Some(Box::new(api))), ("a2", None)] {
+    for (id, job) in [("a1", Some(Arc::new(api))), ("a2", None)] {
         txn.upsert_alloc(Allocation {
             id: id.into(),
             namespace: "default".into(),

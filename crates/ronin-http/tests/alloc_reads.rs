@@ -133,7 +133,7 @@ async fn allocation_reads_report_their_table() {
         .clone()
         .unwrap();
     let mut txn = store.txn(10).unwrap();
-    txn.upsert_job(*job);
+    txn.upsert_job(job);
     txn.commit();
     let id = alloc_id();
     for uri in [

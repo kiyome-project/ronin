@@ -300,7 +300,7 @@ async fn an_unchanged_registration_answers_the_jobs_modify_index() {
         task_group: "g".into(),
         desired_status: "run".into(),
         client_status: "running".into(),
-        job: Some(Box::new(stored.as_ref().clone())),
+        job: Some(Arc::new(stored.as_ref().clone())),
         ..Default::default()
     };
     let plan = PlanResult {

@@ -542,7 +542,7 @@ async fn followups_commit_with_their_plan() {
         node_id: "n1".into(),
         desired_status: "run".into(),
         client_status: "failed".into(),
-        job: Some(Box::new(j.clone())),
+        job: Some(Arc::new(j.clone())),
         create_index: 5,
         modify_time: NOW - SECOND,
         ..Default::default()
@@ -611,7 +611,7 @@ async fn followups_survive_a_rejected_plan() {
         node_id: "n1".into(),
         desired_status: "run".into(),
         client_status: "failed".into(),
-        job: Some(Box::new(j.clone())),
+        job: Some(Arc::new(j.clone())),
         create_index: 5,
         modify_time: NOW - SECOND,
         ..Default::default()
@@ -910,7 +910,7 @@ async fn a_preemption_commits_end_to_end() {
         id: "victim".into(),
         job_id: "low".into(),
         task_group: "g".into(),
-        job: Some(Box::new(low.clone())),
+        job: Some(Arc::new(low.clone())),
         ..other("victim", "n1", 1000)
     };
     let mut st = store(&["n1"], Some(job("system", 1, 100)), vec![victim]);
@@ -986,7 +986,7 @@ async fn the_worker_uses_the_stored_preemption() {
     for service in [false, true] {
         // A victim must belong to a job well below the placing one's.
         let low = Allocation {
-            job: Some(Box::new(Job {
+            job: Some(Arc::new(Job {
                 priority: 10,
                 ..job("batch", 1, 1000)
             })),

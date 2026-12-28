@@ -241,7 +241,7 @@ impl Recorded {
     pub fn alloc_with_job(self, step: &str, pointer: &str, job: Option<Job>) -> Self {
         let mut alloc: Allocation = decode(&self.object(step, pointer));
         if alloc.job.is_none() {
-            alloc.job = job.map(Box::new);
+            alloc.job = job.map(Arc::new);
         }
         self.at(alloc.modify_index, Box::new(move |t| t.upsert_alloc(alloc)))
     }
@@ -263,7 +263,7 @@ impl Recorded {
     ) -> Self {
         let mut alloc: Allocation = decode(&self.object(step, pointer));
         deployment_id.clone_into(&mut alloc.deployment_id);
-        alloc.job = Some(Box::new(job));
+        alloc.job = Some(Arc::new(job));
         self.at(alloc.modify_index, Box::new(move |t| t.upsert_alloc(alloc)))
     }
 

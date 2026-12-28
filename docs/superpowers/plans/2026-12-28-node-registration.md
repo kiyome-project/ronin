@@ -86,10 +86,24 @@ If the client does not stay `ready`, signing becomes a task of this plan; if onl
 
 **Interfaces:** Produces `Allocation.job: Option<Arc<Job>>`, and in `ronin-state` one function that every write and decode of an allocation goes through: `fn share_job(&self, alloc: &mut Allocation)`.
 
-- [ ] **Step 1: Failing tests.** After a plan with 20 placements, after a replay of its log, and after a restore of its snapshot, all 20 allocations hold the same `Arc` as the state's version of the job (`Arc::ptr_eq`). An allocation whose job differs from the stored version keeps its own content. An allocation of an older version shares with that version while it is kept.
-- [ ] **Step 2:** Implement (Q1). The encoded form of entries, snapshots and answers stays byte for byte: the golden tests must not change.
-- [ ] **Step 3:** Measure with `devenv/scripts/limits-measure.sh`, a new case: a job of 2 MB with `Count` 20 on a node put in by a test route or a restore. The rise stays under 1 GiB, at the plan, after a restart and after a restore. Add the numbers here.
-- [ ] **Step 4:** Gates, commit.
+- [x] **Step 1: Failing tests.** After a plan with 20 placements, after a replay of its log, and after a restore of its snapshot, all 20 allocations hold the same `Arc` as the state's version of the job (`Arc::ptr_eq`). An allocation whose job differs from the stored version keeps its own content. An allocation of an older version shares with that version while it is kept.
+- [x] **Step 2:** Implement (Q1). The encoded form of entries, snapshots and answers stays byte for byte: the golden tests must not change.
+- [x] **Step 3:** Measure with `devenv/scripts/limits-measure.sh`, a new case: a job of 2 MB with `Count` 20 on a node put in by a test route or a restore. The rise stays under 1 GiB, at the plan, after a restart and after a restore. Add the numbers here.
+- [x] **Step 4:** Gates, commit.
+
+**As built.** `share_job` runs at every write (`Txn::upsert_alloc`). The decode of a snapshot shares by a table of the jobs that it has decoded so far, since allocations come before the versions of their jobs there. Two equal jobs whose maps have different orders stay two, because the order is part of the encoded form. The first plan of a job changes its status, and so its stored version: its allocations then hold one copy among them, not the state's.
+
+**Measured** (2026-12-28, release build, `MEMORY=6g ./dev devenv/scripts/limits-measure.sh shared-job`, MB of 10^6 bytes resident, 14 to 19 before; a job of 2 MB of small objects, `Count` 20):
+
+| | peak, before this task | peak, now | at rest, now |
+|---|---:|---:|---:|
+| placed | 2327 | 468 | 468 |
+| started again on the log | 913 | 200 | 179 |
+| each stopped and replaced (40 allocations) | 3717 | 454 | 454 |
+| started again on a snapshot of its own | 1598 | 200 | 160 |
+| a client's restore of its save (a job of texts, see below) | 195 | 87 | 39 |
+
+A client cannot restore the save of the job of small objects, before this task or now: it is charged for each decoded copy, which passes 24 times `state.bin`.
 
 ## Task 3: The event buffer is bounded in bytes
 

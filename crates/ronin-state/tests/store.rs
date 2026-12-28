@@ -8,6 +8,8 @@
     clippy::indexing_slicing
 )] // test-only
 
+use std::sync::Arc;
+
 use ronin_state::{Error, StateExt, StateStore, Table};
 use ronin_structs::{
     Allocation, Deployment, Evaluation, Job, JobSummary, Namespace, Node, NodePool,
@@ -624,4 +626,96 @@ fn an_unindexed_eval_delete_keeps_the_index() {
     assert_eq!(ids(s.evals_by_job("default", "web")), Vec::<String>::new());
     assert_eq!(s.table_index(Table::Evals), 1);
     assert_eq!(s.index(), 2);
+}
+
+/// The job that the allocation `id` holds written at `index`.
+fn held(store: &mut StateStore, index: u64, a: Allocation) -> Arc<Job> {
+    let id = a.id.clone();
+    let mut txn = store.txn(index).unwrap();
+    txn.upsert_alloc(a);
+    let state = txn.commit();
+    Arc::clone(state.alloc(&id).unwrap().job.as_ref().unwrap())
+}
+
+// req: STS-4 (the job an allocation is written with is the state's copy of that
+// version, else that of the allocation it replaces, of its evaluation or of its
+// node, if it is the same; its content never changes)
+#[test]
+fn an_allocation_is_written_with_the_states_copy_of_its_job() {
+    let copy = |v: u64| Some(Arc::new(job("default", "web", v)));
+    let mut store = StateStore::new();
+    let mut txn = store.txn(1).unwrap();
+    txn.upsert_job_version(job("default", "web", 1));
+    let state = txn.commit();
+    let version = state.job_version("default", "web", 1).unwrap();
+    let with = |id: &str, node: &str, eval: &str, job: Option<Arc<Job>>| Allocation {
+        job,
+        ..alloc(id, node, "web", eval, "")
+    };
+
+    let of_version = held(&mut store, 2, with("a", "n1", "e1", copy(1)));
+    assert!(Arc::ptr_eq(&of_version, version));
+
+    // No version 2 is stored. The first of the node and of the evaluation below
+    // has another job.
+    let mut txn = store.txn(3).unwrap();
+    txn.upsert_alloc(Allocation {
+        job: Some(Arc::new(job("default", "other", 2))),
+        ..alloc("0", "n3", "other", "e3", "")
+    });
+    txn.commit();
+    let first = held(&mut store, 4, with("b", "n2", "e2", copy(2)));
+    let others = [
+        ("the allocation it replaces", with("b", "n3", "e3", copy(2))),
+        ("its evaluation", with("c", "n4", "e3", copy(2))),
+        ("its node", with("d", "n3", "e4", copy(2))),
+    ];
+    for (index, (what, a)) in (5..).zip(others) {
+        assert!(Arc::ptr_eq(&held(&mut store, index, a), &first), "{what}");
+    }
+    let own = copy(2).unwrap();
+    let elsewhere = with("e", "n5", "e5", Some(Arc::clone(&own)));
+    assert!(Arc::ptr_eq(&held(&mut store, 8, elsewhere), &own));
+
+    // Of version 1, but not the same.
+    let other = Arc::new(Job {
+        priority: 70,
+        ..job("default", "web", 1)
+    });
+    let a = with("f", "n1", "e1", Some(Arc::clone(&other)));
+    assert!(Arc::ptr_eq(&held(&mut store, 9, a), &other));
+}
+
+// req: STS-4, SNAP-002 (a map in another order is encoded otherwise: such a job
+// is not the same, though it is equal)
+#[test]
+fn a_job_with_its_keys_in_another_order_is_not_shared() {
+    let with_meta = |keys: [&str; 2]| {
+        let meta = keys.map(|k| (k.to_owned(), String::new()));
+        Job {
+            meta: Some(meta.into_iter().collect()),
+            ..job("default", "web", 1)
+        }
+    };
+    let (stored, other) = (with_meta(["a", "b"]), Arc::new(with_meta(["b", "a"])));
+    assert_eq!(stored, *other);
+    let mut store = StateStore::new();
+    let mut txn = store.txn(1).unwrap();
+    txn.upsert_job(stored.clone());
+    txn.upsert_job_version(stored);
+    txn.commit();
+    let a = Allocation {
+        job: Some(Arc::clone(&other)),
+        ..alloc("a", "n1", "web", "e1", "")
+    };
+    assert!(Arc::ptr_eq(&held(&mut store, 2, a), &other));
+    let bytes = |store: &StateStore| {
+        let mut out = Vec::new();
+        store.snapshot().write_snapshot(&mut out).unwrap();
+        out
+    };
+    let saved = bytes(&store);
+    let mut again = StateStore::new();
+    again.restore(2, &saved).unwrap();
+    assert_eq!(bytes(&again), saved);
 }

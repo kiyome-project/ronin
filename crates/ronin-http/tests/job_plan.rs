@@ -114,7 +114,7 @@ fn api() -> (Api, StateStore) {
         node_id: "n1".into(),
         desired_status: "run".into(),
         client_status: "running".into(),
-        job: Some(Box::new(job.clone())),
+        job: Some(Arc::new(job.clone())),
         create_index: 6,
         ..Default::default()
     });

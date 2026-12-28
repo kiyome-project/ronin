@@ -256,7 +256,7 @@ mod scale_status {
             task_group: "g".into(),
             desired_status: desired.into(),
             client_status: client.into(),
-            job: Some(Box::new(Job {
+            job: Some(Arc::new(Job {
                 id: "web".into(),
                 namespace: "default".into(),
                 ..Default::default()

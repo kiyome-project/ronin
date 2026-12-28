@@ -301,7 +301,7 @@ fn alloc(id: &str, node: &str, group: &str, job: &Job) -> Allocation {
         task_group: group.into(),
         desired_status: "run".into(),
         client_status: "running".into(),
-        job: Some(Box::new(job.clone())),
+        job: Some(Arc::new(job.clone())),
         ..Default::default()
     }
 }

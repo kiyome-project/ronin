@@ -9,6 +9,8 @@
     clippy::many_single_char_names
 )] // test-only
 
+use std::sync::Arc;
+
 use indexmap::IndexMap;
 use ronin_scheduler::score::Algorithm;
 use ronin_scheduler::select::{Preemption, SchedulerParams, nomad_defaults, select};
@@ -1199,7 +1201,7 @@ fn low(node: &str, memory: i64, priority: i64) -> Allocation {
     let mut a = busy(node, memory);
     a.id = format!("low-{node}");
     a.job_id = format!("low-{node}");
-    a.job = Some(Box::new(Job {
+    a.job = Some(Arc::new(Job {
         id: a.job_id.clone(),
         namespace: "default".into(),
         priority,
@@ -1360,7 +1362,7 @@ fn equal_preemption_costs_go_by_score() {
     // allocation (not eligible) holds CPU, so binpack scores "b" higher.
     let mut held = busy("b", 0);
     held.id = "held".into();
-    held.job = Some(Box::new(Job {
+    held.job = Some(Arc::new(Job {
         id: "other".into(),
         namespace: "default".into(),
         priority: 45,

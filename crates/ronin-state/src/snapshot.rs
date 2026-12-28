@@ -175,12 +175,12 @@ pub(crate) struct RaftPart {
 )]
 pub(crate) enum Record {
     Node(Node),
-    Job(Job),
+    Job(Arc<Job>),
     Index(SnapshotIndexEntry),
     Eval(Evaluation),
     Alloc(Allocation),
     JobSummary(JobSummary),
-    JobVersion(Job),
+    JobVersion(Arc<Job>),
     Deployment(Deployment),
     NodePool(NodePool),
     Namespace(Namespace),

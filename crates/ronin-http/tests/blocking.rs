@@ -81,7 +81,7 @@ fn alloc(id: &str) -> Allocation {
         task_group: "g".into(),
         desired_status: "run".into(),
         client_status: "running".into(),
-        job: Some(Box::new(job("web", 50))),
+        job: Some(Arc::new(job("web", 50))),
         ..Default::default()
     }
 }
@@ -806,7 +806,7 @@ mod single_reads_answer_the_objects_index {
                 vec![Allocation {
                     id: "o1".into(),
                     job_id: "other".into(),
-                    job: Some(Box::new(job("other", 50))),
+                    job: Some(Arc::new(job("other", 50))),
                     ..alloc("o1")
                 }],
                 None,
