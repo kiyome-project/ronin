@@ -376,6 +376,12 @@ def names():
             if measure(agent, f"plan with Diff of the first of the two, {items} items", "PUT", "/v1/job/f/plan",
                        as_json({"Job": config_job({"k" * 5000: [0] * items}), "Diff": True})) is None:
                 return
+    # A name of 1 MB: whoever reads it once for each item reads 500 GB.
+    numbers, objects = (as_json({"Job": config_job({"k" * 1_000_000: items})}) for items in ([0] * 490_000, [{}] * 330_000))
+    for what, second in ("the same again", numbers), ("objects under that name", objects):
+        with Agent() as agent:
+            agent.ok("PUT", "/v1/jobs", numbers)
+            measure(agent, f"register, 490000 numbers with a name of 1 MB, then {what}", "PUT", "/v1/jobs", second)
 
 
 def honest_save():
