@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Tasks 1 and 6 done 2026-12-26, Tasks 2 to 5 2026-12-27; Task 6 came before Task 2. **Open:** the final review, and ci after the push. It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
+**Status:** Tasks 1 and 6 done 2026-12-26, Tasks 2 to 5 2026-12-27; Task 6 came before Task 2. **Complete 2026-12-28:** final review clean after one fix wave, ci green on 8cb5821. Still to be seen: that the nightly mutation run fits in its 4 hours again. It follows R2f (`2026-12-26-raft-hardening.md`) and comes before the HCL2 jobspec.
 
 **Measured** (Task 1, 2026-12-26, tree of b812903, release build, one dev agent in a container with 4 GiB and no swap, a fresh agent for each series or request; `MEMORY=4g ./dev devenv/scripts/limits-measure.sh`). MB are 10^6 bytes of resident size: before the request, and the kernel's high-water mark during it (`VmHWM`, reset before each request). An idle agent takes 15 MB. No run was killed by its limit.
 
