@@ -1,0 +1,164 @@
+# A Node Registers Safely (Phase 2, M1) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Status:** planned 2026-12-28. First milestone of Phase 2. It follows the request limits (`2026-12-26-request-limits.md`).
+
+**Goal:** A Go client of Nomad 2.0.7 registers with a ronin server, is `ready`, stays so, goes `down` when it stops, and keeps its drain across a restart, without a way for one job or one node to take the server down.
+
+**Architecture:** First what must hold before the scheduler can place anything: allocations share their job, the event buffer is bounded in bytes, and the work of one evaluation is bounded. Then the RPC session speaks Nomad's framing, and three node methods are served by the leader; a follower passes them on. Each node change is one log entry that carries its evaluations.
+
+**Tech Stack:** kiyome-rpc v0.17.0 (`StreamByte::Required`, `PoolConfig::stream_byte`; no release needed), the generated types in `ronin-structs`, openraft through kiyome-raft.
+
+**Spec:** `docs/spec/11-roadmap.md` (Phase 2), `04-compatibility.md` (WIRE-001, WIRE-004, WIRE-007), `05-server.md` §3, `06-client.md` (CLT-002, CLT-004), `10-security-ops.md`; `docs/protocol/rpc.md` §1 to §4; `fixtures/wire/rpc/nomad-2.0.7`.
+
+## The milestones of Phase 2
+
+| | Ends with | Needs |
+|---|---|---|
+| **M1** (this plan) | a Go client stays `ready` on a ronin server | - |
+| **M2** recordings | errors, failover, failed tasks, streams of logs/fs/exec, TLS, renewal of identities are recorded | can run beside M1 |
+| **M3** allocations run on Go clients | lifecycle suite; the 8 `compat-api` scenarios that wait for a client | M1; entries over 16 MiB split, `state.bin` and `/v1/node/:id/allocations` streamed |
+| **M4** logs, fs, exec through the servers | recorded HTTP and CLI against Go clients | M2; streams towards the peer that dialled, in kiyome-rpc |
+| **M5** ronin's client with `raw_exec` | the lifecycle suite against ronin and against Go servers | M3 |
+| **M6** crash and disconnect | the crash-restart suite | M5; privileged ci (OQ-08) |
+| **M7** `exec` driver | driver suite | OQ-05; libseccomp in the dev image |
+| **M8** `docker`, bridge network, host volumes | driver suite, port mapping | M6 |
+| **M9** exit | Go `api` suite at 70 %, mTLS, mixed suite each night | all |
+
+## Global Constraints
+
+The Global Constraints of `2026-12-23-raft-safety.md` and the additions in `2026-12-26-raft-hardening.md` and `2026-12-26-request-limits.md` bind this plan word for word. Read the three sections first. In addition:
+- facts about the wire come from `docs/protocol/rpc.md`, the capture, or a new recording. What none of them shows is marked "provisional" in code and documents;
+- a run with a Go client follows `fixtures/README.md`, "Network isolation", and starts no agent before the egress probe has passed. A client gets its server by IP only;
+- nothing decided while an entry is applied may depend on the server's clock, configuration, cache or measure: times, evaluation IDs and refusals travel in the entry or follow from the state;
+- the `SecretID` of a node appears in no answer, event, log line or error text. In tests it is a made-up value;
+- log entries and framing change here. No build runs beside an older one: `rpc.md` §1, "Upgrades", names each change;
+- tests of the critical crates take under 2 s each; a limit on the wall clock is at least ten times what the good code takes in a coverage build.
+
+## Scope
+
+**In:** the preconditions that matter as soon as a node is eligible; `Status.Ping`, `Node.Register`, `Node.UpdateStatus`, `Node.GetClientAllocs`.
+
+**Out, and why:**
+- *`Alloc.GetAllocs`, `Node.UpdateAlloc`:* M3. Until then a client is told of allocations that it cannot fetch, so they stay `pending`.
+- *Splitting drain and deployment entries over 16 MiB, streaming `state.bin` and `/v1/node/:id/allocations`:* they matter under load; first tasks of M3.
+- *mTLS:* M9, after its recording. Until then whoever reaches the RPC port can register nodes: Go clients join only on test networks, and `README.md` says so.
+- *Signed node identities:* Task 1 decides. If a client needs one, signing and its key come into this plan as a task of their own before Task 8.
+- *Fingerprint updates by dynamic metadata, `default_ineligible`, `drain_on_shutdown`:* client side, M5.
+
+## Decisions (provisional)
+
+- **Q1. Sharing a job.** `Allocation.job` is an `Option<Arc<Job>>`. When an allocation is written or decoded, its job becomes the `Arc` that the state holds for the same namespace, ID and version, if the two are equal; else that of another allocation of the node or evaluation at hand; else its own. The content never changes, only who holds it.
+- **Q2. The event buffer** keeps at most 100 frames and at most 16 MiB of them, counted as their encoded size; the newest frame always stays. A decoded job takes up to 30 times its encoded size, so this bounds the heap at about 0.5 GB. A subscriber that fell behind goes on at the oldest frame, as now.
+- **Q3. The work of one evaluation** is counted in steps, not in time, so that the result is the same everywhere: one for each constraint check of a node, and for compiling a pattern one for each 1 KiB of its compiled size. The bound is set by measurement in Task 4: at least ten times what 50 000 placements of a job with ten constraints on 5000 nodes take, and under 60 s in a release build, the broker's time for a delivery. When it is spent, the evaluation fails with `evaluation takes more than <n> steps`; it is not tried again.
+- **Q4. Framing.** Every stream of a session starts with `0x01`, between ronin servers too (`StreamByte::Required`). One rule, no guessing from the first byte.
+- **Q5. Registration merges.** What the client sends replaces the node but for: drain strategy, `LastDrain`, scheduling eligibility, `CreateIndex`, and events. A node that is `down` or `disconnected` and registers gets the status that it sends. The first registration sets the secret. A later one with another secret is refused (text provisional until M2), before the write and once more at the apply, since the state decides there.
+- **Q6. Who may call.** `Node.UpdateStatus` and `Node.GetClientAllocs` need the node's secret, as `SecretID` or `AuthToken`, compared in constant time. An unknown node and a wrong secret give the same answer, the recorded one for a purged node (Task 1), since a client registers again when it gets it.
+- **Q7. `ComputedClass`** is `v1:` and a hash that ronin computes over datacenter, pool, class, attributes, metadata, drivers, devices and host volumes, without what is under `unique.`. The reference's own number is unknown; only servers compare it. The leader computes it before the write, and the entry carries it.
+- **Q8. Limits.** A node is at most 1 MiB encoded, with at most 10 000 attributes and metadata together. At most 100 000 nodes are held. A `Node.Register` over a limit is an error to the client, never a halt.
+- **Q9. Blocking reads.** `Node.GetClientAllocs` waits at most 300 s (as recorded) plus a sixteenth. Its waits count in no turn of plans or filters.
+
+## Review Focus
+
+- A drained or ineligible node whose client restarts must stay drained or ineligible. (Task 6)
+- A client that sends the same registration every few seconds, or two with one node ID and different secrets, must not fill the log or take over the node. (Task 6)
+- A node that flaps between `down` and `ready` must not create an evaluation for each job each time without end: one open evaluation for a job and node is enough. (Task 7)
+- A leader that changes while clients heartbeat must not mark living nodes `down`. (Task 7)
+- A client whose connection dies during a blocking read of 300 s must not hold a stream or a place until the end. (Task 8)
+
+---
+
+## Task 1: Does a Go client live without a signed identity?
+
+**Files:** Create `devenv/scripts/client-interop.sh`, `fixtures/wire/rpc/null-identity.json`. Modify `spikes/codec-msgpack/src/bin/proxy.rs` (or a second binary beside it), `spikes/codec-msgpack/capture/capture.sh` (it mounts the old volume `rsmad-target`; now `ronin-target`), `docs/protocol/rpc.md` §4.
+
+- [ ] **Step 1:** The proxy gets a mode that sets `SignedIdentity` to nil in the answers of `Node.Register` and `Node.UpdateStatus` and leaves every other byte as it is. A unit test on the recorded answer: only that field differs.
+- [ ] **Step 2:** `client-interop.sh` runs server, proxy and client of the 2.0.7 image as `capture.sh` does: internal network, no search domain, IPs only, probe first, everything removed at every exit.
+- [ ] **Step 3:** Record for 5 minutes with the nil identity: does the node become and stay `ready`, which `AuthToken` do its calls carry, what does the client log, does a `raw_exec` job run and report? The same once without the change, as a control. In the control also purge the node on the server while its client runs: record the error that its next heartbeat gets, and what the client does then. Q6 uses that text.
+- [ ] **Step 4:** Write the answer to `rpc.md` §4 (add `Alloc.SignIdentities`, which the list omits) and the raw facts to the fixture. Look through it for host names and addresses that are not the test network's. Commit.
+
+If the client does not stay `ready`, signing becomes a task of this plan; if only its allocations need identities, a task of M3.
+
+## Task 2: Allocations share their job
+
+**Files:** Modify `xtask/src/structs_gen.rs` (`FIELD_TYPES`), `crates/ronin-structs/src/generated.rs` (generated), `crates/ronin-server/src/{commit,plan_request}.rs`, `crates/ronin-state/src/store.rs`, tests that build a `Box<Job>`.
+
+**Interfaces:** Produces `Allocation.job: Option<Arc<Job>>`, and in `ronin-state` one function that every write and decode of an allocation goes through: `fn share_job(&self, alloc: &mut Allocation)`.
+
+- [ ] **Step 1: Failing tests.** After a plan with 20 placements, after a replay of its log, and after a restore of its snapshot, all 20 allocations hold the same `Arc` as the state's version of the job (`Arc::ptr_eq`). An allocation whose job differs from the stored version keeps its own content. An allocation of an older version shares with that version while it is kept.
+- [ ] **Step 2:** Implement (Q1). The encoded form of entries, snapshots and answers stays byte for byte: the golden tests must not change.
+- [ ] **Step 3:** Measure with `devenv/scripts/limits-measure.sh`, a new case: a job of 2 MB with `Count` 20 on a node put in by a test route or a restore. The rise stays under 1 GiB, at the plan, after a restart and after a restore. Add the numbers here.
+- [ ] **Step 4:** Gates, commit.
+
+## Task 3: The event buffer is bounded in bytes
+
+**Files:** Modify `crates/ronin-server/src/events.rs`, `docs/protocol/http-api.md` ("Limits").
+
+**Interfaces:** Produces `pub const BUFFER_BYTES: usize = 16 << 20;` and `EventBroker::new(capacity: usize, bytes: usize)`.
+
+- [ ] **Step 1: Failing tests.** With a bound of 1000 bytes: frames that together pass it push out the oldest; a single frame over it stays until the next one comes; `start` and `get` give the same frames by sequence number as before; a subscriber behind goes on at the oldest frame.
+- [ ] **Step 2:** Implement (Q2). The size is counted while encoding into a writer that only counts, outside the lock.
+- [ ] **Step 3:** Row in "Limits"; gates; commit.
+
+## Task 4: The work of an evaluation is bounded
+
+**Files:** Modify `crates/ronin-scheduler/src/{constraint,feasible}.rs` and what carries the counter to them, `crates/ronin-server/src/scheduler.rs`, `docs/protocol/{scheduler,http-api}.md`.
+
+**Interfaces:** Produces `SchedulerParams.max_steps: u64` and `Unsupported::TooMuchWork { limit: u64 }`; the processor fails such an evaluation through `SchedulerProcessor::fail`.
+
+- [ ] **Step 1: Measure** in a release build: 50 000 placements with ten constraints on 5000 nodes; a job with 5000 different patterns on 1000 nodes. Set the bound by Q3 and write both numbers here.
+- [ ] **Step 2: Failing tests** with a small bound: an evaluation over it fails with the text of Q3, writes no plan, is not delivered again, and creates no blocked evaluation; the same input gives the same number of steps twice; patterns that come from node attributes count too; `plan` answers 400 with the text.
+- [ ] **Step 3:** Implement. The scheduler corpus stays as it is.
+- [ ] **Step 4:** Documents, gates, commit.
+
+## Task 5: Nomad's framing, and a dev agent that listens
+
+**Files:** Modify `crates/ronin-rpc/src/lib.rs`, `crates/ronin/src/{rpc,agent}.rs`, `crates/ronin-server/src/raft/listener.rs`, `docs/protocol/{rpc,cli}.md`. Test: `crates/ronin/tests/node_rpc.rs` (new).
+
+**Interfaces:** Produces `pub const STREAM_BYTE: u8 = 0x01;` in `ronin-rpc`, used by `pool_config` and the session; `Status.Ping` in `Methods::call_charged`; a client helper in `node_rpc.rs` that later tasks call: `async fn call<Req, Rep>(&self, method: &str, req: &Req) -> Result<Rep, String>`.
+
+- [ ] **Step 1: Failing tests.** The recorded bytes of the first stream of `000.c2s` (preamble, yamux, `0x01`, `Status.Ping`) get an answer that decodes as the recorded one does; a stream without the byte is closed without an answer; a dev agent listens on its RPC port on 127.0.0.1, and `MSG_NO_RPC` is gone; two ronin servers forward and elect as before.
+- [ ] **Step 2:** Implement (Q4). A dev agent serves the session, but takes no Raft connection.
+- [ ] **Step 3:** `rpc.md` §1 "Upgrades" and `cli.md`; five cluster runs; gates; commit.
+
+## Task 6: `Node.Register`
+
+**Files:** Create `crates/ronin-server/src/nodes.rs` (merge, class, limits), `crates/ronin/src/node_rpc.rs` (the handlers). Modify `crates/ronin-server/src/{commit,events}.rs`, `raft/entry.rs`, `crates/ronin-http/src/nodes.rs`, `docs/protocol/{rpc,http-api}.md`.
+
+**Interfaces:**
+- Consumes `NodeRegisterRequest`, `NodeUpdateResponse`, `NodeServerInfo` from `ronin-structs`.
+- Produces `pub fn merge(stored: Option<&Node>, sent: Node) -> Result<Node, NodeRefused>`, `pub fn computed_class(node: &Node) -> String`, and a new log entry `Write::RegisterNode { node, evals }`; `Write::UpsertNode` stays readable for old logs. `evals` stays empty here; Task 7 fills it.
+
+- [ ] **Step 1: Failing tests** for `merge` and `computed_class`: each field of Q5 kept; a wrong secret refused; the class stays the same when only a `unique.` attribute, the status or the order of a map changes, and differs for another driver or datacenter.
+- [ ] **Step 2: Failing tests over RPC:** the recorded registration is answered with `HeartbeatTTL` in 10 s to 20 s, the servers and the index; `GET /v1/node/:id` shows the node with `SecretID` empty, and so do the Node events; a drained node that registers again is still drained and ineligible; a follower passes the call on; without a leader the error is `No cluster leader`; Q8's limits are refused, and the server goes on.
+- [ ] **Step 3:** An unchanged registration of a node that is not `down` writes nothing and only renews the heartbeat.
+- [ ] **Step 4:** Implement, documents, five cluster runs, gates, commit.
+
+## Task 7: `Node.UpdateStatus`, heartbeats and their evaluations
+
+**Files:** Modify `crates/ronin/src/node_rpc.rs`, `crates/ronin-server/src/{commit,nodes,leader,heartbeat}.rs`, `raft/entry.rs`, `crates/ronin-http/src/nodes.rs` (`evaluate_jobs_on` moves to `ronin-server`), `docs/protocol/rpc.md`.
+
+**Interfaces:** Produces `pub fn evals_for_node(state: &State, node_id: &str, ids: &dyn IdGen) -> Vec<Evaluation>`, used by HTTP, the RPC handlers and the expiry; `Write::NodeStatus { node_id, status, updated_at, evals }`; `Write::Expired` gains its evaluations.
+
+- [ ] **Step 1: Failing tests.** A heartbeat with the status that the node has writes nothing and answers a TTL. `initializing` to `ready` writes the status and evaluations for the system jobs of its pool and datacenter. A node that misses its heartbeats goes `down`, and in the same entry each job with an allocation on it gets one evaluation, which replaces the allocations elsewhere. With `disconnect.lost_after` it is `disconnected` first. Flapping ten times leaves at most one open evaluation for each job and node.
+- [ ] **Step 2: Failing cluster test.** Three servers, a client that heartbeats through a follower; the leader stops; the node is `ready` throughout.
+- [ ] **Step 3:** Implement. An evaluation that the entry would double is left out at the apply, from the state alone.
+- [ ] **Step 4:** Documents, five cluster runs, gates, commit.
+
+## Task 8: `Node.GetClientAllocs`, and a real client
+
+**Files:** Modify `crates/ronin/src/node_rpc.rs`, `devenv/scripts/client-interop.sh`, `docs/protocol/rpc.md`, `README.md`. Create `fixtures/wire/rpc/client-on-ronin.json`.
+
+- [ ] **Step 1: Failing tests.** The answer has `Allocs` as allocation ID to `AllocModifyIndex` and an empty `MigrateTokens`, as recorded; a blocking call returns when an allocation of this node is written, and not for another node's; it ends at Q9's time with the same index; a caller that goes away frees its stream at once; a wrong secret and an unknown node give the same error; a stale read is answered by a follower.
+- [ ] **Step 2:** Implement.
+- [ ] **Step 3: The real client.** `client-interop.sh` with ronin as the server and the 2.0.7 client, in the isolation of Task 1: `ready` within 30 s and for 5 minutes; stopped, it is `down` after TTL and grace; started again, `ready`; drained and restarted, still drained; with three ronin servers and the leader stopped, it stays `ready`. The script exits non-zero if one of them fails.
+- [ ] **Step 4:** `README.md`: Go clients can register, run nothing yet, and belong on test networks only. Gates, commit.
+
+## Done when
+
+- All tasks and the final review are clean, and ci is green; the nightly mutation run ends within its limit.
+- `client-interop.sh` passes with one and with three ronin servers.
+- No `SecretID` appears in any answer or event: a test searches the bodies of all node, event and snapshot-free routes for the secret of a registered node.
+- A job of 2 MB with `Count` 20 raises a server by less than 1 GiB, and no evaluation holds a worker for more than 60 s, both measured here.
+- `rpc.md` §4 names each method served, with what is recorded and what is provisional; "Limits" has the new rows.
