@@ -9,7 +9,8 @@
 //! [`Limits::write_timeout`] is closed, and with it goes what it holds: its
 //! answer's memory, its place, an event stream's subscription. One that has
 //! nothing to send, such as a blocking query, an idle event stream or a kept
-//! connection, may stay for ever.
+//! connection, may stay for ever, as long as its client is there: TCP keepalive
+//! ends the connection of one that vanished, which would keep its place.
 //!
 //! How slow may a client read? Tokio writes again only once the kernel says that
 //! the socket is writable, and that waits until much of its send buffer is free:
@@ -38,6 +39,10 @@ pub const MAX_CONNS_PER_CLIENT: usize = 100;
 
 /// [`Limits::write_timeout`] of an agent (provisional, not in the reference).
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a connection is idle before TCP asks whether its client is still
+/// there (provisional; as on the RPC port).
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
 
 /// What a connection over the limit is sent (recorded).
 const TOO_MANY: &[u8] = b"HTTP/1.1 429 Too Many Requests\r\n\
@@ -112,8 +117,10 @@ impl axum::serve::Listener for Listener {
                 continue;
             };
             // As Go's net/http has it: a small chunk of a stream leaves at
-            // once. A socket that refuses the option still works.
+            // once. A socket that refuses an option still works.
             let _ = io.set_nodelay(true);
+            let keepalive = socket2::TcpKeepalive::new().with_time(KEEPALIVE_IDLE);
+            let _ = socket2::SockRef::from(&io).set_tcp_keepalive(&keepalive);
             let connection = Connection {
                 io,
                 write_timeout: self.limits.write_timeout,
@@ -257,6 +264,12 @@ mod tests {
         }
         let count = || counts.lock().unwrap().get(&addr.ip()).copied();
         assert_eq!(count(), Some(2));
+        // A client that vanishes is noticed, so its place comes back.
+        for connection in &open {
+            let socket = socket2::SockRef::from(&connection.io);
+            assert!(socket.keepalive().unwrap());
+            assert_eq!(socket.tcp_keepalive_time().unwrap(), KEEPALIVE_IDLE);
+        }
         assert!(open.iter().all(AsyncWrite::is_write_vectored));
         let mut last = open.pop().unwrap();
         last.write_all(b"one").await.unwrap();
