@@ -178,6 +178,46 @@ async fn versions_with_too_large_diffs_are_refused() {
     assert_eq!(status, StatusCode::OK);
 }
 
+// req: API-002 (the same: what the versions themselves take counts too, up to
+// the last byte)
+#[tokio::test]
+async fn versions_that_fill_the_room_of_an_answer_with_diffs() {
+    use ronin_http::answers::Answers;
+    let mut answered = 0;
+    // The room is a multiple of three: one of three lengths fills it.
+    for length in 500_000..500_003 {
+        let mut store = StateStore::new();
+        let mut txn = store.txn(5).unwrap();
+        txn.upsert_job_version(ronin_structs::Job {
+            id: "f".into(),
+            namespace: "default".into(),
+            name: "n".repeat(length),
+            ..Default::default()
+        });
+        txn.commit();
+        let read = async |size| {
+            let api = ronin_http::Api {
+                answers: Answers::new(size),
+                ..common::api(&store)
+            };
+            let r = get(api, "/v1/job/f/versions?diffs=true").await;
+            (r.status(), text(r).await)
+        };
+        let (status, whole) = read(8_000_000).await;
+        assert_eq!(status, StatusCode::OK);
+        // It is looked at before the last two bytes.
+        let counted = whole.len() - "]}".len();
+        if counted % 3 == 0 {
+            let size = counted / 3 * 4;
+            assert_eq!(read(size).await, (StatusCode::OK, whole));
+            let refused = (StatusCode::BAD_REQUEST, ERR_DIFFS_TOO_LARGE.to_owned());
+            assert_eq!(read(size - 4).await, refused);
+            answered += 1;
+        }
+    }
+    assert_eq!(answered, 1);
+}
+
 // req: API-004 (a job is read in the query's namespace)
 #[tokio::test]
 async fn a_job_in_another_namespace_is_missing_here() {
