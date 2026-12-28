@@ -80,7 +80,7 @@ jobs:
       - run: cargo xtask gotemplate-golden --check
       - run: cargo xtask schema-check
       - run: cargo xtask structs-gen --check
-      - run: shellcheck dev devenv/scripts/*.sh devenv/reference/*.sh fixtures/api/record.sh fixtures/cli/*.sh fixtures/sched/*.sh
+      - run: shellcheck dev devenv/scripts/*.sh devenv/reference/*.sh fixtures/api/record.sh fixtures/cli/*.sh fixtures/sched/*.sh spikes/codec-msgpack/capture/*.sh
 
   test:
     needs: image

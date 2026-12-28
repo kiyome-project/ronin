@@ -1,0 +1,1680 @@
+{
+  "reference": "Nomad 2.0.7 server and client, ACLs off, no TLS",
+  "recorded_by": "devenv/scripts/client-interop.sh",
+  "null_identity": {
+    "node_status": [
+      {
+        "phase": "before_purge",
+        "status": "ready",
+        "from": 1,
+        "to": 299,
+        "samples": 59
+      },
+      {
+        "phase": "after_purge",
+        "status": "no node",
+        "from": 305,
+        "to": 310,
+        "samples": 2
+      },
+      {
+        "phase": "after_purge",
+        "status": "ready",
+        "from": 315,
+        "to": 393,
+        "samples": 16
+      },
+      {
+        "phase": "after_restart",
+        "status": "ready",
+        "from": 399,
+        "to": 471,
+        "samples": 15
+      }
+    ],
+    "heartbeats_before_purge": {
+      "count": 31,
+      "sent_status": [
+        "ready"
+      ],
+      "errors": [],
+      "ttl_s": [
+        10,
+        19
+      ]
+    },
+    "node_identities_from_server": {
+      "answers": 85,
+      "passed_on": 0,
+      "by_method": {
+        "Node.Register": 5,
+        "Node.UpdateStatus": 80
+      },
+      "first_claims": {
+        "aud": "nomadproject.io",
+        "exp": 1798571085,
+        "iat": 1798484685,
+        "jti": "4f482125-a609-5a77-4848-fa5e32e242f7",
+        "nbf": 1798484685,
+        "nomad_node_datacenter": "dc1",
+        "nomad_node_id": "6df5707b-143a-1739-3297-95931e958cda",
+        "nomad_node_pool": "default",
+        "sub": "node:global:default:6df5707b-143a-1739-3297-95931e958cda:default"
+      }
+    },
+    "client_calls": {
+      "after_purge": [
+        {
+          "method": "Alloc.GetAllocs",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 17
+        },
+        {
+          "method": "Alloc.SignIdentities",
+          "auth_token": "empty",
+          "error": "Permission denied",
+          "count": 4
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 18
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node secret",
+          "error": "Permission denied",
+          "count": 3
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node secret",
+          "error": "no answer",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "empty",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "node secret",
+          "error": "Permission denied",
+          "count": 1
+        },
+        {
+          "method": "Node.UpdateAlloc",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 5
+        },
+        {
+          "method": "Node.UpdateAlloc",
+          "auth_token": "node secret",
+          "error": "Permission denied",
+          "count": 1
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 26
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "auth_token": "node secret",
+          "error": "Permission denied",
+          "count": 1
+        },
+        {
+          "method": "ServiceRegistration.DeleteByID",
+          "auth_token": "empty",
+          "error": "service registration not found",
+          "count": 3
+        },
+        {
+          "method": "ServiceRegistration.DeleteByID",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "ServiceRegistration.Upsert",
+          "auth_token": "empty",
+          "error": "Permission denied",
+          "count": 2
+        }
+      ],
+      "after_restart": [
+        {
+          "method": "ACL.WhoAmI",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Alloc.GetAllocs",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 13
+        },
+        {
+          "method": "Alloc.SignIdentities",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 3
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 13
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node secret",
+          "error": "no answer",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "empty",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.UpdateAlloc",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 7
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 23
+        },
+        {
+          "method": "ServiceRegistration.DeleteByID",
+          "auth_token": "node secret",
+          "error": "service registration not found",
+          "count": 4
+        },
+        {
+          "method": "ServiceRegistration.Upsert",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Status.Ping",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Variables.Read",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Variables.Read",
+          "auth_token": "workload identity",
+          "error": "no answer",
+          "count": 1
+        }
+      ],
+      "before_purge": [
+        {
+          "method": "ACL.WhoAmI",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Alloc.GetAllocs",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 3
+        },
+        {
+          "method": "Alloc.SignIdentities",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 7
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "empty",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.UpdateAlloc",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 31
+        },
+        {
+          "method": "ServiceRegistration.Upsert",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Status.Ping",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Variables.Read",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 2
+        }
+      ]
+    },
+    "first_45_s_after_purge": [
+      {
+        "t": 0.408,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 0.409,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": "Permission denied"
+      },
+      {
+        "t": 0.41,
+        "method": "ServiceRegistration.DeleteByID",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 0.413,
+        "method": "Node.Register",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": "Permission denied"
+      },
+      {
+        "t": 0.455,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 0.674,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 9.059,
+        "method": "Node.Register",
+        "auth_token": "empty",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 9.065,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 10.934,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 11.001,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 11.001,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 11.044,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 11.068,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 11.069,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 11.073,
+        "method": "Alloc.SignIdentities",
+        "auth_token": "empty",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 11.082,
+        "method": "ServiceRegistration.Upsert",
+        "auth_token": "empty",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 11.094,
+        "method": "ServiceRegistration.DeleteByID",
+        "auth_token": "empty",
+        "sent_status": null,
+        "error": "service registration not found"
+      },
+      {
+        "t": 11.1,
+        "method": "ServiceRegistration.DeleteByID",
+        "auth_token": "empty",
+        "sent_status": null,
+        "error": "service registration not found"
+      },
+      {
+        "t": 11.203,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 11.274,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 11.275,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 12.535,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 12.535,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 12.557,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 12.6,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 12.601,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 12.616,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 32.125,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 41.091,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 41.092,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 41.115,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 41.121,
+        "method": "Alloc.SignIdentities",
+        "auth_token": "empty",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 41.121,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 41.122,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 41.137,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 41.15,
+        "method": "ServiceRegistration.Upsert",
+        "auth_token": "empty",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 41.158,
+        "method": "ServiceRegistration.DeleteByID",
+        "auth_token": "empty",
+        "sent_status": null,
+        "error": "service registration not found"
+      },
+      {
+        "t": 41.214,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 41.273,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 41.274,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 41.288,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 42.534,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 42.535,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 42.565,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 42.605,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 42.606,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 42.63,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      }
+    ],
+    "allocations": {
+      "before_purge": [
+        {
+          "job": "batch",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        }
+      ],
+      "after_purge": [
+        {
+          "job": "batch",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features",
+          "client_status": "complete",
+          "desired_status": "stop",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "complete",
+          "desired_status": "stop",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "failed",
+          "desired_status": "stop",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"group_services\" failed: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "features",
+          "client_status": "failed",
+          "desired_status": "stop",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"identity\" failed: failed to fetch signed identities: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "features",
+          "client_status": "failed",
+          "desired_status": "run",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"identity\" failed: failed to fetch signed identities: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "capture",
+          "client_status": "failed",
+          "desired_status": "run",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"group_services\" failed: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "batch-purged",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features-purged",
+          "client_status": "failed",
+          "desired_status": "stop",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"identity\" failed: failed to fetch signed identities: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "features-purged",
+          "client_status": "failed",
+          "desired_status": "run",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"identity\" failed: failed to fetch signed identities: rpc error: Permission denied"
+          ]
+        }
+      ],
+      "after_restart": [
+        {
+          "job": "batch",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features",
+          "client_status": "complete",
+          "desired_status": "stop",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "complete",
+          "desired_status": "stop",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "failed",
+          "desired_status": "stop",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"group_services\" failed: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "features",
+          "client_status": "failed",
+          "desired_status": "stop",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"identity\" failed: failed to fetch signed identities: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "features",
+          "client_status": "failed",
+          "desired_status": "stop",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"identity\" failed: failed to fetch signed identities: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "capture",
+          "client_status": "failed",
+          "desired_status": "stop",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"group_services\" failed: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "batch-purged",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features-purged",
+          "client_status": "failed",
+          "desired_status": "stop",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"identity\" failed: failed to fetch signed identities: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "features-purged",
+          "client_status": "failed",
+          "desired_status": "stop",
+          "description": "Failed tasks",
+          "failures": [
+            "failed to setup alloc: pre-run hook \"identity\" failed: failed to fetch signed identities: rpc error: Permission denied"
+          ]
+        },
+        {
+          "job": "features",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "batch-restarted",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features-restarted",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "features-purged",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        }
+      ]
+    },
+    "client_log": {
+      "after_purge": {
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: Permission denied\" rpc=Node.UpdateStatus server=10.89.77.20:4647": 1,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: Permission denied\" rpc=Node.UpdateStatus server=10.89.77.20:4647": 1,
+        "[INFO]  client: re-registering node": 1,
+        "[INFO]  client: setting node identity token": 1,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: Permission denied\" rpc=Node.GetClientAllocs server=10.89.77.20:4647": 3,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: Permission denied\" rpc=Node.GetClientAllocs server=10.89.77.20:4647": 3,
+        "[ERROR] client: error querying node allocations: error=\"rpc error: Permission denied\"": 3,
+        "[ERROR] client: error discovering nomad servers: error=\"client.consul: unable to query Consul datacenters: Get \\\"http://localhost:8500/v1/catalog/datacenters\\\": dial tcp [::1]:8500: connect: connection refused\"": 1,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: Permission denied\" rpc=Node.Register server=10.89.77.20:4647": 1,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: Permission denied\" rpc=Node.Register server=10.89.77.20:4647": 1,
+        "[ERROR] client: error registering: error=\"rpc error: Permission denied\"": 1,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: Permission denied\" rpc=Node.UpdateAlloc server=10.89.77.20:4647": 1,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: Permission denied\" rpc=Node.UpdateAlloc server=10.89.77.20:4647": 1,
+        "[ERROR] client: error updating allocations: error=\"rpc error: Permission denied\"": 1,
+        "[INFO]  client: node registration complete": 1,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: Permission denied\" rpc=Alloc.SignIdentities server=10.89.77.20:4647": 4,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: Permission denied\" rpc=Alloc.SignIdentities server=10.89.77.20:4647": 4,
+        "[ERROR] client.alloc_runner: prerun failed: alloc_id=<uuid> error=\"pre-run hook \\\"identity\\\" failed: failed to fetch signed identities: rpc error: Permission denied\"": 4,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: Permission denied\" rpc=ServiceRegistration.Upsert server=10.89.77.20:4647": 2,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: Permission denied\" rpc=ServiceRegistration.Upsert server=10.89.77.20:4647": 2,
+        "[ERROR] client.alloc_runner: prerun failed: alloc_id=<uuid> error=\"pre-run hook \\\"group_services\\\" failed: rpc error: Permission denied\"": 2,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: service registration not found\" rpc=ServiceRegistration.DeleteByID server=10.89.77.20:4647": 3,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: service registration not found\" rpc=ServiceRegistration.DeleteByID server=10.89.77.20:4647": 3
+      },
+      "after_restart": {
+        "[INFO]  client: shutting down": 1,
+        "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins": 1,
+        "[INFO]  client: using state directory: state_dir=/tmp/nomad/client": 1,
+        "[INFO]  client: using alloc directory: alloc_dir=/tmp/nomad/alloc": 1,
+        "[INFO]  client: using dynamic ports: min=20000 max=32000 reserved=\"\"": 1,
+        "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://localhost:8500/v1/agent/self\\\": dial tcp [::1]:8500: connect: connection refused\"": 1,
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"": 1,
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"": 1,
+        "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"": 1,
+        "[ERROR] client: error restoring alloc: error=\"allocation directory is inaccessible: stat /tmp/nomad/alloc/<uuid>: no such file or directory\" alloc_id=<uuid>": 7,
+        "[ERROR] client.driver_mgr.raw_exec: failed to reattach to executor: driver=raw_exec error=\"error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/76681a36": 1,
+        "[INFO]  client: node registration complete": 2,
+        "[INFO]  client: started client: node_id=<uuid>": 1,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: service registration not found\" rpc=ServiceRegistration.DeleteByID server=10.89.77.20:4647": 4,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: service registration not found\" rpc=ServiceRegistration.DeleteByID server=10.89.77.20:4647": 4
+      },
+      "before_purge": {
+        "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins": 1,
+        "[INFO]  client: using state directory: state_dir=/tmp/nomad/client": 1,
+        "[INFO]  client: using alloc directory: alloc_dir=/tmp/nomad/alloc": 1,
+        "[INFO]  client: using dynamic ports: min=20000 max=32000 reserved=\"\"": 1,
+        "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://localhost:8500/v1/agent/self\\\": dial tcp [::1]:8500: connect: connection refused\"": 1,
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"": 1,
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"": 1,
+        "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"": 1,
+        "[INFO]  client: started client: node_id=<uuid>": 1,
+        "[INFO]  client: node registration complete": 2
+      }
+    }
+  },
+  "control": {
+    "node_status": [
+      {
+        "phase": "before_purge",
+        "status": "ready",
+        "from": 1,
+        "to": 299,
+        "samples": 59
+      },
+      {
+        "phase": "after_purge",
+        "status": "no node",
+        "from": 305,
+        "to": 331,
+        "samples": 6
+      },
+      {
+        "phase": "after_purge",
+        "status": "ready",
+        "from": 336,
+        "to": 393,
+        "samples": 12
+      },
+      {
+        "phase": "after_restart",
+        "status": "ready",
+        "from": 399,
+        "to": 471,
+        "samples": 15
+      }
+    ],
+    "heartbeats_before_purge": {
+      "count": 32,
+      "sent_status": [
+        "ready"
+      ],
+      "errors": [],
+      "ttl_s": [
+        10,
+        19
+      ]
+    },
+    "node_identities_from_server": {
+      "answers": 3,
+      "passed_on": 3,
+      "by_method": {
+        "Node.Register": 3
+      },
+      "first_claims": {
+        "aud": "nomadproject.io",
+        "exp": 1798571578,
+        "iat": 1798485178,
+        "jti": "b0356005-b35e-6f4e-6218-b78f72124a0c",
+        "nbf": 1798485178,
+        "nomad_node_datacenter": "dc1",
+        "nomad_node_id": "d474d6ae-5064-ad8f-5fce-7f769642641f",
+        "nomad_node_pool": "default",
+        "sub": "node:global:default:d474d6ae-5064-ad8f-5fce-7f769642641f:default"
+      }
+    },
+    "client_calls": {
+      "after_purge": [
+        {
+          "method": "ACL.WhoAmI",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Alloc.GetAllocs",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 3
+        },
+        {
+          "method": "Alloc.GetAllocs",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Alloc.SignIdentities",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 7
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node identity",
+          "error": "no answer",
+          "count": 1
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "empty",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "node secret",
+          "error": "Permission denied",
+          "count": 1
+        },
+        {
+          "method": "Node.UpdateAlloc",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 4
+        },
+        {
+          "method": "Node.UpdateAlloc",
+          "auth_token": "node secret",
+          "error": "Permission denied",
+          "count": 4
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 15
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "auth_token": "node identity",
+          "error": "node not found",
+          "count": 1
+        },
+        {
+          "method": "ServiceRegistration.DeleteByID",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "ServiceRegistration.DeleteByID",
+          "auth_token": "node identity",
+          "error": "service registration not found",
+          "count": 1
+        },
+        {
+          "method": "ServiceRegistration.Upsert",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Variables.Read",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Variables.Read",
+          "auth_token": "workload identity",
+          "error": "no answer",
+          "count": 1
+        }
+      ],
+      "after_restart": [
+        {
+          "method": "ACL.WhoAmI",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Alloc.GetAllocs",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 3
+        },
+        {
+          "method": "Alloc.SignIdentities",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 6
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node identity",
+          "error": "no answer",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "empty",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.UpdateAlloc",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 3
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 16
+        },
+        {
+          "method": "ServiceRegistration.DeleteByID",
+          "auth_token": "node identity",
+          "error": "service registration not found",
+          "count": 2
+        },
+        {
+          "method": "ServiceRegistration.Upsert",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Status.Ping",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Variables.Read",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Variables.Read",
+          "auth_token": "workload identity",
+          "error": "no answer",
+          "count": 1
+        }
+      ],
+      "before_purge": [
+        {
+          "method": "ACL.WhoAmI",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 3
+        },
+        {
+          "method": "Alloc.GetAllocs",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 3
+        },
+        {
+          "method": "Alloc.SignIdentities",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 9
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "empty",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.Register",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.UpdateAlloc",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 4
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 32
+        },
+        {
+          "method": "ServiceRegistration.Upsert",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Status.Ping",
+          "auth_token": "node identity",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Status.Ping",
+          "auth_token": "node secret",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Variables.Read",
+          "auth_token": "workload identity",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Variables.Read",
+          "auth_token": "workload identity",
+          "error": "no answer",
+          "count": 1
+        }
+      ]
+    },
+    "first_45_s_after_purge": [
+      {
+        "t": 0.447,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 0.448,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node identity",
+        "sent_status": "ready",
+        "error": "node not found"
+      },
+      {
+        "t": 0.449,
+        "method": "ServiceRegistration.DeleteByID",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 0.451,
+        "method": "Node.Register",
+        "auth_token": "node secret",
+        "sent_status": "ready",
+        "error": "Permission denied"
+      },
+      {
+        "t": 1.098,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 7.43,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 15.769,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 24.022,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": "Permission denied"
+      },
+      {
+        "t": 30.055,
+        "method": "Node.Register",
+        "auth_token": "empty",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 30.067,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 30.086,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node secret",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 30.097,
+        "method": "ServiceRegistration.DeleteByID",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": "service registration not found"
+      },
+      {
+        "t": 30.097,
+        "method": "Alloc.GetAllocs",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 30.098,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node identity",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 30.107,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 30.108,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node identity",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 30.11,
+        "method": "Alloc.SignIdentities",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 30.115,
+        "method": "ServiceRegistration.Upsert",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 30.116,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node identity",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 30.167,
+        "method": "ACL.WhoAmI",
+        "auth_token": "workload identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 30.169,
+        "method": "Variables.Read",
+        "auth_token": "workload identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 30.169,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node identity",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 30.171,
+        "method": "ACL.WhoAmI",
+        "auth_token": "workload identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 30.213,
+        "method": "Variables.Read",
+        "auth_token": "workload identity",
+        "sent_status": null,
+        "error": "no answer"
+      },
+      {
+        "t": 30.213,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node identity",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 31.481,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 31.546,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 31.547,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node identity",
+        "sent_status": "ready",
+        "error": ""
+      },
+      {
+        "t": 40.623,
+        "method": "Node.UpdateAlloc",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 40.687,
+        "method": "Node.GetClientAllocs",
+        "auth_token": "node identity",
+        "sent_status": null,
+        "error": ""
+      },
+      {
+        "t": 40.689,
+        "method": "Node.UpdateStatus",
+        "auth_token": "node identity",
+        "sent_status": "ready",
+        "error": ""
+      }
+    ],
+    "allocations": {
+      "before_purge": [
+        {
+          "job": "batch",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        }
+      ],
+      "after_purge": [
+        {
+          "job": "batch",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features",
+          "client_status": "complete",
+          "desired_status": "stop",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "complete",
+          "desired_status": "stop",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "features",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "batch-purged",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features-purged",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        }
+      ],
+      "after_restart": [
+        {
+          "job": "batch",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features",
+          "client_status": "complete",
+          "desired_status": "stop",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "complete",
+          "desired_status": "stop",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "capture",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "features",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "batch-purged",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features-purged",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        },
+        {
+          "job": "batch-restarted",
+          "client_status": "complete",
+          "desired_status": "run",
+          "description": "All tasks have completed",
+          "failures": []
+        },
+        {
+          "job": "features-restarted",
+          "client_status": "running",
+          "desired_status": "run",
+          "description": "Tasks are running",
+          "failures": []
+        }
+      ]
+    },
+    "client_log": {
+      "after_purge": {
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: node not found\" rpc=Node.UpdateStatus server=10.89.77.20:4647": 1,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: node not found\" rpc=Node.UpdateStatus server=10.89.77.20:4647": 1,
+        "[INFO]  client: re-registering node": 1,
+        "[INFO]  client: setting node identity token": 2,
+        "[ERROR] client: error discovering nomad servers: error=\"client.consul: unable to query Consul datacenters: Get \\\"http://localhost:8500/v1/catalog/datacenters\\\": dial tcp [::1]:8500: connect: connection refused\"": 1,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: Permission denied\" rpc=Node.Register server=10.89.77.20:4647": 1,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: Permission denied\" rpc=Node.Register server=10.89.77.20:4647": 1,
+        "[ERROR] client: error registering: error=\"rpc error: Permission denied\"": 1,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: Permission denied\" rpc=Node.UpdateAlloc server=10.89.77.20:4647": 4,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: Permission denied\" rpc=Node.UpdateAlloc server=10.89.77.20:4647": 4,
+        "[ERROR] client: error updating allocations: error=\"rpc error: Permission denied\"": 4,
+        "[INFO]  client: node registration complete": 1,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: service registration not found\" rpc=ServiceRegistration.DeleteByID server=10.89.77.20:4647": 1,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: service registration not found\" rpc=ServiceRegistration.DeleteByID server=10.89.77.20:4647": 1
+      },
+      "after_restart": {
+        "[INFO]  client: shutting down": 1,
+        "[WARN]  agent: (view) nomad.var.block(nomad/jobs/capture@default.global): Get \"http://127.0.0.1:4646/v1/var/nomad/jobs/capture?index=10&namespace=default&stale=&wait=300000ms\": closed (retry attempt 1 after \"250ms\")": 1,
+        "[ERROR] agent: (runner) sending server error back to caller": 1,
+        "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins": 1,
+        "[INFO]  client: using state directory: state_dir=/tmp/nomad/client": 1,
+        "[INFO]  client: using alloc directory: alloc_dir=/tmp/nomad/alloc": 1,
+        "[INFO]  client: using dynamic ports: min=20000 max=32000 reserved=\"\"": 1,
+        "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://localhost:8500/v1/agent/self\\\": dial tcp [::1]:8500: connect: connection refused\"": 1,
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"": 1,
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"": 1,
+        "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"": 1,
+        "[INFO]  client: setting node identity token": 2,
+        "[ERROR] client.driver_mgr.raw_exec: failed to reattach to executor: driver=raw_exec error=\"error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/53de8f73": 1,
+        "[ERROR] client.driver_mgr.raw_exec: failed to reattach to executor: driver=raw_exec error=\"error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/5e992f87": 1,
+        "[ERROR] client.alloc_runner.task_runner: error recovering task; cleaning up: alloc_id=<uuid> task=t error=\"failed to reattach to executor: error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/5e992f87": 1,
+        "[ERROR] client.driver_mgr.raw_exec: failed to reattach to executor: driver=raw_exec error=\"error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/7df91aed": 1,
+        "[ERROR] client.alloc_runner.task_runner: error recovering task; cleaning up: alloc_id=<uuid> task=t error=\"failed to reattach to executor: error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/7df91aed": 1,
+        "[ERROR] client: error restoring alloc: error=\"allocation directory is inaccessible: stat /tmp/nomad/alloc/<uuid>: no such file or directory\" alloc_id=<uuid>": 3,
+        "[ERROR] client.driver_mgr.raw_exec: failed to reattach to executor: driver=raw_exec error=\"error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/b936e638": 1,
+        "[ERROR] client.alloc_runner.task_runner: error recovering task; cleaning up: alloc_id=<uuid> task=t error=\"failed to reattach to executor: error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/b936e638": 1,
+        "[INFO]  client: node registration complete": 2,
+        "[INFO]  client: started client: node_id=<uuid>": 1,
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: service registration not found\" rpc=ServiceRegistration.DeleteByID server=10.89.77.20:4647": 2,
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: service registration not found\" rpc=ServiceRegistration.DeleteByID server=10.89.77.20:4647": 2,
+        "[WARN]  client.alloc_runner.task_runner.task_hook: failed to reattach to logmon process: alloc_id=<uuid> task=t error=\"reattachment process not found\"": 3
+      },
+      "before_purge": {
+        "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins": 1,
+        "[INFO]  client: using state directory: state_dir=/tmp/nomad/client": 1,
+        "[INFO]  client: using alloc directory: alloc_dir=/tmp/nomad/alloc": 1,
+        "[INFO]  client: using dynamic ports: min=20000 max=32000 reserved=\"\"": 1,
+        "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://localhost:8500/v1/agent/self\\\": dial tcp [::1]:8500: connect: connection refused\"": 1,
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"": 1,
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"": 1,
+        "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"": 1,
+        "[INFO]  client: started client: node_id=<uuid>": 1,
+        "[INFO]  client: setting node identity token": 1,
+        "[INFO]  client: node registration complete": 2
+      }
+    }
+  }
+}

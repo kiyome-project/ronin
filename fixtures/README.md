@@ -15,6 +15,7 @@ Nomad source code.
 | `sched/recorded/*.json` | Recorded scheduler scenarios for `compat-sched` (`sched/README.md`) |
 | `wire/gossip/*.json` | Serf/memberlist facts observed from the reference agent (`docs/protocol/gossip.md`) |
 | `wire/rpc/nomad-2.0.7/` | Raw client↔server RPC recording (`conns/NNN.c2s`, `.s2c`), a snapshot and the workload log (`docs/protocol/rpc.md`, `snapshot.md`); recorded with `spikes/codec-msgpack/capture/capture.sh` |
+| `wire/rpc/nomad-2.0.7/null-identity.json` | What a 2.0.7 client does with and without a signed node identity, and after its node is purged (`docs/protocol/rpc.md` §4); recorded with `devenv/scripts/client-interop.sh` |
 
 ## Recording
 
@@ -171,7 +172,8 @@ check before it starts.
 `vault` runs no agent and publishes on `127.0.0.1` only; there is no `consul`
 profile (`spikes/consul-vault-clients/run.sh` covers Consul, with the probe). The
 spike scripts that start agents with a plain `podman run`
-(`spikes/codec-msgpack/capture/capture.sh`,
+(`spikes/codec-msgpack/capture/capture.sh` and
+`devenv/scripts/client-interop.sh`, both through `capture/isolated.sh`,
 `spikes/gossip-memberlist/reference.sh`,
 `spikes/consul-vault-clients/run.sh`) create their own `--internal`
 network, pass `--dns-search .` to every container, join by IP, and run the

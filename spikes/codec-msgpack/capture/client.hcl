@@ -10,6 +10,8 @@ client {
   enabled           = true
   servers           = ["10.89.77.20:4647"]
   cpu_total_compute = 4000
+  # The internal network has no default route to find the interface by.
+  network_interface = "eth0"
 }
 plugin "raw_exec" {
   config {

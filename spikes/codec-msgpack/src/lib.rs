@@ -4,6 +4,7 @@
 pub mod msgpack;
 pub mod rpc;
 pub mod snapshot;
+pub mod tap;
 
 use std::collections::BTreeMap;
 use std::path::Path;

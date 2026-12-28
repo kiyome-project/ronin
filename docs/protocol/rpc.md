@@ -7,6 +7,7 @@ Status: draft from the Phase 0 codec spike (ADR-0013). Covers the framing and ms
 | Source | Licence | Used for |
 |---|---|---|
 | Recording of a Nomad 2.0.7 client↔server connection through a TCP proxy (`spikes/codec-msgpack/capture/capture.sh`), stored in `fixtures/wire/rpc/nomad-2.0.7/conns/` | observed | All framing facts below; the msgpack corpus |
+| Recordings of a 2.0.7 client and server with and without the signed node identity (`devenv/scripts/client-interop.sh`), `fixtures/wire/rpc/nomad-2.0.7/null-identity.json` | observed | §4, a client without a signed node identity |
 | `github.com/hashicorp/yamux` `spec.md` | MPL-2.0 | yamux header layout, cross-checked against the capture |
 | Nomad 2.0.7 binary build info (`go version -m`) | observed | yamux v0.1.2, go-msgpack/v2 v2.1.5, net-rpc-msgpackrpc/v2 v2.0.1 |
 
@@ -129,9 +130,23 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 ## 4. Methods observed
 
-`Status.Ping`, `Node.Register`, `Node.UpdateStatus`, `Node.GetClientAllocs`, `Node.UpdateAlloc`, `Alloc.GetAllocs`, `ACL.WhoAmI`, `Variables.Read`, `ServiceRegistration.Upsert`, `ServiceRegistration.DeleteByID`, and the server-to-client calls `FileSystem.Stat`, `Allocations.Stats` and `Allocations.Checks`.
+`Status.Ping`, `Node.Register`, `Node.UpdateStatus`, `Node.GetClientAllocs`, `Node.UpdateAlloc`, `Alloc.GetAllocs`, `Alloc.SignIdentities`, `ACL.WhoAmI`, `Variables.Read`, `ServiceRegistration.Upsert`, `ServiceRegistration.DeleteByID`, and the server-to-client calls `FileSystem.Stat`, `Allocations.Stats` and `Allocations.Checks`.
 
 Captures contain the throwaway dev cluster's node secret as `AuthToken`; it has no meaning outside the recording.
+
+### A client without a signed node identity
+
+Nomad 2.0.7 signs an identity for each node (`SignedIdentity` in the answers of `Node.Register` and `Node.UpdateStatus`: an RS256 JWT, valid for 24 h). `devenv/scripts/client-interop.sh` ran a 2.0.7 client against a 2.0.7 server twice, once with that field set to nil on the way to the client and once unchanged, as the control. ACLs were off. The facts are in `fixtures/wire/rpc/nomad-2.0.7/null-identity.json`; what follows is read from them.
+
+- **It stays `ready`.** The node was `ready` in all 59 looks over 5 minutes, and all 31 heartbeats were answered without an error, as in the control (59, and 32 heartbeats). A client that was restarted registered again, and its node stayed `ready` as well.
+- **`AuthToken`.** The first `Status.Ping` of a client process carries the node's `SecretID`, and its first `Node.Register` an empty string. After it, the client's own calls carry the secret if it got no identity, and the identity if it got one. `ACL.WhoAmI` and `Variables.Read`, made for a task, carry the task's identity in both runs.
+- **Jobs run and report.** A `raw_exec` batch job ended `complete`. A service with a Nomad service and a template that reads a variable, and one with a second task identity, went to `running`. The real server signed the identities of the tasks in both runs: only the node's was withheld. What a client does when a server cannot sign those was not tested.
+- **A purged node.** The node was purged on the server while its client ran.
+  - The next heartbeat gets the error `node not found` if it carries the identity, and `Permission denied` if it carries the secret.
+  - After either the client registers again at once, with the secret as `AuthToken`. The reference refuses that with `Permission denied`. The client tries again later with an empty `AuthToken` (after 9 s, and 30 s in the control), and that succeeds. The node has the same ID and is `ready`.
+- **What breaks without an identity.** After such a second registration, the client without an identity sends an empty `AuthToken` with `Alloc.SignIdentities`, `ServiceRegistration.Upsert` and `ServiceRegistration.DeleteByID`; its `Node.*` calls and `Alloc.GetAllocs` still carry the secret. The reference refuses the first two with `Permission denied`, so an allocation with a Nomad service or a second task identity fails in its setup, new jobs too, while a plain batch job still completes. A restart of the client ends it: these calls carry the secret again. In the control all of them run.
+
+So a server that signs no node identity keeps its clients `ready`. As long as it signs the identities of tasks, their allocations run too, until a node is purged under a running client.
 
 ## 5. Open items (Phase 1)
 
