@@ -853,6 +853,7 @@ async fn mute_voter(agents: &[Agent], leader: usize, id: Uuid) -> MuteVoter {
             ids: Arc::new(kiyome_core::RandomIdGen),
             events: Arc::new(ronin_server::events::EventBroker::new(
                 ronin_server::events::BUFFER_FRAMES,
+                ronin_server::events::BUFFER_BYTES,
             )),
             limits: ronin_fsm::Limits::DEFAULT,
         },

@@ -481,6 +481,7 @@ async fn node_log(dir: &std::path::Path, voters: u64) -> Arc<ronin_server::raft:
             ids: Arc::new(kiyome_testkit::SeqIdGen::default()),
             events: Arc::new(ronin_server::events::EventBroker::new(
                 ronin_server::events::BUFFER_FRAMES,
+                ronin_server::events::BUFFER_BYTES,
             )),
             limits: ronin_fsm::Limits::DEFAULT,
         },

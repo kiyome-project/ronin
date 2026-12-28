@@ -3,8 +3,8 @@
 //! A write's [`Tag`] says which event type it emits on each topic, and
 //! whether its job and its evaluation go in frames of their own. [`frames`]
 //! turns the [`Change`]s of its transaction into the [`Frame`]s of its
-//! index. Events hold the written objects as `Arc`s; they are encoded to
-//! JSON only when a subscriber reads them.
+//! index. Events hold the written objects as `Arc`s, but an allocation as a
+//! copy without its job; each subscriber encodes them to JSON as it reads.
 //!
 //! The forms are recorded (`fixtures/api/recorded/events.json`): a frame is
 //! `{"Events","Index"}`, an event `{"FilterKeys","Index","Key","Namespace",
@@ -14,8 +14,8 @@
 //! An [`EventBroker`] keeps the newest frames (Q114) and hands them to
 //! each [`Subscription`] in order.
 
-use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::io;
 use std::sync::Arc;
 
 use ronin_state::{Change, Object};
@@ -195,7 +195,7 @@ pub struct Event {
     pub filter_keys: Option<Vec<String>>,
     /// The index of its write.
     pub index: u64,
-    /// The object.
+    /// The object; an allocation is without its job.
     pub payload: Change,
 }
 
@@ -229,7 +229,7 @@ impl Serialize for Payload<'_> {
             }
             Object::Job(j) => one(s, "Job", j.as_ref()),
             Object::Eval(e) => one(s, "Evaluation", e.as_ref()),
-            Object::Alloc(a) => one(s, "Allocation", without_job(a).as_ref()),
+            Object::Alloc(a) => one(s, "Allocation", a.as_ref()),
             Object::Deployment(d) => one(s, "Deployment", d.as_ref()),
             Object::Node(n) => one(s, "Node", n.as_ref()),
             Object::NodePool(p) => one(s, "NodePool", p.as_ref()),
@@ -254,16 +254,16 @@ fn one<S: Serializer, T: Serialize + ?Sized>(
     m.end()
 }
 
-/// The allocation without its job: the payload has "no job information"
-/// (the docs), and the `Job` key is then omitted.
-fn without_job(a: &Allocation) -> Cow<'_, Allocation> {
-    if a.job.is_some() {
-        Cow::Owned(Allocation {
+/// The object, an allocation without its job: the payload has "no job
+/// information" (the docs), and the `Job` key is then omitted. A buffered
+/// frame would also keep a job in memory that its size does not count.
+fn without_job(object: &Object) -> Object {
+    match object {
+        Object::Alloc(a) if a.job.is_some() => Object::Alloc(Arc::new(Allocation {
             job: None,
-            ..a.clone()
-        })
-    } else {
-        Cow::Borrowed(a)
+            ..Allocation::clone(a)
+        })),
+        _ => object.clone(),
     }
 }
 
@@ -338,7 +338,10 @@ pub fn frames(tag: &Tag, index: u64, changes: &[Change]) -> Vec<Frame> {
             namespace,
             filter_keys,
             index,
-            payload: change.clone(),
+            payload: Change {
+                object: without_job(&change.object),
+                deleted: change.deleted,
+            },
         };
         if tag.split && topic == TOPIC_JOB {
             first.push(event);
@@ -357,11 +360,16 @@ pub fn frames(tag: &Tag, index: u64, changes: &[Change]) -> Vec<Frame> {
 /// `event_buffer_size` default, counted in frames).
 pub const BUFFER_FRAMES: usize = 100;
 
+/// The bytes of JSON that a broker's frames take together at most (node
+/// registration plan Q2): decoded, a job takes up to 30 times as many.
+pub const BUFFER_BYTES: usize = 16 << 20;
+
 /// The newest frames, each with a sequence number: frames can share an
 /// index, so subscribers count frames, not indexes.
 #[derive(Debug)]
 struct Buffer {
-    frames: VecDeque<Arc<Frame>>,
+    /// Each with its size ([`size`]).
+    frames: VecDeque<(Arc<Frame>, usize)>,
     /// The sequence number the next frame published gets.
     next: u64,
     /// How many frames it keeps, at least 1.
@@ -379,7 +387,7 @@ impl Buffer {
     /// The frame numbered `seq`, if buffered.
     fn get(&self, seq: u64) -> Option<&Arc<Frame>> {
         let at = usize::try_from(seq.checked_sub(self.oldest())?).ok()?;
-        self.frames.get(at)
+        self.frames.get(at).map(|(frame, _)| frame)
     }
 
     /// Where a subscription from `index` starts (the recorded `index`
@@ -387,8 +395,9 @@ impl Buffer {
     /// at the newest frame below it, else at the oldest frame. Frames are
     /// published in index order.
     fn start(&self, index: u64) -> u64 {
-        let at_or_below = self.frames.iter().take_while(|f| f.index <= index).count();
-        let at = self.frames.iter().filter(|f| f.index == index).count();
+        let indexes = || self.frames.iter().map(|(f, _)| f.index);
+        let at_or_below = indexes().take_while(|i| *i <= index).count();
+        let at = indexes().filter(|i| *i == index).count();
         let skip = if at > 0 {
             at_or_below.saturating_sub(at)
         } else {
@@ -396,6 +405,33 @@ impl Buffer {
         };
         self.oldest().saturating_add(skip as u64)
     }
+
+    /// The bytes that its frames take together.
+    fn size(&self) -> usize {
+        self.frames.iter().map(|(_, size)| size).sum()
+    }
+}
+
+/// Counts what is written to it.
+struct Count(usize);
+
+impl io::Write for Count {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.saturating_add(bytes.len());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The bytes that `frame` takes as JSON; `None` if it has none, as with a
+/// time past the year 9999.
+fn size(frame: &Frame) -> Option<usize> {
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, frame).ok()?;
+    Some(count.0)
 }
 
 /// The event broker: it keeps the newest frames and wakes subscriptions
@@ -409,12 +445,15 @@ impl Buffer {
 #[derive(Debug)]
 pub struct EventBroker {
     buffer: watch::Sender<Buffer>,
+    /// How many bytes of frames it keeps; the newest frame always stays.
+    bytes: usize,
 }
 
 impl EventBroker {
-    /// A broker keeping the newest `capacity` frames (at least one).
+    /// A broker keeping the newest `capacity` frames of at most `bytes`
+    /// together, encoded, but always the newest one.
     #[must_use]
-    pub fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize, bytes: usize) -> Self {
         Self {
             buffer: watch::Sender::new(Buffer {
                 frames: VecDeque::new(),
@@ -422,18 +461,31 @@ impl EventBroker {
                 capacity: capacity.max(1),
                 closed: false,
             }),
+            bytes,
         }
     }
 
     /// Appends `frames`, in index order after every frame before, dropping
-    /// the oldest past the capacity, and wakes the subscriptions.
+    /// the oldest past the capacity or the bytes, and wakes the
+    /// subscriptions. A frame that has no JSON is kept too, and counts as a
+    /// full buffer: it leaves with the next one.
     pub fn publish(&self, frames: Vec<Frame>) {
+        // Before the lock: a large frame takes milliseconds to encode.
+        let frames: Vec<_> = frames
+            .into_iter()
+            .map(|frame| {
+                let size = size(&frame).unwrap_or(self.bytes);
+                (Arc::new(frame), size)
+            })
+            .collect();
         self.buffer.send_if_modified(|buffer| {
             let any = !frames.is_empty();
             for frame in frames {
-                buffer.frames.push_back(Arc::new(frame));
+                buffer.frames.push_back(frame);
                 buffer.next = buffer.next.saturating_add(1);
-                if buffer.frames.len() > buffer.capacity {
+                while buffer.frames.len() > buffer.capacity
+                    || buffer.frames.len() > 1 && buffer.size() > self.bytes
+                {
                     buffer.frames.pop_front();
                 }
             }

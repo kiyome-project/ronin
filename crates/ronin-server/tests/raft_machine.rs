@@ -25,7 +25,7 @@ use proptest::prelude::*;
 use ronin_fsm::{Configuration, SnapshotMeta as ArchiveMeta, write_archive};
 use ronin_server::commit::{Applied, CommitError, VarOp, Write};
 use ronin_server::deployments::DeploymentWrites;
-use ronin_server::events::{BUFFER_FRAMES, EventBroker};
+use ronin_server::events::{BUFFER_BYTES, BUFFER_FRAMES, EventBroker};
 use ronin_server::log::{LocalLog, Log, LogError};
 use ronin_server::raft::{
     ArchiveBuf, ArchiveId, Entry, GROUP_KIND, Machine, Outcome, Proposal, RESTORE_KIND, TypeConfig,
@@ -78,7 +78,7 @@ fn open(dir: &Path) -> Fixture {
     let waiters = Waiters::default();
     let leader = leader_handle();
     let (leadership, watching) = watch::channel(None);
-    let events = Arc::new(EventBroker::new(BUFFER_FRAMES));
+    let events = Arc::new(EventBroker::new(BUFFER_FRAMES, BUFFER_BYTES));
     let machine = Machine::open(
         dir.to_path_buf(),
         NODE,
@@ -384,7 +384,7 @@ async fn an_entry_below_the_state_halts() {
         Waiters::default(),
         leader_handle(),
         watching,
-        Arc::new(EventBroker::new(BUFFER_FRAMES)),
+        Arc::new(EventBroker::new(BUFFER_FRAMES, BUFFER_BYTES)),
     )
     .unwrap();
     machine
@@ -1523,7 +1523,7 @@ async fn open_falls_back_to_the_older_pair() {
         Waiters::default(),
         leader_handle(),
         watching,
-        Arc::new(EventBroker::new(BUFFER_FRAMES)),
+        Arc::new(EventBroker::new(BUFFER_FRAMES, BUFFER_BYTES)),
     );
     assert!(opened.is_err());
 }

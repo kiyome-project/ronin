@@ -31,7 +31,7 @@ use ronin_rpc::{
 };
 use ronin_server::commit::Write;
 use ronin_server::deployments::DeploymentWrites;
-use ronin_server::events::{BUFFER_FRAMES, EventBroker};
+use ronin_server::events::{BUFFER_BYTES, BUFFER_FRAMES, EventBroker};
 use ronin_server::log::Log;
 use ronin_server::raft::{
     ArchiveId, Entry, LogDeps, OpenError, RESTORE_KIND, RaftLog, RaftLogConfig, TypeConfig, encode,
@@ -299,7 +299,7 @@ pub fn deps(node: u64, limits: Limits, clock: &Arc<FakeClock>) -> (LogDeps, Lead
         leader: handle.clone(),
         clock: clock.clone(),
         ids: Arc::new(SeqIdGen::default()),
-        events: Arc::new(EventBroker::new(BUFFER_FRAMES)),
+        events: Arc::new(EventBroker::new(BUFFER_FRAMES, BUFFER_BYTES)),
         limits,
     };
     (deps, handle)

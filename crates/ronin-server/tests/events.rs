@@ -18,13 +18,16 @@ use ronin_server::deployments::DeploymentWrites;
 use ronin_server::dispatch::DispatchRequest;
 use ronin_server::drainer::DrainWrites;
 use ronin_server::eval_writes::EvalWrites;
-use ronin_server::events::{Event, EventBroker, Frame, Subscription, Tag, frames, tag};
+use ronin_server::events::{
+    BUFFER_BYTES, Event, EventBroker, Frame, Subscription, Tag, frames, tag,
+};
 use ronin_server::gc::GcPlan;
 use ronin_server::heartbeat::Expired;
 use ronin_server::periodic::Launch;
 use ronin_server::variables::LockLapse;
 use ronin_state::{Change, Object};
 use ronin_structs::autopilot::AutopilotConfig;
+use ronin_structs::go::GoTime;
 use ronin_structs::variable::{Items, Variable};
 use ronin_structs::{
     Allocation, Deployment, Evaluation, Job, Node, NodePool, SchedulerConfiguration,
@@ -319,6 +322,17 @@ fn allocation_payload_has_no_job() {
         only_event(&got)["Payload"],
         json!({"Allocation": value(&bare)})
     );
+}
+
+// req: API-007 (a buffered frame does not keep an old version of a large job
+// in memory: its allocations hold none; node registration plan Q2)
+#[test]
+fn a_frame_holds_no_job_of_an_allocation() {
+    let write = Write::Plan(Ticket(1), PlanResult::default());
+    let a = alloc();
+    let got = frames(&tag(&write), 4, &[up(Object::Alloc(Arc::new(a.clone())))]);
+    let bare = Allocation { job: None, ..a };
+    assert_eq!(got[0].events[0].payload, up(Object::Alloc(Arc::new(bare))));
 }
 
 // req: API-007 (a variable's payload is its metadata and whether it was
@@ -858,7 +872,7 @@ fn keyed(frames: &[(u64, &str)]) -> Vec<(u64, String)> {
 // req: API-007 (the stream starts at the newest frame at or below `index`)
 #[tokio::test(start_paused = true)]
 async fn subscribe_starts_at_the_newest_frame_at_or_below() {
-    let broker = EventBroker::new(10);
+    let broker = EventBroker::new(10, BUFFER_BYTES);
     broker.publish(vec![frame(10, "a")]);
     broker.publish(vec![frame(12, "b"), frame(12, "c")]);
     let all = [(10, "a"), (12, "b"), (12, "c")];
@@ -871,7 +885,7 @@ async fn subscribe_starts_at_the_newest_frame_at_or_below() {
 // req: API-007 (the broker keeps the last `capacity` frames, Q114)
 #[tokio::test(start_paused = true)]
 async fn old_frames_leave_the_buffer() {
-    let broker = EventBroker::new(3);
+    let broker = EventBroker::new(3, BUFFER_BYTES);
     for i in 1..=5 {
         broker.publish(vec![frame(i, &format!("k{i}"))]);
     }
@@ -884,7 +898,7 @@ async fn old_frames_leave_the_buffer() {
 // req: API-007 (a subscriber behind the buffer goes on at the oldest frame, Q114)
 #[tokio::test(start_paused = true)]
 async fn a_slow_subscriber_skips_to_the_oldest() {
-    let broker = EventBroker::new(3);
+    let broker = EventBroker::new(3, BUFFER_BYTES);
     broker.publish(vec![frame(1, "k1")]);
     let mut sub = broker.subscribe(0);
     // Its position is the frame at 1; five more push it out.
@@ -897,10 +911,105 @@ async fn a_slow_subscriber_skips_to_the_oldest() {
     );
 }
 
+/// A frame at `index` with one event keyed `key`, `bytes` long as JSON.
+fn sized(index: u64, key: &str, bytes: usize) -> Frame {
+    let mut frame = Frame {
+        index,
+        events: vec![Event {
+            topic: "NodePool",
+            kind: "NodePoolUpserted",
+            key: key.into(),
+            namespace: String::new(),
+            filter_keys: None,
+            index,
+            payload: up(Object::NodePool(Arc::new(pool()))),
+        }],
+    };
+    let rest = serde_json::to_vec(&frame).unwrap().len();
+    frame.events[0].namespace = "n".repeat(bytes - rest);
+    assert_eq!(serde_json::to_vec(&frame).unwrap().len(), bytes);
+    frame
+}
+
+// req: API-007 (the broker keeps the last frames that take `bytes` together
+// as JSON; node registration plan Q2)
+#[tokio::test(start_paused = true)]
+async fn frames_over_the_byte_bound_leave_the_buffer() {
+    let broker = EventBroker::new(10, 1000);
+    broker.publish(vec![sized(1, "k1", 400), sized(2, "k2", 600)]);
+    assert_eq!(
+        ready(&mut broker.subscribe(0)).await,
+        keyed(&[(1, "k1"), (2, "k2")])
+    );
+    // One frame may push out several.
+    broker.publish(vec![sized(3, "k3", 401)]);
+    assert_eq!(ready(&mut broker.subscribe(0)).await, keyed(&[(3, "k3")]));
+    // What has left counts no longer.
+    broker.publish(vec![sized(4, "k4", 599)]);
+    assert_eq!(
+        ready(&mut broker.subscribe(0)).await,
+        keyed(&[(3, "k3"), (4, "k4")])
+    );
+}
+
+// req: API-007 (the newest frame stays whatever its size; Q2)
+#[tokio::test(start_paused = true)]
+async fn a_frame_over_the_byte_bound_stays_until_the_next() {
+    let broker = EventBroker::new(10, 1000);
+    broker.publish(vec![sized(1, "k1", 300), sized(2, "k2", 1001)]);
+    assert_eq!(ready(&mut broker.subscribe(0)).await, keyed(&[(2, "k2")]));
+    broker.publish(vec![sized(3, "k3", 300)]);
+    assert_eq!(ready(&mut broker.subscribe(0)).await, keyed(&[(3, "k3")]));
+}
+
+// req: API-007 (frames that left for their bytes shift no other: a
+// subscriber behind goes on at the oldest, one in the buffer keeps its
+// place, and `index` finds the same frames; Q2)
+#[tokio::test(start_paused = true)]
+async fn places_hold_when_bytes_push_frames_out() {
+    let broker = EventBroker::new(10, 1000);
+    broker.publish(vec![sized(10, "a", 300)]);
+    let mut behind = broker.subscribe(0);
+    broker.publish(vec![sized(12, "b", 300), sized(12, "c", 300)]);
+    let mut within = broker.subscribe(12);
+    assert_eq!(within.next().await.unwrap().events[0].key, "b");
+    broker.publish(vec![sized(14, "d", 700)]);
+    let left = [(12, "c"), (14, "d")];
+    assert_eq!(ready(&mut behind).await, keyed(&left));
+    assert_eq!(ready(&mut within).await, keyed(&left));
+    for (index, from) in [(0, 0), (12, 0), (13, 0), (14, 1), (99, 1)] {
+        assert_eq!(
+            ready(&mut broker.subscribe(index)).await,
+            keyed(&left[from..]),
+            "from {index}"
+        );
+    }
+}
+
+// req: API-007 (a frame that has no JSON is kept, and counts as a full
+// buffer: it pushes out those before it, and leaves with the next; Q2)
+#[tokio::test(start_paused = true)]
+async fn a_frame_without_a_size_counts_as_a_full_buffer() {
+    let broker = EventBroker::new(10, 1000);
+    let mut endless = frame(2, "k2");
+    endless.events[0].payload = up(Object::Eval(Arc::new(Evaluation {
+        wait_until: GoTime {
+            sec: i64::MAX,
+            ..GoTime::default()
+        },
+        ..eval("")
+    })));
+    assert!(serde_json::to_vec(&endless).is_err());
+    broker.publish(vec![sized(1, "k1", 300), endless]);
+    assert_eq!(ready(&mut broker.subscribe(0)).await, keyed(&[(2, "k2")]));
+    broker.publish(vec![sized(3, "k3", 300)]);
+    assert_eq!(ready(&mut broker.subscribe(0)).await, keyed(&[(3, "k3")]));
+}
+
 // req: API-007 (a subscriber waits for the next frame, then ends with the broker)
 #[tokio::test(start_paused = true)]
 async fn next_waits_for_a_publish() {
-    let broker = Arc::new(EventBroker::new(3));
+    let broker = Arc::new(EventBroker::new(3, BUFFER_BYTES));
     let mut sub = broker.subscribe(0);
     let waiting = tokio::spawn(async move {
         let first = sub.next().await.map(|f| f.index);
@@ -923,7 +1032,7 @@ async fn next_waits_for_a_publish() {
 // req: API-007 (a dropped subscription unsubscribes)
 #[test]
 fn subscribers_are_counted_while_alive() {
-    let broker = EventBroker::new(3);
+    let broker = EventBroker::new(3, BUFFER_BYTES);
     assert_eq!(broker.subscribers(), 0);
     let one = broker.subscribe(0);
     let two = broker.subscribe(0);
@@ -936,7 +1045,7 @@ fn subscribers_are_counted_while_alive() {
 // req: API-007 (a subscriber keeps its place while old frames leave the buffer)
 #[tokio::test(start_paused = true)]
 async fn a_reader_keeps_its_place_as_frames_leave() {
-    let broker = EventBroker::new(3);
+    let broker = EventBroker::new(3, BUFFER_BYTES);
     broker.publish(vec![frame(1, "k1")]);
     let mut sub = broker.subscribe(0);
     assert_eq!(ready(&mut sub).await, keyed(&[(1, "k1")]));
@@ -954,7 +1063,7 @@ async fn a_reader_keeps_its_place_as_frames_leave() {
 // at once and a later one from the start, so streams end on shutdown)
 #[tokio::test(start_paused = true)]
 async fn close_ends_every_subscription() {
-    let broker = Arc::new(EventBroker::new(3));
+    let broker = Arc::new(EventBroker::new(3, BUFFER_BYTES));
     broker.publish(vec![frame(1, "k1")]);
     let mut waiting = broker.subscribe(0);
     assert_eq!(ready(&mut waiting).await, keyed(&[(1, "k1")]));

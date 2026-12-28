@@ -1861,7 +1861,7 @@ mod tests {
             leader: LeaderHandle::new(Leader::new(LeaderConfig::default(), &env), clock.clone()),
             clock,
             ids: Arc::new(RandomIdGen),
-            events: Arc::new(EventBroker::new(1)),
+            events: Arc::new(EventBroker::new(1, 0)),
             limits: Limits::DEFAULT,
         };
         let config = RaftLogConfig {

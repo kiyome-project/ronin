@@ -940,7 +940,7 @@ mod tests {
 
     use super::super::restores::Need;
     use super::*;
-    use crate::events::BUFFER_FRAMES;
+    use crate::events::{BUFFER_BYTES, BUFFER_FRAMES};
     use crate::{Leader, LeaderConfig};
 
     /// The machine of node 1 with an empty state over `snapshots`.
@@ -958,7 +958,7 @@ mod tests {
             Waiters::default(),
             LeaderHandle::new(Leader::new(LeaderConfig::default(), &env), clock),
             watch::channel(None).1,
-            Arc::new(EventBroker::new(BUFFER_FRAMES)),
+            Arc::new(EventBroker::new(BUFFER_FRAMES, BUFFER_BYTES)),
         )
         .unwrap()
     }

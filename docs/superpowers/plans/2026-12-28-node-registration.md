@@ -115,6 +115,10 @@ A client cannot restore the save of the job of small objects, before this task o
 - [ ] **Step 2:** Implement (Q2). The size is counted while encoding into a writer that only counts, outside the lock.
 - [ ] **Step 3:** Row in "Limits"; gates; commit.
 
+**As built.** An allocation loses its job when its frame is built (`frames`), not only when it is encoded: a frame would else keep an old version of a large job that its size does not count. A frame that has no JSON, such as one with a time past the year 9999, is kept and counts as a full buffer: it pushes out those before it and leaves with the next one.
+
+**Measured** (2026-12-28, release build, median of building and publishing the frames of one write, without subscribers, before and after): a job of 2.9 KB and its evaluation 0.3 and 2 µs; a job of 2 MB 0.3 and 470 µs; a plan with 1000 allocations of 3.3 KB each 0.6 and 3.3 ms, with 5000 of them 7.5 and 18 ms.
+
 ## Task 4: The work of an evaluation is bounded
 
 **Files:** Modify `crates/ronin-scheduler/src/{constraint,feasible}.rs` and what carries the counter to them, `crates/ronin-server/src/scheduler.rs`, `docs/protocol/{scheduler,http-api}.md`.

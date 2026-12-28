@@ -36,7 +36,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::LeaderHandle;
 use crate::commit::{self, Applied, CommitError, Write};
-use crate::events::{self, BUFFER_FRAMES, EventBroker};
+use crate::events::{self, BUFFER_BYTES, BUFFER_FRAMES, EventBroker};
 use crate::raft::log::MAX_ENTRY;
 use crate::snapshot::RestoreError;
 use crate::worker::BoxFuture;
@@ -127,7 +127,7 @@ impl LocalLog {
             clock,
             ids,
             halt: watch::Sender::new(None),
-            events: Arc::new(EventBroker::new(BUFFER_FRAMES)),
+            events: Arc::new(EventBroker::new(BUFFER_FRAMES, BUFFER_BYTES)),
             limits: Limits::DEFAULT,
             restoring: Arc::default(),
         }

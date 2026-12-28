@@ -53,7 +53,7 @@ use ronin_http::{
     AgentInfo, Api, ClusterControl, Forwarder, GossipMember, JOB_MAX_COUNT, Membership,
     SchedulerSettings, SchedulerWorker, Schedulers, serve,
 };
-use ronin_server::events::{BUFFER_FRAMES, EventBroker};
+use ronin_server::events::{BUFFER_BYTES, BUFFER_FRAMES, EventBroker};
 use ronin_server::log::Log;
 use ronin_server::raft::{LogDeps, RaftLog, RaftLogConfig, serve_rpc, way_out, write_atomic};
 use ronin_server::scheduler::SchedulerProcessor;
@@ -199,7 +199,7 @@ async fn open_log(
             leader: handle.clone(),
             clock: Arc::clone(clock),
             ids: Arc::clone(ids),
-            events: Arc::new(EventBroker::new(BUFFER_FRAMES)),
+            events: Arc::new(EventBroker::new(BUFFER_FRAMES, BUFFER_BYTES)),
             limits: ronin_fsm::Limits::DEFAULT,
         },
     )
