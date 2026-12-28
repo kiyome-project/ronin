@@ -207,7 +207,7 @@ async fn versions_that_fill_the_room_of_an_answer_with_diffs() {
         assert_eq!(status, StatusCode::OK);
         // It is looked at before the last two bytes.
         let counted = whole.len() - "]}".len();
-        if counted % 3 == 0 {
+        if counted.is_multiple_of(3) {
             let size = counted / 3 * 4;
             assert_eq!(read(size).await, (StatusCode::OK, whole));
             let refused = (StatusCode::BAD_REQUEST, ERR_DIFFS_TOO_LARGE.to_owned());
