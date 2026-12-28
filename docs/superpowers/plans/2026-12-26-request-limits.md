@@ -111,7 +111,8 @@ So a list takes 1.0 to 1.2 times its answer, uncompressed also when it is sent c
 | `full-body` | `validate`; `plan`, 99 997 empty checks and a `Config` of 223 000 objects | 2.1 MB | 375; 376 | yes |
 | | `plan` with `Diff` of the same, an answer of 88 MB in 1.5 s | 2.1 MB | 495 | yes |
 | | `plan` with `Diff` against another stored job of 2.1 MB, in 5.2 s | 2.0 MB | 742 | yes |
-| | `plan` with `Diff` of a list with a long name, just below the limit on a diff; the most that was found | 2.0 MB | 834 | yes: limited |
+| | `plan` with `Diff` of a list with a long name, just below the limit on a diff | 2.0 MB | 834 | yes: limited |
+| | the same kind of plan, with chains of 85 objects in a list inside a list beside the long name; found in the review, the most of all | 2.07 MB | 1057 to 1076 | no: 2 MB over in one run of four |
 | `versions` | the 6 versions of a job, each of 2 MB and unlike the one before; an answer of 139 MB | | 139 | yes |
 | | the same with `diffs`: refused after 5.7 s | | 663 | yes: limited |
 | | another pair (`fields`) with `diffs`: refused after 1.6 s | | 707 | yes: limited |
@@ -156,7 +157,7 @@ Now the versions are read where they are, each diff is made while the answer is 
 | `plan` with `Diff`, 30 000 items with a name of 5000 bytes, 65 KB | 877 | 278: refused |
 | the same with 100 000 items, 205 KB | 3066 | 283: refused |
 
-What is counted for each field and each object: the struct with its texts, its JSON, and one copy of the JSON. The structs are free again when the copy is made, but the process does not get so many small pieces back; without them in the count, plans with names of some hundred to some thousand bytes took up to 1198 MB. Not counted is what follows the size of the two jobs: the body, their text and its parsed level. To find the worst, the length of the name was raised until the request was refused, for six kinds of plan and five of versions: 834 MB at most for a plan, 785 for a read.
+What is counted for each field and each object: the struct with its texts, its JSON, and one copy of the JSON. The structs are free again when the copy is made, but the process does not get so many small pieces back; without them in the count, plans with names of some hundred to some thousand bytes took up to 1198 MB. Not counted is what follows the size of the two jobs: the body, their text and its parsed level. To find the worst, the length of the name was raised until the request was refused, for six kinds of plan and five of versions: 834 MB at most for a plan, 785 for a read. The review then found a plan that takes 1057 MB in three runs and 1076 in a fourth: what is not counted, the body and the parsed level, is largest for deep objects in a list inside a list. It is bounded by the body's 2 MB. A smaller limit would refuse plans of 2 MB that are answered now, so it stays.
 
 **A registration makes no diff any more.** It made one while its entry was applied, only to see whether the job changed. Two registrations of 605 KB with such a long name killed a server with 4 GB, and the entry stays in the log. And each level of a job copied the text of all below it: 249 000 objects 90 levels deep took 9.6 s, a flat job 0.7 s. Now the first difference ends the comparison: 1.5 s and 0.3 s. Nor does it read a name once for each item under it any more. With a name of 1 MB the same 490 000 numbers again took 7.0 s, and 330 000 objects in their place 130 s; both take 0.2 s now. What remains is depth times size, with at most 100 levels: the 1.5 s. A plan decides its version the same way.
 
@@ -346,4 +347,5 @@ Needs kiyome-crates v0.16.0, which has the budget in bytes: `Options::max_bytes`
 
 - All tasks and the final review are clean, and ci is green.
 - The six measurements are repeated on the final tree, and no request of 2 MB, nor the read of a job's versions, raises a server by more than 1 GiB, a restore excepted: it is bounded by Q8, so by the size of its `state.bin`, which gzip can make far larger than the archive. `http-api.md` says so.
+  - *Met but for one contrived plan with `Diff`*, which took 1076 MB in one run of four, 2 MB over. Accepted; see the measurements.
 - `http-api.md`, "Limits", names every limit with its value, its answer, and whether it is Nomad's or ronin's own.
