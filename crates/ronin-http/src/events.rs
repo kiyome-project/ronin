@@ -282,8 +282,10 @@ impl Feed {
             let Some(selected) = self.filter.select(&frame) else {
                 continue;
             };
-            // A frame holds JSON-safe values: encoding cannot fail, and a
-            // frame that did would end the stream rather than be skipped.
+            // Encoding fails for a time past the year 9999, for one. The
+            // stream then ends as if it were complete, without the frame:
+            // the client sees no error. One whose filter leaves out the
+            // event at fault goes on.
             let mut line = serde_json::to_vec(&selected).ok()?;
             line.push(b'\n');
             return Some((Ok(Bytes::from(line)), self));

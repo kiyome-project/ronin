@@ -78,8 +78,14 @@ impl Variable {
     #[must_use]
     pub fn without_items(&self) -> Self {
         Self {
+            namespace: self.namespace.clone(),
+            path: self.path.clone(),
             items: BTreeMap::new(),
-            ..self.clone()
+            lock: self.lock.clone(),
+            create_index: self.create_index,
+            create_time: self.create_time,
+            modify_index: self.modify_index,
+            modify_time: self.modify_time,
         }
     }
 

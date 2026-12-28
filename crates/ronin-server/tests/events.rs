@@ -9,7 +9,7 @@
     clippy::indexing_slicing
 )] // test-only
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use ronin_server::applier::{PlanResult, Ticket};
@@ -380,6 +380,27 @@ fn variable_payload_is_metadata() {
         )),
         "{text}"
     );
+}
+
+// req: API-007 (a buffered frame does not keep a variable's items in memory,
+// which its size does not count, those of a deleted one among them; node
+// registration plan Q2)
+#[test]
+fn a_frame_holds_no_items_of_a_variable() {
+    let write = Write::LapseLocks(Vec::new());
+    let bare = Variable {
+        items: BTreeMap::new(),
+        ..variable()
+    };
+    for change in [up, down] {
+        let written = change(Object::Variable(Arc::new(variable())));
+        let got = frames(&tag(&write), 7, &[written]);
+        let held = &got[0].events[0].payload;
+        assert!(
+            *held == change(Object::Variable(Arc::new(bare.clone()))),
+            "{held:?}"
+        );
+    }
 }
 
 // req: API-007 (`Key`, `Namespace` and `FilterKeys` per topic; recorded

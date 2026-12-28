@@ -4,7 +4,8 @@
 //! whether its job and its evaluation go in frames of their own. [`frames`]
 //! turns the [`Change`]s of its transaction into the [`Frame`]s of its
 //! index. Events hold the written objects as `Arc`s, but an allocation as a
-//! copy without its job; each subscriber encodes them to JSON as it reads.
+//! copy without its job and a variable as one without its items; each
+//! subscriber encodes them to JSON as it reads.
 //!
 //! The forms are recorded (`fixtures/api/recorded/events.json`): a frame is
 //! `{"Events","Index"}`, an event `{"FilterKeys","Index","Key","Namespace",
@@ -25,6 +26,7 @@ use serde::{Serialize, Serializer};
 use tokio::sync::watch;
 
 use crate::commit::Write;
+use crate::raft::log::stderr;
 
 /// The topic of jobs.
 pub const TOPIC_JOB: &str = "Job";
@@ -195,7 +197,8 @@ pub struct Event {
     pub filter_keys: Option<Vec<String>>,
     /// The index of its write.
     pub index: u64,
-    /// The object; an allocation is without its job.
+    /// The object; an allocation is without its job, a variable without
+    /// its items.
     pub payload: Change,
 }
 
@@ -254,15 +257,17 @@ fn one<S: Serializer, T: Serialize + ?Sized>(
     m.end()
 }
 
-/// The object, an allocation without its job: the payload has "no job
-/// information" (the docs), and the `Job` key is then omitted. A buffered
-/// frame would also keep a job in memory that its size does not count.
-fn without_job(object: &Object) -> Object {
+/// The object with what its payload shows: an allocation without its job
+/// ("no job information", the docs; the `Job` key is then omitted), and a
+/// variable without its items. A buffered frame would else keep them in
+/// memory, and its size does not count them.
+fn as_sent(object: &Object) -> Object {
     match object {
         Object::Alloc(a) => Object::Alloc(Arc::new(Allocation {
             job: None,
             ..Allocation::clone(a)
         })),
+        Object::Variable(v) => Object::Variable(Arc::new(v.without_items())),
         _ => object.clone(),
     }
 }
@@ -339,7 +344,7 @@ pub fn frames(tag: &Tag, index: u64, changes: &[Change]) -> Vec<Frame> {
             filter_keys,
             index,
             payload: Change {
-                object: without_job(&change.object),
+                object: as_sent(&change.object),
                 deleted: change.deleted,
             },
         };
@@ -468,16 +473,25 @@ impl EventBroker {
     /// Appends `frames`, in index order after every frame before, dropping
     /// the oldest past the capacity or the bytes, and wakes the
     /// subscriptions. A frame that has no JSON is kept too, and counts as a
-    /// full buffer: it leaves with the next one.
+    /// full buffer: it leaves with the next one. One line on stderr names it.
     pub fn publish(&self, frames: Vec<Frame>) {
-        // Before the lock: a large frame takes milliseconds to encode.
+        // Before the broker's lock: a large frame takes milliseconds to
+        // encode. The caller's lock on the state is held all the same.
         let frames: Vec<_> = frames
             .into_iter()
             .map(|frame| {
-                let size = size(&frame).unwrap_or(self.bytes);
+                let size = size(&frame).unwrap_or_else(|| {
+                    stderr(&format!(
+                        "events: the frame at index {} cannot be encoded",
+                        frame.index
+                    ));
+                    self.bytes
+                });
                 (Arc::new(frame), size)
             })
             .collect();
+        // Freed after the broker's lock.
+        let mut left = Vec::new();
         self.buffer.send_if_modified(|buffer| {
             let any = !frames.is_empty();
             for frame in frames {
@@ -486,7 +500,7 @@ impl EventBroker {
                 while buffer.frames.len() > buffer.capacity
                     || buffer.frames.len() > 1 && buffer.size() > self.bytes
                 {
-                    buffer.frames.pop_front();
+                    left.extend(buffer.frames.pop_front());
                 }
             }
             any
