@@ -136,7 +136,8 @@ impl<'a> Changes<'a> {
     }
 }
 
-/// Whether both groups say the same but for what an in-place update may change.
+/// Whether both groups, of one name, say the same but for what an in-place update
+/// may change.
 fn runs_alike(old: &TaskGroup, new: &TaskGroup) -> bool {
     let TaskGroup {
         affinities,
@@ -150,7 +151,7 @@ fn runs_alike(old: &TaskGroup, new: &TaskGroup) -> bool {
         max_run_duration,
         meta: _,
         migrate: _,
-        name,
+        name: _,
         networks,
         prevent_reschedule_on_lost,
         reschedule_policy: _,
@@ -172,7 +173,6 @@ fn runs_alike(old: &TaskGroup, new: &TaskGroup) -> bool {
         && *has_per_alloc_volumes == new.has_per_alloc_volumes
         && *max_client_disconnect == new.max_client_disconnect
         && *max_run_duration == new.max_run_duration
-        && *name == new.name
         && *networks == new.networks
         && *prevent_reschedule_on_lost == new.prevent_reschedule_on_lost
         && *restart_policy == new.restart_policy
