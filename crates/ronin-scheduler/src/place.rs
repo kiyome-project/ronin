@@ -175,13 +175,12 @@ pub fn place_all<V: ClusterView>(
             for victim in &placement.preempted {
                 view.stop(victim);
             }
-            if let Some(node) = base.node(&placement.node_id) {
-                let at = Proposed {
-                    node_id: &node.id,
-                    task_group: &p.group,
-                };
-                planned.add(at, &placement.usage());
-            }
+            let at = Proposed {
+                // It was chosen among them.
+                node_id: base.node(&placement.node_id).map_or("", |n| &n.id),
+                task_group: &p.group,
+            };
+            planned.add(at, &placement.usage());
             out.allocs.push(PlannedAlloc {
                 place: p.clone(),
                 placement,

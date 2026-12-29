@@ -508,6 +508,27 @@ fn system_replaces_failed_allocations_on_their_node() {
     assert!(r.stop.is_empty());
 }
 
+// req: SCH-001 (the reconciler ends at the bound of the evaluation)
+#[test]
+fn it_stops_once_the_steps_are_spent() {
+    let j = system();
+    let v = nodes(4)
+        .with_alloc(alloc("a0", &j, "n0", "running"))
+        .with_alloc(alloc("a1", &j, "n1", "running"));
+    let rec = |limit| {
+        let mut m = Matcher::default();
+        m.steps.limit(limit);
+        let r = reconcile_system(&v, Some(&j), "default", &j.id, false, NOW, &mut m);
+        (r.place.len(), m.steps)
+    };
+    let (placed, all) = rec(u64::MAX);
+    assert_eq!(placed, 2);
+    for limit in 0..all.used() {
+        let (placed, steps) = rec(limit);
+        assert!(steps.spent() && placed < 2, "{limit}");
+    }
+}
+
 // req: SCH-001 (the latest of a node's ended allocations is replaced)
 #[test]
 fn the_latest_ended_allocation_is_the_previous_one() {

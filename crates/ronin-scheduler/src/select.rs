@@ -319,13 +319,12 @@ pub fn select_tracked<V: ClusterView>(
     // Feasible nodes that ran out of something, with what the plan holds
     // there: the candidates for preemption.
     let mut exhausted: Vec<(&Arc<Node>, Usage)> = Vec::new();
-    for at in 0..nodes.len() {
-        if ranked.len() >= limit || feasible.matcher.steps.spent() {
-            break;
-        }
-        let Some(node) = draw(rng, nodes, at) else {
-            break;
-        };
+    let mut at = 0;
+    while ranked.len() < limit
+        && !feasible.matcher.steps.spent()
+        && let Some(node) = draw(rng, nodes, at)
+    {
+        at += 1;
         if feasible.check(node).is_err() {
             continue;
         }

@@ -32,10 +32,11 @@ use ronin_scheduler::testing::{MemView, Seeded};
 use ronin_scheduler::{devices, ports};
 use ronin_structs::{
     Affinity, AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation,
-    Constraint, DriverInfo, Evaluation, Job, Node, NodeCpuResources, NodeDevice,
+    Constraint, DriverInfo, Evaluation, Job, NetworkResource, Node, NodeCpuResources, NodeDevice,
     NodeDeviceResource, NodeDiskResources, NodeMemoryResources, NodeNetworkAddress,
     NodeNetworkResource, NodeReservedCpuResources, NodeReservedNetworkResources,
-    NodeReservedResources, NodeResources, Resources, Spread, SpreadTarget, Task, TaskGroup,
+    NodeReservedResources, NodeResources, Port, RequestedDevice, Resources, Spread, SpreadTarget,
+    Task, TaskGroup,
 };
 
 fn c(l: &str, op: &str, r: &str) -> Constraint {
@@ -154,24 +155,34 @@ fn run_with(
     max_steps: u64,
     matcher: &mut Matcher,
 ) -> Result<(Plan, Outcome), Unsupported> {
+    run_eval(v, &j.r#type, Some(j), max_steps, matcher)
+}
+
+fn run_eval(
+    v: &MemView,
+    kind: &str,
+    j: Option<&Job>,
+    max_steps: u64,
+    matcher: &mut Matcher,
+) -> Result<(Plan, Outcome), Unsupported> {
     let eval = Evaluation {
         id: "e1".into(),
         namespace: "default".into(),
         job_id: "web".into(),
-        r#type: j.r#type.clone(),
+        r#type: kind.into(),
         priority: 50,
         ..Default::default()
     };
     let input = EvalInput {
         eval: &eval,
-        job: Some(j),
+        job: j,
         deployment: None,
         params: SchedulerParams {
             algorithm: Algorithm::Binpack,
             oversubscription: false,
             node_limit: 100,
             preemption: Preemption {
-                service: j.priority > 50,
+                service: j.is_some_and(|j| j.priority > 50),
                 ..Default::default()
             },
             max_steps,
@@ -222,14 +233,101 @@ fn an_evaluation_over_its_steps_fails() {
     preempting.priority = 80;
     let mut system = job(1, 100);
     system.r#type = "system".into();
-    for j in [service, preempting, system] {
-        let v = view(&["n1", "n2", "n3"])
-            .with_alloc(other("a1", "n1", 500))
-            .with_alloc(other("a2", "n2", 500));
+    system.version = 1;
+    let mut costly = job(3, 100);
+    costly.version = 1;
+    let long = "y,".repeat(64);
+    costly.constraints = Some(vec![
+        c("${attr.long}", "!=", &long),
+        c("1.2", "version", &format!(">= 1{}", ", >= 1".repeat(64))),
+        c(&format!("x,{long}"), "set_contains_any", "${attr.rack},x"),
+        c("${attr.rack}", "regexp", "r"),
+        c("${attr.long}", "distinct_property", "9"),
+    ]);
+    costly.affinities = Some(vec![Affinity {
+        l_target: "${attr.rack}".into(),
+        operand: "=".into(),
+        r_target: "r1".into(),
+        weight: 50,
+    }]);
+    costly.spreads = Some(vec![Spread {
+        attribute: "${attr.rack}".into(),
+        weight: 50,
+        spread_target: None,
+    }]);
+    let task = &mut costly.task_groups.as_mut().unwrap()[0]
+        .tasks
+        .as_mut()
+        .unwrap()[0];
+    task.resources.as_mut().unwrap().devices = Some(vec![RequestedDevice {
+        name: "gpu".into(),
+        count: 1,
+        ..Default::default()
+    }]);
+    costly.task_groups.as_mut().unwrap()[0].networks = Some(vec![NetworkResource {
+        dynamic_ports: Some(vec![Port {
+            label: "http".into(),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    }]);
+    for j in [service, preempting, system, costly] {
+        let mut v = MemView::new("global");
+        for id in ["n1", "n2", "n3"] {
+            let mut n = node(id);
+            let resources = n.node_resources.as_mut().unwrap();
+            resources.node_networks = Some(vec![NodeNetworkResource {
+                addresses: Some(vec![NodeNetworkAddress {
+                    alias: "default".into(),
+                    address: "10.0.0.1".into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }]);
+            resources.devices = Some(vec![NodeDeviceResource {
+                r#type: "gpu".into(),
+                instances: Some(
+                    (0..9)
+                        .map(|i| NodeDevice {
+                            id: format!("{id}-{i}"),
+                            healthy: true,
+                            ..Default::default()
+                        })
+                        .collect(),
+                ),
+                ..Default::default()
+            }]);
+            v = v.with_node(n);
+            for i in 0..4 {
+                v = v.with_alloc(other(&format!("{id}-{i}"), id, 200));
+            }
+        }
+        // Without resources, and without a network and devices.
+        v = v.with_node(node("n6")).with_node(Node {
+            node_resources: None,
+            ..node("n7")
+        });
+        // Of an earlier version, where the job does not run any more.
+        for id in ["n8", "n9"] {
+            v = v.with_node(Node {
+                node_pool: "else".into(),
+                attributes: None,
+                ..node(id)
+            });
+            if j.version == 1 {
+                v = v.with_alloc(Allocation {
+                    name: "web.g[7]".into(),
+                    job_id: "web".into(),
+                    task_group: "g".into(),
+                    job: Some(Arc::new(job(1, 100))),
+                    ..other(&format!("old-{id}"), id, 100)
+                });
+            }
+        }
         let all = steps(&v, &j);
         assert_eq!(steps(&v, &j), all);
         let (plan, _) = run_with(&v, &j, all, &mut Matcher::default()).unwrap();
-        assert_eq!(plan.place.len(), 3);
+        assert!(plan.place.len() >= 3);
         for limit in 0..all {
             let mut matcher = Matcher::default();
             let e = run_with(&v, &j, limit, &mut matcher).unwrap_err();
@@ -241,6 +339,21 @@ fn an_evaluation_over_its_steps_fails() {
             assert!(matcher.steps.used() <= all);
         }
     }
+}
+
+// req: SCH-001 (what is not placed counts no placement)
+#[test]
+fn what_is_not_placed_costs_little() {
+    let v = view(&["n1"]);
+    let mut matcher = Matcher::default();
+    let e = run_eval(&v, "foo", None, 0, &mut matcher).unwrap_err();
+    assert_eq!(e, Unsupported::JobType("foo".into()));
+    run_eval(&v, "service", None, 0, &mut matcher).unwrap();
+    assert_eq!(matcher.steps.used(), 0, "no job, no allocation");
+    // A group that found no node once is not tried again.
+    let (one, three) = (job(1, 5000), job(3, 5000));
+    assert_eq!(json(&one), json(&three));
+    assert_eq!(steps(&v, &three), steps(&v, &one));
 }
 
 // req: SCH-001 (the bound holds for all runs of a delivery together)

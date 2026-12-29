@@ -209,7 +209,6 @@ fn one_spread(
     }
     let group = count_i64(total.max(0));
     // The values counted, and the node's.
-    let seen = |v: &str| v == value || counts.contains_key(v);
     let all = counts.len() + usize::from(!counts.contains_key(value));
     let desired = match s.spread_target.as_deref().filter(|t| !t.is_empty()) {
         None => group / count(all),
@@ -221,7 +220,7 @@ fn one_spread(
                 let listed_seen: HashSet<&str> = targets
                     .iter()
                     .map(|t| t.value.as_str())
-                    .filter(|v| seen(v))
+                    .filter(|v| counts.contains_key(*v))
                     .collect();
                 let others = all - listed_seen.len();
                 group * ((100.0 - listed).max(0.0) / 100.0) / count(others)

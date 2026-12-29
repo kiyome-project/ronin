@@ -660,3 +660,23 @@ fn allocations_and_nodes_are_listed_once() {
     assert_eq!(v.1.get(), 10);
     assert_eq!(v.2.get(), 2);
 }
+
+// req: SCH-001 (nothing is placed any more once the steps are spent)
+#[test]
+fn a_spent_matcher_places_nothing() {
+    let v = two_nodes();
+    let j = job(vec![group("a", 2, 100)]);
+    let mut matcher = Matcher::default();
+    matcher.steps.limit(0);
+    let p = place_all(
+        &mut Overlay::new(&v),
+        &j,
+        &[place("a", 0), place("a", 1)],
+        &|_| false,
+        &|_| false,
+        &params(),
+        &Seeded::new(1),
+        &mut matcher,
+    );
+    assert!(p.allocs.is_empty() && p.failed.is_empty());
+}

@@ -116,7 +116,16 @@ impl Matcher {
                     _ => o.is_le(),
                 });
         }
+        // Each clause can read the whole version, each item the whole set.
         let product = left.len().saturating_mul(right.len());
+        let steps = match op {
+            "version" => product / VERSION_PRODUCT,
+            "set_contains" | "set_contains_all" | "set_contains_any" => product / SET_PRODUCT,
+            _ => 0,
+        };
+        if !self.steps.charge(steps) {
+            return false;
+        }
         match op {
             "" | "=" => left == right,
             "!=" => left != right,
@@ -125,16 +134,8 @@ impl Matcher {
             "<" => order(left, right).is_lt(),
             "<=" => order(left, right).is_le(),
             "regexp" => self.is_match(right, left),
-            // Each clause can read the whole version, each item the whole set.
-            "version" => {
-                self.steps.charge(product / VERSION_PRODUCT) && self.version(false, right, left)
-            }
+            "version" => self.version(false, right, left),
             "semver" => self.version(true, right, left),
-            "set_contains" | "set_contains_all" | "set_contains_any"
-                if !self.steps.charge(product / SET_PRODUCT) =>
-            {
-                false
-            }
             "set_contains" | "set_contains_all" => {
                 let have = items(left);
                 items(right).all(|want| have.clone().any(|h| h == want))
