@@ -30,9 +30,9 @@ use crate::constraint::Matcher;
 use crate::feasible::Feasibility;
 use crate::filters::ready;
 use crate::names::alloc_name;
-use crate::place::job_bytes;
-use crate::reconcile::{Delayed, Place, Reconciled, StopReason};
-use crate::steps::TEXT;
+use crate::place::JobBytes;
+use crate::reconcile::{Delayed, Place, Reconciled, StopReason, by_group};
+use crate::steps::{Steps, TEXT};
 use crate::update::{Change, Changes};
 use crate::view::ClusterView;
 
@@ -60,36 +60,33 @@ pub fn reconcile_system<V: ClusterView>(
         return out;
     };
     let groups = job.task_groups.as_deref().unwrap_or_default();
-    let job_steps = job_bytes(job) / TEXT;
-    let mut changes = Changes::default();
-    for group in groups {
-        let mine: Vec<&Allocation> = allocs
-            .iter()
-            .copied()
-            .filter(|a| a.task_group == group.name)
-            .collect();
+    let bytes = JobBytes::of(job);
+    let mut changes = Changes::new(bytes.outer);
+    let (by_group, gone) = by_group(groups, &allocs);
+    for (group, own) in groups.iter().zip(bytes.groups) {
+        let mine = by_group.get(group.name.as_str());
+        let mine = mine.map_or(&[][..], Vec::as_slice);
         if group.count <= 0 {
             for a in mine.iter().filter(|a| is_live(a)) {
                 out.stop(a, StopReason::Shrink, false);
             }
             continue;
         }
-        // Its constraints are read for each group.
-        if !matcher.steps.charge(job_steps) {
+        // The job's constraints are read for each group, with its own.
+        if !matcher.steps.charge(bytes.outer.saturating_add(own) / TEXT) {
             break;
         }
+        changes.next_group(own);
         GroupRun {
             job,
             group,
             sysbatch,
             now,
         }
-        .reconcile(view, &mine, &mut out, &mut changes, matcher);
+        .reconcile(view, mine, &mut out, &mut changes, matcher);
     }
-    for a in allocs.iter().filter(|a| is_live(a)) {
-        if !groups.iter().any(|g| g.name == a.task_group) {
-            out.stop(a, StopReason::Shrink, false);
-        }
+    for a in gone.iter().filter(|a| is_live(a)) {
+        out.stop(a, StopReason::Shrink, false);
     }
     out
 }
@@ -98,7 +95,7 @@ pub fn reconcile_system<V: ClusterView>(
 struct Kept<'a, 'c> {
     disconnecting: HashSet<&'a str>,
     reconnecting: HashSet<&'a str>,
-    changes: &'c mut Changes,
+    changes: &'c mut Changes<'a>,
 }
 
 struct GroupRun<'a> {
@@ -114,10 +111,9 @@ impl GroupRun<'_> {
         view: &V,
         mine: &[&'a Allocation],
         out: &mut Reconciled,
-        changes: &mut Changes,
+        changes: &mut Changes<'a>,
         matcher: &mut Matcher,
     ) {
-        changes.next_group();
         let name = &self.group.name;
         let sets = classify(view, self.group, mine);
         for a in &sets.lost {
@@ -156,7 +152,8 @@ impl GroupRun<'_> {
                 if i > 0 {
                     out.stop(a, StopReason::Shrink, false);
                 } else if admitted {
-                    self.keep(a, &mut kept, takes_new, out, &mut destructive);
+                    let steps = &mut feasibility.matcher.steps;
+                    self.keep(a, &mut kept, takes_new, out, &mut destructive, steps);
                 } else {
                     out.stop(a, StopReason::NodeInfeasible, false);
                 }
@@ -206,10 +203,11 @@ impl GroupRun<'_> {
     fn keep<'a>(
         &self,
         alloc: &'a Allocation,
-        kept: &mut Kept<'_, '_>,
+        kept: &mut Kept<'a, '_>,
         takes_new: bool,
         out: &mut Reconciled,
         destructive: &mut Vec<&'a Allocation>,
+        steps: &mut Steps,
     ) {
         let name = &self.group.name;
         if kept.disconnecting.contains(alloc.id.as_str()) {
@@ -222,10 +220,9 @@ impl GroupRun<'_> {
             out.desired_mut(name).reconnect += 1;
             return;
         }
-        let how = alloc
-            .job
-            .as_ref()
-            .map_or(Change::None, |old| kept.changes.of(old, self.job, name));
+        let how = alloc.job.as_ref().map_or(Change::None, |old| {
+            kept.changes.of(old, self.job, self.group, steps)
+        });
         match how {
             Change::InPlace => {
                 out.in_place.push(alloc.id.clone());

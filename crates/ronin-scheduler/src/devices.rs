@@ -99,7 +99,8 @@ fn group_steps(group: &NodeDeviceResource) -> usize {
             Some(Value::Map(entries)) => 1 + entries.len(),
             _ => 1,
         });
-    group.instances.as_ref().map_or(0, Vec::len) + entries.sum::<usize>()
+    let instances = group.instances.iter().flatten();
+    instances.map(|i| 1 + i.id.len() / TEXT).sum::<usize>() + entries.sum::<usize>()
 }
 
 /// Whether the group answers to `name`.

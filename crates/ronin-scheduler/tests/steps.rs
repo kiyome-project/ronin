@@ -350,7 +350,8 @@ fn an_evaluation_over_its_steps_fails() {
                 e.to_string(),
                 format!("evaluation takes more than {limit} steps")
             );
-            assert!(matcher.steps.used() <= all);
+            // What is left to do then is to count a node as filtered.
+            assert!(matcher.steps.used() <= all + 3, "{limit}");
         }
     }
 }
@@ -379,7 +380,11 @@ fn a_matcher_counts_over_its_runs() {
     let mut matcher = Matcher::default();
     run_with(&v, &j, 2 * once, &mut matcher).unwrap();
     run_with(&v, &j, 2 * once, &mut matcher).unwrap();
-    assert_eq!(matcher.steps.used(), 2 * once);
+    assert_eq!(
+        matcher.steps.used(),
+        2 * once - 1,
+        "the datacenter is known"
+    );
     assert!(run_with(&v, &j, 2 * once, &mut matcher).is_err());
 }
 
@@ -396,9 +401,9 @@ fn a_placement_counts_its_parts() {
     let j = job(1, 100);
     let text = json(&j);
     // The job, once to reconcile and twice to place it, 50 for a placement; of
-    // the node 3 as a candidate, 9 to look at it, 8 for its class, 1 to rank it
-    // with 1 for its core, and 10 to score it.
-    let one = 3 * text + 50 + 3 + 9 + 8 + 2 + 10;
+    // the node 3 as a candidate with 1 for the job's datacenter, 9 to look at
+    // it, 8 for its class, 1 to rank it with 1 for its core, and 10 to score it.
+    let one = 3 * text + 50 + 3 + 1 + 9 + 8 + 2 + 10;
     assert_eq!(steps(&view(&["n1"]), &j), one);
     // The class is checked once.
     assert_eq!(steps(&view(&["n1", "n2"]), &j), one + 3 + 9 + 2 + 10);
@@ -417,10 +422,10 @@ fn a_placement_counts_its_parts() {
     let task = tasks.tasks.as_mut().unwrap().get_mut("t").unwrap();
     task.as_mut().unwrap().cpu.reserved_cores = Some(vec![0]);
     assert_eq!(steps(&view(&["n1"]).with_alloc(core), &j), one + 18 + 3);
-    // The text of a datacenter, as a candidate and when it is looked at.
+    // The text of a datacenter that is tried before.
     let mut far = job(1, 100);
-    far.datacenters = Some(vec!["dc1".into(), "e".repeat(128)]);
-    let more = 3 * (json(&far) - text) + 9 + 9;
+    far.datacenters = Some(vec!["e".repeat(128), "dc1".into(), "f".repeat(128)]);
+    let more = 3 * (json(&far) - text) + 9;
     assert_eq!(steps(&view(&["n1"]), &far), one + more);
     // The nodes that a rescheduled allocation ran on.
     let mut again = job(1, 100);
@@ -438,8 +443,27 @@ fn a_placement_counts_its_parts() {
         ..other("a1", "gone", 100)
     };
     let v = view(&["n1"]).with_alloc(failed);
-    let more = 3 * (json(&again) - text) + 25 + 1;
+    let more = 3 * (json(&again) - text) + 30 + 1;
     assert_eq!(steps(&v, &again), one + more);
+    // What a node has no room for has a name.
+    let mut port = job(1, 100);
+    let taken = |label: usize| {
+        let p = Port {
+            label: "l".repeat(label),
+            host_network: "l".repeat(label),
+            ..Default::default()
+        };
+        Some(vec![NetworkResource {
+            reserved_ports: Some(vec![p]),
+            ..Default::default()
+        }])
+    };
+    let mut of = |label| {
+        port.task_groups.as_mut().unwrap()[0].networks = taken(label);
+        steps(&view(&["n1"]), &port) - 3 * json(&port)
+    };
+    // The label as it is asked for, the network in the dimension.
+    assert_eq!(of(640) - of(0), 10 + 10);
     // A node that has no room is not scored.
     let v = view(&["n1"]).with_alloc(other("a1", "n1", 1000));
     assert_eq!(steps(&v, &j), one + 18 - 10);
@@ -462,8 +486,8 @@ fn each_placement_counts() {
     b.task_groups.as_mut().unwrap().push(second);
     assert_eq!(
         steps(&v, &b),
-        5 * json(&b) + 3 + 2 * (50 + 9 + 8 + 2 + 10),
-        "two placements"
+        json(&b) + 4 * json(&one) + 3 + 1 + 2 * (50 + 9 + 8 + 2 + 10),
+        "two placements, each with the text of its group"
     );
 }
 
@@ -481,9 +505,9 @@ fn the_jobs_allocations_count() {
         ..other("", "n1", 100)
     };
     let v = |n: usize| (0..n).fold(view(&["n1"]), |v, i| v.with_alloc(mine(i)));
-    // Nothing to place: 25 for each.
-    assert_eq!(steps(&v(3), &j), json(&j) + 75);
-    // Half a step more for each group.
+    // Nothing to place: 30 for each.
+    assert_eq!(steps(&v(3), &j), json(&j) + 90);
+    // The same with more groups.
     let mut four = j.clone();
     let groups = four.task_groups.as_mut().unwrap();
     groups[0].count = 1;
@@ -492,18 +516,18 @@ fn the_jobs_allocations_count() {
         empty.name = name.into();
         groups.push(empty);
     }
-    assert_eq!(steps(&v(1), &four), json(&four) + 25 + 2);
+    assert_eq!(steps(&v(1), &four), json(&four) + 30);
     // A spread and a distinct constraint read them for each placement, 3 a
     // piece, and count them with those placed already, 8 a piece.
     let plain = steps(&v(1), &j);
+    let v1 = v(1);
+    // `distinct_hosts` with "false" is off.
     let mut counted = j.clone();
     counted.task_groups.as_mut().unwrap()[0].constraints =
         Some(vec![c("", "distinct_hosts", "false")]);
-    let v1 = v(1);
     let text = 5 * (json(&counted) - json(&j));
     let more = steps(&v1, &counted) - plain - text;
-    // `distinct_hosts` with "false" is off, but reads them.
-    assert_eq!(more, 3 + 3);
+    assert_eq!(more, 0);
     let mut counted = j.clone();
     counted.spreads = Some(vec![Spread {
         attribute: "${attr.rack}".into(),
@@ -550,12 +574,12 @@ fn what_allocations_hold_counts() {
     let devices = of(&|r| {
         task(r, &|t| {
             t.devices = Some(vec![AllocatedDeviceResource {
-                device_i_ds: Some(vec!["d".into(); 6]),
+                device_i_ds: Some(vec!["d".repeat(64); 6]),
                 ..Default::default()
             }]);
         });
     });
-    assert_eq!(devices - none, 12);
+    assert_eq!(devices - none, 18);
 }
 
 // req: SCH-001 (an allocation that the plan stops is read with its node, too)
@@ -575,7 +599,9 @@ fn stopped_allocations_of_a_node_count() {
     };
     let replaced = steps(&view(&["n1"]).with_alloc(mine("running")), &j);
     let placed = steps(&view(&["n1"]), &j);
-    assert_eq!(replaced - placed, 25 + 16);
+    // The old job's group is found, and all of both is compared.
+    let compared = 2 + 2 * json(&j);
+    assert_eq!(replaced - placed, 30 + compared + 16);
 }
 
 // req: SCH-001 (the weights of a system job)
@@ -602,7 +628,7 @@ fn a_node_counts_what_is_read_of_it() {
     };
     let j = job(1, 1);
     let g = group(1, 1);
-    let ok = 7 + 2 + 8;
+    let ok = 8 + 1 + 1 + 8;
     assert_eq!(used(&j, &node("n1"), &g), (Ok(()), ok));
     // Long names, of which the datacenter is compared with each of the job's.
     let mut n = node("n1");
@@ -651,7 +677,7 @@ fn a_distinct_property_counts() {
     Feasibility::new(&v, &j, &g, &taken, &mut matcher)
         .check(&node("n1"))
         .unwrap();
-    assert_eq!(matcher.steps.used(), 17 + 2 + 10);
+    assert_eq!(matcher.steps.used(), 18 + 2 + 10);
     // The value of each allocation's node is read once.
     let v = v.with_node(node("n1")).with_alloc(Allocation {
         job_id: "web".into(),
@@ -663,7 +689,7 @@ fn a_distinct_property_counts() {
     for _ in 0..2 {
         f.check(&node("n1")).unwrap();
     }
-    assert_eq!(matcher.steps.used(), 29 + 3 + 8 + 10 + 21);
+    assert_eq!(matcher.steps.used(), 30 + 3 + 8 + 10 + 21);
     // One that the plan stops is read, too, but not counted.
     let mut stopped = Overlay::new(&v);
     stopped.stop("a1");
@@ -671,7 +697,7 @@ fn a_distinct_property_counts() {
     Feasibility::new(&stopped, &j, &g, &taken, &mut matcher)
         .check(&node("n1"))
         .unwrap();
-    assert_eq!(matcher.steps.used(), 29 + 3);
+    assert_eq!(matcher.steps.used(), 30 + 3);
 }
 
 // req: SCH-001 (the more allocations a constraint counts, the longer each takes)
@@ -834,12 +860,18 @@ impl Random for First {
 fn ports_count_what_is_read() {
     let mut n = node("n1");
     n.node_resources.as_mut().unwrap().node_networks = Some(vec![NodeNetworkResource {
-        addresses: Some(vec![NodeNetworkAddress {
-            alias: "default".into(),
-            address: "10.0.0.1".into(),
-            reserved_ports: "9000-9010".into(),
-            ..Default::default()
-        }]),
+        addresses: Some(vec![
+            NodeNetworkAddress {
+                alias: "a".repeat(640),
+                ..Default::default()
+            },
+            NodeNetworkAddress {
+                alias: "default".into(),
+                address: "10.0.0.1".into(),
+                reserved_ports: "9000-9010".into(),
+                ..Default::default()
+            },
+        ]),
         ..Default::default()
     }]);
     n.reserved_resources = Some(Box::new(NodeReservedResources {
@@ -869,8 +901,13 @@ fn ports_count_what_is_read() {
     // The core, the devices, the text and the entries of the reserved ports;
     // for each port the addresses and theirs.
     let read = 1 + 4 + 1 + 19 / 8 + 2 + 5;
-    let address = 3 + 1 + 9 / 8 + 10;
+    let address = 3 + (1 + 10) + 1 + 9 / 8 + 10;
     assert_eq!(of(&[], &[ask(Some(1))]), (true, read + address));
+    let labelled = PortAsk {
+        label: "l".repeat(640),
+        ..ask(Some(1))
+    };
+    assert_eq!(of(&[], &[labelled]), (true, read + address + 10));
     let two = [ask(Some(1)), ask(None)];
     assert_eq!(of(&[], &two), (true, read + 2 * address));
     // The range is read when no draw is free.
@@ -906,7 +943,7 @@ fn devices_count_what_is_read() {
         instances: Some(
             (0..12)
                 .map(|i| NodeDevice {
-                    id: format!("{name}-{i}"),
+                    id: format!("{name}-{i}{}", "-".repeat(if i == 0 { 64 } else { 0 })),
                     healthy: true,
                     ..Default::default()
                 })
@@ -931,8 +968,8 @@ fn devices_count_what_is_read() {
         let ok = devices::assign(&n, &Usage::default(), &[ask], &mut m).is_ok();
         (ok, m.steps.used())
     };
-    // 12 instances, a number and a quantity of two entries.
-    let read = 12 + 1 + 3;
+    // 12 instances, a long ID, a number and a quantity of two entries.
+    let read = 12 + 1 + 1 + 3;
     assert_eq!(of("gpu", vec![]), (true, 3 + read));
     assert_eq!(of("fpga", vec![]), (false, 3));
     assert_eq!(of(&"g".repeat(128), vec![]), (false, 1 + 2 * 3));
@@ -1132,10 +1169,10 @@ fn what_places_nothing_looks_for_no_node() {
     let mut j = job(3, 100);
     j.constraints = Some(vec![c("${attr.long}", "distinct_property", "9")]);
     let v = running(view(&["n1", "n2"]), &j, 3);
-    assert_eq!(steps(&v, &j), json(&j) + 3 * 25);
+    assert_eq!(steps(&v, &j), json(&j) + 3 * 30);
     // Fewer are wanted.
     j.task_groups.as_mut().unwrap()[0].count = 1;
-    assert_eq!(steps(&v, &j), json(&j) + 3 * 25);
+    assert_eq!(steps(&v, &j), json(&j) + 3 * 30);
     // A system job looks at each node, but no one takes an allocation.
     let mut j = job(1, 100);
     j.r#type = "system".into();
@@ -1150,6 +1187,140 @@ fn what_places_nothing_looks_for_no_node() {
     let plain = steps(&v, &j) - 2 * json(&j);
     j.constraints = Some(vec![c("${attr.long}", "distinct_property", "9")]);
     assert_eq!(steps(&v, &j) - 2 * json(&j), plain);
+}
+
+// req: SCH-001 (a datacenter is matched once for all groups and placements, and
+// counts the patterns that are tried)
+#[test]
+fn a_datacenter_is_matched_once() {
+    for (kind, runs) in [("system", 1), ("system", 0), ("service", 0)] {
+        let of = |first: usize, last: usize| {
+            let mut j = job(1, 100);
+            j.r#type = kind.into();
+            let more = (0..2).map(|i| TaskGroup {
+                name: format!("h{i}"),
+                ..group(1, 100)
+            });
+            j.task_groups.as_mut().unwrap().extend(more);
+            let mut dcs = vec!["e1".to_string(); first];
+            dcs.push("dc1".into());
+            dcs.extend(vec!["e1".to_string(); last]);
+            j.datacenters = Some(dcs);
+            let v = view(&["n1", "n2"]);
+            let v = if runs == 1 { running(v, &j, 1) } else { v };
+            steps(&v, &j)
+        };
+        assert_eq!(of(1000, 0) - of(0, 1000), 1000, "{kind}");
+    }
+}
+
+// req: SCH-001 (the drivers and volumes of a group count as they are looked up)
+#[test]
+fn what_is_looked_up_on_a_node_counts() {
+    let v = MemView::new("global");
+    let j = job(1, 1);
+    let of = |drivers: &[&str], volumes: usize| {
+        let mut g = group(1, 1);
+        let task = g.tasks.as_ref().unwrap()[0].clone();
+        let tasks = drivers.iter().map(|d| Task {
+            driver: (*d).into(),
+            ..task.clone()
+        });
+        g.tasks = Some(tasks.collect());
+        let volume = |i: usize| {
+            let request = ronin_structs::VolumeRequest {
+                r#type: "host".into(),
+                source: "v".repeat(128),
+                ..Default::default()
+            };
+            (i.to_string(), Some(request))
+        };
+        g.volumes = Some((0..volumes).map(volume).collect());
+        let mut m = Matcher::default();
+        let _ = Feasibility::new(&v, &j, &g, &[], &mut m).check(&node("n1"));
+        m.steps.used()
+    };
+    let none = of(&["no"], 5);
+    assert_eq!(of(&["no", "docker", "docker"], 5), none);
+    assert_eq!(of(&["docker", "docker", "no"], 5), none + 2);
+    assert_eq!(of(&[&"n".repeat(128)], 5), none + 2);
+    // The first volume is missing.
+    assert_eq!(of(&["docker"], 5), of(&["docker"], 1));
+    assert_eq!(of(&["docker"], 1), of(&["docker"], 0) + 3 + 3);
+}
+
+// req: SCH-001 (a name counts where it is compared or copied for an allocation)
+#[test]
+fn long_names_count() {
+    // For each allocation of the job.
+    let of = |name: &str, constraints: Vec<Constraint>, count: i64, n: usize| {
+        let mut j = job(count, 100);
+        j.version = 1;
+        let g = &mut j.task_groups.as_mut().unwrap()[0];
+        g.name = name.into();
+        g.constraints = Some(constraints);
+        let v = (0..n).fold(view(&["n1"]), |v, i| {
+            v.with_alloc(Allocation {
+                name: format!("web.g[{i}]"),
+                job_id: "web".into(),
+                task_group: name.into(),
+                job: Some(Arc::new(j.clone())),
+                ..other(&format!("a{i}"), "n1", 1)
+            })
+        });
+        steps(&v, &j)
+    };
+    let long = "g".repeat(640);
+    let each = |name: &str, cs: &[Constraint], more: usize| {
+        let of = |n: usize| of(name, cs.to_vec(), i64::try_from(n + more).unwrap(), n);
+        (of(4) - of(2)) / 2
+    };
+    assert_eq!(each("g", &[], 0), 30);
+    assert_eq!(each(&long, &[], 0), 30 + 10);
+    // On the node, too.
+    assert_eq!(each("g", &[], 1), 30 + 18);
+    assert_eq!(each(&long, &[], 1), 30 + 10 + 18 + 10);
+    // And for a constraint of the group.
+    let distinct = [c("${attr.rack}", "distinct_property", "99")];
+    assert_eq!(each(&long, &distinct, 1), 68 + 3 + 8 + 10);
+}
+
+// req: SCH-001 (an old job is compared once outside of its groups, and once for
+// each group; both count their texts)
+#[test]
+fn old_jobs_count_what_is_compared() {
+    let of = |versions: usize, job_meta: usize, meta: usize| {
+        let mut j = job(2, 100);
+        j.constraints = Some(vec![c("", "is_not_set", &"x".repeat(job_meta))]);
+        let g = &mut j.task_groups.as_mut().unwrap()[0];
+        let task = &mut g.tasks.as_mut().unwrap()[0];
+        task.meta = Some(IndexMap::from([("m".into(), "x".repeat(meta))]));
+        j.version = 9;
+        let old = |version: usize| {
+            let version = version as u64;
+            Arc::new(Job {
+                version,
+                ..j.clone()
+            })
+        };
+        let olds: Vec<Arc<Job>> = (0..versions).map(old).collect();
+        let v = (0..2).fold(view(&["n1"]), |v, i| {
+            v.with_alloc(Allocation {
+                name: format!("web.g[{i}]"),
+                job_id: "web".into(),
+                task_group: "g".into(),
+                job: Some(Arc::clone(&olds[i % versions])),
+                ..other(&format!("a{i}"), "n1", 1)
+            })
+        });
+        steps(&v, &j)
+    };
+    // 1/64 of the job, and 1/32 for each old one that is compared.
+    let plain = of(2, 0, 0);
+    assert_eq!(of(2, 6400, 0) - plain, 100 + 2 * 200);
+    assert_eq!(of(2, 0, 6400) - plain, 100 + 2 * 200);
+    // Both allocations share it.
+    assert_eq!(of(1, 0, 6400) - of(1, 0, 0), 100 + 200);
 }
 
 // req: SCH-001 (the distinct constraints of a system job count the job's

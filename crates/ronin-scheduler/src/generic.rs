@@ -24,7 +24,7 @@ use ronin_structs::{Deployment, Evaluation, Job, PlanAnnotations};
 
 use crate::constraint::Matcher;
 use crate::overlay::Overlay;
-use crate::place::{Placed, job_bytes, place_all};
+use crate::place::{Placed, json_bytes, place_all};
 use crate::plan::{
     Blocked, EvalStatus, FollowUp, Outcome, Plan, PlannedAlloc, PlannedStop, alloc_stub,
     stop_description,
@@ -41,8 +41,8 @@ const GENERIC_TYPES: [&str; 3] = ["", "service", "batch"];
 /// Job types of the system schedulers.
 const SYSTEM_TYPES: [&str; 2] = ["system", "sysbatch"];
 
-/// The steps to reconcile one allocation.
-const RECONCILE: usize = 25;
+/// The steps to reconcile one allocation, without the name of its group.
+const RECONCILE: usize = 30;
 
 /// What one run needs.
 #[derive(Debug, Clone)]
@@ -208,16 +208,15 @@ fn reconciled<V: ClusterView>(
     if let Some(unknown) = [job_type, kind].into_iter().find(|t| !known(t)) {
         return Err(Unsupported::JobType(unknown.to_owned()));
     }
-    // Each group looks for its allocations among all of the job, and compares
-    // itself with the versions that they run. A stopped or gone job only stops
-    // them, once each: that must not fail for what the job costs.
+    // A stopped or gone job only stops its allocations, once each: that must
+    // not fail for what the job costs.
     if let Some(job) = input.job.filter(|j| !j.stop) {
-        let groups = job.task_groups.as_ref().map_or(0, Vec::len);
-        let allocs = view.allocs_by_job(&eval.namespace, &eval.job_id).count();
-        let sorted = allocs.saturating_mul(RECONCILE + groups / 2);
-        if !matcher
-            .steps
-            .charge(sorted.saturating_add(job_bytes(job) / TEXT))
+        let mut allocs = view.allocs_by_job(&eval.namespace, &eval.job_id);
+        if !matcher.steps.charge(json_bytes(job) / TEXT)
+            || !allocs.all(|a| {
+                let name = a.task_group.len() / TEXT;
+                matcher.steps.charge(RECONCILE + name)
+            })
         {
             return Err(Unsupported::TooMuchWork {
                 limit: input.params.max_steps,

@@ -45,8 +45,7 @@ use ronin_structs::{AllocMetric, Constraint, Job, Node, TaskGroup};
 use crate::constraint::{Matcher, constraint_key};
 use crate::distinct::{Distinct, DistinctViolation, Proposed};
 use crate::filters::{
-    in_datacenters, in_pool, job_pool, missing_driver, missing_host_volume, pattern_steps, ready,
-    undetected_driver,
+    in_pool, job_pool, missing_driver, missing_host_volume, ready, undetected_driver,
 };
 use crate::interp::is_unique;
 use crate::steps::TEXT;
@@ -63,9 +62,9 @@ const MISSING_DRIVERS: &str = "missing drivers";
 /// `fixtures/sched/recorded/distinct-hosts.json`).
 const DISTINCT_HOSTS: &str = "distinct_hosts";
 
-/// The steps to look at one node, without its constraints: at worst nothing of
-/// it is in the processor's caches.
-const NODE: usize = 7;
+/// The steps to look at one node, and up its datacenter, without its
+/// constraints: at worst nothing of it is in the processor's caches.
+const NODE: usize = 8;
 /// The steps more for a node that is filtered, and for the first one of a
 /// class.
 const FILTERED: usize = 3;
@@ -114,9 +113,6 @@ pub struct Feasibility<'a, V> {
     distinct: Option<Distinct>,
     /// The matcher of the delivery, with its steps.
     pub(crate) matcher: &'a mut Matcher,
-    /// What each node takes for the group's drivers and volumes and the job's
-    /// datacenters, in steps.
-    node_steps: usize,
     /// The results of the class checks so far.
     pub(crate) classes: Classes,
     /// Computed class → whether a node of it passed the class checks.
@@ -135,17 +131,7 @@ impl<'a, V: ClusterView> Feasibility<'a, V> {
         proposed: &'a [Proposed<'a>],
         matcher: &'a mut Matcher,
     ) -> Self {
-        let names = group.tasks.iter().flatten().map(|t| &t.driver).chain(
-            group
-                .volumes
-                .iter()
-                .flatten()
-                .filter_map(|(_, v)| v.as_ref())
-                .map(|v| &v.source),
-        );
-        let node_steps = NODE
-            + names.map(|n| 1 + n.len() / TEXT).sum::<usize>()
-            + pattern_steps(job.datacenters.as_deref().unwrap_or(&[]));
+        matcher.of_job(job);
         let constraints = all_constraints(job, group)
             .filter(|c| !matches!(c.operand.as_str(), "distinct_hosts" | "distinct_property"));
         let (unique_constraints, class_constraints) =
@@ -160,7 +146,6 @@ impl<'a, V: ClusterView> Feasibility<'a, V> {
             proposed,
             distinct: None,
             matcher,
-            node_steps,
             classes: Classes::new(),
             eligibility: IndexMap::new(),
             class_checks: 0,
@@ -174,11 +159,9 @@ impl<'a, V: ClusterView> Feasibility<'a, V> {
 
     /// Charges the steps to look at `node`.
     fn visit(&mut self, node: &Node) -> bool {
-        let datacenters = self.job.datacenters.as_ref().map_or(0, Vec::len);
         let texts = [&node.computed_class, &node.node_class, &node.datacenter];
-        let bytes = texts.iter().map(|t| t.len()).sum::<usize>()
-            + datacenters.saturating_mul(node.datacenter.len());
-        self.matcher.steps.charge(self.node_steps + bytes / TEXT)
+        let bytes = texts.iter().map(|t| t.len()).sum::<usize>();
+        self.matcher.steps.charge(NODE + bytes / TEXT)
     }
 
     /// Whether `node` can take the group, and why not.
@@ -223,12 +206,11 @@ impl<'a, V: ClusterView> Feasibility<'a, V> {
     }
 
     /// Whether `node` is in the job's pool and datacenters.
-    fn candidate(&self, node: &Node) -> Result<(), Filtered> {
+    fn candidate(&mut self, node: &Node) -> Result<(), Filtered> {
         if !in_pool(self.job, node) {
             return Err(Filtered::Pool);
         }
-        let datacenters = self.job.datacenters.as_deref().unwrap_or(&[]);
-        if !in_datacenters(datacenters, &node.datacenter) {
+        if !self.matcher.in_datacenters(&node.datacenter) {
             return Err(Filtered::Datacenter);
         }
         Ok(())
@@ -261,9 +243,9 @@ impl<'a, V: ClusterView> Feasibility<'a, V> {
             bump(&mut self.metric.nodes_available, &node.datacenter);
         }
         let driver = if record {
-            missing_driver(self.group, node)
+            missing_driver(self.group, node, &mut self.matcher.steps)
         } else {
-            undetected_driver(self.group, node)
+            undetected_driver(self.group, node, &mut self.matcher.steps)
         };
         if let Some(driver) = driver {
             if record {
@@ -293,7 +275,7 @@ impl<'a, V: ClusterView> Feasibility<'a, V> {
         }
         class?;
 
-        if let Some(volume) = missing_host_volume(self.group, node) {
+        if let Some(volume) = missing_host_volume(self.group, node, &mut self.matcher.steps) {
             return Err(Filtered::HostVolume(volume));
         }
         self.constraints(false, node)

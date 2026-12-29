@@ -21,7 +21,7 @@ use ronin_structs::{AllocatedPortMapping, Node};
 use crate::ask::PortAsk;
 use crate::capacity::Usage;
 use crate::random::{Random, below};
-use crate::steps::Steps;
+use crate::steps::{Steps, TEXT};
 
 const DEFAULT_HOST_NETWORK: &str = "default";
 const DEFAULT_MIN_DYNAMIC: u16 = 20000;
@@ -78,7 +78,7 @@ pub fn assign(
         .filter(|(_, a)| a.value.is_some())
         .chain(asks.iter().enumerate().filter(|(_, a)| a.value.is_none()));
     for (i, ask) in order {
-        if !steps.charge(addresses) {
+        if !steps.charge(addresses + ask.label.len() / TEXT) {
             return Err(String::new());
         }
         let (ip, reserved) = address(node, &ask.host_network)
@@ -183,7 +183,7 @@ fn address_steps(node: &Node) -> usize {
         .flat_map(|r| r.node_networks.iter().flatten());
     let addresses = networks.flat_map(|n| n.addresses.iter().flatten());
     3 + addresses
-        .map(|a| port_steps(&a.reserved_ports))
+        .map(|a| port_steps(&a.reserved_ports) + a.alias.len() / TEXT)
         .sum::<usize>()
 }
 

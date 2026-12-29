@@ -5,6 +5,8 @@
 
 use ronin_structs::{DriverInfo, Job, Node, TaskGroup};
 
+use crate::steps::{Steps, TEXT};
+
 const NODE_READY: &str = "ready";
 const NODE_ELIGIBLE: &str = "eligible";
 const DEFAULT_POOL: &str = "default";
@@ -41,15 +43,14 @@ pub fn in_pool(job: &Job, node: &Node) -> bool {
 }
 
 /// Whether `datacenter` matches one of the job's `patterns`, where `*`
-/// matches any run of characters. No patterns means `["*"]`.
+/// matches any run of characters. No patterns means `["*"]`. Each pattern
+/// counts as it is tried; none matches once `steps` are spent.
 #[must_use]
-pub fn in_datacenters(patterns: &[String], datacenter: &str) -> bool {
-    patterns.is_empty() || patterns.iter().any(|p| glob(p, datacenter))
-}
-
-/// The steps to match `patterns` with a short text ([`in_datacenters`]).
-pub(crate) fn pattern_steps(patterns: &[String]) -> usize {
-    patterns.iter().map(|p| 1 + p.len() / PATTERN).sum()
+pub fn in_datacenters(patterns: &[String], datacenter: &str, steps: &mut Steps) -> bool {
+    patterns.is_empty()
+        || patterns.iter().any(|p| {
+            steps.charge(1 + p.len() / PATTERN + datacenter.len() / TEXT) && glob(p, datacenter)
+        })
 }
 
 /// `*`-only glob match.
@@ -71,39 +72,42 @@ fn glob(pattern: &str, text: &str) -> bool {
 }
 
 /// The first driver a task of the group needs that the node does not
-/// have detected and healthy.
+/// have detected and healthy; any of them once `steps` are spent.
 #[must_use]
-pub fn missing_driver(group: &TaskGroup, node: &Node) -> Option<String> {
-    first_driver(group, node, |d| d.detected && d.healthy)
+pub fn missing_driver(group: &TaskGroup, node: &Node, steps: &mut Steps) -> Option<String> {
+    first_driver(group, node, steps, |d| d.detected && d.healthy)
 }
 
 /// The first driver a task of the group needs that the node does not
 /// have detected (healthy or not: for allocations already running there).
 #[must_use]
-pub fn undetected_driver(group: &TaskGroup, node: &Node) -> Option<String> {
-    first_driver(group, node, |d| d.detected)
+pub fn undetected_driver(group: &TaskGroup, node: &Node, steps: &mut Steps) -> Option<String> {
+    first_driver(group, node, steps, |d| d.detected)
 }
 
 fn first_driver(
     group: &TaskGroup,
     node: &Node,
+    steps: &mut Steps,
     usable: impl Fn(&DriverInfo) -> bool,
 ) -> Option<String> {
     group.tasks.iter().flatten().find_map(|task| {
-        let ok = node
-            .drivers
-            .as_ref()
-            .and_then(|d| d.get(&task.driver))
-            .and_then(Option::as_ref)
-            .is_some_and(&usable);
+        let ok = steps.charge(1 + task.driver.len() / TEXT)
+            && node
+                .drivers
+                .as_ref()
+                .and_then(|d| d.get(&task.driver))
+                .and_then(Option::as_ref)
+                .is_some_and(&usable);
         (!ok).then(|| task.driver.clone())
     })
 }
 
 /// The first host volume the group requests that the node lacks, or that
-/// it needs writable while the node has it read-only.
+/// it needs writable while the node has it read-only; any of them once
+/// `steps` are spent.
 #[must_use]
-pub fn missing_host_volume(group: &TaskGroup, node: &Node) -> Option<String> {
+pub fn missing_host_volume(group: &TaskGroup, node: &Node, steps: &mut Steps) -> Option<String> {
     group
         .volumes
         .iter()
@@ -111,11 +115,12 @@ pub fn missing_host_volume(group: &TaskGroup, node: &Node) -> Option<String> {
         .filter_map(|(_, v)| v.as_ref())
         .filter(|v| v.r#type == VOLUME_HOST)
         .find_map(|v| {
-            let ok = node
-                .host_volumes
-                .as_ref()
-                .and_then(|h| h.get(&v.source))
-                .is_some_and(|c| v.read_only || !c.as_ref().is_some_and(|c| c.read_only));
+            let ok = steps.charge(1 + v.source.len() / TEXT)
+                && node
+                    .host_volumes
+                    .as_ref()
+                    .and_then(|h| h.get(&v.source))
+                    .is_some_and(|c| v.read_only || !c.as_ref().is_some_and(|c| c.read_only));
             (!ok).then(|| v.source.clone())
         })
 }

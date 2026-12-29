@@ -12,6 +12,7 @@ use indexmap::IndexMap;
 use ronin_scheduler::filters::{
     in_datacenters, in_pool, missing_driver, missing_host_volume, ready,
 };
+use ronin_scheduler::steps::Steps;
 use ronin_structs::{
     ClientHostVolumeConfig, DrainStrategy, DriverInfo, Job, Node, Task, TaskGroup, VolumeRequest,
 };
@@ -88,21 +89,33 @@ fn the_all_pool_takes_every_node() {
 #[test]
 fn datacenter_globs() {
     let p = |v: &[&str]| v.iter().map(ToString::to_string).collect::<Vec<_>>();
-    assert!(in_datacenters(&p(&["*"]), "dc1"));
-    assert!(in_datacenters(&p(&[]), "dc1"));
-    assert!(in_datacenters(&p(&["dc1"]), "dc1"));
-    assert!(!in_datacenters(&p(&["dc1"]), "dc10"));
-    assert!(in_datacenters(&p(&["dc2", "dc1"]), "dc1"));
+    assert!(in_datacenters(&p(&["*"]), "dc1", &mut Steps::default()));
+    assert!(in_datacenters(&p(&[]), "dc1", &mut Steps::default()));
+    assert!(in_datacenters(&p(&["dc1"]), "dc1", &mut Steps::default()));
+    assert!(!in_datacenters(&p(&["dc1"]), "dc10", &mut Steps::default()));
+    assert!(in_datacenters(
+        &p(&["dc2", "dc1"]),
+        "dc1",
+        &mut Steps::default()
+    ));
     let glob = p(&["us-*-1"]);
-    assert!(in_datacenters(&glob, "us-east-1"));
-    assert!(in_datacenters(&glob, "us--1"));
-    assert!(!in_datacenters(&glob, "us-east-2"));
-    assert!(!in_datacenters(&glob, "eu-west-1"));
-    assert!(in_datacenters(&p(&["*-1"]), "us-east-1"));
-    assert!(in_datacenters(&p(&["us*"]), "us-east-1"));
+    assert!(in_datacenters(&glob, "us-east-1", &mut Steps::default()));
+    assert!(in_datacenters(&glob, "us--1", &mut Steps::default()));
+    assert!(!in_datacenters(&glob, "us-east-2", &mut Steps::default()));
+    assert!(!in_datacenters(&glob, "eu-west-1", &mut Steps::default()));
+    assert!(in_datacenters(
+        &p(&["*-1"]),
+        "us-east-1",
+        &mut Steps::default()
+    ));
+    assert!(in_datacenters(
+        &p(&["us*"]),
+        "us-east-1",
+        &mut Steps::default()
+    ));
     // No other metacharacters.
-    assert!(!in_datacenters(&p(&["dc?"]), "dc1"));
-    assert!(in_datacenters(&p(&["dc?"]), "dc?"));
+    assert!(!in_datacenters(&p(&["dc?"]), "dc1", &mut Steps::default()));
+    assert!(in_datacenters(&p(&["dc?"]), "dc?", &mut Steps::default()));
 }
 
 fn group(drivers: &[&str]) -> TaskGroup {
@@ -142,18 +155,24 @@ fn drivers_must_be_detected_and_healthy() {
         ])),
         ..node()
     };
-    assert_eq!(missing_driver(&group(&["docker", "docker"]), &n), None);
+    assert_eq!(
+        missing_driver(&group(&["docker", "docker"]), &n, &mut Steps::default()),
+        None
+    );
     for d in ["exec", "java", "qemu", "raw_exec"] {
         assert_eq!(
-            missing_driver(&group(&["docker", d]), &n),
+            missing_driver(&group(&["docker", d]), &n, &mut Steps::default()),
             Some(d.to_owned())
         );
     }
     assert_eq!(
-        missing_driver(&group(&["docker"]), &node()),
+        missing_driver(&group(&["docker"]), &node(), &mut Steps::default()),
         Some("docker".into())
     );
-    assert_eq!(missing_driver(&TaskGroup::default(), &node()), None);
+    assert_eq!(
+        missing_driver(&TaskGroup::default(), &node(), &mut Steps::default()),
+        None
+    );
 }
 
 // req: SCH-002 (feasibility: host volumes)
@@ -192,16 +211,25 @@ fn host_volumes_must_exist_and_be_writable_when_needed() {
     assert_eq!(
         missing_host_volume(
             &with(vec![("a", vol("data", false)), ("b", vol("certs", true))]),
-            &n
+            &n,
+            &mut Steps::default()
         ),
         None
     );
     assert_eq!(
-        missing_host_volume(&with(vec![("a", vol("certs", false))]), &n),
+        missing_host_volume(
+            &with(vec![("a", vol("certs", false))]),
+            &n,
+            &mut Steps::default()
+        ),
         Some("certs".into())
     );
     assert_eq!(
-        missing_host_volume(&with(vec![("a", vol("logs", true))]), &n),
+        missing_host_volume(
+            &with(vec![("a", vol("logs", true))]),
+            &n,
+            &mut Steps::default()
+        ),
         Some("logs".into())
     );
     // Not host volumes: not checked here.
@@ -211,21 +239,40 @@ fn host_volumes_must_exist_and_be_writable_when_needed() {
         ..Default::default()
     });
     assert_eq!(
-        missing_host_volume(&with(vec![("a", csi), ("b", None)]), &n),
+        missing_host_volume(
+            &with(vec![("a", csi), ("b", None)]),
+            &n,
+            &mut Steps::default()
+        ),
         None
     );
-    assert_eq!(missing_host_volume(&TaskGroup::default(), &n), None);
+    assert_eq!(
+        missing_host_volume(&TaskGroup::default(), &n, &mut Steps::default()),
+        None
+    );
 }
 
 // req: SCH-002 (feasibility: datacenters, glob)
 #[test]
 fn glob_parts_do_not_overlap() {
     let p = |v: &str| vec![v.to_owned()];
-    assert!(!in_datacenters(&p("a*a"), "a"));
-    assert!(in_datacenters(&p("a*a"), "aa"));
-    assert!(in_datacenters(&p("a*b*c"), "a-b-b-c"));
-    assert!(!in_datacenters(&p("a*b*c"), "a-c-b"));
+    assert!(!in_datacenters(&p("a*a"), "a", &mut Steps::default()));
+    assert!(in_datacenters(&p("a*a"), "aa", &mut Steps::default()));
+    assert!(in_datacenters(
+        &p("a*b*c"),
+        "a-b-b-c",
+        &mut Steps::default()
+    ));
+    assert!(!in_datacenters(&p("a*b*c"), "a-c-b", &mut Steps::default()));
     // Each part is found after the previous one.
-    assert!(!in_datacenters(&p("a*b*b*c"), "a-b-c"));
-    assert!(in_datacenters(&p("a*b*b*c"), "a-b-b-c"));
+    assert!(!in_datacenters(
+        &p("a*b*b*c"),
+        "a-b-c",
+        &mut Steps::default()
+    ));
+    assert!(in_datacenters(
+        &p("a*b*b*c"),
+        "a-b-b-c",
+        &mut Steps::default()
+    ));
 }

@@ -109,8 +109,6 @@ pub fn place_all<V: ClusterView>(
     }
     let mut planned = Planned::default();
     let base = view.base();
-    // A placement reads the whole job at worst, twice for a sticky disk.
-    let job_steps = PLACE + job_bytes(job) / TEXT * 2;
     // Listed for the first placement that is not pinned to one.
     let mut nodes = None;
     let by_id: HashMap<&str, &Allocation> = base
@@ -118,12 +116,15 @@ pub fn place_all<V: ClusterView>(
         .map(|a| (a.id.as_str(), a.as_ref()))
         .collect();
     // The first group of a name counts, so it goes in last.
-    let groups: HashMap<&str, &TaskGroup> = job
+    let bytes = JobBytes::of(job);
+    let groups: HashMap<&str, (&TaskGroup, usize)> = job
         .task_groups
+        .as_deref()
+        .unwrap_or_default()
         .iter()
-        .flatten()
+        .zip(&bytes.groups)
         .rev()
-        .map(|g| (g.name.as_str(), g))
+        .map(|(g, own)| (g.name.as_str(), (g, bytes.outer.saturating_add(*own))))
         .collect();
     // The class checks of the group at hand: only one group's are kept.
     let mut classes = Classes::new();
@@ -134,14 +135,16 @@ pub fn place_all<V: ClusterView>(
         let group = groups.get(p.group.as_str()).copied();
         // A pinned place is tried even after its group failed elsewhere.
         let skip = p.node.is_none() && out.failed.contains_key(&p.group);
-        let (Some(group), false) = (group, skip) else {
+        let (Some((group, bytes)), false) = (group, skip) else {
             *out.queued.entry(p.group.clone()).or_insert(0) += 1;
             if let Some(m) = out.failed.get_mut(&p.group) {
                 m.coalesced_failures += 1;
             }
             continue;
         };
-        if !matcher.steps.charge(job_steps) {
+        // At worst it reads the group and what is outside of the groups, twice
+        // for a sticky disk.
+        if !matcher.steps.charge(PLACE + bytes / TEXT * 2) {
             break;
         }
         if checked != p.group {
@@ -199,9 +202,27 @@ pub fn place_all<V: ClusterView>(
     out
 }
 
-/// The size of `job` as JSON.
-pub(crate) fn job_bytes(job: &Job) -> usize {
-    serde_json::to_vec(job).map_or(usize::MAX, |json| json.len())
+/// The size of a job as JSON.
+pub(crate) struct JobBytes {
+    /// Without its groups.
+    pub outer: usize,
+    /// Of each group.
+    pub groups: Vec<usize>,
+}
+
+impl JobBytes {
+    pub(crate) fn of(job: &Job) -> Self {
+        let groups: Vec<usize> = job.task_groups.iter().flatten().map(json_bytes).collect();
+        Self {
+            outer: json_bytes(job).saturating_sub(groups.iter().sum()),
+            groups,
+        }
+    }
+}
+
+/// The size of `value` as JSON.
+pub(crate) fn json_bytes<T: serde::Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |json| json.len())
 }
 
 /// One placement: the previous node first for sticky disks, then every
@@ -268,7 +289,7 @@ fn pick<'v, V: ClusterView>(
         *metric = AllocMetric::default();
         seen.clear();
     }
-    let nodes = nodes.get_or_insert_with(|| candidates(view.base(), job, &mut matcher.steps));
+    let nodes = nodes.get_or_insert_with(|| candidates(view.base(), job, matcher));
     select_tracked(
         view, nodes, job, group, planned, penalized, params, rng, metric, seen, classes, matcher,
     )

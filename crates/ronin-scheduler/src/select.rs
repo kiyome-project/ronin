@@ -56,7 +56,7 @@ use crate::capacity::{Capacity, Usage, capacity_steps, on_node_steps};
 use crate::constraint::Matcher;
 use crate::distinct::{Planned, Proposed, count_values, counted};
 use crate::feasible::{Classes, Feasibility};
-use crate::filters::{in_datacenters, in_pool, pattern_steps};
+use crate::filters::in_pool;
 use crate::fit::fit;
 use crate::preempt::{Cost, cost, victims};
 use crate::random::{Random, draw};
@@ -249,7 +249,7 @@ pub fn select<V: ClusterView, H: BuildHasher>(
     }
     select_tracked(
         view,
-        &mut candidates(view, job, &mut Steps::default()),
+        &mut candidates(view, job, &mut Matcher::default()),
         job,
         group,
         &in_plan,
@@ -263,21 +263,24 @@ pub fn select<V: ClusterView, H: BuildHasher>(
     )
 }
 
-/// The nodes in the job's pool and datacenters, as far as `steps` allow.
+/// The nodes in the job's pool and datacenters, as far as the steps of
+/// `matcher` allow.
 pub fn candidates<'v, V: ClusterView>(
     view: &'v V,
     job: &Job,
-    steps: &mut Steps,
+    matcher: &mut Matcher,
 ) -> Vec<&'v Arc<Node>> {
-    let datacenters = job.datacenters.as_deref().unwrap_or(&[]);
-    let each = 2 + pattern_steps(datacenters);
-    view.nodes()
-        .take_while(|n| {
-            let compared = datacenters.len().saturating_mul(n.datacenter.len() / TEXT);
-            steps.charge(each.saturating_add(compared))
-        })
-        .filter(|n| in_pool(job, n) && in_datacenters(datacenters, &n.datacenter))
-        .collect()
+    matcher.of_job(job);
+    let mut nodes = Vec::new();
+    for node in view.nodes() {
+        if !matcher.steps.charge(3 + node.datacenter.len() / TEXT) {
+            break;
+        }
+        if in_pool(job, node) && matcher.in_datacenters(&node.datacenter) {
+            nodes.push(node);
+        }
+    }
+    nodes
 }
 
 /// [`select`] among `nodes`, whose order it changes and need not be random;
@@ -318,6 +321,8 @@ pub fn select_tracked<V: ClusterView>(
     // Feasible nodes that ran out of something, with what the plan holds
     // there: the candidates for preemption.
     let mut exhausted: Vec<(&Arc<Node>, Usage)> = Vec::new();
+    // What is compared of an allocation on a node.
+    let names = (job.id.len() + group.name.len()) / TEXT;
     let mut at = 0;
     while ranked.len() < limit
         && !feasible.matcher.steps.spent()
@@ -332,7 +337,7 @@ pub fn select_tracked<V: ClusterView>(
             .get(node.id.as_str())
             .cloned()
             .unwrap_or_default();
-        let on_node = on_node_steps(view, &node.id);
+        let on_node = on_node_steps(view, &node.id, names);
         if !feasible
             .matcher
             .steps
@@ -345,6 +350,7 @@ pub fn select_tracked<V: ClusterView>(
         match ranking.place(node, &used, feasible.matcher) {
             Ok(ranked_node) => ranked.push(ranked_node),
             Err(dimension) => {
+                feasible.matcher.steps.charge(dimension.len() / TEXT);
                 metric.nodes_exhausted += 1;
                 bump(&mut metric.dimension_exhausted, &dimension);
                 bump(&mut metric.class_exhausted, &node.node_class);
@@ -463,7 +469,7 @@ impl<V: ClusterView> Ranking<'_, V> {
             if scored >= limit || matcher.steps.spent() {
                 break;
             }
-            if !matcher.steps.charge(on_node_steps(self.view, &node.id)) {
+            if !matcher.steps.charge(on_node_steps(self.view, &node.id, 0)) {
                 break;
             }
             let live: Vec<&Allocation> = self

@@ -14,6 +14,12 @@ use std::sync::Arc;
 
 use ronin_structs::{Job, TaskGroup};
 
+use crate::steps::{Steps, TEXT};
+
+/// Bytes of a job's JSON that are compared in one step: at worst they are small
+/// objects, each of whose members is looked up.
+const COMPARED: usize = 32;
+
 /// How an allocation of `old` must change to run `new`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
@@ -29,21 +35,17 @@ pub enum Change {
 /// version `new`.
 #[must_use]
 pub fn change(old: &Job, new: &Job, group: &str) -> Change {
-    change_of(old, new, group, || placed_alike(old, new))
-}
-
-/// [`change`], where `alike` tells [`placed_alike`].
-fn change_of(old: &Job, new: &Job, group: &str, alike: impl FnOnce() -> bool) -> Change {
     if old.version == new.version {
         return Change::None;
     }
-    let (Some(old_group), Some(new_group)) = (find(old, group), find(new, group)) else {
-        return Change::Destructive;
-    };
-    if alike() && stripped(old_group) == stripped(new_group) {
-        Change::InPlace
-    } else {
-        Change::Destructive
+    let find = |g: &&TaskGroup| g.name == group;
+    let (a, b) = (
+        old.task_groups.iter().flatten().find(find),
+        new.task_groups.iter().flatten().find(find),
+    );
+    match (a, b) {
+        (Some(a), Some(b)) if placed_alike(old, new) && runs_alike(a, b) => Change::InPlace,
+        _ => Change::Destructive,
     }
 }
 
@@ -60,44 +62,122 @@ fn placed_alike(old: &Job, new: &Job) -> bool {
 /// [`change`] for the allocations of a job, one group after the other. What is
 /// compared is compared once for each old job that they share.
 #[derive(Debug, Default)]
-pub(crate) struct Changes {
-    alike: HashMap<*const Job, bool>,
-    /// Of the group at hand.
+pub(crate) struct Changes<'a> {
+    /// The bytes of the new job as JSON, without its groups.
+    outer: usize,
+    olds: HashMap<*const Job, Old<'a>>,
+    /// Those of the group at hand.
+    own: usize,
     group: HashMap<*const Job, Change>,
 }
 
-impl Changes {
-    /// Goes on with another group.
-    pub(crate) fn next_group(&mut self) {
+/// An old job.
+#[derive(Debug)]
+struct Old<'a> {
+    groups: HashMap<&'a str, &'a TaskGroup>,
+    /// [`placed_alike`], once it is asked for.
+    alike: Option<bool>,
+}
+
+impl<'a> Changes<'a> {
+    /// For a new job that has `outer` bytes as JSON without its groups.
+    pub(crate) fn new(outer: usize) -> Self {
+        Self {
+            outer,
+            ..Self::default()
+        }
+    }
+
+    /// Goes on with another group, which has `own` bytes as JSON.
+    pub(crate) fn next_group(&mut self, own: usize) {
         self.group.clear();
+        self.own = own;
     }
 
-    pub(crate) fn of(&mut self, old: &Arc<Job>, new: &Job, group: &str) -> Change {
+    /// How an allocation of `group`, the one at hand, must change from `old`
+    /// to `new`, as far as `steps` allow.
+    pub(crate) fn of(
+        &mut self,
+        old: &'a Arc<Job>,
+        new: &Job,
+        group: &TaskGroup,
+        steps: &mut Steps,
+    ) -> Change {
+        if old.version == new.version {
+            return Change::None;
+        }
         let key = Arc::as_ptr(old);
-        let alike = self.alike.entry(key);
-        *self.group.entry(key).or_insert_with(|| {
-            change_of(old, new, group, || {
-                *alike.or_insert_with(|| placed_alike(old, new))
-            })
-        })
+        if let Some(known) = self.group.get(&key) {
+            return *known;
+        }
+        let known = self.olds.entry(key).or_insert_with(|| {
+            let groups = old.task_groups.iter().flatten().rev();
+            Old {
+                groups: groups
+                    .take_while(|g| steps.charge(2 + g.name.len() / TEXT))
+                    .map(|g| (g.name.as_str(), g))
+                    .collect(),
+                alike: None,
+            }
+        });
+        let alike = known.groups.get(group.name.as_str()).is_some_and(|g| {
+            *known.alike.get_or_insert_with(|| {
+                steps.charge(self.outer / COMPARED) && placed_alike(old, new)
+            }) && steps.charge(self.own / COMPARED)
+                && runs_alike(g, group)
+        });
+        let change = if alike {
+            Change::InPlace
+        } else {
+            Change::Destructive
+        };
+        self.group.insert(key, change);
+        change
     }
 }
 
-fn find<'a>(job: &'a Job, group: &str) -> Option<&'a TaskGroup> {
-    job.task_groups.as_ref()?.iter().find(|g| g.name == group)
-}
-
-/// The group without the fields an in-place update may change.
-fn stripped(group: &TaskGroup) -> TaskGroup {
-    TaskGroup {
-        count: 0,
-        update: None,
-        reschedule_policy: None,
-        migrate: None,
-        scaling: None,
-        meta: None,
-        shutdown_delay: None,
-        services: None,
-        ..group.clone()
-    }
+/// Whether both groups say the same but for what an in-place update may change.
+fn runs_alike(old: &TaskGroup, new: &TaskGroup) -> bool {
+    let TaskGroup {
+        affinities,
+        constraints,
+        consul,
+        count: _,
+        disconnect,
+        ephemeral_disk,
+        has_per_alloc_volumes,
+        max_client_disconnect,
+        max_run_duration,
+        meta: _,
+        migrate: _,
+        name,
+        networks,
+        prevent_reschedule_on_lost,
+        reschedule_policy: _,
+        restart_policy,
+        scaling: _,
+        services: _,
+        shutdown_delay: _,
+        spreads,
+        stop_after_client_disconnect,
+        tasks,
+        update: _,
+        volumes,
+    } = old;
+    *affinities == new.affinities
+        && *constraints == new.constraints
+        && *consul == new.consul
+        && *disconnect == new.disconnect
+        && *ephemeral_disk == new.ephemeral_disk
+        && *has_per_alloc_volumes == new.has_per_alloc_volumes
+        && *max_client_disconnect == new.max_client_disconnect
+        && *max_run_duration == new.max_run_duration
+        && *name == new.name
+        && *networks == new.networks
+        && *prevent_reschedule_on_lost == new.prevent_reschedule_on_lost
+        && *restart_policy == new.restart_policy
+        && *spreads == new.spreads
+        && *stop_after_client_disconnect == new.stop_after_client_disconnect
+        && *tasks == new.tasks
+        && *volumes == new.volumes
 }

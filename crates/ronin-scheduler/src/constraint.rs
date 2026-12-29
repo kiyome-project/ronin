@@ -23,8 +23,9 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use regex::bytes::Regex;
-use ronin_structs::{Constraint, Node, filter};
+use ronin_structs::{Constraint, Job, Node, filter};
 
+use crate::filters::in_datacenters;
 use crate::interp::resolve;
 use crate::steps::{Steps, TEXT};
 use crate::units::quantity;
@@ -68,6 +69,10 @@ pub struct Matcher {
     /// (`semver`?, requirement) → parsed requirement (`None` when it does
     /// not parse), at most [`MAX_PATTERNS`].
     versions: HashMap<(bool, String), Option<VersionReq>>,
+    /// The `Datacenters` of the job at hand.
+    patterns_of_datacenters: Vec<String>,
+    /// Datacenter → whether one of them matches it.
+    datacenters: HashMap<String, bool>,
 }
 
 impl Matcher {
@@ -149,6 +154,27 @@ impl Matcher {
                 items(right).any(|want| have.clone().any(|h| h == want))
             }
             _ => false,
+        }
+    }
+
+    /// Whether `datacenter` is one of `job`'s ([`in_datacenters`]). It is
+    /// matched once, until a job with other patterns comes ([`Self::of_job`]).
+    pub(crate) fn in_datacenters(&mut self, datacenter: &str) -> bool {
+        if let Some(known) = self.datacenters.get(datacenter) {
+            return *known;
+        }
+        let patterns = &self.patterns_of_datacenters;
+        let matches = in_datacenters(patterns, datacenter, &mut self.steps);
+        self.datacenters.insert(datacenter.to_owned(), matches);
+        matches
+    }
+
+    /// Goes on with `job`.
+    pub(crate) fn of_job(&mut self, job: &Job) {
+        let patterns = job.datacenters.as_deref().unwrap_or(&[]);
+        if self.patterns_of_datacenters != patterns {
+            self.patterns_of_datacenters = patterns.to_vec();
+            self.datacenters.clear();
         }
     }
 

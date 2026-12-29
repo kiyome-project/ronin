@@ -22,6 +22,7 @@ use ronin_structs::{Allocation, Deployment, DeploymentState, DesiredUpdates, Job
 use crate::alloc::is_live;
 use crate::classify::{classify, superseded};
 use crate::names::{Indexes, alloc_index, alloc_name};
+use crate::place::JobBytes;
 use crate::reconnect::{Keep, keep};
 use crate::reschedule::{Policy, Reschedule, decide};
 use crate::rollout::{Progress, plan};
@@ -166,13 +167,13 @@ pub fn reconcile<V: ClusterView>(
     let current = deployment.filter(|d| d.job_version == job.version);
     let groups = job.task_groups.as_deref().unwrap_or_default();
     let mut new_deployment = IndexMap::new();
-    let mut changes = Changes::default();
-    for group in groups {
-        let mine: Vec<&Allocation> = allocs
-            .iter()
-            .copied()
-            .filter(|a| a.task_group == group.name)
-            .collect();
+    let bytes = JobBytes::of(job);
+    let mut changes = Changes::new(bytes.outer);
+    let (by_group, gone) = by_group(groups, &allocs);
+    for (group, own) in groups.iter().zip(bytes.groups) {
+        let mine = by_group.get(group.name.as_str());
+        let mine = mine.map_or(&[][..], Vec::as_slice);
+        changes.next_group(own);
         let ctx = GroupCtx {
             job,
             group,
@@ -180,14 +181,12 @@ pub fn reconcile<V: ClusterView>(
             active_current: current.filter(|d| active.is_some_and(|a| a.id == d.id)),
             now,
         };
-        if let Some(state) = ctx.reconcile(view, &mine, &mut out, &mut changes, steps) {
+        if let Some(state) = ctx.reconcile(view, mine, &mut out, &mut changes, steps) {
             new_deployment.insert(group.name.clone(), state);
         }
     }
-    for a in allocs.iter().filter(|a| is_live(a)) {
-        if !groups.iter().any(|g| g.name == a.task_group) {
-            out.stop(a, StopReason::Shrink, false);
-        }
+    for a in gone.iter().filter(|a| is_live(a)) {
+        out.stop(a, StopReason::Shrink, false);
     }
     let tracks = matches!(job.r#type.as_str(), "service" | "");
     let has_active = current.is_some_and(|d| active.is_some_and(|a| a.id == d.id));
@@ -197,6 +196,23 @@ pub fn reconcile<V: ClusterView>(
         });
     }
     out
+}
+
+/// The allocations of each of `groups`, by its name, and those of none.
+pub(crate) fn by_group<'a>(
+    groups: &'a [TaskGroup],
+    allocs: &[&'a Allocation],
+) -> (HashMap<&'a str, Vec<&'a Allocation>>, Vec<&'a Allocation>) {
+    let names = groups.iter().map(|g| (g.name.as_str(), Vec::new()));
+    let mut by_group: HashMap<_, _> = names.collect();
+    let mut gone = Vec::new();
+    for a in allocs {
+        by_group
+            .get_mut(a.task_group.as_str())
+            .unwrap_or(&mut gone)
+            .push(*a);
+    }
+    (by_group, gone)
 }
 
 impl Reconciled {
@@ -284,16 +300,17 @@ struct GroupCtx<'a> {
 impl GroupCtx<'_> {
     /// Reconciles one group into `out`; returns the deployment state the
     /// group needs, if a deployment should track it.
-    fn reconcile<V: ClusterView>(
+    fn reconcile<'a, V: ClusterView>(
         &self,
         view: &V,
-        allocs: &[&Allocation],
+        allocs: &[&'a Allocation],
         out: &mut Reconciled,
-        changes: &mut Changes,
+        changes: &mut Changes<'a>,
         steps: &mut Steps,
     ) -> Option<DeploymentState> {
         let name = &self.group.name;
         out.desired_mut(name);
+        let others = out.stop.len();
         let sets = classify(view, self.group, allocs);
         let replaced = superseded(allocs);
         let mut acc = Acc::default();
@@ -355,7 +372,7 @@ impl GroupCtx<'_> {
         }
 
         let count = usize::try_from(self.group.count).unwrap_or(0);
-        self.shrink(&mut acc.slots, count, out);
+        self.shrink(&mut acc.slots, count, others, out);
         let fill = self.fill(&acc.slots, count, out);
         self.finish(&acc.slots, &acc.canaries, fill, out, changes, steps)
     }
@@ -464,8 +481,9 @@ impl GroupCtx<'_> {
     /// Cuts `slots` to `count`. Slots sharing an index go first (so a
     /// rollout ends with indexes `0..count`), then the highest indexes; at
     /// the same index a planned replacement goes before an allocation of an
-    /// older version, which goes before one of the current version.
-    fn shrink(&self, slots: &mut Vec<Slot<'_>>, count: usize, out: &mut Reconciled) {
+    /// older version, which goes before one of the current version. The first
+    /// `others` stops are those of other groups.
+    fn shrink(&self, slots: &mut Vec<Slot<'_>>, count: usize, others: usize, out: &mut Reconciled) {
         if slots.len() <= count {
             return;
         }
@@ -487,7 +505,8 @@ impl GroupCtx<'_> {
         });
         let excess = slots.len() - count;
         let drop: HashSet<usize> = order.iter().copied().take(excess).collect();
-        let stopped: HashSet<String> = out.stop.iter().map(|s| s.alloc_id.clone()).collect();
+        let own = out.stop.iter().skip(others);
+        let stopped: HashSet<String> = own.map(|s| s.alloc_id.clone()).collect();
         for i in order.into_iter().take(excess) {
             match slots.get(i) {
                 Some(&Slot::Keep(a, _)) if is_live(a) && !stopped.contains(&a.id) => {
@@ -549,19 +568,18 @@ impl GroupCtx<'_> {
 
     /// Emits the kept slots' actions and the rollout; returns the
     /// deployment state when a deployment should track the group.
-    fn finish(
+    fn finish<'a>(
         &self,
-        slots: &[Slot<'_>],
+        slots: &[Slot<'a>],
         canaries: &[&Allocation],
         fill: usize,
         out: &mut Reconciled,
-        changes: &mut Changes,
+        changes: &mut Changes<'a>,
         steps: &mut Steps,
     ) -> Option<DeploymentState> {
         let name = self.group.name.clone();
         let mut old: Vec<&Allocation> = Vec::new();
         let mut in_flight = 0;
-        changes.next_group();
         for slot in slots {
             match *slot {
                 Slot::New(a, why) => {
@@ -577,7 +595,7 @@ impl GroupCtx<'_> {
                     let version = a
                         .job
                         .as_ref()
-                        .map_or(Change::None, |j| changes.of(j, self.job, &name));
+                        .map_or(Change::None, |j| changes.of(j, self.job, self.group, steps));
                     match version {
                         Change::None => {
                             out.desired_mut(&name).ignore += 1;

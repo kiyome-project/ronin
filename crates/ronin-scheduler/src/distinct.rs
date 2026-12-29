@@ -136,7 +136,10 @@ impl Distinct {
             scoped
                 .iter()
                 .flat_map(|(job_level, cs)| cs.iter().flatten().map(move |c| (*job_level, c)))
-                .filter(|(_, c)| matches!(c.operand.as_str(), DISTINCT_HOSTS | DISTINCT_PROPERTY))
+                .filter(|(_, c)| match c.operand.as_str() {
+                    DISTINCT_HOSTS => c.r_target != "false",
+                    operand => operand == DISTINCT_PROPERTY,
+                })
         };
         if constraints().next().is_none() {
             return Self {
@@ -147,7 +150,7 @@ impl Distinct {
         let live = counted(view, job, proposed, steps);
         let scope = |job_level: bool| (!job_level).then_some(group.name.as_str());
         let taken = constraints()
-            .filter(|(_, c)| c.operand == DISTINCT_HOSTS && c.r_target != "false")
+            .filter(|(_, c)| c.operand == DISTINCT_HOSTS)
             .map(|(job_level, _)| job_level)
             .max()
             .map(|job_level| {
@@ -201,7 +204,7 @@ fn in_scope<'a, 's>(
     scope: Option<&'s str>,
     steps: &mut Steps,
 ) -> impl Iterator<Item = &'a str> + use<'a, 's> {
-    let each = COUNT + (live.len() / NEAR).min(FAR);
+    let each = COUNT + (live.len() / NEAR).min(FAR) + scope.map_or(0, str::len) / TEXT;
     let live = if steps.charge(live.len().saturating_mul(each)) {
         live
     } else {

@@ -1098,7 +1098,7 @@ fn select_tracked_reports_the_classes_it_saw() {
     let mut m = AllocMetric::default();
     let placed = select_tracked(
         &v,
-        &mut candidates(&v, &j, &mut ronin_scheduler::steps::Steps::default()),
+        &mut candidates(&v, &j, &mut ronin_scheduler::constraint::Matcher::default()),
         &j,
         g,
         &Planned::default(),
@@ -1119,7 +1119,7 @@ fn select_tracked_reports_the_classes_it_saw() {
     let mut m = AllocMetric::default();
     select_tracked(
         &v,
-        &mut candidates(&v, &j, &mut ronin_scheduler::steps::Steps::default()),
+        &mut candidates(&v, &j, &mut ronin_scheduler::constraint::Matcher::default()),
         &j,
         g,
         &Planned::default(),
