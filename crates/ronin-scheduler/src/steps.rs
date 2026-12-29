@@ -12,7 +12,7 @@
 /// Bytes of text that are read, compared or copied in one step.
 pub(crate) const TEXT: usize = 64;
 /// The steps to look at one allocation.
-pub(crate) const ALLOC: usize = 4;
+pub(crate) const ALLOC: usize = 5;
 
 /// The steps taken, and the most that may be.
 #[derive(Debug, Clone, Copy)]

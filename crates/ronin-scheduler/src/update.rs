@@ -29,35 +29,57 @@ pub enum Change {
 /// version `new`.
 #[must_use]
 pub fn change(old: &Job, new: &Job, group: &str) -> Change {
+    change_of(old, new, group, || placed_alike(old, new))
+}
+
+/// [`change`], where `alike` tells [`placed_alike`].
+fn change_of(old: &Job, new: &Job, group: &str, alike: impl FnOnce() -> bool) -> Change {
     if old.version == new.version {
         return Change::None;
     }
     let (Some(old_group), Some(new_group)) = (find(old, group), find(new, group)) else {
         return Change::Destructive;
     };
-    let placement_same = old.datacenters == new.datacenters
-        && old.node_pool == new.node_pool
-        && old.constraints == new.constraints
-        && old.affinities == new.affinities
-        && old.spreads == new.spreads;
-    if placement_same && stripped(old_group) == stripped(new_group) {
+    if alike() && stripped(old_group) == stripped(new_group) {
         Change::InPlace
     } else {
         Change::Destructive
     }
 }
 
-/// [`change`] for the allocations of one group, compared once for each old
-/// job that they share.
+/// Whether both jobs say the same, outside of their groups, about where
+/// allocations go.
+fn placed_alike(old: &Job, new: &Job) -> bool {
+    old.datacenters == new.datacenters
+        && old.node_pool == new.node_pool
+        && old.constraints == new.constraints
+        && old.affinities == new.affinities
+        && old.spreads == new.spreads
+}
+
+/// [`change`] for the allocations of a job, one group after the other. What is
+/// compared is compared once for each old job that they share.
 #[derive(Debug, Default)]
-pub(crate) struct Changes(HashMap<*const Job, Change>);
+pub(crate) struct Changes {
+    alike: HashMap<*const Job, bool>,
+    /// Of the group at hand.
+    group: HashMap<*const Job, Change>,
+}
 
 impl Changes {
+    /// Goes on with another group.
+    pub(crate) fn next_group(&mut self) {
+        self.group.clear();
+    }
+
     pub(crate) fn of(&mut self, old: &Arc<Job>, new: &Job, group: &str) -> Change {
-        *self
-            .0
-            .entry(Arc::as_ptr(old))
-            .or_insert_with(|| change(old, new, group))
+        let key = Arc::as_ptr(old);
+        let alike = self.alike.entry(key);
+        *self.group.entry(key).or_insert_with(|| {
+            change_of(old, new, group, || {
+                *alike.or_insert_with(|| placed_alike(old, new))
+            })
+        })
     }
 }
 

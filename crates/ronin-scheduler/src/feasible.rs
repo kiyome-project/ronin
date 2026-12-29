@@ -45,7 +45,7 @@ use ronin_structs::{AllocMetric, Constraint, Job, Node, TaskGroup};
 use crate::constraint::{Matcher, constraint_key};
 use crate::distinct::{Distinct, DistinctViolation, Proposed};
 use crate::filters::{
-    in_datacenters, in_pool, job_pool, missing_driver, missing_host_volume, ready,
+    in_datacenters, in_pool, job_pool, missing_driver, missing_host_volume, pattern_steps, ready,
     undetected_driver,
 };
 use crate::interp::is_unique;
@@ -98,7 +98,8 @@ pub enum Filtered {
 
 /// Feasibility checks for one task group of a job. See the module docs.
 #[derive(Debug)]
-pub struct Feasibility<'a> {
+pub struct Feasibility<'a, V> {
+    view: &'a V,
     job: &'a Job,
     group: &'a TaskGroup,
     region: String,
@@ -106,7 +107,11 @@ pub struct Feasibility<'a> {
     class_constraints: Vec<&'a Constraint>,
     /// Constraints on unique node values.
     unique_constraints: Vec<&'a Constraint>,
-    distinct: Distinct,
+    /// The placements already in the plan.
+    proposed: &'a [Proposed<'a>],
+    /// Made for the first node that passes the other checks: it reads all
+    /// allocations of the job.
+    distinct: Option<Distinct>,
     /// The matcher of the delivery, with its steps.
     pub(crate) matcher: &'a mut Matcher,
     /// What each node takes for the group's drivers and volumes and the job's
@@ -120,42 +125,40 @@ pub struct Feasibility<'a> {
     metric: AllocMetric,
 }
 
-impl<'a> Feasibility<'a> {
+impl<'a, V: ClusterView> Feasibility<'a, V> {
     /// Checks for `group` of `job`; `proposed` are the placements already
     /// in the plan.
-    pub fn new<V: ClusterView>(
+    pub fn new(
         view: &'a V,
         job: &'a Job,
         group: &'a TaskGroup,
-        proposed: &[Proposed<'_>],
+        proposed: &'a [Proposed<'a>],
         matcher: &'a mut Matcher,
     ) -> Self {
-        let names = group
-            .tasks
-            .iter()
-            .flatten()
-            .map(|t| &t.driver)
-            .chain(
-                group
-                    .volumes
-                    .iter()
-                    .flatten()
-                    .filter_map(|(_, v)| v.as_ref())
-                    .map(|v| &v.source),
-            )
-            .chain(job.datacenters.iter().flatten());
-        let node_steps = NODE + names.map(|n| 1 + n.len() / TEXT).sum::<usize>();
+        let names = group.tasks.iter().flatten().map(|t| &t.driver).chain(
+            group
+                .volumes
+                .iter()
+                .flatten()
+                .filter_map(|(_, v)| v.as_ref())
+                .map(|v| &v.source),
+        );
+        let node_steps = NODE
+            + names.map(|n| 1 + n.len() / TEXT).sum::<usize>()
+            + pattern_steps(job.datacenters.as_deref().unwrap_or(&[]));
         let constraints = all_constraints(job, group)
             .filter(|c| !matches!(c.operand.as_str(), "distinct_hosts" | "distinct_property"));
         let (unique_constraints, class_constraints) =
             constraints.partition(|c| is_unique(&c.l_target) || is_unique(&c.r_target));
         Self {
+            view,
             job,
             group,
             region: view.region().to_owned(),
             class_constraints,
             unique_constraints,
-            distinct: Distinct::new(view, job, group, proposed, &mut matcher.steps),
+            proposed,
+            distinct: None,
             matcher,
             node_steps,
             classes: Classes::new(),
@@ -187,15 +190,7 @@ impl<'a> Feasibility<'a> {
             return Err(Filtered::Pool);
         }
         // Not a candidate: not counted (module docs).
-        if !in_pool(self.job, node) {
-            return Err(Filtered::Pool);
-        }
-        if !in_datacenters(
-            self.job.datacenters.as_deref().unwrap_or(&[]),
-            &node.datacenter,
-        ) {
-            return Err(Filtered::Datacenter);
-        }
+        self.candidate(node)?;
         self.metric.nodes_evaluated += 1;
         let result = self.run(node);
         if let Err(why) = &result {
@@ -224,7 +219,19 @@ impl<'a> Feasibility<'a> {
     /// `distinct_*` (plan Q28, final review: a briefly unhealthy driver
     /// is not a mismatch). The metric is left alone.
     pub fn admits(&mut self, node: &Node) -> bool {
-        self.visit(node) && self.takes(node, false).is_ok()
+        self.visit(node) && self.candidate(node).is_ok() && self.takes(node, false).is_ok()
+    }
+
+    /// Whether `node` is in the job's pool and datacenters.
+    fn candidate(&self, node: &Node) -> Result<(), Filtered> {
+        if !in_pool(self.job, node) {
+            return Err(Filtered::Pool);
+        }
+        let datacenters = self.job.datacenters.as_deref().unwrap_or(&[]);
+        if !in_datacenters(datacenters, &node.datacenter) {
+            return Err(Filtered::Datacenter);
+        }
+        Ok(())
     }
 
     fn run(&mut self, node: &Node) -> Result<(), Filtered> {
@@ -232,35 +239,25 @@ impl<'a> Feasibility<'a> {
             return Err(Filtered::NotReady);
         }
         self.takes(node, true)?;
-        let distinct = self.distinct.steps(node, &self.region);
-        if !self.matcher.steps.charge(distinct) {
+        let steps = &mut self.matcher.steps;
+        let distinct = self.distinct.get_or_insert_with(|| {
+            Distinct::new(self.view, self.job, self.group, self.proposed, steps)
+        });
+        if !steps.charge(distinct.steps(node, &self.region)) {
             return Err(Filtered::DistinctHosts);
         }
-        self.distinct
-            .allows(node, &self.region)
-            .map_err(|v| match v {
-                DistinctViolation::Hosts => Filtered::DistinctHosts,
-                DistinctViolation::Property(key) => Filtered::DistinctProperty(key),
-            })
+        distinct.allows(node, &self.region).map_err(|v| match v {
+            DistinctViolation::Hosts => Filtered::DistinctHosts,
+            DistinctViolation::Property(key) => Filtered::DistinctProperty(key),
+        })
     }
 
-    /// The checks between readiness and `distinct_*`. `record` (placing)
+    /// The checks between the datacenter and `distinct_*`. `record` (placing)
     /// adds to the metric and the class eligibility and needs drivers
     /// healthy; otherwise detected is enough.
     fn takes(&mut self, node: &Node, record: bool) -> Result<(), Filtered> {
-        if !in_pool(self.job, node) {
-            return Err(Filtered::Pool);
-        }
         if record {
             self.metric.nodes_in_pool += 1;
-        }
-        if !in_datacenters(
-            self.job.datacenters.as_deref().unwrap_or(&[]),
-            &node.datacenter,
-        ) {
-            return Err(Filtered::Datacenter);
-        }
-        if record {
             bump(&mut self.metric.nodes_available, &node.datacenter);
         }
         let driver = if record {

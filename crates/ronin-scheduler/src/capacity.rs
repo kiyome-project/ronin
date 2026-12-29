@@ -8,8 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use indexmap::IndexMap;
-use ronin_structs::{Allocation, NetworkResource, Node};
+use ronin_structs::{AllocatedResources, Allocation, NetworkResource, Node};
 
 use crate::alloc::is_live;
 use crate::steps::ALLOC;
@@ -74,20 +73,38 @@ impl Capacity {
 /// The steps to add up what `allocs` hold.
 pub(crate) fn alloc_steps<'a>(allocs: impl Iterator<Item = &'a Allocation>) -> usize {
     allocs
-        .map(|a| {
-            let tasks = a
-                .allocated_resources
-                .as_ref()
-                .and_then(|r| r.tasks.as_ref());
-            ALLOC + 2 * tasks.map_or(0, IndexMap::len)
-        })
+        .map(|a| ALLOC + a.allocated_resources.as_deref().map_or(0, held_steps))
         .sum()
 }
 
-/// The steps to add up what is on the node `id`; what is hidden is looked up
-/// at each reading.
+/// The steps to add up `held`: 2 for each task, port and device, 1 for a core.
+fn held_steps(held: &AllocatedResources) -> usize {
+    let ports = |networks: &Option<Vec<NetworkResource>>| {
+        let networks = networks.iter().flatten();
+        let ports = networks.flat_map(|n| n.reserved_ports.iter().chain(&n.dynamic_ports));
+        ports.map(Vec::len).sum::<usize>()
+    };
+    let tasks = held.tasks.iter().flatten().map(|(_, task)| {
+        2 + task.as_ref().map_or(0, |t| {
+            let devices = t.devices.iter().flatten();
+            let devices = devices.flat_map(|d| &d.device_i_ds).map(Vec::len);
+            t.cpu.reserved_cores.as_ref().map_or(0, Vec::len)
+                + 2 * (ports(&t.networks) + devices.sum::<usize>())
+        })
+    });
+    let shared = held.shared.ports.as_ref().map_or(0, Vec::len) + ports(&held.shared.networks);
+    2 * shared + tasks.sum::<usize>()
+}
+
+/// The steps to find an allocation of a node: at worst nothing of it is in the
+/// processor's caches.
+const FIND: usize = 11;
+
+/// The steps to find and add up what is on the node `id`; what is hidden is
+/// found, too.
 pub(crate) fn on_node_steps<V: ClusterView>(view: &V, id: &str) -> usize {
-    alloc_steps(view.allocs_by_node(id).map(AsRef::as_ref)) + 3 * ALLOC * view.hidden_by_node(id)
+    let visible = || view.allocs_by_node(id).map(AsRef::as_ref);
+    alloc_steps(visible()) + FIND * visible().count() + (FIND + ALLOC) * view.hidden_by_node(id)
 }
 
 /// The steps to read the capacity of `node`.

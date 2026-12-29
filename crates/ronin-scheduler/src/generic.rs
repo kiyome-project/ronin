@@ -42,7 +42,7 @@ const GENERIC_TYPES: [&str; 3] = ["", "service", "batch"];
 const SYSTEM_TYPES: [&str; 2] = ["system", "sysbatch"];
 
 /// The steps to reconcile one allocation.
-const RECONCILE: usize = 20;
+const RECONCILE: usize = 25;
 
 /// What one run needs.
 #[derive(Debug, Clone)]
@@ -209,20 +209,20 @@ fn reconciled<V: ClusterView>(
         return Err(Unsupported::JobType(unknown.to_owned()));
     }
     // Each group looks for its allocations among all of the job, and compares
-    // itself with the versions that they run.
-    let groups = input
-        .job
-        .and_then(|j| j.task_groups.as_ref())
-        .map_or(0, Vec::len);
-    let allocs = view.allocs_by_job(&eval.namespace, &eval.job_id).count();
-    let sorted = allocs.saturating_mul(RECONCILE + groups / 2);
-    if !matcher
-        .steps
-        .charge(sorted.saturating_add(input.job.map_or(0, job_bytes) / TEXT))
-    {
-        return Err(Unsupported::TooMuchWork {
-            limit: input.params.max_steps,
-        });
+    // itself with the versions that they run. A stopped or gone job only stops
+    // them, once each: that must not fail for what the job costs.
+    if let Some(job) = input.job.filter(|j| !j.stop) {
+        let groups = job.task_groups.as_ref().map_or(0, Vec::len);
+        let allocs = view.allocs_by_job(&eval.namespace, &eval.job_id).count();
+        let sorted = allocs.saturating_mul(RECONCILE + groups / 2);
+        if !matcher
+            .steps
+            .charge(sorted.saturating_add(job_bytes(job) / TEXT))
+        {
+            return Err(Unsupported::TooMuchWork {
+                limit: input.params.max_steps,
+            });
+        }
     }
     let system = SYSTEM_TYPES.contains(&kind);
     let r = if system {
@@ -243,6 +243,7 @@ fn reconciled<V: ClusterView>(
             &eval.job_id,
             input.deployment,
             input.now,
+            &mut matcher.steps,
         )
     };
     Ok((r, system))

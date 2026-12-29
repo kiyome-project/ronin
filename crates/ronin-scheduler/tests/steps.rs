@@ -18,6 +18,7 @@ use kiyome_codec::Value;
 use ronin_scheduler::ask::{Ask, DeviceAsk, PortAsk};
 use ronin_scheduler::capacity::Usage;
 use ronin_scheduler::constraint::Matcher;
+use ronin_scheduler::diff::diff_steps;
 use ronin_scheduler::distinct::Proposed;
 use ronin_scheduler::feasible::{Feasibility, Filtered};
 use ronin_scheduler::fit::Fit;
@@ -31,12 +32,12 @@ use ronin_scheduler::steps::Steps;
 use ronin_scheduler::testing::{MemView, Seeded};
 use ronin_scheduler::{devices, ports};
 use ronin_structs::{
-    Affinity, AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation,
-    Constraint, DriverInfo, Evaluation, Job, NetworkResource, Node, NodeCpuResources, NodeDevice,
-    NodeDeviceResource, NodeDiskResources, NodeMemoryResources, NodeNetworkAddress,
-    NodeNetworkResource, NodeReservedCpuResources, NodeReservedNetworkResources,
-    NodeReservedResources, NodeResources, Port, RequestedDevice, Resources, Spread, SpreadTarget,
-    Task, TaskGroup,
+    Affinity, AllocatedCpuResources, AllocatedDeviceResource, AllocatedPortMapping,
+    AllocatedResources, AllocatedTaskResources, Allocation, Constraint, DriverInfo, Evaluation,
+    Job, NetworkResource, Node, NodeCpuResources, NodeDevice, NodeDeviceResource,
+    NodeDiskResources, NodeMemoryResources, NodeNetworkAddress, NodeNetworkResource,
+    NodeReservedCpuResources, NodeReservedNetworkResources, NodeReservedResources, NodeResources,
+    Port, RequestedDevice, Resources, Spread, SpreadTarget, Task, TaskGroup, UpdateStrategy,
 };
 
 fn c(l: &str, op: &str, r: &str) -> Constraint {
@@ -116,7 +117,7 @@ fn job(count: i64, cpu: i64) -> Job {
 }
 
 /// A live allocation of another job with priority 10 holding `cpu` MHz on
-/// `node`, with one task: 6 steps.
+/// `node`, with one task: 7 steps, and 11 to find it there.
 fn other(id: &str, node: &str, cpu: i64) -> Allocation {
     Allocation {
         id: id.into(),
@@ -402,23 +403,23 @@ fn a_placement_counts_its_parts() {
     assert_eq!(steps(&view(&["n1", "n2"]), &j), one + 3 + 9 + 2 + 10);
     // What is on a node is added up.
     let v = view(&["n1"]).with_alloc(other("a1", "n1", 100));
-    assert_eq!(steps(&v, &j), one + 6);
+    assert_eq!(steps(&v, &j), one + 18);
     let mut three = other("a1", "n1", 100);
     let tasks = three.allocated_resources.as_mut().unwrap();
     let tasks = tasks.tasks.as_mut().unwrap();
     tasks.insert("u".into(), None);
     tasks.insert("v".into(), None);
-    assert_eq!(steps(&view(&["n1"]).with_alloc(three), &j), one + 4 + 6);
-    // The cores held there are read twice.
+    assert_eq!(steps(&view(&["n1"]).with_alloc(three), &j), one + 16 + 6);
+    // The cores held there are read three times.
     let mut core = other("a1", "n1", 0);
     let tasks = core.allocated_resources.as_mut().unwrap();
     let task = tasks.tasks.as_mut().unwrap().get_mut("t").unwrap();
     task.as_mut().unwrap().cpu.reserved_cores = Some(vec![0]);
-    assert_eq!(steps(&view(&["n1"]).with_alloc(core), &j), one + 6 + 2);
+    assert_eq!(steps(&view(&["n1"]).with_alloc(core), &j), one + 18 + 3);
     // The text of a datacenter, as a candidate and when it is looked at.
     let mut far = job(1, 100);
     far.datacenters = Some(vec!["dc1".into(), "e".repeat(128)]);
-    let more = 3 * (json(&far) - text) + 3 + 3;
+    let more = 3 * (json(&far) - text) + 9 + 9;
     assert_eq!(steps(&view(&["n1"]), &far), one + more);
     // The nodes that a rescheduled allocation ran on.
     let mut again = job(1, 100);
@@ -436,11 +437,11 @@ fn a_placement_counts_its_parts() {
         ..other("a1", "gone", 100)
     };
     let v = view(&["n1"]).with_alloc(failed);
-    let more = 3 * (json(&again) - text) + 20 + 1;
+    let more = 3 * (json(&again) - text) + 25 + 1;
     assert_eq!(steps(&v, &again), one + more);
     // A node that has no room is not scored.
     let v = view(&["n1"]).with_alloc(other("a1", "n1", 1000));
-    assert_eq!(steps(&v, &j), one + 6 - 10);
+    assert_eq!(steps(&v, &j), one + 18 - 10);
 }
 
 // req: SCH-001 (the weights of a placement: the class checks of a group are
@@ -479,8 +480,8 @@ fn the_jobs_allocations_count() {
         ..other("", "n1", 100)
     };
     let v = |n: usize| (0..n).fold(view(&["n1"]), |v, i| v.with_alloc(mine(i)));
-    // Nothing to place: 20 for each, and the node as a candidate.
-    assert_eq!(steps(&v(3), &j), json(&j) + 60 + 3);
+    // Nothing to place: 25 for each.
+    assert_eq!(steps(&v(3), &j), json(&j) + 75);
     // Half a step more for each group.
     let mut four = j.clone();
     let groups = four.task_groups.as_mut().unwrap();
@@ -490,9 +491,9 @@ fn the_jobs_allocations_count() {
         empty.name = name.into();
         groups.push(empty);
     }
-    assert_eq!(steps(&v(1), &four), json(&four) + 20 + 2 + 3);
-    // A spread and a distinct constraint read them for each placement, 4 a
-    // piece and constraint; one is placed already the second time.
+    assert_eq!(steps(&v(1), &four), json(&four) + 25 + 2);
+    // A spread and a distinct constraint read them for each placement, 3 a
+    // piece, and count them with those placed already, 8 a piece.
     let plain = steps(&v(1), &j);
     let mut counted = j.clone();
     counted.task_groups.as_mut().unwrap()[0].constraints =
@@ -501,7 +502,7 @@ fn the_jobs_allocations_count() {
     let text = 5 * (json(&counted) - json(&j));
     let more = steps(&v1, &counted) - plain - text;
     // `distinct_hosts` with "false" is off, but reads them.
-    assert_eq!(more, 4 + 8);
+    assert_eq!(more, 3 + 3);
     let mut counted = j.clone();
     counted.spreads = Some(vec![Spread {
         attribute: "${attr.rack}".into(),
@@ -510,7 +511,50 @@ fn the_jobs_allocations_count() {
     }]);
     let text = 5 * (json(&counted) - json(&j));
     let more = steps(&v1, &counted) - plain - text;
-    assert_eq!(more, 4 + 8 + 2 * 3, "and to score the node with it");
+    assert_eq!(
+        more,
+        3 + 8 + 3 + 16 + 2 * 3,
+        "and to score the node with it"
+    );
+}
+
+// req: SCH-001 (the ports and devices that are held on a node are read, also
+// where nothing has room)
+#[test]
+fn what_allocations_hold_counts() {
+    let network = |reserved: usize, dynamic: usize| {
+        let ports = |n| Some(vec![Port::default(); n]);
+        Some(vec![NetworkResource {
+            reserved_ports: ports(reserved),
+            dynamic_ports: ports(dynamic),
+            ..Default::default()
+        }])
+    };
+    let j = job(1, 100);
+    let of = |hold: &dyn Fn(&mut AllocatedResources)| {
+        let mut full = other("a1", "n1", 1000);
+        hold(full.allocated_resources.as_mut().unwrap());
+        steps(&view(&["n1"]).with_alloc(full), &j)
+    };
+    let task = |held: &mut AllocatedResources, of: &dyn Fn(&mut AllocatedTaskResources)| {
+        of(held.tasks.as_mut().unwrap()["t"].as_mut().unwrap());
+    };
+    let none = of(&|_| {});
+    let shared = of(&|r| r.shared.ports = Some(vec![AllocatedPortMapping::default(); 5]));
+    assert_eq!(shared - none, 10);
+    let shared = of(&|r| r.shared.networks = network(1, 2));
+    assert_eq!(shared - none, 6);
+    let ports = of(&|r| task(r, &|t| t.networks = network(3, 4)));
+    assert_eq!(ports - none, 14);
+    let devices = of(&|r| {
+        task(r, &|t| {
+            t.devices = Some(vec![AllocatedDeviceResource {
+                device_i_ds: Some(vec!["d".into(); 6]),
+                ..Default::default()
+            }]);
+        });
+    });
+    assert_eq!(devices - none, 12);
 }
 
 // req: SCH-001 (an allocation that the plan stops is read with its node, too)
@@ -530,7 +574,7 @@ fn stopped_allocations_of_a_node_count() {
     };
     let replaced = steps(&view(&["n1"]).with_alloc(mine("running")), &j);
     let placed = steps(&view(&["n1"]), &j);
-    assert_eq!(replaced - placed, 20 + 12);
+    assert_eq!(replaced - placed, 25 + 16);
 }
 
 // req: SCH-001 (the weights of a system job)
@@ -542,7 +586,7 @@ fn a_system_jobs_nodes_count() {
     let two = steps(&view(&["n1", "n2"]), &j);
     // Once to see which nodes take it, once to place it there; the class once
     // each time.
-    assert_eq!(two - one, 9 + 2 * json(&j) + 50 + 3 + 9 + 2 + 10);
+    assert_eq!(two - one, 9 + 2 * json(&j) + 50 + 9 + 2 + 10);
 }
 
 // req: SCH-001, SCH-002 (the weights of a node)
@@ -565,7 +609,7 @@ fn a_node_counts_what_is_read_of_it() {
     n.node_class = "c".repeat(64);
     let mut two = j.clone();
     two.datacenters = Some(vec!["e".repeat(128), "*".into()]);
-    assert_eq!(used(&two, &n, &g), (Ok(()), ok + 1 + 2 + 31));
+    assert_eq!(used(&two, &n, &g), (Ok(()), ok + 9 + 31));
     // A node that is not ready.
     let mut n = node("n1");
     n.status = "down".into();
@@ -614,8 +658,42 @@ fn a_distinct_property_counts() {
         ..other("a1", "n1", 1)
     });
     let mut matcher = Matcher::default();
-    Feasibility::new(&v, &j, &g, &taken, &mut matcher);
-    assert_eq!(matcher.steps.used(), 10);
+    let mut f = Feasibility::new(&v, &j, &g, &taken, &mut matcher);
+    for _ in 0..2 {
+        f.check(&node("n1")).unwrap();
+    }
+    assert_eq!(matcher.steps.used(), 29 + 3 + 8 + 10 + 21);
+}
+
+// req: SCH-001 (the more allocations a constraint counts, the longer each takes)
+#[test]
+fn many_counted_allocations_count_more() {
+    let v = view(&["n1"]);
+    let mut g = group(1, 1);
+    g.constraints = Some(vec![c("${attr.rack}", "distinct_property", "1000000")]);
+    let j = job(1, 1);
+    let of = |n: usize| {
+        let placed = Proposed {
+            node_id: "n1",
+            task_group: "g",
+        };
+        let proposed = vec![placed; n];
+        let mut matcher = Matcher::default();
+        let mut f = Feasibility::new(&v, &j, &g, &proposed, &mut matcher);
+        f.check(&node("n1")).unwrap();
+        matcher.steps.used()
+    };
+    let none = of(0);
+    for (n, each) in [
+        (1, 8),
+        (7999, 8),
+        (8000, 9),
+        (71_999, 16),
+        (72_000, 17),
+        (80_000, 17),
+    ] {
+        assert_eq!(of(n) - none, n as u64 * each, "{n}");
+    }
 }
 
 // req: SCH-001, SCH-002 (the weights of a check)
@@ -633,8 +711,21 @@ fn a_check_counts_its_texts() {
     for op in ["set_contains", "set_contains_all", "set_contains_any"] {
         assert_eq!(of(op, &x(80), &x(100)), 1 + 2 + 200, "{op}");
     }
-    assert_eq!(of("version", &x(768), ">= 1"), 1 + 12 + 4);
-    assert_eq!(of("semver", &x(768), ">= 1"), 1 + 12);
+    assert_eq!(of("version", &x(768), ">= 1"), 1 + 12 + 4 + 48);
+    assert_eq!(of("semver", &x(768), ">= 1"), 1 + 12 + 48);
+    // A requirement is parsed once, but one behind the first 100 at each use.
+    for (op, product) in [("version", 3 * 300 / 768), ("semver", 0)] {
+        let mut m = Matcher::default();
+        for i in 0..=100 {
+            let requirement = format!("{:0300}", 1000 + i);
+            m.compare(op, Some("1.2"), Some(&requirement));
+        }
+        for (requirement, parsed) in [(1000, 0), (1100, 50)] {
+            let before = m.steps.used();
+            m.compare(op, Some("1.2"), Some(&format!("{requirement:0300}")));
+            assert_eq!(m.steps.used() - before, 1 + 4 + product + parsed, "{op}");
+        }
+    }
     // The targets themselves, then the values.
     let mut m = Matcher::default();
     m.matches(&c(&x(640), "=", &x(64)), &node("n1"), "global");
@@ -935,9 +1026,9 @@ fn preemption_counts_its_rounds() {
         cores: BTreeSet::from([0, 1]),
         ..Default::default()
     };
-    // The cores of the node and those reserved, the three allocations of 6
+    // The cores of the node and those reserved, the three allocations of 7
     // steps three times, and the cores of the plan.
-    let round = 2 + 3 * 18 + 2;
+    let round = 2 + 3 * 21 + 2;
     let of = |cpu: i64, limit: u64| {
         let ask = Ask {
             cpu_mhz: cpu,
@@ -976,9 +1067,144 @@ fn preempting_counts_in_an_evaluation() {
     above.priority = 80;
     // The same work until the node has no room, then the allocation is read
     // again, the rounds of `victims`, and the node ranked once more.
-    let round = 1 + 3 * 6;
+    let round = 1 + 3 * 7;
     let more = steps(&v, &above) - steps(&v, &j);
-    let rest = 6 + 2 + 10;
+    let rest = 18 + 2 + 10;
     assert_eq!((more - rest) % round, 0, "{more}");
     assert!(more > rest + round);
+}
+
+/// `n` allocations of the group `g` of version 0 of `j`, all on the node n1.
+fn running(v: MemView, j: &Job, n: usize) -> MemView {
+    let old = Arc::new(Job {
+        version: 0,
+        ..j.clone()
+    });
+    (0..n).fold(v, |v, i| {
+        v.with_alloc(Allocation {
+            name: format!("web.g[{i}]"),
+            job_id: "web".into(),
+            task_group: "g".into(),
+            job: Some(Arc::clone(&old)),
+            ..other(&format!("mine-{i}"), "n1", 1)
+        })
+    })
+}
+
+// req: SCH-001 (what stops a job costs no steps, whatever the job asks for: it
+// could not be stopped otherwise)
+#[test]
+fn a_job_can_be_stopped_whatever_it_costs() {
+    for kind in ["service", "batch", "system", "sysbatch"] {
+        let mut j = costly_job();
+        j.r#type = kind.into();
+        j.datacenters = Some((0..100).map(|i| format!("dc{i}*")).collect());
+        let v = running(view(&["n1", "n2"]), &j, 3);
+        assert!(
+            run_with(&v, &j, 5, &mut Matcher::default()).is_err(),
+            "{kind}"
+        );
+        j.stop = true;
+        // As a system job's stop runs, and without the job.
+        for (eval, job) in [(kind, Some(&j)), ("service", Some(&j)), (kind, None)] {
+            let mut matcher = Matcher::default();
+            let (plan, _) = run_eval(&v, eval, job, 0, &mut matcher).unwrap();
+            assert_eq!(plan.stop.len(), 3, "{kind}");
+            assert_eq!(matcher.steps.used(), 0, "{kind}");
+        }
+    }
+}
+
+// req: SCH-001 (an evaluation that places nothing does not look for nodes, nor
+// at what only a placement needs)
+#[test]
+fn what_places_nothing_looks_for_no_node() {
+    // As many as wanted run already: the reconciler's steps are all.
+    let mut j = job(3, 100);
+    j.constraints = Some(vec![c("${attr.long}", "distinct_property", "9")]);
+    let v = running(view(&["n1", "n2"]), &j, 3);
+    assert_eq!(steps(&v, &j), json(&j) + 3 * 25);
+    // Fewer are wanted.
+    j.task_groups.as_mut().unwrap()[0].count = 1;
+    assert_eq!(steps(&v, &j), json(&j) + 3 * 25);
+    // A system job looks at each node, but no one takes an allocation.
+    let mut j = job(1, 100);
+    j.r#type = "system".into();
+    let idle = |id: &str| Node {
+        scheduling_eligibility: "ineligible".into(),
+        ..node(id)
+    };
+    let v = MemView::new("global")
+        .with_node(idle("n1"))
+        .with_node(idle("n2"));
+    let v = running(v, &j, 1);
+    let plain = steps(&v, &j) - 2 * json(&j);
+    j.constraints = Some(vec![c("${attr.long}", "distinct_property", "9")]);
+    assert_eq!(steps(&v, &j) - 2 * json(&j), plain);
+}
+
+// req: SCH-001 (the distinct constraints of a system job count the job's
+// allocations for each of its groups)
+#[test]
+fn a_system_jobs_distinct_constraints_count() {
+    let of = |constraints: usize, allocs: usize| {
+        let mut j = job(1, 100);
+        j.r#type = "system".into();
+        j.constraints = Some(vec![
+            c("${attr.rack}", "distinct_property", "9");
+            constraints
+        ]);
+        // n2 is refused, so nothing is placed.
+        let v = running(view(&["n1", "n2"]), &j, allocs);
+        steps(&v, &j)
+    };
+    let per_alloc = |constraints| (of(constraints, 110) - of(constraints, 10)) / 100;
+    assert!(per_alloc(1000) >= per_alloc(1) + 999);
+}
+
+// req: SCH-001 (the canaries that a job asks for count before they are made:
+// nothing limits their number)
+#[test]
+fn canaries_count() {
+    let mut j = job(1, 100);
+    j.version = 1;
+    j.task_groups.as_mut().unwrap()[0].tasks.as_mut().unwrap()[0].driver = "exec".into();
+    let mut asks = |canary| {
+        j.update = UpdateStrategy {
+            max_parallel: 1,
+            canary,
+            ..Default::default()
+        };
+        let mut old = j.clone();
+        old.task_groups.as_mut().unwrap()[0].tasks.as_mut().unwrap()[0].driver = "docker".into();
+        let v = running(view(&["n1"]), &old, 1);
+        let mut matcher = Matcher::default();
+        let r = run_with(&v, &j, 1_000_000, &mut matcher);
+        r.map(|(plan, outcome)| (plan.place.len(), outcome.queued["g"], matcher.steps.used()))
+    };
+    // No node has the driver, so only the first one looks for a place.
+    let (_, one, few) = asks(1).unwrap();
+    let (_, two, more) = asks(2).unwrap();
+    assert_eq!((one, two), (1, 2));
+    assert_eq!(more - few, 500 + 5);
+    assert!(asks(i64::MAX).is_err());
+}
+
+// req: SCH-006 (a diff counts each byte of a job at each level around it)
+#[test]
+fn a_diff_counts_the_levels_of_a_job() {
+    let of = |name: &str, group: &str| {
+        let mut j = job(1, 100);
+        j.name = name.into();
+        j.task_groups.as_mut().unwrap()[0].name = group.into();
+        diff_steps(&j)
+    };
+    let plain = of("", "");
+    assert!(plain > 0);
+    assert_eq!(of(&"n".repeat(300), "") - plain, 100);
+    // What is quoted is no level, and the escapes count.
+    assert_eq!(of(&r#"{["\"#.repeat(50), "") - plain, 100);
+    assert_eq!(of(&r#""]}\"#.repeat(50), "") - plain, 100);
+    // Inside the job, its list of groups, and the group.
+    assert_eq!(of("", &"g".repeat(300)) - plain, 300);
 }

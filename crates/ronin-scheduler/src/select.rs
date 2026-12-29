@@ -54,9 +54,9 @@ use crate::alloc::is_live;
 use crate::ask::Ask;
 use crate::capacity::{Capacity, Usage, capacity_steps, on_node_steps};
 use crate::constraint::Matcher;
-use crate::distinct::{Planned, Proposed, count_values};
+use crate::distinct::{Planned, Proposed, count_values, counted};
 use crate::feasible::{Classes, Feasibility};
-use crate::filters::{in_datacenters, in_pool};
+use crate::filters::{in_datacenters, in_pool, pattern_steps};
 use crate::fit::fit;
 use crate::preempt::{Cost, cost, victims};
 use crate::random::{Random, draw};
@@ -270,8 +270,7 @@ pub fn candidates<'v, V: ClusterView>(
     steps: &mut Steps,
 ) -> Vec<&'v Arc<Node>> {
     let datacenters = job.datacenters.as_deref().unwrap_or(&[]);
-    let names = datacenters.iter().map(|d| 1 + d.len() / TEXT);
-    let each = 2 + names.sum::<usize>();
+    let each = 2 + pattern_steps(datacenters);
     view.nodes()
         .take_while(|n| {
             let compared = datacenters.len().saturating_mul(n.datacenter.len() / TEXT);
@@ -575,12 +574,17 @@ impl<'a> Spreads<'a> {
             .flatten()
             .map(|s| (s, Some(group.name.as_str())));
         let scoped: Vec<_> = job_spreads.chain(group_spreads).collect();
+        let live = if scoped.is_empty() {
+            Vec::new()
+        } else {
+            counted(view, job, proposed, steps)
+        };
         let job_total: i64 = job.task_groups.iter().flatten().map(|g| g.count).sum();
         Self {
             list: scoped.iter().map(|(s, _)| *s).collect(),
             counts: scoped
                 .iter()
-                .map(|(s, scope)| spread_counts(view, job, proposed, s, *scope, steps))
+                .map(|(s, scope)| count_values(view, &s.attribute, &live, *scope, steps))
                 .collect(),
             totals: scoped
                 .iter()
@@ -655,30 +659,6 @@ fn previous_nodes(previous: Option<&Allocation>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// Attribute value → the live and proposed allocations of the job, or of
-/// its group `scope`, with that value.
-fn spread_counts<V: ClusterView>(
-    view: &V,
-    job: &Job,
-    proposed: &[Proposed<'_>],
-    spread: &ronin_structs::Spread,
-    scope: Option<&str>,
-    steps: &mut Steps,
-) -> HashMap<String, usize> {
-    let in_scope = |group: &str| scope.is_none_or(|g| g == group);
-    let nodes = view
-        .allocs_by_job(&job.namespace, &job.id)
-        .filter(|a| is_live(a) && in_scope(&a.task_group))
-        .map(|a| a.node_id.as_str())
-        .chain(
-            proposed
-                .iter()
-                .filter(|p| in_scope(p.task_group))
-                .map(|p| p.node_id),
-        );
-    count_values(view, &spread.attribute, nodes, steps)
 }
 
 /// Adds the feasibility work of one selection to `into`; the pool, its

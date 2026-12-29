@@ -30,7 +30,9 @@ use crate::constraint::Matcher;
 use crate::feasible::Feasibility;
 use crate::filters::ready;
 use crate::names::alloc_name;
+use crate::place::job_bytes;
 use crate::reconcile::{Delayed, Place, Reconciled, StopReason};
+use crate::steps::TEXT;
 use crate::update::{Change, Changes};
 use crate::view::ClusterView;
 
@@ -58,6 +60,8 @@ pub fn reconcile_system<V: ClusterView>(
         return out;
     };
     let groups = job.task_groups.as_deref().unwrap_or_default();
+    let job_steps = job_bytes(job) / TEXT;
+    let mut changes = Changes::default();
     for group in groups {
         let mine: Vec<&Allocation> = allocs
             .iter()
@@ -70,13 +74,17 @@ pub fn reconcile_system<V: ClusterView>(
             }
             continue;
         }
+        // Its constraints are read for each group.
+        if !matcher.steps.charge(job_steps) {
+            break;
+        }
         GroupRun {
             job,
             group,
             sysbatch,
             now,
         }
-        .reconcile(view, &mine, &mut out, matcher);
+        .reconcile(view, &mine, &mut out, &mut changes, matcher);
     }
     for a in allocs.iter().filter(|a| is_live(a)) {
         if !groups.iter().any(|g| g.name == a.task_group) {
@@ -87,10 +95,10 @@ pub fn reconcile_system<V: ClusterView>(
 }
 
 /// What [`GroupRun::keep`] needs to know of the others.
-struct Kept<'a> {
+struct Kept<'a, 'c> {
     disconnecting: HashSet<&'a str>,
     reconnecting: HashSet<&'a str>,
-    changes: Changes,
+    changes: &'c mut Changes,
 }
 
 struct GroupRun<'a> {
@@ -106,8 +114,10 @@ impl GroupRun<'_> {
         view: &V,
         mine: &[&'a Allocation],
         out: &mut Reconciled,
+        changes: &mut Changes,
         matcher: &mut Matcher,
     ) {
+        changes.next_group();
         let name = &self.group.name;
         let sets = classify(view, self.group, mine);
         for a in &sets.lost {
@@ -129,7 +139,7 @@ impl GroupRun<'_> {
         let mut kept = Kept {
             disconnecting: ids(&sets.disconnecting),
             reconnecting: ids(&sets.reconnecting),
-            changes: Changes::default(),
+            changes,
         };
         let mut destructive = Vec::new();
         for (node_id, list) in &mut held {
@@ -196,7 +206,7 @@ impl GroupRun<'_> {
     fn keep<'a>(
         &self,
         alloc: &'a Allocation,
-        kept: &mut Kept<'_>,
+        kept: &mut Kept<'_, '_>,
         takes_new: bool,
         out: &mut Reconciled,
         destructive: &mut Vec<&'a Allocation>,

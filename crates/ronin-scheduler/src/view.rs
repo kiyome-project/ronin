@@ -20,6 +20,10 @@ pub trait ClusterView {
     fn hidden_by_node(&self, _node_id: &str) -> usize {
         0
     }
+    /// How many allocations the view leaves out in all.
+    fn hidden(&self) -> usize {
+        0
+    }
     /// The allocations of job `job_id` in `namespace`, terminal ones
     /// included.
     fn allocs_by_job(

@@ -27,6 +27,15 @@ use crate::view::ClusterView;
 const DISTINCT_HOSTS: &str = "distinct_hosts";
 const DISTINCT_PROPERTY: &str = "distinct_property";
 
+/// The steps to read an allocation of the job, and those to count it for a
+/// constraint or a spread.
+const READ: usize = 3;
+const COUNT: usize = 8;
+/// It takes a step more for each so many of them, up to [`FAR`]: the fewer of
+/// their nodes are in the processor's caches.
+const NEAR: usize = 8000;
+const FAR: usize = 9;
+
 /// A placement already in the plan for this job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Proposed<'a> {
@@ -36,15 +45,27 @@ pub struct Proposed<'a> {
     pub task_group: &'a str,
 }
 
-/// How many constraints and spreads of `group` count the job's allocations.
-pub(crate) fn counting(job: &Job, group: &TaskGroup) -> usize {
-    let spreads = [&job.spreads, &group.spreads];
-    let distinct = [&job.constraints, &group.constraints]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|c| matches!(c.operand.as_str(), DISTINCT_HOSTS | DISTINCT_PROPERTY));
-    distinct.count() + spreads.into_iter().flatten().flatten().count()
+/// An allocation of the job: its node and its group.
+pub(crate) type Counted<'a> = (&'a str, &'a str);
+
+/// The live allocations of `job` and the placements `proposed`, as far as
+/// `steps` allow.
+pub(crate) fn counted<'a, V: ClusterView>(
+    view: &'a V,
+    job: &Job,
+    proposed: &[Proposed<'a>],
+    steps: &mut Steps,
+) -> Vec<Counted<'a>> {
+    // Those that the view leaves out are read, too.
+    if !steps.charge(view.hidden().saturating_mul(READ)) {
+        return Vec::new();
+    }
+    view.allocs_by_job(&job.namespace, &job.id)
+        .take_while(|_| steps.charge(READ))
+        .filter(|a| is_live(a))
+        .map(|a| (a.node_id.as_str(), a.task_group.as_str()))
+        .chain(proposed.iter().map(|p| (p.node_id, p.task_group)))
+        .collect()
 }
 
 /// What the plan holds so far, for the placements after it.
@@ -123,26 +144,20 @@ impl Distinct {
                 properties: Vec::new(),
             };
         }
-        let live: Vec<(&str, &str)> = view
-            .allocs_by_job(&job.namespace, &job.id)
-            .filter(|a| is_live(a))
-            .map(|a| (a.node_id.as_str(), a.task_group.as_str()))
-            .chain(proposed.iter().map(|p| (p.node_id, p.task_group)))
-            .collect();
-        // (node, group) pairs counted by a constraint at `job_level`.
-        let counted = |job_level: bool| {
-            live.iter()
-                .filter(move |(_, g)| job_level || *g == group.name)
-                .map(|(n, _)| *n)
-        };
+        let live = counted(view, job, proposed, steps);
+        let scope = |job_level: bool| (!job_level).then_some(group.name.as_str());
         let taken = constraints()
             .filter(|(_, c)| c.operand == DISTINCT_HOSTS && c.r_target != "false")
             .map(|(job_level, _)| job_level)
             .max()
-            .map(|job_level| counted(job_level).map(str::to_owned).collect());
+            .map(|job_level| {
+                in_scope(&live, scope(job_level), steps)
+                    .map(str::to_owned)
+                    .collect()
+            });
         let properties = constraints()
             .filter(|(_, c)| c.operand == DISTINCT_PROPERTY)
-            .map(|(job_level, c)| property(view, c, counted(job_level), steps))
+            .map(|(job_level, c)| property(view, c, &live, scope(job_level), steps))
             .collect();
         Self { taken, properties }
     }
@@ -179,30 +194,57 @@ impl Distinct {
     }
 }
 
-/// The values of `attribute` → how many of `nodes` have them, as far as
-/// `steps` allow: a node may be there often, and its value may be long.
-pub(crate) fn count_values<'a, V: ClusterView>(
+/// The nodes of the allocations among `live` that are in the group `scope`, if
+/// that is given; none when the `steps` do not allow to count them.
+fn in_scope<'a, 's>(
+    live: &'s [Counted<'a>],
+    scope: Option<&'s str>,
+    steps: &mut Steps,
+) -> impl Iterator<Item = &'a str> + use<'a, 's> {
+    let each = COUNT + (live.len() / NEAR).min(FAR);
+    let live = if steps.charge(live.len().saturating_mul(each)) {
+        live
+    } else {
+        &[]
+    };
+    live.iter()
+        .filter(move |(_, group)| scope.is_none_or(|g| g == *group))
+        .map(|(node, _)| *node)
+}
+
+/// The values of `attribute` → how many of the allocations `live` in `scope`
+/// ([`in_scope`]) are on a node with it, as far as `steps` allow: a node may be
+/// there often, and its value may be long.
+pub(crate) fn count_values<V: ClusterView>(
     view: &V,
     attribute: &str,
-    nodes: impl Iterator<Item = &'a str>,
+    live: &[Counted<'_>],
+    scope: Option<&str>,
     steps: &mut Steps,
 ) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
-    for node in nodes.filter_map(|id| view.node(id)) {
+    for node in in_scope(live, scope, steps).filter_map(|id| view.node(id)) {
         if let Some(v) = resolve(attribute, node, view.region()) {
             if !steps.charge((attribute.len() + v.len()) / TEXT) {
                 break;
             }
-            *counts.entry(v.into_owned()).or_insert(0) += 1;
+            // Most are there already, and need no copy.
+            match counts.get_mut(v.as_ref()) {
+                Some(n) => *n += 1,
+                None => {
+                    counts.insert(v.into_owned(), 1);
+                }
+            }
         }
     }
     counts
 }
 
-fn property<'a, V: ClusterView>(
+fn property<V: ClusterView>(
     view: &V,
     c: &Constraint,
-    nodes: impl Iterator<Item = &'a str>,
+    live: &[Counted<'_>],
+    scope: Option<&str>,
     steps: &mut Steps,
 ) -> Property {
     let limit = if c.r_target.is_empty() {
@@ -214,6 +256,6 @@ fn property<'a, V: ClusterView>(
         key: constraint_key(c),
         attribute: c.l_target.clone(),
         limit,
-        counts: count_values(view, &c.l_target, nodes, steps),
+        counts: count_values(view, &c.l_target, live, scope, steps),
     }
 }

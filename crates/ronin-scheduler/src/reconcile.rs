@@ -25,8 +25,13 @@ use crate::names::{Indexes, alloc_index, alloc_name};
 use crate::reconnect::{Keep, keep};
 use crate::reschedule::{Policy, Reschedule, decide};
 use crate::rollout::{Progress, plan};
+use crate::steps::Steps;
 use crate::update::{Change, Changes};
 use crate::view::ClusterView;
+
+/// The steps to ask for a canary, without its names. Nothing limits their
+/// number, and all are held until they are placed: so they take less than 1 GB.
+const CANARY: usize = 500;
 
 /// An allocation to place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,7 +131,7 @@ pub(crate) const DEPLOYMENT_TERMINAL: [&str; 3] = ["successful", "failed", "canc
 
 /// Reconciles job `job_id` in `namespace` (`job` is `None` once purged)
 /// with its allocations, given its latest `deployment`, at `now` (Unix
-/// nanoseconds).
+/// nanoseconds), as far as `steps` allow.
 pub fn reconcile<V: ClusterView>(
     view: &V,
     job: Option<&Job>,
@@ -134,6 +139,7 @@ pub fn reconcile<V: ClusterView>(
     job_id: &str,
     deployment: Option<&Deployment>,
     now: i64,
+    steps: &mut Steps,
 ) -> Reconciled {
     let mut out = Reconciled::default();
     let allocs: Vec<&Allocation> = view
@@ -160,6 +166,7 @@ pub fn reconcile<V: ClusterView>(
     let current = deployment.filter(|d| d.job_version == job.version);
     let groups = job.task_groups.as_deref().unwrap_or_default();
     let mut new_deployment = IndexMap::new();
+    let mut changes = Changes::default();
     for group in groups {
         let mine: Vec<&Allocation> = allocs
             .iter()
@@ -173,7 +180,7 @@ pub fn reconcile<V: ClusterView>(
             active_current: current.filter(|d| active.is_some_and(|a| a.id == d.id)),
             now,
         };
-        if let Some(state) = ctx.reconcile(view, &mine, &mut out) {
+        if let Some(state) = ctx.reconcile(view, &mine, &mut out, &mut changes, steps) {
             new_deployment.insert(group.name.clone(), state);
         }
     }
@@ -282,6 +289,8 @@ impl GroupCtx<'_> {
         view: &V,
         allocs: &[&Allocation],
         out: &mut Reconciled,
+        changes: &mut Changes,
+        steps: &mut Steps,
     ) -> Option<DeploymentState> {
         let name = &self.group.name;
         out.desired_mut(name);
@@ -348,7 +357,7 @@ impl GroupCtx<'_> {
         let count = usize::try_from(self.group.count).unwrap_or(0);
         self.shrink(&mut acc.slots, count, out);
         let fill = self.fill(&acc.slots, count, out);
-        self.finish(&acc.slots, &acc.canaries, fill, out)
+        self.finish(&acc.slots, &acc.canaries, fill, out, changes, steps)
     }
 
     /// Settles reconnect pairs: the kept one reconnects, the other stops.
@@ -546,11 +555,13 @@ impl GroupCtx<'_> {
         canaries: &[&Allocation],
         fill: usize,
         out: &mut Reconciled,
+        changes: &mut Changes,
+        steps: &mut Steps,
     ) -> Option<DeploymentState> {
         let name = self.group.name.clone();
         let mut old: Vec<&Allocation> = Vec::new();
         let mut in_flight = 0;
-        let mut changes = Changes::default();
+        changes.next_group();
         for slot in slots {
             match *slot {
                 Slot::New(a, why) => {
@@ -621,7 +632,11 @@ impl GroupCtx<'_> {
             }
         }
         let mut taken = Indexes::of(canaries.iter().map(|a| a.name.as_str()));
+        let names = self.job.id.len() + 2 * name.len();
         for _ in 0..rollout.canaries {
+            if !steps.charge(CANARY + names) {
+                break;
+            }
             out.place.push(self.place(taken.claim(), true, None, false));
             out.desired_mut(&name).canary += 1;
         }

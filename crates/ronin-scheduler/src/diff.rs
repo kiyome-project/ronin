@@ -85,6 +85,9 @@ pub const FORCES_DESTROY: &str = "forces destroy";
 /// Annotation: the change replaces allocations.
 pub const FORCES_REPLACE: &str = "forces create/destroy update";
 
+/// Bytes of a job that one of its levels reads and copies in one step.
+const DIFF_BYTES: usize = 3;
+
 /// One `DesiredTGUpdates` count.
 type Count = fn(&DesiredUpdates) -> u64;
 
@@ -220,6 +223,27 @@ pub fn job_diff_within(
 #[must_use]
 pub fn same_job(old: &Job, new: &Job) -> bool {
     job_diff_within(Some(old), new, None, 0).is_some_and(|d| d.r#type == DIFF_NONE)
+}
+
+/// The steps ([`crate::steps`]) to compare `job` and to make its side of a diff:
+/// each level of a job reads and copies the text of all inside it.
+#[must_use]
+pub fn diff_steps(job: &Job) -> usize {
+    let json = serde_json::to_vec(job).unwrap_or_default();
+    let (mut levels, mut quoted, mut escaped) = (0_usize, false, false);
+    let mut bytes = 0_usize;
+    for b in json {
+        bytes = bytes.saturating_add(levels);
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'"' => quoted = !quoted,
+            b'{' | b'[' if !quoted => levels += 1,
+            b'}' | b']' if !quoted => levels = levels.saturating_sub(1),
+            _ => {}
+        }
+    }
+    bytes / DIFF_BYTES
 }
 
 fn diff_in(

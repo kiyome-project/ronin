@@ -70,6 +70,10 @@ impl<V: ClusterView> ClusterView for Overlay<'_, V> {
         allocs.filter(|a| !self.visible(a)).count()
     }
 
+    fn hidden(&self) -> usize {
+        self.stopped.len()
+    }
+
     fn allocs_by_job(
         &self,
         namespace: &str,

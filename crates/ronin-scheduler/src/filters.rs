@@ -10,6 +10,8 @@ const NODE_ELIGIBLE: &str = "eligible";
 const DEFAULT_POOL: &str = "default";
 const ALL_POOL: &str = "all";
 const VOLUME_HOST: &str = "host";
+/// Bytes of a datacenter pattern that are matched in one step.
+const PATTERN: usize = 16;
 
 /// Whether the node takes new work: ready, eligible and not draining.
 #[must_use]
@@ -45,20 +47,21 @@ pub fn in_datacenters(patterns: &[String], datacenter: &str) -> bool {
     patterns.is_empty() || patterns.iter().any(|p| glob(p, datacenter))
 }
 
+/// The steps to match `patterns` with a short text ([`in_datacenters`]).
+pub(crate) fn pattern_steps(patterns: &[String]) -> usize {
+    patterns.iter().map(|p| 1 + p.len() / PATTERN).sum()
+}
+
 /// `*`-only glob match.
 fn glob(pattern: &str, text: &str) -> bool {
-    let mut parts = pattern.split('*');
-    // `split` yields at least one part.
-    let first = parts.next().unwrap_or_default();
+    let Some((first, others)) = pattern.split_once('*') else {
+        return pattern == text;
+    };
     let Some(mut rest) = text.strip_prefix(first) else {
         return false;
     };
-    let middle: Vec<&str> = parts.collect();
-    let Some((last, middle)) = middle.split_last() else {
-        // No `*`: the whole text must be the pattern.
-        return rest.is_empty();
-    };
-    for part in middle {
+    let (middle, last) = others.rsplit_once('*').unwrap_or(("", others));
+    for part in middle.split('*') {
         match rest.find(part) {
             Some(at) => rest = rest.get(at + part.len()..).unwrap_or_default(),
             None => return false,

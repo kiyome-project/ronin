@@ -104,7 +104,7 @@ fn group_steps(group: &NodeDeviceResource) -> usize {
 
 /// Whether the group answers to `name`.
 fn named(group: &NodeDeviceResource, name: &str) -> bool {
-    let parts: Vec<&str> = name.split('/').collect();
+    let parts: Vec<&str> = name.split('/').take(4).collect();
     match parts.as_slice() {
         [kind] => group.r#type == *kind,
         [vendor, kind] => group.vendor == *vendor && group.r#type == *kind,

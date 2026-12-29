@@ -43,6 +43,9 @@ const COMPILE_KIB: usize = 25;
 /// Of the product of the lengths of a version and its requirement, or of two
 /// sets, what is one step.
 const VERSION_PRODUCT: usize = 768;
+/// Bytes that are parsed in one step, of a version and of a requirement.
+const VERSION_BYTES: usize = 16;
+const REQUIREMENT_BYTES: usize = 6;
 const SET_PRODUCT: usize = 40;
 
 /// The most compiled patterns that a [`Matcher`] keeps, so that they take at
@@ -119,7 +122,8 @@ impl Matcher {
         // Each clause can read the whole version, each item the whole set.
         let product = left.len().saturating_mul(right.len());
         let steps = match op {
-            "version" => product / VERSION_PRODUCT,
+            "version" => product / VERSION_PRODUCT + left.len() / VERSION_BYTES,
+            "semver" => left.len() / VERSION_BYTES,
             "set_contains" | "set_contains_all" | "set_contains_any" => product / SET_PRODUCT,
             _ => 0,
         };
@@ -164,6 +168,9 @@ impl Matcher {
         let key = (semver, req.to_owned());
         if let Some(req) = self.versions.get(&key) {
             return req.as_ref().is_some_and(|req| req.matches(version));
+        }
+        if !self.steps.charge(req.len() / REQUIREMENT_BYTES) {
+            return false;
         }
         let req = if semver {
             VersionReq::parse_semver(req)

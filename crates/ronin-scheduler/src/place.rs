@@ -34,14 +34,14 @@ use indexmap::IndexMap;
 use ronin_structs::{AllocMetric, Allocation, Job, Node, TaskGroup};
 
 use crate::constraint::Matcher;
-use crate::distinct::{Planned, Proposed, counting};
+use crate::distinct::{Planned, Proposed};
 use crate::feasible::{Classes, escapes};
 use crate::overlay::Overlay;
 use crate::plan::PlannedAlloc;
 use crate::random::Random;
 use crate::reconcile::Place;
 use crate::select::{Placement, Preemption, SchedulerParams, candidates, select_tracked};
-use crate::steps::{ALLOC, TEXT};
+use crate::steps::TEXT;
 use crate::view::ClusterView;
 
 /// The steps of a placement, without its nodes.
@@ -104,11 +104,15 @@ pub fn place_all<V: ClusterView>(
             .collect(),
         ..Placed::default()
     };
+    if places.is_empty() {
+        return out;
+    }
     let mut planned = Planned::default();
     let base = view.base();
     // A placement reads the whole job at worst, twice for a sticky disk.
     let job_steps = PLACE + job_bytes(job) / TEXT * 2;
-    let mut nodes = candidates(base, job, &mut matcher.steps);
+    // Listed for the first placement that is not pinned to one.
+    let mut nodes = None;
     let by_id: HashMap<&str, &Allocation> = base
         .allocs_by_job(&job.namespace, &job.id)
         .map(|a| (a.id.as_str(), a.as_ref()))
@@ -137,10 +141,7 @@ pub fn place_all<V: ClusterView>(
             }
             continue;
         };
-        // What counts the job's allocations reads them each time.
-        let counted = by_id.len() + planned.proposed.len();
-        let counted = counting(job, group).saturating_mul(counted * ALLOC);
-        if !matcher.steps.charge(job_steps.saturating_add(counted)) {
+        if !matcher.steps.charge(job_steps) {
             break;
         }
         if checked != p.group {
@@ -208,7 +209,7 @@ pub(crate) fn job_bytes(job: &Job) -> usize {
 #[allow(clippy::too_many_arguments)]
 fn pick<'v, V: ClusterView>(
     view: &Overlay<'v, V>,
-    nodes: &mut [&'v Arc<Node>],
+    nodes: &mut Option<Vec<&'v Arc<Node>>>,
     job: &Job,
     group: &TaskGroup,
     planned: &Planned<'_>,
@@ -267,6 +268,7 @@ fn pick<'v, V: ClusterView>(
         *metric = AllocMetric::default();
         seen.clear();
     }
+    let nodes = nodes.get_or_insert_with(|| candidates(view.base(), job, &mut matcher.steps));
     select_tracked(
         view, nodes, job, group, planned, penalized, params, rng, metric, seen, classes, matcher,
     )

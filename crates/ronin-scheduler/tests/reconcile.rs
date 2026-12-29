@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use ronin_scheduler::reconcile::{Reconciled, StopReason, reconcile};
+use ronin_scheduler::steps::Steps;
 use ronin_scheduler::testing::MemView;
 use ronin_structs::go::GoTime;
 use ronin_structs::{
@@ -90,7 +91,7 @@ fn cluster(allocs: Vec<Allocation>) -> MemView {
 }
 
 fn run(v: &MemView, j: Option<&Job>, d: Option<&Deployment>) -> Reconciled {
-    reconcile(v, j, "default", "web", d, NOW)
+    reconcile(v, j, "default", "web", d, NOW, &mut Steps::default())
 }
 
 fn desired(r: &Reconciled) -> &DesiredUpdates {
