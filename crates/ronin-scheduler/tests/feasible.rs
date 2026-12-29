@@ -211,6 +211,12 @@ fn class_cache_skips_repeated_class_checks() {
         assert_eq!(f.check(&node(&format!("n{i}"))), Err(windows.clone()));
     }
     assert_eq!(f.class_checks(), 1);
+    // The nodes share the text of the key, which can be long.
+    let mut key = |id: &str| match f.check(&node(id)) {
+        Err(Filtered::Constraint(key)) => key,
+        other => panic!("{other:?}"),
+    };
+    assert!(std::sync::Arc::ptr_eq(&key("a"), &key("b")));
     // Another class is checked on its own; no class is never cached.
     let other = Node {
         computed_class: "v1:small".into(),

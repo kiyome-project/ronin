@@ -32,8 +32,7 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 use ronin_structs::{AllocMetric, Allocation, Job, TaskGroup};
 
-use crate::capacity::Usage;
-use crate::distinct::Proposed;
+use crate::distinct::{Planned, Proposed};
 use crate::feasible::escapes;
 use crate::overlay::Overlay;
 use crate::plan::PlannedAlloc;
@@ -79,7 +78,12 @@ pub fn place_all<V: ClusterView>(
             .collect(),
         ..Placed::default()
     };
-    let mut planned: HashMap<String, Usage> = HashMap::new();
+    let mut planned = Planned::default();
+    let base = view.base();
+    let by_id: HashMap<&str, &Allocation> = base
+        .allocs_by_job(&job.namespace, &job.id)
+        .map(|a| (a.id.as_str(), a.as_ref()))
+        .collect();
     let (replacing, fresh): (Vec<&Place>, Vec<&Place>) =
         places.iter().partition(|p| p.previous.is_some());
     for p in replacing.into_iter().chain(fresh) {
@@ -93,7 +97,7 @@ pub fn place_all<V: ClusterView>(
             }
             continue;
         };
-        let previous = p.previous.as_deref().and_then(|id| lookup(view, job, id));
+        let previous = p.previous.as_deref().and_then(|id| by_id.get(id).copied());
         let held = p.previous.as_deref().filter(|id| deferred(id));
         if let Some(id) = held {
             view.stop(id);
@@ -104,7 +108,6 @@ pub fn place_all<V: ClusterView>(
             view,
             job,
             group,
-            &out.allocs,
             &planned,
             previous,
             p.reschedule,
@@ -119,10 +122,13 @@ pub fn place_all<V: ClusterView>(
             for victim in &placement.preempted {
                 view.stop(victim);
             }
-            planned
-                .entry(placement.node_id.clone())
-                .or_default()
-                .add(&placement.usage());
+            if let Some(node) = base.node(&placement.node_id) {
+                let at = Proposed {
+                    node_id: &node.id,
+                    task_group: &p.group,
+                };
+                planned.add(at, &placement.usage());
+            }
             out.allocs.push(PlannedAlloc {
                 place: p.clone(),
                 placement,
@@ -149,18 +155,6 @@ pub fn place_all<V: ClusterView>(
     out
 }
 
-/// The allocation `id` of `job`, stopped by the plan or not.
-fn lookup<'v, V: ClusterView>(
-    view: &Overlay<'v, V>,
-    job: &Job,
-    id: &str,
-) -> Option<&'v Allocation> {
-    view.base()
-        .allocs_by_job(&job.namespace, &job.id)
-        .find(|a| a.id == id)
-        .map(AsRef::as_ref)
-}
-
 /// One placement: the previous node first for sticky disks, then every
 /// node (whose metric and classes are kept).
 #[allow(clippy::too_many_arguments)]
@@ -168,8 +162,7 @@ fn pick<V: ClusterView>(
     view: &Overlay<'_, V>,
     job: &Job,
     group: &TaskGroup,
-    placed: &[PlannedAlloc],
-    planned: &HashMap<String, Usage>,
+    planned: &Planned<'_>,
     previous: Option<&Allocation>,
     reschedule: bool,
     pin: Option<&str>,
@@ -178,13 +171,6 @@ fn pick<V: ClusterView>(
     metric: &mut AllocMetric,
     seen: &mut IndexMap<String, bool>,
 ) -> Option<Placement> {
-    let proposed: Vec<Proposed<'_>> = placed
-        .iter()
-        .map(|a| Proposed {
-            node_id: &a.placement.node_id,
-            task_group: &a.place.group,
-        })
-        .collect();
     // Only a reschedule avoids the nodes it ran on.
     let penalized = previous.filter(|_| reschedule);
     if let Some(node) = pin {
@@ -192,7 +178,6 @@ fn pick<V: ClusterView>(
             &view.only(node),
             job,
             group,
-            &proposed,
             planned,
             penalized,
             params,
@@ -212,7 +197,6 @@ fn pick<V: ClusterView>(
             &view.only(&prev.node_id),
             job,
             group,
-            &proposed,
             planned,
             penalized,
             &no_preemption,
@@ -227,6 +211,6 @@ fn pick<V: ClusterView>(
         seen.clear();
     }
     select_tracked(
-        view, job, group, &proposed, planned, penalized, params, rng, metric, seen,
+        view, job, group, planned, penalized, params, rng, metric, seen,
     )
 }

@@ -1077,6 +1077,7 @@ fn filtered_reasons_add_up_over_placements() {
 // req: SCH-002 (blocked evaluations: class eligibility through selection)
 #[test]
 fn select_tracked_reports_the_classes_it_saw() {
+    use ronin_scheduler::distinct::Planned;
     use ronin_scheduler::select::select_tracked;
     let mut b = node("b", 8192);
     b.node_class = "b".into();
@@ -1098,8 +1099,7 @@ fn select_tracked_reports_the_classes_it_saw() {
         &v,
         &j,
         g,
-        &[],
-        &planned(),
+        &Planned::default(),
         None,
         &params(),
         &Seeded::new(1),
@@ -1117,8 +1117,7 @@ fn select_tracked_reports_the_classes_it_saw() {
         &v,
         &j,
         g,
-        &[],
-        &planned(),
+        &Planned::default(),
         None,
         &params(),
         &Seeded::new(1),

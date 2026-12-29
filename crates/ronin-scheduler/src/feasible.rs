@@ -36,6 +36,7 @@
 //! and step `dc3`, a job in `dc3` and pool `default`, has every count 0).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 
@@ -73,7 +74,7 @@ pub enum Filtered {
     /// A task's driver is missing or unhealthy.
     Driver(String),
     /// A constraint fails; its key.
-    Constraint(String),
+    Constraint(Arc<str>),
     /// A host volume is missing or read-only.
     HostVolume(String),
     /// `distinct_hosts`.
@@ -263,7 +264,7 @@ impl<'a> Feasibility<'a> {
             .iter()
             .find(|c| !self.matcher.matches(c, node, &self.region))
         {
-            Some(c) => Err(Filtered::Constraint(constraint_key(c))),
+            Some(c) => Err(Filtered::Constraint(constraint_key(c).into())),
             None => Ok(()),
         }
     }
@@ -312,7 +313,11 @@ fn all_constraints<'a>(job: &'a Job, group: &'a TaskGroup) -> impl Iterator<Item
 }
 
 fn bump(map: &mut Option<IndexMap<String, i64>>, key: &str) {
-    *map.get_or_insert_with(Default::default)
-        .entry(key.to_owned())
-        .or_insert(0) += 1;
+    let map = map.get_or_insert_with(Default::default);
+    match map.get_mut(key) {
+        Some(n) => *n += 1,
+        None => {
+            map.insert(key.to_owned(), 1);
+        }
+    }
 }

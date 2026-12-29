@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use ronin_structs::{Constraint, Job, Node, TaskGroup};
 
 use crate::alloc::is_live;
+use crate::capacity::Usage;
 use crate::constraint::constraint_key;
 use crate::interp::resolve;
 use crate::view::ClusterView;
@@ -26,12 +27,38 @@ const DISTINCT_HOSTS: &str = "distinct_hosts";
 const DISTINCT_PROPERTY: &str = "distinct_property";
 
 /// A placement already in the plan for this job.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Proposed<'a> {
     /// The node.
     pub node_id: &'a str,
     /// The task group placed.
     pub task_group: &'a str,
+}
+
+/// What the plan holds so far, for the placements after it.
+#[derive(Debug, Default)]
+pub struct Planned<'a> {
+    /// The job's placements, in order.
+    pub proposed: Vec<Proposed<'a>>,
+    /// Node → what the plan placed there.
+    pub usage: HashMap<&'a str, Usage>,
+    /// The placements by node and group.
+    counts: HashMap<Proposed<'a>, usize>,
+}
+
+impl<'a> Planned<'a> {
+    /// Adds a placement that holds `usage`.
+    pub fn add(&mut self, placed: Proposed<'a>, usage: &Usage) {
+        self.proposed.push(placed);
+        self.usage.entry(placed.node_id).or_default().add(usage);
+        *self.counts.entry(placed).or_insert(0) += 1;
+    }
+
+    /// The placements of the group on the node that `at` names.
+    #[must_use]
+    pub fn count(&self, at: Proposed<'_>) -> usize {
+        self.counts.get(&at).copied().unwrap_or(0)
+    }
 }
 
 /// Why a node breaks a distinct constraint.
@@ -69,6 +96,19 @@ impl Distinct {
         group: &TaskGroup,
         proposed: &[Proposed<'_>],
     ) -> Self {
+        let scoped = [(true, &job.constraints), (false, &group.constraints)];
+        let constraints = || {
+            scoped
+                .iter()
+                .flat_map(|(job_level, cs)| cs.iter().flatten().map(move |c| (*job_level, c)))
+                .filter(|(_, c)| matches!(c.operand.as_str(), DISTINCT_HOSTS | DISTINCT_PROPERTY))
+        };
+        if constraints().next().is_none() {
+            return Self {
+                taken: None,
+                properties: Vec::new(),
+            };
+        }
         let live: Vec<(&str, &str)> = view
             .allocs_by_job(&job.namespace, &job.id)
             .filter(|a| is_live(a))
@@ -81,13 +121,6 @@ impl Distinct {
                 .filter(move |(_, g)| job_level || *g == group.name)
                 .map(|(n, _)| *n)
         };
-        let scoped = [(true, &job.constraints), (false, &group.constraints)];
-        let constraints = || {
-            scoped
-                .iter()
-                .flat_map(|(job_level, cs)| cs.iter().flatten().map(move |c| (*job_level, c)))
-        };
-
         let taken = constraints()
             .filter(|(_, c)| c.operand == DISTINCT_HOSTS && c.r_target != "false")
             .map(|(job_level, _)| job_level)

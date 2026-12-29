@@ -54,7 +54,7 @@ use crate::alloc::is_live;
 use crate::ask::Ask;
 use crate::capacity::{Capacity, Usage};
 use crate::constraint::Matcher;
-use crate::distinct::Proposed;
+use crate::distinct::{Planned, Proposed};
 use crate::feasible::Feasibility;
 use crate::filters::{in_datacenters, in_pool};
 use crate::fit::fit;
@@ -228,12 +228,18 @@ pub fn select<V: ClusterView, H: BuildHasher>(
     rng: &dyn Random,
     metric: &mut AllocMetric,
 ) -> Option<Placement> {
+    let mut in_plan = Planned::default();
+    for p in proposed {
+        in_plan.add(*p, &Usage::default());
+    }
+    for (node, usage) in planned {
+        in_plan.usage.insert(node, usage.clone());
+    }
     select_tracked(
         view,
         job,
         group,
-        proposed,
-        planned,
+        &in_plan,
         previous,
         params,
         rng,
@@ -245,12 +251,11 @@ pub fn select<V: ClusterView, H: BuildHasher>(
 /// [`select`], also adding the computed classes it checked to
 /// `eligibility` (a class stays eligible once a node of it passed).
 #[allow(clippy::too_many_arguments)]
-pub fn select_tracked<V: ClusterView, H: BuildHasher>(
+pub fn select_tracked<V: ClusterView>(
     view: &V,
     job: &Job,
     group: &TaskGroup,
-    proposed: &[Proposed<'_>],
-    planned: &HashMap<String, Usage, H>,
+    planned: &Planned<'_>,
     previous: Option<&Allocation>,
     params: &SchedulerParams,
     rng: &dyn Random,
@@ -260,61 +265,24 @@ pub fn select_tracked<V: ClusterView, H: BuildHasher>(
     let mut nodes: Vec<&Arc<Node>> = view.nodes().collect();
     shuffle(rng, &mut nodes);
     let limit = node_limit(job, group, params, &nodes);
-    let ask = Ask::of(group);
-    let affinities = affinities(job, group);
-    let Spreads {
-        list: spreads,
-        counts: spread_counts,
-        totals: spread_totals,
-    } = Spreads::of(view, job, group, proposed);
-    let previous_nodes = previous_nodes(previous);
-
-    let mut feasible = Feasibility::new(view, job, group, proposed);
+    let ranking = Ranking {
+        view,
+        job,
+        group,
+        planned,
+        params,
+        rng,
+        ask: Ask::of(group),
+        affinities: affinities(job, group),
+        spreads: Spreads::of(view, job, group, &planned.proposed),
+        previous_nodes: previous_nodes(previous),
+    };
+    let mut feasible = Feasibility::new(view, job, group, &planned.proposed);
     let mut matcher = Matcher::default();
     let mut ranked: Vec<(Placement, f64)> = Vec::new();
     // Feasible nodes that ran out of something, with what the plan holds
     // there: the candidates for preemption.
     let mut exhausted: Vec<(&Arc<Node>, Usage)> = Vec::new();
-    let place = |node: &Node, used: &Usage, matcher: &mut Matcher| {
-        if node.node_resources.is_none() {
-            return Err(DIM_RESOURCES.to_owned());
-        }
-        let f = fit(&Capacity::of(node), used, &ask, params.oversubscription)?;
-        let ports = ports::assign(node, used, &ask.ports, rng)?;
-        let devices = devices::assign(node, used, &ask.devices, matcher)?;
-        let node_scores = score(
-            &ScoreInput {
-                node,
-                fit: &f,
-                algorithm: params.algorithm,
-                same_group_on_node: same_group_on_node(view, job, group, proposed, &node.id),
-                group_count: group.count,
-                previous_nodes: &previous_nodes,
-                affinities: &affinities,
-                spreads: &spreads,
-                spread_counts: &spread_counts,
-                spread_totals: &spread_totals,
-                region: view.region(),
-            },
-            matcher,
-        );
-        let total = node_scores.final_score();
-        Ok((
-            Placement {
-                node_id: node.id.clone(),
-                cpu_mhz: f.cpu_mhz,
-                memory_mb: ask.memory_mb,
-                disk_mb: ask.disk_mb,
-                cores: f.cores,
-                memory_max_mb: f.memory_max_mb,
-                ports,
-                devices,
-                scores: node_scores,
-                preempted: Vec::new(),
-            },
-            total,
-        ))
-    };
     for node in nodes {
         if ranked.len() >= limit {
             break;
@@ -322,10 +290,14 @@ pub fn select_tracked<V: ClusterView, H: BuildHasher>(
         if feasible.check(node).is_err() {
             continue;
         }
-        let held = planned.get(&node.id).cloned().unwrap_or_default();
+        let held = planned
+            .usage
+            .get(node.id.as_str())
+            .cloned()
+            .unwrap_or_default();
         let mut used = Usage::of(view.allocs_by_node(&node.id).map(AsRef::as_ref));
         used.add(&held);
-        match place(node, &used, &mut matcher) {
+        match ranking.place(node, &used, &mut matcher) {
             Ok(ranked_node) => ranked.push(ranked_node),
             Err(dimension) => {
                 metric.nodes_exhausted += 1;
@@ -353,88 +325,145 @@ pub fn select_tracked<V: ClusterView, H: BuildHasher>(
     if best.is_some() || !params.preemption.allows(&job.r#type) {
         return best;
     }
-    preempt(
-        &exhausted,
-        limit,
-        view,
-        job,
-        &ask,
-        params,
-        rng,
-        |node, used| place(node, used, &mut matcher),
-    )
+    ranking.preempt(&exhausted, limit, &mut matcher)
 }
 
-/// Places on the exhausted node whose victims cost least (then the best
-/// score), evicting them, among the first `limit` nodes where victims make
-/// room; `None` when preemption helps nowhere.
-#[allow(clippy::too_many_arguments)] // the selection's state, passed through
-fn preempt<V: ClusterView>(
-    exhausted: &[(&Arc<Node>, Usage)],
-    limit: usize,
-    view: &V,
-    job: &Job,
-    ask: &Ask,
-    params: &SchedulerParams,
-    rng: &dyn Random,
-    mut place: impl FnMut(&Node, &Usage) -> Result<(Placement, f64), String>,
-) -> Option<Placement> {
-    let mut best: Option<(Cost, f64, Placement)> = None;
-    let mut scored = 0;
-    for (node, held) in exhausted {
-        if scored >= limit {
-            break;
+/// What ranking nodes for one allocation needs.
+struct Ranking<'a, V> {
+    view: &'a V,
+    job: &'a Job,
+    group: &'a TaskGroup,
+    planned: &'a Planned<'a>,
+    params: &'a SchedulerParams,
+    rng: &'a dyn Random,
+    ask: Ask,
+    affinities: Vec<&'a ronin_structs::Affinity>,
+    spreads: Spreads<'a>,
+    previous_nodes: Vec<String>,
+}
+
+impl<V: ClusterView> Ranking<'_, V> {
+    /// The placement on `node` next to `used`, with its final score, or the
+    /// dimension that the node ran out of.
+    fn place(
+        &self,
+        node: &Node,
+        used: &Usage,
+        matcher: &mut Matcher,
+    ) -> Result<(Placement, f64), String> {
+        let ask = &self.ask;
+        if node.node_resources.is_none() {
+            return Err(DIM_RESOURCES.to_owned());
         }
-        let live: Vec<&Allocation> = view
-            .allocs_by_node(&node.id)
-            .map(AsRef::as_ref)
-            .filter(|a| is_live(a))
-            .collect();
-        // A node whose victims make room takes the placement.
-        let Some((evicted, (mut placement, total))) =
-            victims(node, &live, held, ask, job, params.oversubscription, rng).and_then(
-                |evicted| {
-                    let mut used = Usage::of(
-                        live.iter()
-                            .copied()
-                            .filter(|a| !evicted.iter().any(|e| e.id == a.id)),
-                    );
-                    used.add(held);
-                    place(node, &used).ok().map(|p| (evicted, p))
-                },
-            )
-        else {
-            continue;
-        };
-        scored += 1;
-        let cost = cost(node, &evicted);
-        let better = best.as_ref().is_none_or(|(c, t, _)| {
-            cost < *c || (cost.partial_cmp(c) == Some(std::cmp::Ordering::Equal) && total > *t)
-        });
-        if better {
-            placement.preempted = evicted.iter().map(|a| a.id.clone()).collect();
-            best = Some((cost, total, placement));
-        }
+        let f = fit(&Capacity::of(node), used, ask, self.params.oversubscription)?;
+        let ports = ports::assign(node, used, &ask.ports, self.rng)?;
+        let devices = devices::assign(node, used, &ask.devices, matcher)?;
+        let scores = score(
+            &ScoreInput {
+                node,
+                fit: &f,
+                algorithm: self.params.algorithm,
+                same_group_on_node: self.same_group_on_node(&node.id),
+                group_count: self.group.count,
+                previous_nodes: &self.previous_nodes,
+                affinities: &self.affinities,
+                spreads: &self.spreads.list,
+                spread_counts: &self.spreads.counts,
+                spread_totals: &self.spreads.totals,
+                region: self.view.region(),
+            },
+            matcher,
+        );
+        let total = scores.final_score();
+        Ok((
+            Placement {
+                node_id: node.id.clone(),
+                cpu_mhz: f.cpu_mhz,
+                memory_mb: ask.memory_mb,
+                disk_mb: ask.disk_mb,
+                cores: f.cores,
+                memory_max_mb: f.memory_max_mb,
+                ports,
+                devices,
+                scores,
+                preempted: Vec::new(),
+            },
+            total,
+        ))
     }
-    best.map(|(_, _, p)| p)
-}
 
-/// The group's live allocations and placements in the plan on `node_id`.
-fn same_group_on_node<V: ClusterView>(
-    view: &V,
-    job: &Job,
-    group: &TaskGroup,
-    proposed: &[Proposed<'_>],
-    node_id: &str,
-) -> usize {
-    let planned = proposed
-        .iter()
-        .filter(|p| p.node_id == node_id && p.task_group == group.name)
-        .count();
-    view.allocs_by_job(&job.namespace, &job.id)
-        .filter(|a| is_live(a) && a.node_id == node_id && a.task_group == group.name)
-        .count()
-        + planned
+    /// Places on the exhausted node whose victims cost least (then the best
+    /// score), evicting them, among the first `limit` nodes where victims make
+    /// room; `None` when preemption helps nowhere.
+    fn preempt(
+        &self,
+        exhausted: &[(&Arc<Node>, Usage)],
+        limit: usize,
+        matcher: &mut Matcher,
+    ) -> Option<Placement> {
+        let mut best: Option<(Cost, f64, Placement)> = None;
+        let mut scored = 0;
+        for (node, held) in exhausted {
+            if scored >= limit {
+                break;
+            }
+            let live: Vec<&Allocation> = self
+                .view
+                .allocs_by_node(&node.id)
+                .map(AsRef::as_ref)
+                .filter(|a| is_live(a))
+                .collect();
+            // A node whose victims make room takes the placement.
+            let Some(evicted) = victims(
+                node,
+                &live,
+                held,
+                &self.ask,
+                self.job,
+                self.params.oversubscription,
+                self.rng,
+            ) else {
+                continue;
+            };
+            let mut used = Usage::of(
+                live.iter()
+                    .copied()
+                    .filter(|a| !evicted.iter().any(|e| e.id == a.id)),
+            );
+            used.add(held);
+            let Ok((mut placement, total)) = self.place(node, &used, matcher) else {
+                continue;
+            };
+            scored += 1;
+            let cost = cost(node, &evicted);
+            let better = best.as_ref().is_none_or(|(c, t, _)| {
+                cost < *c || (cost.partial_cmp(c) == Some(std::cmp::Ordering::Equal) && total > *t)
+            });
+            if better {
+                placement.preempted = evicted.iter().map(|a| a.id.clone()).collect();
+                best = Some((cost, total, placement));
+            }
+        }
+        best.map(|(_, _, p)| p)
+    }
+
+    /// The group's live allocations and placements in the plan on `node_id`.
+    fn same_group_on_node(&self, node_id: &str) -> usize {
+        let (job, group) = (self.job, self.group);
+        self.view
+            .allocs_by_node(node_id)
+            .filter(|a| {
+                is_live(a)
+                    && a.task_group == group.name
+                    && a.job_id == job.id
+                    && a.namespace == job.namespace
+            })
+            .count()
+            + self.planned.count(Proposed {
+                node_id,
+                task_group: &group.name,
+            })
+    }
 }
 
 /// A scored node, as placement metrics show it.

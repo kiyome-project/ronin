@@ -586,3 +586,65 @@ fn a_sticky_replacement_does_not_preempt_while_another_node_has_room() {
         assert!(p.allocs[0].placement.preempted.is_empty(), "seed {seed}");
     }
 }
+
+/// Counts the allocations that are read by their job.
+struct Counting(MemView, std::cell::Cell<usize>);
+
+impl ClusterView for Counting {
+    fn nodes(&self) -> impl Iterator<Item = &Arc<Node>> {
+        self.0.nodes()
+    }
+
+    fn node(&self, id: &str) -> Option<&Arc<Node>> {
+        self.0.node(id)
+    }
+
+    fn allocs_by_node(&self, node_id: &str) -> impl Iterator<Item = &Arc<Allocation>> {
+        self.0.allocs_by_node(node_id)
+    }
+
+    fn allocs_by_job(
+        &self,
+        namespace: &str,
+        job_id: &str,
+    ) -> impl Iterator<Item = &Arc<Allocation>> {
+        self.0
+            .allocs_by_job(namespace, job_id)
+            .inspect(|_| self.1.set(self.1.get() + 1))
+    }
+
+    fn job(&self, namespace: &str, id: &str) -> Option<&Arc<Job>> {
+        self.0.job(namespace, id)
+    }
+
+    fn region(&self) -> &str {
+        self.0.region()
+    }
+}
+
+// req: SCH-005, ARC-6 (node registration plan, Task 4: a placement does not
+// read the job's other allocations again)
+#[test]
+fn the_jobs_allocations_are_read_once() {
+    let mut v = two_nodes();
+    for i in 0..10 {
+        v = v.with_alloc(alloc(&format!("a{i}"), "web", "n1", 1, "running"));
+    }
+    let v = Counting(v, std::cell::Cell::new(0));
+    let j = job(vec![group("g", 30, 1)]);
+    let places: Vec<Place> = (0..10)
+        .map(|i| place("g", i))
+        .chain((0..10).map(|i| replacing("g", &format!("a{i}"), true)))
+        .collect();
+    let p = place_all(
+        &mut Overlay::new(&v),
+        &j,
+        &places,
+        &|_| false,
+        &|_| false,
+        &params(),
+        &Seeded::new(1),
+    );
+    assert_eq!(p.allocs.len(), 20);
+    assert_eq!(v.1.get(), 10);
+}
