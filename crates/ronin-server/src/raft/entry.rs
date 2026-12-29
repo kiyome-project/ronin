@@ -33,7 +33,7 @@
 //! | 16 | `SchedulerConfig` | 34 | `ReconcileSummaries` |
 //! | 17 | `AutopilotConfig` | 35 | `DeleteEvals` |
 //! | 18 | `LapseLocks` | 36 | `Stability` |
-//! | | | 38 | `PlanJobOnce` |
+//! | 38 | `PlanJobOnce` | 40 | `RegisterNode` |
 //!
 //! Kind 38 is the `Plan` that leaders write now, with its job once (raft
 //! liveness plan Q5). A server that does not know it halts. Kind 1 has every
@@ -47,6 +47,9 @@
 //! msgpack [`ArchiveId`] of the snapshot archive that replaces the state
 //! (raft restore plan Q2), with the default configurations an archive lacks.
 //! A server that does not know it halts.
+//!
+//! Kind 40 is a node's registration by its client. A server that does not know
+//! it halts. Kind 12 stays for old logs and tests: it writes the node as it is.
 
 use kiyome_raft::openraft::{Entry as RaftEntry, EntryPayload};
 pub use ronin_rpc::ArchiveId;
@@ -187,6 +190,7 @@ kinds! {
     DeleteEvals = 35,
     Stability = 36,
     PlanJobOnce = 38,
+    RegisterNode = 40,
 }
 
 /// `write` as an entry the leader proposes at `now`.

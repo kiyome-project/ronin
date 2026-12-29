@@ -44,6 +44,7 @@ use crate::heartbeat::{Expired, MissedHeartbeat, missed_heartbeat};
 use crate::leader::{EVAL_COMPLETE, EVAL_PENDING, NODE_ELIGIBLE, Outbox};
 use crate::namespaces;
 use crate::node_pools;
+use crate::nodes;
 use crate::periodic::Launch;
 use crate::summary::{
     JOB_DEAD, JOB_PENDING, is_parent, reconcile, refresh, refresh_summary,
@@ -133,8 +134,8 @@ pub enum Write {
         /// The submitted source (plan Q124).
         submission: Submission,
     },
-    /// A node registers or updates itself (the client RPC to come; the dev
-    /// agent's tests use it).
+    /// A node written as it is: in old logs and in tests, which have no
+    /// client.
     UpsertNode(Box<Node>),
     /// A job stop, or with `purge` its removal (plan Q25), with its
     /// evaluation's ID.
@@ -353,6 +354,13 @@ pub enum Write {
     /// An applied plan as the outbox writes it: an update without a job has
     /// the plan's, a stop the one in the state (raft liveness plan Q5).
     PlanJobOnce(Ticket, PlanResult),
+    /// A client registers its node ([`nodes::merge`]).
+    RegisterNode {
+        /// What the client sent, with the class that the leader computed.
+        node: Box<Node>,
+        /// Evaluations that the leader made for it; none yet.
+        evals: Vec<Evaluation>,
+    },
 }
 
 /// A job version, by number or by its tag's name.
@@ -540,6 +548,12 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         Write::UpsertNode(n) => {
             ensure_pool(txn, &n.node_pool);
             applied.nodes.push(node(txn, *n));
+        }
+        Write::RegisterNode { node, evals } => {
+            applied.nodes.push(register_node(txn, *node, now)?);
+            for e in evals {
+                applied.evals.push(eval(txn, e));
+            }
         }
         Write::Register {
             job,
@@ -988,6 +1002,34 @@ fn node(txn: &mut Txn<'_>, mut n: Node) -> Arc<Node> {
     let n = Arc::new(n);
     txn.upsert_node(Arc::clone(&n));
     n
+}
+
+/// The subsystem and the message of a node's first event (recorded).
+const SUBSYSTEM_CLUSTER: &str = "Cluster";
+const NODE_REGISTERED: &str = "Node registered";
+
+/// Writes what the client `sent`, merged with what the state has by now.
+fn register_node(txn: &mut Txn<'_>, sent: Node, now: i64) -> Result<Arc<Node>, CommitError> {
+    let stored = txn.state().node(&sent.id).cloned();
+    if stored.is_none() {
+        nodes::full(txn.state().node_count())?;
+    }
+    let mut n = nodes::merge(stored.as_deref(), sent)?;
+    if stored.is_none() {
+        // Without an index, in whole seconds, as recorded.
+        n.events = Some(vec![NodeEvent {
+            create_index: 0,
+            details: None,
+            message: NODE_REGISTERED.to_owned(),
+            subsystem: SUBSYSTEM_CLUSTER.to_owned(),
+            timestamp: whole_second(now),
+        }]);
+    }
+    if stored.is_none_or(|stored| stored.status != n.status) {
+        n.status_updated_at = now.div_euclid(NANOS);
+    }
+    ensure_pool(txn, &n.node_pool);
+    Ok(node(txn, n))
 }
 
 /// Expired timers: a missed heartbeat as [`missed_heartbeat`] decides, a

@@ -25,6 +25,15 @@ pub const DEFAULT_NODE_IDENTITY_TTL: i64 = 24 * 60 * 60 * 1_000_000_000;
 /// The pattern a pool name must match (recorded text).
 pub const NAME_PATTERN: &str = "^[a-zA-Z0-9-_]{1,128}$";
 
+/// Whether `name` matches [`NAME_PATTERN`].
+#[must_use]
+pub fn valid_name(name: &str) -> bool {
+    (1..=128).contains(&name.chars().count())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// Why `pool` cannot be written (recorded 400 texts), checked before its
 /// write: its name, then the built-ins.
 ///
@@ -32,11 +41,7 @@ pub const NAME_PATTERN: &str = "^[a-zA-Z0-9-_]{1,128}$";
 /// The text to answer.
 pub fn validate(pool: &NodePool) -> Result<(), String> {
     let name = &pool.name;
-    let valid = (1..=128).contains(&name.chars().count())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if !valid {
+    if !valid_name(name) {
         return Err(format!(
             "invalid node pool {name:?}: {}",
             multierror_texts(&[format!(

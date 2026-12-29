@@ -39,6 +39,7 @@ pub mod log;
 pub mod metrics;
 pub mod namespaces;
 pub mod node_pools;
+pub mod nodes;
 pub mod periodic;
 pub mod plan_request;
 pub mod raft;

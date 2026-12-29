@@ -348,6 +348,13 @@ fn every_write() -> Vec<Write> {
             stable: true,
         },
         Write::PlanJobOnce(Ticket(11), PlanResult::default()),
+        Write::RegisterNode {
+            node: Box::new(Node {
+                secret_id: "made up".into(),
+                ..draining_node(false)
+            }),
+            evals: vec![eval("e14")],
+        },
     ]
 }
 
@@ -405,7 +412,7 @@ fn every_write_round_trips() {
 fn kind_table_is_pinned() {
     // req: FSM-1
     let kinds: Vec<u8> = every_write().iter().map(Write::kind).collect();
-    assert_eq!(kinds, (1..=36).chain([38]).collect::<Vec<u8>>());
+    assert_eq!(kinds, (1..=36).chain([38, 40]).collect::<Vec<u8>>());
     // req: RFT-002 (the group entry's kind is no write's)
     assert!(!kinds.contains(&GROUP_KIND));
     // req: SNAP-001 (raft restore Q2: neither is the restore entry's)

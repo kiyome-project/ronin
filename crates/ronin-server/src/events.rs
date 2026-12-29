@@ -135,7 +135,9 @@ pub fn tag(write: &Write) -> Tag {
         | Write::Failed(_)
         | Write::Evaluations(_)
         | Write::ScalingEval { .. } => Tag::of(EVALUATION_UPDATED),
-        Write::Expired(_) | Write::UpsertNode(_) => Tag::of(NODE_REGISTRATION),
+        Write::Expired(_) | Write::UpsertNode(_) | Write::RegisterNode { .. } => {
+            Tag::of(NODE_REGISTRATION)
+        }
         Write::Drain(_) => Tag {
             node_kind: Some(NODE_DRAIN),
             ..Tag::of(ALLOCATION_UPDATE_DESIRED_STATUS)

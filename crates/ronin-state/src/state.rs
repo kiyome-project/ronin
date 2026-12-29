@@ -159,6 +159,12 @@ impl Data {
         self.nodes.values()
     }
 
+    /// How many nodes there are.
+    #[must_use]
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
     /// Nodes whose id starts with `prefix`, by id.
     pub fn nodes_by_prefix<'a>(&'a self, prefix: &str) -> impl Iterator<Item = &'a Arc<Node>> {
         by_prefix(&self.nodes, prefix)

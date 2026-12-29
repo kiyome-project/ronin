@@ -1,0 +1,435 @@
+//! A node registers: what the server keeps, the computed class, the limits,
+//! and the log entry (WIRE-001; node registration plan Q5, Q7, Q8).
+
+#![allow(clippy::unwrap_used, clippy::unnecessary_wraps)] // test-only
+
+use indexmap::IndexMap;
+use ronin_server::commit::{Applied, CommitError, Write, apply};
+use ronin_server::nodes::{
+    ERR_KEYS, ERR_NAMES, ERR_NO_JSON, ERR_NO_SECRET, ERR_NODE_ID, ERR_NODE_SIZE, ERR_POOL_ALL,
+    ERR_POOL_NAME, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_KEYS, MAX_NAME, MAX_NODES,
+    NodeRefused, check, computed_class, merge,
+};
+use ronin_state::StateStore;
+use ronin_structs::go::{GoTime, Opaque};
+use ronin_structs::{
+    ClientHostVolumeConfig, DrainMetadata, DrainStrategy, DriverInfo, Evaluation, Node, NodeDevice,
+    NodeDeviceResource, NodeEvent, NodeResources,
+};
+
+const ID: &str = "00000000-0000-4000-8000-000000000001";
+const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
+
+fn map(pairs: &[(&str, &str)]) -> Option<IndexMap<String, String>> {
+    let pairs = pairs.iter().map(|(k, v)| ((*k).into(), (*v).into()));
+    Some(pairs.collect())
+}
+
+/// What a client sends.
+fn sent() -> Node {
+    Node {
+        id: ID.into(),
+        secret_id: SECRET.into(),
+        name: "n1".into(),
+        datacenter: "dc1".into(),
+        node_pool: "default".into(),
+        node_class: "big".into(),
+        status: "initializing".into(),
+        attributes: map(&[("cpu.arch", "arm64"), ("kernel.name", "linux")]),
+        meta: map(&[("rack", "1"), ("row", "2")]),
+        drivers: Some(IndexMap::from([(
+            "raw_exec".into(),
+            Some(DriverInfo {
+                detected: true,
+                healthy: true,
+                ..DriverInfo::default()
+            }),
+        )])),
+        host_volumes: Some(IndexMap::from([(
+            "data".into(),
+            Some(ClientHostVolumeConfig {
+                name: "data".into(),
+                ..ClientHostVolumeConfig::default()
+            }),
+        )])),
+        ..Node::default()
+    }
+}
+
+/// Every field that belongs to the server, set.
+fn owned(n: u8) -> Node {
+    Node {
+        create_index: n.into(),
+        modify_index: n.into(),
+        drain: true,
+        drain_strategy: Some(Box::new(DrainStrategy {
+            deadline: n.into(),
+            ..DrainStrategy::default()
+        })),
+        last_drain: Some(Box::new(DrainMetadata {
+            status: format!("{n}"),
+            ..DrainMetadata::default()
+        })),
+        events: Some(vec![NodeEvent {
+            message: format!("{n}"),
+            ..NodeEvent::default()
+        }]),
+        scheduling_eligibility: format!("eligibility {n}"),
+        last_missed_heartbeat_index: n.into(),
+        last_alloc_update_index: n.into(),
+        status_updated_at: n.into(),
+        identity_signing_key_id: format!("key {n}"),
+        ..sent()
+    }
+}
+
+// req: WIRE-001 (plan Q5: what the server owns stays as stored, whatever the
+// client sends; all else is the client's)
+#[test]
+fn a_registration_keeps_what_the_server_owns() {
+    let stored = Node {
+        name: "before".into(),
+        status: "down".into(),
+        attributes: map(&[("old", "1")]),
+        computed_class: "old".into(),
+        ..owned(1)
+    };
+    let client = Node {
+        computed_class: "v1:new".into(),
+        status: "ready".into(),
+        ..owned(2)
+    };
+    let want = Node {
+        computed_class: "v1:new".into(),
+        status: "ready".into(),
+        ..owned(1)
+    };
+    assert_eq!(merge(Some(&stored), client).unwrap(), want);
+}
+
+// req: WIRE-001 (plan Q5: a new node is eligible and has nothing else that
+// only a server may set)
+#[test]
+fn a_first_registration_is_eligible() {
+    let want = Node {
+        scheduling_eligibility: "eligible".into(),
+        ..sent()
+    };
+    assert_eq!(merge(None, owned(2)).unwrap(), want);
+}
+
+// req: SEC-004 (plan Q5: nobody takes a node over with another secret)
+#[test]
+fn another_secret_is_refused() {
+    let other = Node {
+        secret_id: "5ec2e700-0000-4000-8000-00000000dead".into(),
+        ..sent()
+    };
+    assert_eq!(merge(Some(&sent()), other), Err(NodeRefused(ERR_SECRET)));
+}
+
+/// The class of the node that `change` makes.
+fn class(change: impl FnOnce(&mut Node)) -> String {
+    let mut node = sent();
+    change(&mut node);
+    computed_class(&node)
+}
+
+fn devices(name: &str, id: &str, healthy: bool) -> Option<Box<NodeResources>> {
+    Some(Box::new(NodeResources {
+        devices: Some(vec![NodeDeviceResource {
+            name: name.into(),
+            instances: Some(vec![NodeDevice {
+                id: id.into(),
+                healthy,
+                ..NodeDevice::default()
+            }]),
+            ..NodeDeviceResource::default()
+        }]),
+        ..NodeResources::default()
+    }))
+}
+
+// req: SCH-002 (plan Q7: nodes that differ only in what no shared check reads
+// have one class)
+#[test]
+fn equal_nodes_share_a_class() {
+    let of = class(|_| ());
+    assert!(of.starts_with("v1:") && of.len() == 3 + 64, "{of}");
+    let same = [
+        class(|n| {
+            *n = Node {
+                id: "x".into(),
+                name: "x".into(),
+                ..n.clone()
+            }
+        }),
+        class(|n| n.secret_id = "x".into()),
+        class(|n| n.status = "ready".into()),
+        class(|n| n.computed_class = "x".into()),
+        class(|n| n.attributes = map(&[("kernel.name", "linux"), ("cpu.arch", "arm64")])),
+        class(|n| {
+            let all = n.attributes.get_or_insert_default();
+            all.insert("unique.hostname".into(), "x".into());
+        }),
+        class(|n| {
+            let all = n.meta.get_or_insert_default();
+            all.insert("unique.owner".into(), "x".into());
+        }),
+        class(|n| {
+            for d in n.drivers.iter_mut().flat_map(|d| d.values_mut()).flatten() {
+                d.update_time = GoTime::from_unix(5, 0);
+                d.health_description = "x".into();
+            }
+        }),
+    ];
+    for (i, other) in same.iter().enumerate() {
+        assert_eq!(*other, of, "{i}");
+    }
+    assert_eq!(
+        class(|n| n.node_resources = devices("gpu", "a", true)),
+        class(|n| n.node_resources = devices("gpu", "b", true)),
+    );
+}
+
+// req: SCH-002 (plan Q7: and any difference that one reads is another class)
+#[test]
+fn different_nodes_have_different_classes() {
+    let mut all = vec![
+        class(|_| ()),
+        class(|n| n.datacenter = "dc2".into()),
+        class(|n| n.node_pool = "gpu".into()),
+        class(|n| n.node_class = "small".into()),
+        // The same texts in other places.
+        class(|n| (n.datacenter, n.node_class) = ("big".into(), "dc1".into())),
+        class(|n| std::mem::swap(&mut n.attributes, &mut n.meta)),
+        class(|n| n.attributes = map(&[("cpu.arch", "amd64"), ("kernel.name", "linux")])),
+        class(|n| n.meta = map(&[("rack", "1")])),
+        class(|n| n.host_volumes = None),
+        class(|n| n.drivers = None),
+        class(|n| n.node_resources = devices("gpu", "a", true)),
+        class(|n| n.node_resources = devices("gpu", "a", false)),
+        class(|n| n.node_resources = devices("tpu", "a", true)),
+    ];
+    for field in 0..3 {
+        all.push(class(|n| {
+            for d in n.drivers.iter_mut().flat_map(|d| d.values_mut()).flatten() {
+                match field {
+                    0 => d.detected = false,
+                    1 => d.healthy = false,
+                    _ => d.attributes = map(&[("driver.raw_exec.version", "2")]),
+                }
+            }
+        }));
+    }
+    let count = all.len();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), count);
+}
+
+/// What `check` says to the node that `change` makes.
+fn checked(change: impl FnOnce(&mut Node)) -> Result<(), &'static str> {
+    let mut node = sent();
+    change(&mut node);
+    check(&node).map_err(|e| e.0)
+}
+
+// req: WIRE-001 (plan Q8: what a node must have, and the most it may have)
+#[test]
+fn a_node_over_a_limit_is_refused() {
+    assert_eq!(checked(|_| ()), Ok(()));
+    assert_eq!(checked(|n| n.status = "ready".into()), Ok(()));
+    for id in [
+        "",
+        "n1",
+        "00000000000040008000000000000001",
+        "{00000000-0000-4000-8000-00000000001}",
+        "0000000A-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-00000000000g",
+    ] {
+        assert_eq!(checked(|n| n.id = id.into()), Err(ERR_NODE_ID), "{id}");
+    }
+    assert_eq!(checked(|n| n.secret_id = "".into()), Err(ERR_NO_SECRET));
+    for status in ["", "down", "disconnected", "x"] {
+        let got = checked(|n| n.status = status.into());
+        assert_eq!(got, Err(ERR_STATUS), "{status}");
+    }
+    let fields: [fn(&mut Node) -> &mut String; 4] = [
+        |n| &mut n.name,
+        |n| &mut n.node_class,
+        |n| &mut n.datacenter,
+        |n| &mut n.node_pool,
+    ];
+    for (i, field) in fields.into_iter().enumerate() {
+        let long = "x".repeat(MAX_NAME + 1);
+        assert_eq!(checked(|n| *field(n) = long), Err(ERR_NAMES), "{i}");
+        // A pool's name may have 128 characters only.
+        let most = if i == 3 { 128 } else { MAX_NAME };
+        assert_eq!(checked(|n| *field(n) = "x".repeat(most)), Ok(()), "{i}");
+    }
+    assert_eq!(
+        checked(|n| n.node_pool = "x".repeat(129)),
+        Err(ERR_POOL_NAME)
+    );
+    assert_eq!(checked(|n| n.node_pool = "a b".into()), Err(ERR_POOL_NAME));
+    assert_eq!(checked(|n| n.node_pool = "all".into()), Err(ERR_POOL_ALL));
+    let keys = |n: usize| (0..n).map(|i| (i.to_string(), String::new())).collect();
+    let halves = |n: &mut Node, more: usize| {
+        n.attributes = Some(keys(MAX_KEYS / 2));
+        n.meta = Some(keys(MAX_KEYS / 2 + more));
+    };
+    assert_eq!(checked(|n| halves(n, 0)), Ok(()));
+    assert_eq!(checked(|n| halves(n, 1)), Err(ERR_KEYS));
+    assert_eq!(
+        checked(|n| n.meta = map(&[("big", &"x".repeat(1 << 20))])),
+        Err(ERR_NODE_SIZE)
+    );
+    let short = (1 << 20) - 2048;
+    assert_eq!(
+        checked(|n| n.meta = map(&[("big", &"x".repeat(short))])),
+        Ok(())
+    );
+    // A map with a key that is no text: no read could answer it.
+    let odd = Opaque::Map(vec![(Opaque::Array(vec![]), Opaque::Nil)]);
+    assert_eq!(
+        checked(|n| {
+            let mut all = devices("gpu", "a", true);
+            for d in all.iter_mut().flat_map(|r| r.devices.iter_mut().flatten()) {
+                d.attributes = Some(IndexMap::from([("a".into(), Some(odd.clone()))]));
+            }
+            n.node_resources = all;
+        }),
+        Err(ERR_NO_JSON)
+    );
+}
+
+// req: WIRE-001 (plan Q8: a full cluster takes no new node, but its own
+// register again)
+#[test]
+fn the_count_of_nodes_has_a_limit() {
+    let mut store = StateStore::new();
+    let mut txn = store.next_txn();
+    for i in 1..MAX_NODES {
+        txn.upsert_node(Node {
+            id: i.to_string(),
+            ..Node::default()
+        });
+    }
+    txn.commit();
+    write(&mut store, register(sent()), NOW).unwrap();
+    let another = Node {
+        id: ID.replace('1', "2"),
+        ..sent()
+    };
+    let err = write(&mut store, register(another), NOW).unwrap_err();
+    assert_eq!(err, CommitError::Refused(ERR_TOO_MANY));
+    write(&mut store, register(sent()), NOW).unwrap();
+}
+
+/// `write` as the next entry, at `now` Unix nanoseconds.
+fn write(store: &mut StateStore, write: Write, now: i64) -> Result<Applied, CommitError> {
+    let mut txn = store.next_txn();
+    let applied = apply(&mut txn, write, now)?;
+    txn.commit();
+    Ok(applied)
+}
+
+fn register(node: Node) -> Write {
+    Write::RegisterNode {
+        node: Box::new(node),
+        evals: Vec::new(),
+    }
+}
+
+/// 1.5 s after 1970 began.
+const NOW: i64 = 1_500_000_000;
+
+// req: WIRE-001 (the entry merges against the state that it meets: a drain
+// written since the leader looked is kept; the first registration alone is an
+// event, as recorded)
+#[test]
+fn a_registration_applies_against_the_state() {
+    let mut store = StateStore::new();
+    let applied = write(&mut store, register(sent()), NOW).unwrap();
+    let first = store.snapshot().node(ID).unwrap().clone();
+    assert_eq!(applied.nodes, std::slice::from_ref(&first));
+    let event = NodeEvent {
+        create_index: 0,
+        details: None,
+        message: "Node registered".into(),
+        subsystem: "Cluster".into(),
+        timestamp: GoTime::from_unix(1, 0),
+    };
+    let want = Node {
+        scheduling_eligibility: "eligible".into(),
+        events: Some(vec![event.clone()]),
+        status_updated_at: 1,
+        create_index: 1,
+        modify_index: 1,
+        ..sent()
+    };
+    assert_eq!(*first, want);
+
+    let drain = Write::NodeDrain {
+        node_id: ID.into(),
+        strategy: Some(ronin_structs::DrainSpec::default()),
+        mark_eligible: false,
+        meta: None,
+    };
+    write(&mut store, drain, NOW).unwrap();
+    let drained = store.snapshot().node(ID).unwrap().clone();
+    // The same status, later: the time of the status stays.
+    write(&mut store, register(sent()), 9 * NOW).unwrap();
+    let again = store.snapshot().node(ID).unwrap().clone();
+    assert!(again.drain && again.drain_strategy.is_some());
+    assert_eq!(again.scheduling_eligibility, "ineligible");
+    assert_eq!(again.events, drained.events);
+    assert_eq!((again.create_index, again.modify_index), (1, 3));
+    assert_eq!(again.status_updated_at, 1);
+    let ready = Node {
+        status: "ready".into(),
+        ..sent()
+    };
+    write(&mut store, register(ready), 9 * NOW).unwrap();
+    assert_eq!(store.snapshot().node(ID).unwrap().status_updated_at, 13);
+}
+
+// req: SEC-004 (two first registrations of one ID that race: the entry that
+// comes second is refused, and changes nothing)
+#[test]
+fn the_second_secret_is_refused_at_the_apply() {
+    let mut store = StateStore::new();
+    write(&mut store, register(sent()), NOW).unwrap();
+    let before = store.snapshot().node(ID).unwrap().clone();
+    let other = Node {
+        secret_id: "5ec2e700-0000-4000-8000-00000000dead".into(),
+        ..sent()
+    };
+    let err = write(&mut store, register(other), NOW).unwrap_err();
+    assert_eq!(err, CommitError::Refused(ERR_SECRET));
+    assert_eq!(*store.snapshot().node(ID).unwrap(), before);
+}
+
+// req: WIRE-001 (a pool that the node names is created with it, and the
+// entry's evaluations are written with it)
+#[test]
+fn a_registration_brings_its_pool_and_evaluations() {
+    let mut store = StateStore::new();
+    let node = Node {
+        node_pool: "gpu".into(),
+        ..sent()
+    };
+    let eval = Evaluation {
+        id: "e1".into(),
+        ..Evaluation::default()
+    };
+    let both = Write::RegisterNode {
+        node: Box::new(node),
+        evals: vec![eval],
+    };
+    let applied = write(&mut store, both, NOW).unwrap();
+    assert!(store.snapshot().node_pool("gpu").is_some());
+    assert_eq!(store.snapshot().eval("e1").unwrap().create_index, 1);
+    assert_eq!(applied.evals.len(), 1);
+}

@@ -500,7 +500,7 @@ fn writes_of_keeps_the_outbox_order() {
             Write::Launches(_) => "launches",
             Write::Gc(_) => "gc",
             Write::Deployments(_) => "deployments",
-            Write::UpsertNode(_) => "node",
+            Write::UpsertNode(_) | Write::RegisterNode { .. } => "node",
             Write::Register { .. }
             | Write::Deregister { .. }
             | Write::Evaluate { .. }
