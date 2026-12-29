@@ -512,6 +512,14 @@ fn a_change_of_one_group_is_none_of_another() {
     ] {
         assert_eq!(r.in_place, ["g"]);
     }
+    // One outside of the groups is one of each.
+    let new = next(&new, |j| j.affinities = Some(vec![]));
+    for r in [
+        rec(&v, Some(&new), false),
+        reconcile(&v, Some(&new), "default", "sys", None, NOW, steps),
+    ] {
+        assert!(r.in_place.is_empty());
+    }
 }
 
 // req: SCH-001 (system allocations run on every node, plan Q29)

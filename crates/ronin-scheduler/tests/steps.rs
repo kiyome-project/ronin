@@ -27,6 +27,7 @@ use ronin_scheduler::overlay::Overlay;
 use ronin_scheduler::plan::{Outcome, Plan};
 use ronin_scheduler::preempt::victims;
 use ronin_scheduler::random::Random;
+use ronin_scheduler::reconcile::reconcile;
 use ronin_scheduler::score::{Algorithm, ScoreInput, score};
 use ronin_scheduler::select::{MAX_STEPS, Preemption, SchedulerParams};
 use ronin_scheduler::steps::Steps;
@@ -330,29 +331,40 @@ fn crowded(j: &Job) -> MemView {
 // input takes the same steps)
 #[test]
 fn an_evaluation_over_its_steps_fails() {
+    fails_at_each_limit(&costly_job());
+}
+
+// req: SCH-001 (the same for each kind of job)
+#[test]
+fn each_kind_of_job_fails_over_its_steps() {
     let service = job(3, 100);
     let mut preempting = job(3, 900);
     preempting.priority = 80;
     let mut system = job(1, 100);
     system.r#type = "system".into();
     system.version = 1;
-    for j in [service, preempting, system, costly_job()] {
-        let v = crowded(&j);
-        let all = steps(&v, &j);
-        assert_eq!(steps(&v, &j), all);
-        let (plan, _) = run_with(&v, &j, all, &mut Matcher::default()).unwrap();
-        assert!(plan.place.len() >= 3);
-        for limit in 0..all {
-            let mut matcher = Matcher::default();
-            let e = run_with(&v, &j, limit, &mut matcher).unwrap_err();
-            assert_eq!(e, Unsupported::TooMuchWork { limit });
-            assert_eq!(
-                e.to_string(),
-                format!("evaluation takes more than {limit} steps")
-            );
-            // What is left to do then is to count a node as filtered.
-            assert!(matcher.steps.used() <= all + 3, "{limit}");
-        }
+    for j in [service, preempting, system] {
+        fails_at_each_limit(&j);
+    }
+}
+
+/// Runs `j` with each limit below the steps that it takes.
+fn fails_at_each_limit(j: &Job) {
+    let v = crowded(j);
+    let all = steps(&v, j);
+    assert_eq!(steps(&v, j), all);
+    let (plan, _) = run_with(&v, j, all, &mut Matcher::default()).unwrap();
+    assert!(plan.place.len() >= 3);
+    for limit in 0..all {
+        let mut matcher = Matcher::default();
+        let e = run_with(&v, j, limit, &mut matcher).unwrap_err();
+        assert_eq!(e, Unsupported::TooMuchWork { limit });
+        assert_eq!(
+            e.to_string(),
+            format!("evaluation takes more than {limit} steps")
+        );
+        // What is left to do then is to count a node as filtered.
+        assert!(matcher.steps.used() <= all + 3, "{limit}");
     }
 }
 
@@ -427,6 +439,13 @@ fn a_placement_counts_its_parts() {
     far.datacenters = Some(vec!["e".repeat(128), "dc1".into(), "f".repeat(128)]);
     let more = 3 * (json(&far) - text) + 9;
     assert_eq!(steps(&view(&["n1"]), &far), one + more);
+    // That of a node, when it is listed and when it is looked at.
+    let mut long = node("n1");
+    long.datacenter = "e".repeat(640);
+    let v = MemView::new("global").with_node(long);
+    far.datacenters = None;
+    let more = steps(&v, &far) - steps(&view(&["n1"]), &far);
+    assert_eq!(more, 10 + 10);
     // The nodes that a rescheduled allocation ran on.
     let mut again = job(1, 100);
     again.task_groups.as_mut().unwrap()[0].reschedule_policy =
@@ -1277,6 +1296,28 @@ fn long_names_count() {
     };
     assert_eq!(each("g", &[], 0), 30);
     assert_eq!(each(&long, &[], 0), 30 + 10);
+    // Once more for each older version, to find the group in it.
+    let old = |name: &str| {
+        let mut j = job(1, 100);
+        j.version = 1;
+        j.task_groups.as_mut().unwrap()[0].name = name.into();
+        let v = view(&["n1"]).with_alloc(Allocation {
+            name: "web.g[0]".into(),
+            job_id: "web".into(),
+            task_group: name.into(),
+            job: Some(Arc::new(Job {
+                version: 0,
+                datacenters: None,
+                ..j.clone()
+            })),
+            ..other("a1", "n1", 1)
+        });
+        let mut steps = Steps::default();
+        // What is outside of the group differs, so it is not compared.
+        reconcile(&v, Some(&j), "default", "web", None, 0, &mut steps);
+        steps.used()
+    };
+    assert_eq!(old(&long) - old("g"), 10);
     // On the node, too.
     assert_eq!(each("g", &[], 1), 30 + 18);
     assert_eq!(each(&long, &[], 1), 30 + 10 + 18 + 10);
