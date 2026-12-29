@@ -98,25 +98,38 @@ ronin's own, provisional: nothing recorded shows such a bound in the reference.
   together. Beyond that it ends as `failed`, with
   `evaluation takes more than 500000000 steps` as its `StatusDescription`.
   - It plans nothing: no allocation is placed or stopped, and there is no blocked or follow-up
-    evaluation. Nothing tries it again; the next evaluation of the job starts from zero. Until then
-    the job stays as it is: allocations of a lost node are not replaced, and a drain waits.
+    evaluation. Nothing tries it again. The next evaluation of the job starts from zero, and fails
+    again as long as the job and the cluster are what they are: so the job has to change. Until then
+    it stays as it is: allocations of a lost node are not replaced, and a drain waits.
+  - A stop of the job always gets through: without a new allocation to place, no node is looked for,
+    and to stop allocations takes no steps.
   - `PUT /v1/job/:id/plan` answers 400 with the same text.
 - **Steps are counted, not timed**, so the same input takes the same steps on every server. They are
   counted before the work. What counts:
-  - each node that is looked at, with its class, its datacenter and the allocations on it, those
-    that the plan stops included;
+  - each allocation of a job that is not stopped, to compare it with the job; each canary, whose
+    number nothing else limits; for `system` and `sysbatch` the size of the job for each group;
+  - each node that is looked at, with its class, its datacenter, the job's `Datacenters` with the
+    length of their patterns, and the allocations on it with the ports, devices and cores that they
+    hold, those that the plan stops included;
   - each check of a constraint or an affinity, and one step more for each 64 bytes of its texts;
-    for `version` and the sets the product of both lengths;
+    for `version` and the sets the product of both lengths; the requirement of a `version` or
+    `semver` once more by its length whenever it is parsed;
   - for `regexp` the compilation, and each byte of the text times the compiled size of the pattern:
     1, 8, 64, 512, 4096 or 10 240 KiB, the first of them that it fits;
   - ports, devices, and each round of a preemption;
-  - each placement, with the size of its job; and with `distinct_hosts`, `distinct_property` or a
-    `spread` all allocations of the job, for each placement again.
+  - each placement, with the size of its job;
+  - with `distinct_hosts`, `distinct_property` or a `spread` all allocations of the job, once for
+    each of these: for each placement again, and for `system` and `sysbatch` for each group;
+  - for a plan also the sizes of the stored and the submitted job, times the depth of their JSON.
 - **Ordinary jobs are far below it.** 50 000 placements on 5000 nodes with ten constraints take
   about 26 million steps, and 91 million when they fill the cluster to the last place.
-- **What reaches it:** some 15 000 new allocations of one job with a `spread` or a `distinct_*`
-  constraint, some 8800 with three of them; many groups without a place on very many nodes; long
-  texts, or costly patterns, that are compared with each node.
+- **What reaches it:** some 10 000 new allocations of one job with a `spread` or a `distinct_*`
+  constraint, some 6000 with three of them; many groups in a job with many allocations; many groups
+  without a place on very many nodes; long texts, or costly patterns, that are compared with each
+  node.
+- **It is not a bound on the time.** The worst input that was found took 49 s up to it, in a release
+  build on the machine of the measurements. That others take longer is not ruled out, and a slower
+  machine takes longer for each.
 
 ## SCH-004 coverage
 

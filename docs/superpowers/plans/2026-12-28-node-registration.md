@@ -51,7 +51,7 @@ The Global Constraints of `2026-12-23-raft-safety.md` and the additions in `2026
 
 - **Q1. Sharing a job.** `Allocation.job` is an `Option<Arc<Job>>`. When an allocation is written or decoded, its job becomes the `Arc` that the state holds for the same namespace, ID and version, if the two are equal; else that of another allocation of the node or evaluation at hand; else its own. The content never changes, only who holds it.
 - **Q2. The event buffer** keeps at most 100 frames and at most 16 MiB of them, counted as their encoded size; the newest frame always stays. A decoded job takes up to 30 times its encoded size, so this bounds the heap at about 0.5 GB. A subscriber that fell behind goes on at the oldest frame, as now.
-- **Q3. The work of one evaluation** is counted in steps, not in time, so that the result is the same everywhere. A step is work of about 0.1 µs in a release build, and each kind of work has a weight in steps, measured so that the worst input found for it stays at or under that; cheap work may count for more than it takes. Steps are counted before the work, by the one `Matcher` that serves all runs of a delivery. The bound is 500 000 000 steps, a constant that `SchedulerParams` carries. Three conditions set it: the worst input found takes under 60 s, the broker's time for a delivery; 50 000 placements with ten constraints on 5000 nodes take at most a tenth in a roomy cluster, and at most a fifth in one that they fill. When it is spent, the evaluation fails with `evaluation takes more than <n> steps`; it is not tried again.
+- **Q3. The work of one evaluation** is counted in steps, not in time, so that the result is the same everywhere. A step is work of about 0.1 µs in a release build, and each kind of work has a weight in steps, measured so that the worst inputs that were looked for stay at or under that. That is a measurement, not a proof: the review of Task 4 found four kinds of work with a weight far too low or none. Cheap work may count for more than it takes. Steps are counted before the work, by the one `Matcher` that serves all runs of a delivery. The bound is 500 000 000 steps, a constant that `SchedulerParams` carries. Three conditions set it: the worst input found takes under 60 s, the broker's time for a delivery; 50 000 placements with ten constraints on 5000 nodes take at most a tenth in a roomy cluster, and at most a fifth in one that they fill. When it is spent, the evaluation fails with `evaluation takes more than <n> steps`; it is not tried again. An evaluation without a new placement looks for no node, so a stop cannot fail for it.
   - *Why not one step for each check and each compiled KiB, as this said first:* such steps differ by a factor of 10 000 in time. A check of a 1 MiB text counted as much as one of a node's class, so no bound had room for ordinary jobs and kept the costly ones under 60 s. The walk over the nodes, ports, devices and preemption did not count at all.
   - *The compiled size* is not told by the crate `regex`. A pattern is compiled with limits of 1, 8, 64, 512, 4096 and 10 240 KiB until it fits one, and that one is the weight of a byte that it searches.
   - *The scheduler had to become faster first*, or its own loops would have needed most of the bound: it read all allocations of the job for each placement, shuffled all nodes for each, and reconciled in quadratic time.
@@ -138,16 +138,18 @@ A client cannot restore the save of the job of small objects, before this task o
   | the same with ten constraints on unique values | 81 s | 0.7 s | 26 million, 1/19 of the bound |
   | the same in a cluster that they fill | 86 s | 2.6 s | 90 million, 1/5.5 of the bound |
   | the same with ten short `regexp` constraints on unique values | | 4.1 s | 431 million |
-  | 5000 patterns, 1000 nodes | 70 s | ends after 9.7 s | the bound |
-  | 1000 groups that no node of 100 000 takes; the worst found | | ends after 45 s | the bound |
-  | 50 000 allocations on one node, all replaced | | ends after 45 s | the bound |
-  | 15 000 placements with a `spread` | | 35 s | 486 million |
+  | 5000 patterns, 1000 nodes | 70 s | ends after 9.3 s | the bound |
+  | 1000 groups that no node of 100 000 takes, with 5 allocations on each node that preemption looks at; the worst found | | ends after 49 s | the bound |
+  | 50 000 allocations on one node, all replaced | | ends after 14 s | the bound |
+  | 10 000 placements with a `spread` over 100 000 nodes | | 39 s | 442 million |
 
 - [x] **Step 2: Failing tests** with a small bound: an evaluation over it fails with the text of Q3, writes no plan, is not delivered again, and creates no blocked evaluation; the same input gives the same number of steps twice; patterns that come from node attributes count too; `plan` answers 400 with the text.
 - [x] **Step 3:** Implement. The scheduler corpus stays as it is.
 - [x] **Step 4:** Documents, gates, commit.
 
-**As built.** What a job's allocations count for is read again for each placement when it has a `spread` or a `distinct_*` constraint, so more than some 15 000 new allocations of such a job are over the bound. Keeping the counts from one placement to the next would lift that.
+**As built.** What a job's allocations count for is read again for each placement when it has a `spread` or a `distinct_*` constraint, so more than some 10 000 new allocations of such a job are over the bound. Keeping the counts from one placement to the next would lift that. Each placement also counts the size of its whole job, so that 1000 groups of 50 are over it, too; a count by group would lift that.
+
+The review found loops without a count or with one too low: the allocations read for `distinct_*` in a `system` job, the parse of long `version` requirements, datacenter patterns, and the walk over the nodes for a stop. A pass over all loops after it found more: canaries, whose number nothing limits, ports and devices that the allocations of a node hold, the diff of a plan, and a comparison of the whole job for each group, which is now made once for each old job. All weights were measured again with nodes and allocations that no cache holds, which takes two to three times as long.
 
 ## Task 5: Nomad's framing, and a dev agent that listens
 
