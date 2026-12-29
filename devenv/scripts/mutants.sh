@@ -32,6 +32,10 @@ case $status in
     *) echo "cargo mutants failed with exit code $status" >&2; exit "$status" ;;
 esac
 case " $* " in
-    *" --shard "* | *" --shard="*) exit 0 ;;
+    *" --shard "* | *" --shard="*)
+        # Without a mutant to test, cargo-mutants exits 0 and writes no outcomes.
+        [ -s mutants.out/outcomes.json ] || { echo "no mutant tested in this shard" >&2; exit 1; }
+        exit 0
+        ;;
 esac
 cargo xtask mutation-score --outcomes mutants.out/outcomes.json --min 85

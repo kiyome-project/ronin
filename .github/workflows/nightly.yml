@@ -28,6 +28,11 @@ jobs:
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        # Some 110 minutes each, with 1950 mutants.
+        shard: [0, 1, 2, 3]
     container:
       image: ${{ needs.image.outputs.ref }}
       credentials:
@@ -37,9 +42,35 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Mutation testing (COV-8)
-        run: devenv/scripts/mutants.sh
+        # Round-robin: the slow mutants are those of one crate.
+        run: devenv/scripts/mutants.sh --shard ${{ matrix.shard }}/4 --sharding round-robin
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: mutants
+          name: mutants-${{ matrix.shard }}
           path: mutants.out/
+          if-no-files-found: error
+
+  mutation-score:
+    needs: [image, mutants]
+    # Also after a shard ran out of time, which alone leaves the run "cancelled", not failed.
+    if: always()
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Every shard ran to its end
+        run: test "${{ needs.mutants.result }}" = success
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: mutants-*
+          path: shards
+      - name: Mutation score of all shards (COV-8)
+        run: |
+          test "$(find shards -name outcomes.json -size +0 | wc -l)" -eq 4
+          jq -s '{caught: map(.caught) | add, missed: map(.missed) | add, timeout: map(.timeout) | add, outcomes: map(.outcomes) | add}' shards/*/outcomes.json > outcomes.json
+          cargo xtask mutation-score --outcomes outcomes.json --min 85
