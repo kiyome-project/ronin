@@ -30,6 +30,7 @@ pub mod generated;
 
 pub mod numa;
 pub mod object_text;
+pub mod secret;
 pub mod variable;
 
 pub use generated::*;

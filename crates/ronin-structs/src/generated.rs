@@ -5055,7 +5055,7 @@ pub struct Node {
     pub scheduling_eligibility: String,
     /// Wire key `SecretID`, Go type `string`.
     #[serde(rename = "SecretID")]
-    pub secret_id: String,
+    pub secret_id: crate::secret::Secret,
     /// Wire key `Status`, Go type `string`.
     #[serde(rename = "Status")]
     pub status: String,
@@ -5803,7 +5803,7 @@ impl GoZero for NodeProcessorResources {
 pub struct NodeRegisterRequest {
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `CreateNodePool`, Go type `bool`.
     #[serde(rename = "CreateNodePool")]
     pub create_node_pool: bool,
