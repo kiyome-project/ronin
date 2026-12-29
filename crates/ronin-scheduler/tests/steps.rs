@@ -224,16 +224,8 @@ fn steps_end_at_their_limit() {
     assert_eq!(s.used(), 6);
 }
 
-// req: SCH-001 (an evaluation over the bound fails and plans nothing; the same
-// input takes the same steps)
-#[test]
-fn an_evaluation_over_its_steps_fails() {
-    let service = job(3, 100);
-    let mut preempting = job(3, 900);
-    preempting.priority = 80;
-    let mut system = job(1, 100);
-    system.r#type = "system".into();
-    system.version = 1;
+/// A job of version 1 with something of each kind to check.
+fn costly_job() -> Job {
     let mut costly = job(3, 100);
     costly.version = 1;
     let long = "y,".repeat(64);
@@ -271,59 +263,79 @@ fn an_evaluation_over_its_steps_fails() {
         }]),
         ..Default::default()
     }]);
-    for j in [service, preempting, system, costly] {
-        let mut v = MemView::new("global");
-        for id in ["n1", "n2", "n3"] {
-            let mut n = node(id);
-            let resources = n.node_resources.as_mut().unwrap();
-            resources.node_networks = Some(vec![NodeNetworkResource {
-                addresses: Some(vec![NodeNetworkAddress {
-                    alias: "default".into(),
-                    address: "10.0.0.1".into(),
-                    ..Default::default()
-                }]),
+    costly
+}
+
+/// Three nodes with devices, a network and allocations of another job, and
+/// some that `j` cannot use; one of version 1 still runs on two of them.
+fn crowded(j: &Job) -> MemView {
+    let mut v = MemView::new("global");
+    for id in ["n1", "n2", "n3"] {
+        let mut n = node(id);
+        let resources = n.node_resources.as_mut().unwrap();
+        resources.node_networks = Some(vec![NodeNetworkResource {
+            addresses: Some(vec![NodeNetworkAddress {
+                alias: "default".into(),
+                address: "10.0.0.1".into(),
                 ..Default::default()
-            }]);
-            resources.devices = Some(vec![NodeDeviceResource {
-                r#type: "gpu".into(),
-                instances: Some(
-                    (0..9)
-                        .map(|i| NodeDevice {
-                            id: format!("{id}-{i}"),
-                            healthy: true,
-                            ..Default::default()
-                        })
-                        .collect(),
-                ),
-                ..Default::default()
-            }]);
-            v = v.with_node(n);
-            for i in 0..4 {
-                v = v.with_alloc(other(&format!("{id}-{i}"), id, 200));
-            }
+            }]),
+            ..Default::default()
+        }]);
+        resources.devices = Some(vec![NodeDeviceResource {
+            r#type: "gpu".into(),
+            instances: Some(
+                (0..9)
+                    .map(|i| NodeDevice {
+                        id: format!("{id}-{i}"),
+                        healthy: true,
+                        ..Default::default()
+                    })
+                    .collect(),
+            ),
+            ..Default::default()
+        }]);
+        v = v.with_node(n);
+        for i in 0..4 {
+            v = v.with_alloc(other(&format!("{id}-{i}"), id, 200));
         }
-        // Without resources, and without a network and devices.
-        v = v.with_node(node("n6")).with_node(Node {
-            node_resources: None,
-            ..node("n7")
+    }
+    // Without resources, and without a network and devices.
+    v = v.with_node(node("n6")).with_node(Node {
+        node_resources: None,
+        ..node("n7")
+    });
+    // Of an earlier version, where the job does not run any more.
+    for id in ["n8", "n9"] {
+        v = v.with_node(Node {
+            node_pool: "else".into(),
+            attributes: None,
+            ..node(id)
         });
-        // Of an earlier version, where the job does not run any more.
-        for id in ["n8", "n9"] {
-            v = v.with_node(Node {
-                node_pool: "else".into(),
-                attributes: None,
-                ..node(id)
+        if j.version == 1 {
+            v = v.with_alloc(Allocation {
+                name: "web.g[7]".into(),
+                job_id: "web".into(),
+                task_group: "g".into(),
+                job: Some(Arc::new(job(1, 100))),
+                ..other(&format!("old-{id}"), id, 100)
             });
-            if j.version == 1 {
-                v = v.with_alloc(Allocation {
-                    name: "web.g[7]".into(),
-                    job_id: "web".into(),
-                    task_group: "g".into(),
-                    job: Some(Arc::new(job(1, 100))),
-                    ..other(&format!("old-{id}"), id, 100)
-                });
-            }
         }
+    }
+    v
+}
+
+// req: SCH-001 (an evaluation over the bound fails and plans nothing; the same
+// input takes the same steps)
+#[test]
+fn an_evaluation_over_its_steps_fails() {
+    let service = job(3, 100);
+    let mut preempting = job(3, 900);
+    preempting.priority = 80;
+    let mut system = job(1, 100);
+    system.r#type = "system".into();
+    system.version = 1;
+    for j in [service, preempting, system, costly_job()] {
+        let v = crowded(&j);
         let all = steps(&v, &j);
         assert_eq!(steps(&v, &j), all);
         let (plan, _) = run_with(&v, &j, all, &mut Matcher::default()).unwrap();
