@@ -23,6 +23,7 @@ use ronin_scheduler::distinct::Proposed;
 use ronin_scheduler::feasible::{Feasibility, Filtered};
 use ronin_scheduler::fit::Fit;
 use ronin_scheduler::generic::{EvalInput, Unsupported, process};
+use ronin_scheduler::overlay::Overlay;
 use ronin_scheduler::plan::{Outcome, Plan};
 use ronin_scheduler::preempt::victims;
 use ronin_scheduler::random::Random;
@@ -663,6 +664,14 @@ fn a_distinct_property_counts() {
         f.check(&node("n1")).unwrap();
     }
     assert_eq!(matcher.steps.used(), 29 + 3 + 8 + 10 + 21);
+    // One that the plan stops is read, too, but not counted.
+    let mut stopped = Overlay::new(&v);
+    stopped.stop("a1");
+    let mut matcher = Matcher::default();
+    Feasibility::new(&stopped, &j, &g, &taken, &mut matcher)
+        .check(&node("n1"))
+        .unwrap();
+    assert_eq!(matcher.steps.used(), 29 + 3);
 }
 
 // req: SCH-001 (the more allocations a constraint counts, the longer each takes)
@@ -1168,6 +1177,7 @@ fn a_system_jobs_distinct_constraints_count() {
 fn canaries_count() {
     let mut j = job(1, 100);
     j.version = 1;
+    j.task_groups.as_mut().unwrap()[0].name = "group".into();
     j.task_groups.as_mut().unwrap()[0].tasks.as_mut().unwrap()[0].driver = "exec".into();
     let mut asks = |canary| {
         j.update = UpdateStrategy {
@@ -1177,16 +1187,28 @@ fn canaries_count() {
         };
         let mut old = j.clone();
         old.task_groups.as_mut().unwrap()[0].tasks.as_mut().unwrap()[0].driver = "docker".into();
-        let v = running(view(&["n1"]), &old, 1);
+        let v = view(&["n1"]).with_alloc(Allocation {
+            name: "web.group[0]".into(),
+            job_id: "web".into(),
+            task_group: "group".into(),
+            job: Some(Arc::new(Job { version: 0, ..old })),
+            ..other("mine", "n1", 1)
+        });
         let mut matcher = Matcher::default();
         let r = run_with(&v, &j, 1_000_000, &mut matcher);
-        r.map(|(plan, outcome)| (plan.place.len(), outcome.queued["g"], matcher.steps.used()))
+        r.map(|(plan, outcome)| {
+            (
+                plan.place.len(),
+                outcome.queued["group"],
+                matcher.steps.used(),
+            )
+        })
     };
     // No node has the driver, so only the first one looks for a place.
     let (_, one, few) = asks(1).unwrap();
     let (_, two, more) = asks(2).unwrap();
     assert_eq!((one, two), (1, 2));
-    assert_eq!(more - few, 500 + 5);
+    assert_eq!(more - few, 500 + 3 + 2 * 5);
     assert!(asks(i64::MAX).is_err());
 }
 

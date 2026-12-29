@@ -14,7 +14,8 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use ronin_scheduler::reconcile::{Delayed, Place, Reconciled, StopReason};
+use ronin_scheduler::reconcile::{Delayed, Place, Reconciled, StopReason, reconcile};
+use ronin_scheduler::steps::Steps;
 use ronin_scheduler::system::reconcile_system;
 use ronin_scheduler::testing::MemView;
 use ronin_structs::{
@@ -483,6 +484,34 @@ fn in_place_updates_happen_all_at_once() {
     assert_eq!(r.in_place, ["a0", "a1", "a2", "a3"]);
     assert!(r.stop.is_empty() && r.place.is_empty() && r.delayed.is_empty());
     assert_eq!(r.desired["g"].in_place_update, 4);
+}
+
+// req: SCH-001 (each group is compared with its own old version, also when the
+// allocations share the old job)
+#[test]
+fn a_change_of_one_group_is_none_of_another() {
+    let old = job("system", vec![group("g", 100), group("h", 100)]);
+    let new = next(&old, |j| {
+        let groups = j.task_groups.as_mut().unwrap();
+        groups[0].meta = Some(IndexMap::from([("k".into(), "v".into())]));
+        groups[1].tasks.as_mut().unwrap()[0].driver = "exec".into();
+    });
+    let shared = Arc::new(old.clone());
+    let v = ["g", "h"].into_iter().fold(nodes(1), |v, name| {
+        v.with_alloc(Allocation {
+            name: format!("sys.{name}[0]"),
+            task_group: name.into(),
+            job: Some(Arc::clone(&shared)),
+            ..alloc(name, &old, "n0", "running")
+        })
+    });
+    let steps = &mut Steps::default();
+    for r in [
+        rec(&v, Some(&new), false),
+        reconcile(&v, Some(&new), "default", "sys", None, NOW, steps),
+    ] {
+        assert_eq!(r.in_place, ["g"]);
+    }
 }
 
 // req: SCH-001 (system allocations run on every node, plan Q29)
