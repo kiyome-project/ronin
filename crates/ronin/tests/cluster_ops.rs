@@ -738,7 +738,9 @@ async fn gave_way() -> Result<(), String> {
     let transfer = tokio::spawn(async move { request(old, "PUT", &path, "").await });
     let mut metrics = log.raft().metrics();
     // The metrics may skip the moment in which it leads. A Raft that does not
-    // lead ends once the 3 s for the requests in flight are over.
+    // lead ends once the 3 s for the requests in flight are over (`HALT_DRAIN`):
+    // so this limit cannot be ten times the second that good code takes, and a
+    // second try makes up for it.
     let over = metrics.wait_for(|m| m.running_state.is_err());
     let over = tokio::time::timeout(Duration::from_millis(2500), over).await;
     let in_time = over.is_ok() && !query.is_finished();

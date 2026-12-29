@@ -431,6 +431,25 @@ async fn connections_over_the_limit_are_refused() {
     task.await.unwrap();
 }
 
+// req: WIRE-005 (a listener without Raft has no peers: the limit holds for the
+// address of the only member too)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_listener_without_raft_counts_every_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = single(dir.path()).await;
+    let limits = RpcLimits {
+        max_conns: TWO_CONNECTIONS,
+        raft: false,
+        ..RpcLimits::default()
+    };
+    let (addr, stop, task) = limited(&s, Big, limits).await;
+    let dial = async || TcpStream::connect(&addr).await.unwrap();
+    let _held = [dial().await, dial().await];
+    assert!(is_closed(dial().await).await, "the third");
+    stop.cancel();
+    task.await.unwrap();
+}
+
 // req: RFT-002, WIRE-005 (request limits, Task 5: strangers that hold every
 // connection keep no server of the group out: one that joins gets in while
 // there is room, and always once it is in the membership, also right after a
@@ -666,19 +685,15 @@ async fn a_stream_without_its_byte_is_closed_unanswered() {
         client.write_all(&call).await.unwrap();
         assert_eq!(until_flag(&mut client, 4).await, b"");
         held.push(client);
+        // The FIN comes before the report.
+        tokio::time::timeout(WAIT, async {
+            while lines.lock().unwrap().len() < from.into() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("each IP is reported");
     }
-    tokio::time::timeout(WAIT, async {
-        while !lines
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.contains("127.0.0.2"))
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the other IP is reported");
     let lines = lines.lock().unwrap();
     assert_eq!(lines.len(), 2, "{lines:?}");
     for (line, client) in lines.iter().zip([&held[0], &held[2]]) {

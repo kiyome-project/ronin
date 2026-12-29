@@ -13,8 +13,8 @@
 //!
 //! **Streams.** Each stream of a session starts with
 //! [`STREAM_BYTE`](ronin_rpc::STREAM_BYTE). One that starts with another byte
-//! is closed unanswered, and reported once per peer IP: an older ronin server
-//! sends none, and what it forwards would fail without a word here.
+//! is closed unanswered (provisional), and reported once per peer IP: an older
+//! ronin server sends none, and what it forwards would fail without a word here.
 //!
 //! **Group (raft safety plan Q2).** After the Raft byte a peer sends the 16
 //! bytes of its Raft group ID, all zero while it knows none. A server that
@@ -39,7 +39,7 @@
 //! connections at once, 256 for each address. Those of an address that is a
 //! server's in the present membership are not among the 1024 and are never
 //! refused for them: strangers cannot keep a leader's heartbeat out. The 256
-//! hold for them too.
+//! hold for them too. A dev agent has no peers, so it counts every address.
 //!
 //! **Gate (raft restore plan Q5).** No server takes a restore's entry into its
 //! log before it holds the archive the entry names: then a majority holds the
@@ -247,7 +247,7 @@ pub fn serve_rpc_with(
     let cfg = ListenerConfig {
         max_conns: Some(limits.max_conns),
         max_conns_per_ip: NonZeroUsize::new(256),
-        uncounted: Some(Arc::new(own_servers(log.raft()))),
+        uncounted: limits.raft.then(|| Arc::new(own_servers(log.raft())) as _),
         drain: Duration::from_secs(1),
         ..ListenerConfig::default()
     };
