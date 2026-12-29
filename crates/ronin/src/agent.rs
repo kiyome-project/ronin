@@ -70,6 +70,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
 use crate::cluster::{RaftControl, run_cluster};
+use crate::node_rpc::NodeRpc;
 use crate::rpc::{Methods, PoolForwarder, blocking_pool, forward_pool};
 use crate::warnings;
 
@@ -573,6 +574,14 @@ impl Agent {
         // The session pool to the other servers: forwarding, but for
         // long-polls, and elections.
         let rpc_pool = Arc::new(forward_pool());
+        let forwarder = server.then(|| {
+            Arc::new(PoolForwarder {
+                log: Arc::clone(&log),
+                pool: Arc::clone(&rpc_pool),
+                blocking_pool: blocking_pool(),
+                leader_wait: LEADER_WAIT,
+            })
+        });
         let api = Api {
             log: Arc::clone(&log) as Arc<dyn Log>,
             region,
@@ -584,14 +593,7 @@ impl Agent {
             agent,
             schedulers: Arc::new(PoolSchedulers(Arc::clone(&workers))),
             membership,
-            forwarder: server.then(|| {
-                Arc::new(PoolForwarder {
-                    log: Arc::clone(&log),
-                    pool: Arc::clone(&rpc_pool),
-                    blocking_pool: blocking_pool(),
-                    leader_wait: LEADER_WAIT,
-                }) as Arc<dyn Forwarder>
-            }),
+            forwarder: forwarder.clone().map(|f| f as Arc<dyn Forwarder>),
             control: server.then(|| {
                 Arc::new(RaftControl {
                     log: Arc::clone(&log),
@@ -603,6 +605,10 @@ impl Agent {
             dispatching: ronin_http::Dispatching::default(),
             answers: Answers::default(),
         };
+        let _ = methods.nodes.set(NodeRpc {
+            api: api.clone(),
+            forwarder,
+        });
         let _ = methods.http.set(Local::new(api.clone()));
         let (stop, stopped) = oneshot::channel::<()>();
         let mut limits = Limits::default();

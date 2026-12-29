@@ -1,7 +1,7 @@
 //! What a Go client calls on the RPC port, on a dev agent (WIRE-001,
 //! WIRE-004; `docs/protocol/rpc.md` §1 to §4).
 
-#![allow(clippy::unwrap_used, clippy::expect_used)] // test-only
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)] // test-only
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -11,8 +11,10 @@ use kiyome_rpc::{Pool, TokioNet};
 use ronin::agent::{Agent, Ports};
 use ronin_cli::AgentArgs;
 use ronin_rpc::{RAFT_BYTE, SESSION_BYTE, STREAM_BYTE, decode, encode, pool_config};
+use ronin_structs::{DriverInfo, NodeRegisterRequest, NodeServerInfo, NodeUpdateResponse};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -112,10 +114,226 @@ async fn a_dev_agent_answers_calls() {
     let client = Client::new(agent.rpc_addr());
     for _ in 0..2 {
         let pong = client.call("Status.Ping", &()).await;
-        assert_eq!(pong, Ok(serde_json::json!({})));
+        assert_eq!(pong, Ok(json!({})));
     }
     let nope: Result<(), _> = client.call("Status.Nope", &()).await;
     assert_eq!(nope, Err("unknown method Status.Nope".into()));
+    agent.stop().await.unwrap();
+}
+
+/// The first `Node.Register` of the recorded client, but for its secret, which
+/// is made up here.
+async fn registration() -> NodeRegisterRequest {
+    // The first stream's bytes as far as its third call.
+    let sent = data(&mut &recorded("c2s")[1..], 4167).await;
+    let of = |what: &[u8]| sent.windows(what.len()).rposition(|w| w == what).unwrap();
+    let method = b"\xadNode.Register";
+    let body = &sent[of(method) + method.len()..of(b"\x82\xa3Seq")];
+    let mut req: NodeRegisterRequest = decode(body).unwrap();
+    req.node.as_mut().unwrap().secret_id = SECRET.into();
+    req
+}
+
+/// Made up; no answer may have it.
+const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
+
+/// What the agent's HTTP API answers to `method` `path`, whole.
+async fn http(agent: &Agent, method: &str, path: &str, body: &str) -> String {
+    let mut s = TcpStream::connect(agent.http_addr).await.unwrap();
+    let len = body.len();
+    let head = format!("{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n");
+    let req = format!("{head}Content-Length: {len}\r\n\r\n{body}");
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).await.unwrap();
+    answer
+}
+
+async fn json_at(agent: &Agent, path: &str) -> Value {
+    let answer = http(agent, "GET", path, "").await;
+    assert!(!answer.contains("5ec2e700"), "{answer}");
+    serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+// req: WIRE-001, SEC-004 (the recorded registration is answered as recorded and
+// makes the recorded node; nothing shows its secret)
+#[tokio::test]
+async fn a_recorded_client_registers_its_node() {
+    let agent = start(Ports::ephemeral()).await.unwrap();
+    let client = Client::new(agent.rpc_addr());
+    let mut req = registration().await;
+    let id = req.node.as_ref().unwrap().id.clone();
+    let answer: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    let ttl = answer.heartbeat_ttl;
+    assert!((10_000_000_000..=20_000_000_000).contains(&ttl), "{ttl}");
+    let index = answer.index;
+    assert!(index > 1, "after the agent's own first writes");
+    let addr = agent.rpc_addr().to_string();
+    let want = NodeUpdateResponse {
+        heartbeat_ttl: ttl,
+        index,
+        leader_rpc_addr: addr.clone(),
+        node_modify_index: index,
+        num_nodes: 1,
+        scheduling_eligibility: "eligible".into(),
+        servers: Some(vec![NodeServerInfo {
+            datacenter: "dc1".into(),
+            rpc_advertise_addr: addr,
+            ..NodeServerInfo::default()
+        }]),
+        ..NodeUpdateResponse::default()
+    };
+    assert_eq!(answer, want);
+
+    // The client registers again as `ready`, then as before: that is written
+    // nowhere.
+    req.node.as_mut().unwrap().status = "ready".into();
+    let ready: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    assert!(ready.index > index);
+    let same: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    assert_eq!((same.index, same.node_modify_index), (0, 0));
+    let node = json_at(&agent, &format!("/v1/node/{id}")).await;
+    assert_eq!(
+        (&node["SecretID"], &node["Status"]),
+        (&json!(""), &json!("ready"))
+    );
+    assert_eq!(node["ModifyIndex"], json!(ready.index));
+    let events = node["Events"].as_array().unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["Message"], "Node registered");
+    let filter = format!("/v1/nodes?filter=SecretID%3D%3D%22{SECRET}%22");
+    assert_eq!(json_at(&agent, &filter).await, json!([]));
+
+    // The Node events, from the first.
+    let mut stream = TcpStream::connect(agent.http_addr).await.unwrap();
+    let get = "GET /v1/event/stream?topic=Node&index=1 HTTP/1.1\r\nHost: x\r\n\r\n";
+    stream.write_all(get.as_bytes()).await.unwrap();
+    let mut seen = Vec::new();
+    let both = async {
+        while seen
+            .windows(16)
+            .filter(|w| w == b"NodeRegistration")
+            .count()
+            < 2
+        {
+            assert_ne!(stream.read_buf(&mut seen).await.unwrap(), 0);
+        }
+    };
+    tokio::time::timeout(WAIT, both).await.expect("two events");
+    let seen = String::from_utf8(seen).unwrap();
+    assert!(seen.contains(&id) && !seen.contains("5ec2e700"), "{seen}");
+    drop(stream);
+    agent.stop().await.unwrap();
+}
+
+// req: WIRE-001 (a drained node whose client restarts stays drained)
+#[tokio::test]
+async fn a_drained_node_stays_drained() {
+    let agent = start(Ports::ephemeral()).await.unwrap();
+    let client = Client::new(agent.rpc_addr());
+    let req = registration().await;
+    let path = format!("/v1/node/{}", req.node.as_ref().unwrap().id);
+    let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    let body = r#"{"DrainSpec":{"Deadline":3600000000000},"MarkEligible":false}"#;
+    let drained = http(&agent, "PUT", &format!("{path}/drain"), body).await;
+    assert!(drained.starts_with("HTTP/1.1 200 "), "{drained}");
+    let mut again = req.clone();
+    again.node.as_mut().unwrap().status = "ready".into();
+    let answer: NodeUpdateResponse = client.call("Node.Register", &again).await.unwrap();
+    assert_eq!(answer.scheduling_eligibility, "ineligible");
+    let node = json_at(&agent, &path).await;
+    assert_eq!(node["SchedulingEligibility"], "ineligible");
+    assert_ne!(node["LastDrain"], Value::Null);
+    agent.stop().await.unwrap();
+}
+
+// req: WIRE-001 (a job that waits for a node gets the one that registers)
+#[tokio::test]
+async fn a_waiting_job_is_placed_on_a_new_node() {
+    let agent = start(Ports::ephemeral()).await.unwrap();
+    let job = json!({"Job": {
+        "ID": "j", "Name": "j", "Type": "service", "Datacenters": ["dc1"],
+        "TaskGroups": [{"Name": "g", "Tasks": [{
+            "Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/true"},
+            "Resources": {"CPU": 1, "MemoryMB": 10},
+        }]}],
+    }});
+    let taken = http(&agent, "PUT", "/v1/jobs", &job.to_string()).await;
+    assert!(taken.starts_with("HTTP/1.1 200 "), "{taken}");
+    let until = async |path: &str, done: fn(&Value) -> bool| {
+        tokio::time::timeout(WAIT, async {
+            while !done(&json_at(&agent, path).await) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect(path);
+    };
+    until("/v1/job/j/evaluations", |evals| {
+        let evals = evals.as_array().unwrap();
+        evals.iter().any(|e| e["Status"] == "blocked")
+    })
+    .await;
+    let mut req = registration().await;
+    let node = req.node.as_mut().unwrap();
+    node.status = "ready".into();
+    let driver = DriverInfo {
+        detected: true,
+        healthy: true,
+        ..DriverInfo::default()
+    };
+    node.drivers = Some(
+        [("raw_exec".to_owned(), Some(driver))]
+            .into_iter()
+            .collect(),
+    );
+    let path = format!("/v1/node/{}/allocations", node.id);
+    let _: NodeUpdateResponse = Client::new(agent.rpc_addr())
+        .call("Node.Register", &req)
+        .await
+        .unwrap();
+    until(&path, |allocs| !allocs.as_array().unwrap().is_empty()).await;
+    agent.stop().await.unwrap();
+}
+
+// req: WIRE-001, SEC-004 (plan Q8: a node over a limit and one with another
+// secret are refused, and the server goes on)
+#[tokio::test]
+async fn a_refused_node_does_no_harm() {
+    let agent = start(Ports::ephemeral()).await.unwrap();
+    let client = Client::new(agent.rpc_addr());
+    let register = async |req: &NodeRegisterRequest| {
+        let answer: Result<NodeUpdateResponse, String> = client.call("Node.Register", req).await;
+        answer.map(|a| a.num_nodes)
+    };
+    assert_eq!(register(&registration().await).await, Ok(1));
+    let fresh = registration().await;
+    let with_meta = |meta| {
+        let mut req = fresh.clone();
+        let node = req.node.as_mut().unwrap();
+        node.id = "00000000-0000-4000-8000-000000000002".into();
+        node.meta = Some(meta);
+        req
+    };
+    let many = (0..10_001).map(|i| (i.to_string(), String::new()));
+    let large = |size| [("k".to_owned(), "v".repeat(size))].into_iter().collect();
+    let mut other = registration().await;
+    other.node.as_mut().unwrap().secret_id = "5ec2e700-0000-4000-8000-00000000dead".into();
+    for (req, want) in [
+        (
+            with_meta(many.collect()),
+            "node has more than 10000 attributes and metadata",
+        ),
+        (with_meta(large(1 << 20)), "node is larger than 1 MiB"),
+        (
+            with_meta(large(8 << 20)),
+            "request is larger than 1 MiB and 64 KiB",
+        ),
+        (other, "node secret ID does not match"),
+    ] {
+        assert_eq!(register(&req).await, Err(want.to_owned()));
+    }
+    assert_eq!(register(&with_meta(large(1 << 19))).await, Ok(2));
     agent.stop().await.unwrap();
 }
 

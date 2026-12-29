@@ -24,9 +24,9 @@ use ronin_http::snapshot::restore_error;
 use ronin_rpc::{
     ArchiveId, ArchivePart, ArchiveRequest, BootstrapRequest, ERR_TOO_LARGE, ElectRequest,
     GROUP_LEN, HttpRequest, HttpResponse, IndexRequest, MAX_VALUE, METHOD_ARCHIVE,
-    METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_HTTP, METHOD_INDEX, METHOD_PING, METHOD_RESTORE,
-    METHOD_STAGE, RestoreRequest, StageRequest, decode, encode, forward_error, pool_config,
-    unknown_method,
+    METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_HTTP, METHOD_INDEX, METHOD_NODE, METHOD_PING,
+    METHOD_REGISTER, METHOD_RESTORE, METHOD_STAGE, NodeRequest, RestoreRequest, StageRequest,
+    decode, encode, forward_error, pool_config, unknown_method,
 };
 use ronin_server::log::LogError;
 use ronin_server::raft::{RaftLog, StageError};
@@ -34,10 +34,17 @@ use ronin_server::snapshot::RestoreError;
 use ronin_server::worker::BoxFuture;
 use tokio::sync::Semaphore;
 
+use crate::node_rpc::NodeRpc;
+
 /// No forwarded request is answered before the routes are built.
 const ERR_NOT_SERVING: &str = "the HTTP API is not serving yet";
 /// Unread answers left no room for this read's (provisional).
 const ERR_NO_ROOM: &str = "the leader is short of room for answers; repeat the read";
+
+/// A [`METHOD_NODE`] that is none: its text would quote a node's secret.
+const ERR_BAD_NODE_REQUEST: &str = "malformed Ronin.Node request";
+/// A node method that panicked.
+const ERR_NODE_PANICKED: &str = "the node method panicked";
 
 /// The request names another server, or its sender is in another Raft group.
 const ERR_NOT_OURS: &str = "the request is for another server or Raft group";
@@ -64,7 +71,9 @@ const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 /// The RPC session's methods (WIRE-004): [`METHOD_PING`], which a client calls
 /// before anything else, so without a leader too; [`METHOD_HTTP`], answered by this
 /// server's routes once they are built, [`METHOD_ELECT`], which starts an
-/// election on this server's Raft `log`, [`METHOD_ARCHIVE`] and
+/// election on this server's Raft `log`, [`METHOD_REGISTER`], which a client
+/// calls for its node, and [`METHOD_NODE`], with which a follower passes it on,
+/// [`METHOD_ARCHIVE`] and
 /// [`METHOD_STAGE`], with which servers hand each other the archives of
 /// restores, [`METHOD_RESTORE`] and [`METHOD_INDEX`], what a follower needs of
 /// its leader for a restore and a save (raft restore plan Q6, Q8), and
@@ -73,6 +82,8 @@ const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 pub(crate) struct Methods {
     pub(crate) http: Arc<OnceLock<Local>>,
     pub(crate) log: Option<Arc<RaftLog>>,
+    /// Set with the routes.
+    pub(crate) nodes: Arc<OnceLock<NodeRpc>>,
     /// [`RPC_REPLY_BUDGET`], one permit per byte.
     pub(crate) replies: Arc<Semaphore>,
 }
@@ -82,6 +93,7 @@ impl Default for Methods {
         Self {
             http: Arc::default(),
             log: None,
+            nodes: Arc::default(),
             replies: Arc::new(Semaphore::new(RPC_REPLY_BUDGET)),
         }
     }
@@ -102,6 +114,29 @@ impl Methods {
             Err(_) => {}
         }
         Ok(body)
+    }
+}
+
+impl Methods {
+    /// Answers `method`, which a client called for its node; `held` is the
+    /// request that a follower passed it on in. The call runs to its end when
+    /// its caller goes away, and keeps the charge of its request until then. As
+    /// with a write over HTTP, the answer does not wait for a majority that is
+    /// lost.
+    async fn node(&self, method: String, body: Body, held: Option<Body>) -> ChargedReply {
+        let nodes = self.nodes.get().cloned().ok_or(ERR_NOT_SERVING)?;
+        let cluster = Arc::clone(&nodes.api.cluster);
+        let call = tokio::spawn(async move {
+            let answer = nodes.call(&method, &body, held.is_some()).await;
+            drop((body, held));
+            answer
+        });
+        let answer = tokio::select! {
+            biased;
+            answer = call => answer.unwrap_or_else(|_| Err(ERR_NODE_PANICKED.into())),
+            () = cluster.majority_lost() => Err(ERR_LEADERSHIP_LOST.into()),
+        };
+        self.charged(answer?, false)
     }
 }
 
@@ -140,6 +175,16 @@ impl Router for Methods {
                     tokio::spawn(answer).await.unwrap_or(panicked)
                 };
                 self.charged(answer?, read)
+            }
+            METHOD_REGISTER => self.node(method, body, None).await,
+            METHOD_NODE => {
+                let req: Result<NodeRequest, _> = decode(&body);
+                let req = req.map_err(|_| ERR_BAD_NODE_REQUEST)?;
+                let log = self.log.as_ref().ok_or(ERR_NOT_SERVING)?;
+                if !is_for(req.leader, req.group, log) {
+                    return Err(ERR_NO_LEADER.into());
+                }
+                self.node(req.method, Body::new(req.body), Some(body)).await
             }
             METHOD_ELECT => {
                 let req: ElectRequest = decode(&body).map_err(ErrorReply::from)?;
@@ -282,6 +327,27 @@ impl PoolForwarder {
         Some((leader, node.addr.clone()))
     }
 
+    /// What the leader answers to `method`, which a client called for its node;
+    /// `None` when this server leads or no leader is known.
+    pub(crate) async fn node(&self, method: &str, body: &[u8]) -> Option<Result<Vec<u8>, String>> {
+        let (leader, addr) = self.target()?;
+        let request = encode(&NodeRequest {
+            leader,
+            group: self.log.group().get(),
+            method: method.to_owned(),
+            body: body.to_vec(),
+        });
+        let request = match request {
+            Ok(request) => request,
+            Err(e) => return Some(Err(e)),
+        };
+        Some(tokio::select! {
+            biased;
+            answer = self.pool.call(&addr, METHOD_NODE, &request) => answer.map_err(forward_error),
+            () = self.given_up(leader) => Err(ERR_LEADERSHIP_LOST.to_owned()),
+        })
+    }
+
     /// Ends once this server has not followed `leader` for `leader_wait`:
     /// nobody may answer any more what was asked of it.
     async fn given_up(&self, leader: u64) {
@@ -388,11 +454,12 @@ impl Forwarder for PoolForwarder {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used)] // test-only
 
     use super::*;
     use crate::agent::{NODE, lone_log, test_log};
+    use crate::node_rpc::tests as node_rpc;
     use kiyome_core::{RandomIdGen, SystemClock};
     use kiyome_raft::openraft::raft::AppendEntriesRequest;
     use kiyome_raft::openraft::{BasicNode, Vote};
@@ -543,7 +610,7 @@ mod tests {
     }
 
     /// The API over `log`.
-    fn api(log: Arc<dyn Log>) -> Api {
+    pub(crate) fn api(log: Arc<dyn Log>) -> Api {
         let agent = AgentInfo::default();
         Api {
             log,
@@ -571,6 +638,7 @@ mod tests {
             http: Arc::new(OnceLock::from(Local::new(api(log)))),
             log: Some(Arc::clone(me)),
             replies: Arc::new(Semaphore::new(replies)),
+            ..Methods::default()
         }
     }
 
@@ -1395,6 +1463,177 @@ mod tests {
         forwarder.log.shutdown().await;
         let answer = tokio::time::timeout(WAIT, restore).await.expect("answered");
         assert_eq!(answer.unwrap(), Err(ERR_LEADERSHIP_LOST.to_owned()));
+    }
+
+    /// The body of a registration.
+    fn registration() -> Vec<u8> {
+        encode(&node_rpc::request()).unwrap()
+    }
+
+    /// A node method over [`node_rpc::leading`], on the server of `me`.
+    fn node_methods(me: Option<&Arc<RaftLog>>, nodes: NodeRpc) -> Methods {
+        Methods {
+            log: me.cloned(),
+            nodes: Arc::new(OnceLock::from(nodes)),
+            ..Methods::default()
+        }
+    }
+
+    // req: WIRE-004 (a call for a node that a follower passes on names the
+    // leader and the group, as a forwarded HTTP request does)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_node_call_for_another_leader_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = lone_log(dir.path()).await;
+        let ours = log.group().get();
+        let methods = node_methods(Some(&log), node_rpc::leading());
+        let to = |leader, group| {
+            encode(&NodeRequest {
+                leader,
+                group,
+                method: METHOD_REGISTER.into(),
+                body: registration(),
+            })
+            .unwrap()
+        };
+        let call = async |methods: &Methods, method: &str, body: Vec<u8>| {
+            let body = Body::new(body);
+            let answer = methods.call_charged(method.into(), body, PEER).await;
+            answer.map_err(|e| e.text)
+        };
+        for other in [to(NODE + 1, ours), to(NODE, Some([9; GROUP_LEN]))] {
+            let refused = call(&methods, METHOD_NODE, other).await;
+            assert_eq!(refused.unwrap_err(), ERR_NO_LEADER);
+        }
+        let malformed = call(&methods, METHOD_NODE, registration()).await;
+        assert_eq!(malformed.unwrap_err(), ERR_BAD_NODE_REQUEST);
+        for (method, body) in [
+            (METHOD_NODE, to(NODE, ours)),
+            (METHOD_NODE, to(NODE, None)),
+            (METHOD_REGISTER, registration()),
+        ] {
+            let early = call(&Methods::default(), method, body.clone()).await;
+            assert_eq!(early.unwrap_err(), ERR_NOT_SERVING);
+            let answer = call(&methods, method, body).await.unwrap();
+            assert_eq!(answer.charged(), answer.len());
+            let answer: ronin_structs::NodeUpdateResponse = decode(&answer).unwrap();
+            assert_eq!(answer.num_nodes, 1);
+        }
+        log.shutdown().await;
+    }
+
+    /// A cluster whose leader lost its majority after it took a write.
+    #[derive(Debug)]
+    struct Lost;
+
+    impl ronin_http::ClusterStatus for Lost {
+        fn leader(&self) -> String {
+            "127.0.0.1:1".into()
+        }
+        fn peers(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn servers(&self) -> Vec<ronin_http::RaftServer> {
+            Vec::new()
+        }
+        fn majority_lost(&self) -> BoxFuture<'_, ()> {
+            Box::pin(tokio::time::sleep(Duration::from_millis(50)))
+        }
+    }
+
+    // req: WIRE-001 (cancel-safety: a registration runs to its end when its
+    // caller goes away, and keeps the charge of its request until then; without
+    // a majority it is answered)
+    #[tokio::test]
+    async fn a_registration_outlives_its_caller() {
+        let log = Arc::new(Gated::default());
+        let gated = |cluster: Option<Lost>| {
+            let mut nodes = node_rpc::leading();
+            nodes.api.log = Arc::clone(&log) as Arc<dyn Log>;
+            if let Some(cluster) = cluster {
+                nodes.api.cluster = Arc::new(cluster);
+            }
+            node_methods(None, nodes)
+        };
+        let lost = gated(Some(Lost));
+        let register = METHOD_REGISTER.to_owned();
+        let answer = lost.call(register.clone(), registration(), PEER);
+        let answer = tokio::time::timeout(WAIT, answer).await.expect("answered");
+        assert_eq!(answer.unwrap_err().text, ERR_LEADERSHIP_LOST);
+        log.started.notified().await;
+
+        let reads = Arc::new(Semaphore::new(1));
+        let mut body = Body::new(registration());
+        body.hold(Arc::clone(&reads).try_acquire_owned().unwrap());
+        let methods = gated(None);
+        let call = tokio::spawn(async move { methods.call_charged(register, body, PEER).await });
+        let started = tokio::time::timeout(WAIT, log.started.notified()).await;
+        started.expect("the write started");
+        call.abort();
+        let _ = call.await;
+        assert_eq!(reads.available_permits(), 0, "the write goes on");
+        log.open.notify_waiters();
+        let back = tokio::time::timeout(WAIT, reads.acquire()).await;
+        assert!(back.is_ok(), "the request's charge is back");
+    }
+
+    // req: WIRE-004 (a follower passes a call for a node on once, and its
+    // client hears the leader's own words; without a leader it answers itself)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_follower_passes_a_node_call_on() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (asks, mut asked) = unbounded_channel();
+        let refuses = Fake(Some(|_| "Permission denied".into()), asks);
+        tokio::spawn(fake(listener, refuses));
+        let forwarder = Arc::new(followed(&dirs, addr).await);
+        let follower = NodeRpc {
+            forwarder: Some(Arc::clone(&forwarder)),
+            ..node_rpc::leading()
+        };
+        let call = |passed_on| {
+            let follower = follower.clone();
+            async move {
+                let body = registration();
+                let answer = follower.call(METHOD_REGISTER, &body, passed_on).await;
+                answer.map_err(|e| e.text)
+            }
+        };
+        assert_eq!(call(false).await, Err("Permission denied".into()));
+        assert_eq!(asked.try_recv().unwrap(), METHOD_NODE);
+        assert!(
+            call(true).await.is_ok(),
+            "answered here, not passed on again"
+        );
+        let huge = follower
+            .call(METHOD_REGISTER, &vec![0; 2 << 20], false)
+            .await;
+        assert_eq!(huge.unwrap_err().text, ronin_server::nodes::ERR_BODY);
+        assert!(asked.is_empty(), "neither is sent");
+        forwarder.log.shutdown().await;
+    }
+
+    // req: WIRE-004 (a call that waits for a leader that is gone is answered)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_node_call_does_not_wait_for_a_leader_that_is_gone() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (asks, mut asked) = unbounded_channel();
+        tokio::spawn(fake(listener, Fake(None, asks)));
+        let mut forwarder = followed(&dirs, addr).await;
+        forwarder.leader_wait = Duration::from_millis(50);
+        let forwarder = Arc::new(forwarder);
+        let call = tokio::spawn({
+            let forwarder = Arc::clone(&forwarder);
+            async move { forwarder.node(METHOD_REGISTER, &registration()).await }
+        });
+        assert_eq!(asked.recv().await.unwrap(), METHOD_NODE);
+        follow(&forwarder, 9, NODE + 2).await;
+        let answer = tokio::time::timeout(WAIT, call).await.expect("answered");
+        assert_eq!(answer.unwrap(), Some(Err(ERR_LEADERSHIP_LOST.to_owned())));
+        forwarder.log.shutdown().await;
     }
 
     /// Hands out archives once `open`.

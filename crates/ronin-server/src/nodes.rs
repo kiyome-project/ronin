@@ -15,6 +15,7 @@ use std::io;
 
 use indexmap::IndexMap;
 use ronin_structs::Node;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -26,6 +27,11 @@ use crate::raft::hex;
 
 /// The most bytes of a node, encoded.
 pub const MAX_NODE: usize = 1 << 20;
+/// The most bytes of a request about a node: a node and what comes with it.
+pub const MAX_BODY: usize = MAX_NODE + (64 << 10);
+/// The most memory that a request about a node decodes to, twice at worst. A
+/// node of [`MAX_KEYS`] keys takes a tenth of it.
+const MAX_MEMORY: u64 = 16 << 20;
 /// The most attributes and metadata of a node, together.
 pub const MAX_KEYS: usize = 10_000;
 /// The most bytes of a node's name, class, datacenter and pool, each: the
@@ -35,6 +41,8 @@ pub const MAX_NAME: usize = 1024;
 /// must not run with different ones.
 pub const MAX_NODES: usize = 100_000;
 
+/// Over [`MAX_BODY`].
+pub const ERR_BODY: &str = "request is larger than 1 MiB and 64 KiB";
 /// The ID is not a UUID as Nomad spells it.
 pub const ERR_NODE_ID: &str = "node ID must be a UUID of 36 characters";
 /// No secret.
@@ -68,6 +76,18 @@ impl From<NodeRefused> for CommitError {
     fn from(NodeRefused(why): NodeRefused) -> Self {
         Self::Refused(why)
     }
+}
+
+/// A request about a node. The caller has looked at its size ([`MAX_BODY`]).
+///
+/// # Errors
+/// Why it is malformed or takes too much memory; the text quotes none of it, as
+/// a request carries the node's secret.
+pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, String> {
+    let mut opts = kiyome_codec::Options::default();
+    opts.max_bytes = Some(MAX_MEMORY);
+    let request = kiyome_codec::from_slice_with(body, opts);
+    request.map_err(|e| ronin_state::without_content(e).to_string())
 }
 
 /// Refuses what a client may not send, whatever the state has.

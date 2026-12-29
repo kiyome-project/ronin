@@ -14,9 +14,12 @@ use std::time::Duration;
 
 use kiyome_raft::log_store::RedbLogStore;
 use kiyome_raft::openraft::ServerState;
+use kiyome_rpc::{Pool, TokioNet};
 use ronin::agent::{Agent, Ports};
 use ronin_gossip::raft_id;
+use ronin_rpc::{decode, encode, pool_config};
 use ronin_server::raft::TypeConfig;
+use ronin_structs::{Node, NodeRegisterRequest, NodeUpdateResponse};
 use uuid::Uuid;
 
 #[path = "support/cluster.rs"]
@@ -393,4 +396,65 @@ async fn a_leader_that_lost_its_majority_answers_as_leaderless() {
     register(&lead, "found").await;
     has_job(&back, "found", 5).await;
     stop_all(vec![back, lead]).await;
+}
+
+/// What the server `at` answers to the registration of a node, whose ID ends
+/// with `n`.
+async fn register_node(at: &Agent, n: u8) -> Result<NodeUpdateResponse, String> {
+    let req = NodeRegisterRequest {
+        node: Some(Box::new(Node {
+            id: format!("00000000-0000-4000-8000-0000000000{n:02}"),
+            secret_id: "made up".into(),
+            status: "ready".into(),
+            ..Node::default()
+        })),
+        ..NodeRegisterRequest::default()
+    };
+    let pool = Pool::new(TokioNet, pool_config(Duration::from_secs(20)));
+    let addr = at.rpc_addr().to_string();
+    let answer = pool.call(&addr, "Node.Register", &encode(&req)?).await;
+    decode(&answer.map_err(|e| e.to_string())?)
+}
+
+// req: WIRE-001, WIRE-004 (a client registers its node with any server: a
+// follower passes it on, and every server has the node; without a majority it
+// is told so)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_registers_through_a_follower() {
+    let (_dirs, mut agents) = three().await;
+    let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
+    let through = register_node(&agents[follower(leader)], 1).await.unwrap();
+    let leads_at = agents[leader].rpc_addr().to_string();
+    assert_eq!((through.index > 0, through.num_nodes), (true, 1));
+    assert!(through.heartbeat_ttl > 0);
+    assert_eq!(through.leader_rpc_addr, leads_at);
+    let mut servers = through.servers.unwrap();
+    servers.sort_by(|a, b| a.rpc_advertise_addr.cmp(&b.rpc_advertise_addr));
+    let mut want: Vec<String> = agents.iter().map(|a| a.rpc_addr().to_string()).collect();
+    want.sort();
+    let servers = servers.into_iter().map(|s| s.rpc_advertise_addr);
+    assert_eq!(servers.collect::<Vec<_>>(), want);
+    let again = register_node(&agents[leader], 1).await.unwrap();
+    assert_eq!((again.index, again.num_nodes), (0, 1));
+    for agent in &agents {
+        let node = "/v1/node/00000000-0000-4000-8000-000000000001";
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while json_at(agent, "/v1/nodes?stale").await == serde_json::json!([]) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the node is everywhere");
+        let node = json_at(agent, &format!("{node}?stale")).await;
+        assert_eq!(node["SecretID"], "", "{node}");
+    }
+
+    let last = agents.remove(leader);
+    for agent in agents {
+        agent.crash().await;
+    }
+    let refused = register_node(&last, 2).await.unwrap_err();
+    let texts = ["No cluster leader", "leadership lost while committing log"];
+    assert!(texts.contains(&refused.as_str()), "{refused}");
+    last.crash().await;
 }

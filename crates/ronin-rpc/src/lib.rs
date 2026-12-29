@@ -3,10 +3,10 @@
 //!
 //! ronin routes [`RAFT_BYTE`], its own, and [`SESSION_BYTE`], the observed
 //! multiplexed session, whose streams each start with [`STREAM_BYTE`]. It
-//! serves what a Go client calls ([`METHOD_PING`]) and ronin-internal methods
-//! ([`METHOD_HTTP`], [`METHOD_ELECT`], [`METHOD_ARCHIVE`], [`METHOD_STAGE`],
-//! [`METHOD_RESTORE`], [`METHOD_INDEX`], [`METHOD_BOOTSTRAP`]; WIRE-004,
-//! ADR-0017); every other byte is refused.
+//! serves what a Go client calls ([`METHOD_PING`], [`METHOD_REGISTER`]) and
+//! ronin-internal methods ([`METHOD_HTTP`], [`METHOD_NODE`], [`METHOD_ELECT`],
+//! [`METHOD_ARCHIVE`], [`METHOD_STAGE`], [`METHOD_RESTORE`], [`METHOD_INDEX`],
+//! [`METHOD_BOOTSTRAP`]; WIRE-004, ADR-0017); every other byte is refused.
 
 use std::collections::HashMap;
 use std::io;
@@ -41,6 +41,14 @@ pub const MAX_VALUE: usize = 16 << 20;
 
 /// Asks a server whether it answers: any body → an empty map (`rpc.md` §4).
 pub const METHOD_PING: &str = "Status.Ping";
+
+/// Registers a client's node: `NodeRegisterRequest` → `NodeUpdateResponse`
+/// (`rpc.md` §4).
+pub const METHOD_REGISTER: &str = "Node.Register";
+
+/// Passes what a client called for its node on to the leader: [`NodeRequest`]
+/// → the answer of its method (ronin-internal).
+pub const METHOD_NODE: &str = "Ronin.Node";
 
 /// Forwards an HTTP request to the leader: [`HttpRequest`] →
 /// [`HttpResponse`] (ronin-internal).
@@ -131,6 +139,21 @@ pub struct HttpRequest {
     pub leader: u64,
     /// The sender's Raft group ID; `None` while it knows none.
     pub group: Option<[u8; GROUP_LEN]>,
+}
+
+/// What a client called for its node, passed on to the leader
+/// ([`METHOD_NODE`]). The body holds the node's secret, so there is no `Debug`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeRequest {
+    /// The Raft node ID of the leader it is for.
+    pub leader: u64,
+    /// The sender's Raft group ID; `None` while it knows none.
+    pub group: Option<[u8; GROUP_LEN]>,
+    /// What the client called.
+    pub method: String,
+    /// The request, as the client sent it.
+    #[serde(with = "raw")]
+    pub body: Vec<u8>,
 }
 
 /// The leader's answer to an [`HttpRequest`].
@@ -677,6 +700,15 @@ mod tests {
         };
         let bytes = encode(&bootstrap).unwrap();
         assert_eq!(decode::<BootstrapRequest>(&bytes).unwrap(), bootstrap);
+        let node = NodeRequest {
+            leader: u64::MAX,
+            group,
+            method: METHOD_REGISTER.into(),
+            body: vec![0xff; 3],
+        };
+        let bytes = encode(&node).unwrap();
+        assert_eq!(&bytes[1..10], b"\xa4body\xa3\xff\xff\xff");
+        assert!(decode::<NodeRequest>(&bytes).unwrap() == node);
         let part = ArchivePart(vec![0xff; 3]);
         let bytes = encode(&part).unwrap();
         assert_eq!(bytes, b"\xa3\xff\xff\xff");

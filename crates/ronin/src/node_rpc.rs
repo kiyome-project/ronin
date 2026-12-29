@@ -1,0 +1,428 @@
+//! What a client calls for its node (WIRE-001; `docs/protocol/rpc.md` §4):
+//! the leader answers, a follower passes the call on to it once
+//! ([`METHOD_NODE`](ronin_rpc::METHOD_NODE)).
+//!
+//! A request carries the node's secret, so no error quotes one. The texts are
+//! provisional: no recording shows a registration that is refused.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use kiyome_rpc::Reply;
+use ronin_gossip::ServerTags;
+use ronin_http::Api;
+use ronin_http::job_routes::ERR_NO_LEADER;
+use ronin_rpc::{METHOD_REGISTER, encode, unknown_method};
+use ronin_server::commit::Write;
+use ronin_server::log::LogError;
+use ronin_server::node_pools::POOL_DEFAULT;
+use ronin_server::nodes::{ERR_BODY, MAX_BODY, check, computed_class, decode, full, merge};
+use ronin_server::runtime::blocking;
+use ronin_server::{Leader, LeaderHandle};
+use ronin_structs::{Node, NodeRegisterRequest, NodeServerInfo, NodeUpdateResponse};
+use tokio::sync::Semaphore;
+
+use crate::rpc::PoolForwarder;
+
+/// A registration without a node.
+const ERR_NO_NODE: &str = "the request has no node";
+/// The node's pool is missing, and it does not ask for it.
+const ERR_NO_POOL: &str = "the node's pool does not exist, and the node may not create it";
+
+/// How many registrations are decoded and checked at once: a hostile one takes
+/// about 50 MiB and 30 ms (measured; provisional).
+static TURNS: Semaphore = Semaphore::const_new(4);
+
+/// The methods that a client calls for its node.
+#[derive(Debug, Clone)]
+pub(crate) struct NodeRpc {
+    pub(crate) api: Api,
+    /// To the leader; `None` on a dev agent, which leads.
+    pub(crate) forwarder: Option<Arc<PoolForwarder>>,
+}
+
+/// What a registration comes to on the state that the leader has.
+struct Registration {
+    /// To write, unless nothing changes.
+    write: Option<Write>,
+    node_id: String,
+    eligibility: String,
+}
+
+impl NodeRpc {
+    /// Answers `method`, on the leader if this server follows one. A call that
+    /// was `passed_on` goes no further.
+    pub(crate) async fn call(&self, method: &str, body: &[u8], passed_on: bool) -> Reply {
+        if body.len() > MAX_BODY {
+            return Err(ERR_BODY.into());
+        }
+        let forwarder = self.forwarder.as_ref().filter(|_| !passed_on);
+        if let Some(forwarder) = forwarder
+            && let Some(answer) = forwarder.node(method, body).await
+        {
+            return Ok(answer?);
+        }
+        match method {
+            METHOD_REGISTER => Ok(self.register(body).await?),
+            _ => Err(unknown_method(method)),
+        }
+    }
+
+    /// This server's leader while it leads and has its majority.
+    fn leader(&self) -> Result<&LeaderHandle, String> {
+        let leader = self.api.leader.as_ref();
+        let leads = leader.filter(|l| self.api.known_leader() && l.read(Leader::is_leader));
+        leads.ok_or_else(|| ERR_NO_LEADER.to_owned())
+    }
+
+    /// `Node.Register`: writes the node, unless nothing changes, and starts its
+    /// heartbeat.
+    async fn register(&self, body: &[u8]) -> Result<Vec<u8>, String> {
+        let leader = self.leader()?;
+        let Registration {
+            write,
+            node_id,
+            eligibility,
+        } = {
+            let _turn = TURNS.acquire().await;
+            blocking(|| self.judged(body))?
+        };
+        let index = match write {
+            Some(write) => self.api.log.write(write).await.map_err(refused)?.0,
+            None => 0,
+        };
+        let ttl = leader.with(|l| l.node_heartbeat(&node_id));
+        encode(&NodeUpdateResponse {
+            heartbeat_ttl: ttl
+                .ok_or(ERR_NO_LEADER)?
+                .as_nanos()
+                .try_into()
+                .unwrap_or(i64::MAX),
+            index,
+            leader_rpc_addr: self.api.cluster.leader(),
+            node_modify_index: index,
+            num_nodes: self.num_nodes(),
+            scheduling_eligibility: eligibility,
+            servers: Some(self.servers()),
+            ..NodeUpdateResponse::default()
+        })
+    }
+
+    /// Checks a registration against the limits and the state.
+    fn judged(&self, body: &[u8]) -> Result<Registration, String> {
+        let req: NodeRegisterRequest = decode(body)?;
+        self.in_region(&req.region)?;
+        let mut node = req.node.ok_or(ERR_NO_NODE)?;
+        if node.node_pool.is_empty() {
+            POOL_DEFAULT.clone_into(&mut node.node_pool);
+        }
+        check(&node).map_err(|e| e.to_string())?;
+        node.computed_class = computed_class(&node);
+        let state = self.api.log.reader().snapshot();
+        let stored = state.node(&node.id).map(AsRef::as_ref);
+        if stored.is_none() {
+            full(state.node_count()).map_err(|e| e.to_string())?;
+        }
+        let pool = &node.node_pool;
+        if !req.create_node_pool && pool != POOL_DEFAULT && state.node_pool(pool).is_none() {
+            return Err(ERR_NO_POOL.to_owned());
+        }
+        let merged = merge(stored, Node::clone(&node)).map_err(|e| e.to_string())?;
+        Ok(Registration {
+            node_id: node.id.clone(),
+            write: (stored != Some(&merged)).then(|| Write::RegisterNode {
+                node,
+                evals: Vec::new(),
+            }),
+            eligibility: merged.scheduling_eligibility,
+        })
+    }
+
+    /// Refuses a request for another region than this server's.
+    fn in_region(&self, region: &str) -> Result<(), String> {
+        if region.is_empty() || region == self.api.region {
+            return Ok(());
+        }
+        // An answer is not as long as what somebody sends.
+        let region: String = region.chars().take(64).collect();
+        Err(format!("region {region:?} is not served here"))
+    }
+
+    fn num_nodes(&self) -> i32 {
+        let count = self.api.log.reader().snapshot().node_count();
+        count.try_into().unwrap_or(i32::MAX)
+    }
+
+    /// The region's servers that gossip shows alive, which the client may turn
+    /// to. The versions are 0, as recorded.
+    fn servers(&self) -> Vec<NodeServerInfo> {
+        let members = self.api.membership.members().into_iter();
+        members
+            .filter(|m| m.status == "alive")
+            .filter_map(|m| ServerTags::parse(&m.tags))
+            .filter(|t| t.region == self.api.region)
+            .map(|t| NodeServerInfo {
+                rpc_advertise_addr: SocketAddr::new(t.rpc_addr, t.port).to_string(),
+                datacenter: t.dc,
+                ..NodeServerInfo::default()
+            })
+            .collect()
+    }
+}
+
+/// A failed write, as its client is told.
+fn refused(e: LogError) -> String {
+    match e {
+        LogError::NotLeader(_) => ERR_NO_LEADER.to_owned(),
+        LogError::Commit(e) => e.to_string(),
+        e => e.to_string(),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)] // test-only
+
+    use super::*;
+    use crate::rpc::tests::api;
+    use indexmap::IndexMap;
+    use kiyome_core::{Env, RandomIdGen, SystemClock, SystemRng};
+    use ronin_http::{AgentInfo, SelfOnly, StaticCluster};
+    use ronin_rpc::METHOD_NODE;
+    use ronin_server::LeaderConfig;
+    use ronin_server::commit::CommitError;
+    use ronin_server::log::{LocalLog, Log as _};
+    use ronin_server::nodes::{ERR_NODE_ID, ERR_SECRET};
+    use ronin_state::StateStore;
+
+    /// The leader's address.
+    const LEADER: &str = "127.0.0.1:4647";
+    const ID: &str = "00000000-0000-4000-8000-000000000001";
+    /// Made up; no text may have it.
+    const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
+
+    /// What the leader serves, over a log of its own.
+    pub(crate) fn leading() -> NodeRpc {
+        let clock = Arc::new(SystemClock::new());
+        let ids = Arc::new(RandomIdGen);
+        let env = Env::new(
+            clock.clone(),
+            Arc::new(SystemRng::with_seed(1)),
+            ids.clone(),
+        );
+        let leader = Leader::new(LeaderConfig::default(), &env);
+        let leader = LeaderHandle::new(leader, clock.clone());
+        let log = LocalLog::new(StateStore::new(), leader.clone(), clock, ids);
+        leader.with(|l| l.establish(&log.reader().snapshot()));
+        let agent = AgentInfo {
+            advertise_addr: "127.0.0.9".into(),
+            datacenter: "dc7".into(),
+            ..AgentInfo::default()
+        };
+        NodeRpc {
+            api: Api {
+                leader: Some(leader),
+                cluster: Arc::new(StaticCluster {
+                    leader: LEADER.into(),
+                    ..StaticCluster::default()
+                }),
+                membership: Arc::new(SelfOnly::new(&agent, "global")),
+                ..api(Arc::new(log))
+            },
+            forwarder: None,
+        }
+    }
+
+    /// The registration of a new node.
+    pub(crate) fn request() -> NodeRegisterRequest {
+        let attributes = [("cpu.arch", "arm64"), ("kernel.name", "linux")];
+        let attributes = attributes.map(|(k, v)| (k.to_owned(), v.to_owned()));
+        NodeRegisterRequest {
+            region: "global".into(),
+            node: Some(Box::new(Node {
+                id: ID.into(),
+                secret_id: SECRET.into(),
+                name: "n1".into(),
+                status: "ready".into(),
+                attributes: Some(IndexMap::from(attributes)),
+                ..Node::default()
+            })),
+            ..NodeRegisterRequest::default()
+        }
+    }
+
+    async fn register(
+        rpc: &NodeRpc,
+        req: &NodeRegisterRequest,
+    ) -> Result<NodeUpdateResponse, String> {
+        let body = encode(req).unwrap();
+        let answer = rpc.call(METHOD_REGISTER, &body, false).await;
+        let answer = answer.map_err(|e| e.text)?;
+        Ok(ronin_rpc::decode(&answer).unwrap())
+    }
+
+    fn index(rpc: &NodeRpc) -> u64 {
+        rpc.api.log.reader().snapshot().index()
+    }
+
+    // req: WIRE-001 (the answer names the index, a TTL of 10 s to 20 s and the
+    // servers of the region, as recorded; a registration that changes nothing
+    // writes nothing, whatever the order of its maps)
+    #[tokio::test]
+    async fn a_registration_is_written_once() {
+        let rpc = leading();
+        let first = register(&rpc, &request()).await.unwrap();
+        let ttl = first.heartbeat_ttl;
+        assert!((10_000_000_000..=20_000_000_000).contains(&ttl), "{ttl}");
+        let want = NodeUpdateResponse {
+            heartbeat_ttl: ttl,
+            index: 1,
+            leader_rpc_addr: LEADER.into(),
+            node_modify_index: 1,
+            num_nodes: 1,
+            scheduling_eligibility: "eligible".into(),
+            servers: Some(vec![NodeServerInfo {
+                datacenter: "dc7".into(),
+                rpc_advertise_addr: "127.0.0.9:4647".into(),
+                ..NodeServerInfo::default()
+            }]),
+            ..NodeUpdateResponse::default()
+        };
+        assert_eq!(first, want);
+        let mut again = request();
+        let node = again.node.as_mut().unwrap();
+        node.attributes.as_mut().unwrap().reverse();
+        let second = register(&rpc, &again).await.unwrap();
+        assert!(second.heartbeat_ttl > 0);
+        let want = NodeUpdateResponse {
+            heartbeat_ttl: second.heartbeat_ttl,
+            index: 0,
+            node_modify_index: 0,
+            ..want
+        };
+        assert_eq!((second, index(&rpc)), (want, 1));
+
+        // One that is down comes back, one that changed is written.
+        let state = rpc.api.log.reader().snapshot();
+        let down = Node {
+            status: "down".into(),
+            ..Node::clone(state.node(ID).unwrap())
+        };
+        let down = Write::UpsertNode(Box::new(down));
+        rpc.api.log.write(down).await.unwrap();
+        assert_eq!(register(&rpc, &again).await.unwrap().index, 3);
+        let state = rpc.api.log.reader().snapshot();
+        assert_eq!(state.node(ID).unwrap().status, "ready");
+        again.node.as_mut().unwrap().name = "n2".into();
+        assert_eq!(register(&rpc, &again).await.unwrap().index, 4);
+    }
+
+    // req: WIRE-001 (a node that names no pool is in `default`; another one
+    // must exist, unless the node may create it; the class is the leader's)
+    #[tokio::test]
+    async fn a_node_has_a_pool() {
+        let rpc = leading();
+        let mut req = request();
+        req.region = String::new();
+        req.node.as_mut().unwrap().computed_class = "x".into();
+        register(&rpc, &req).await.unwrap();
+        let state = rpc.api.log.reader().snapshot();
+        let node = state.node(ID).unwrap();
+        assert_eq!(node.node_pool, "default");
+        assert!(node.computed_class.starts_with("v1:"));
+        req.node.as_mut().unwrap().node_pool = "gpu".into();
+        assert_eq!(register(&rpc, &req).await, Err(ERR_NO_POOL.into()));
+        req.create_node_pool = true;
+        register(&rpc, &req).await.unwrap();
+        req.create_node_pool = false;
+        assert_eq!(register(&rpc, &req).await.unwrap().index, 0);
+    }
+
+    // req: WIRE-001, SEC-004 (what is refused writes nothing, and no text has
+    // the secret)
+    #[tokio::test]
+    async fn a_refused_registration_writes_nothing() {
+        let rpc = leading();
+        register(&rpc, &request()).await.unwrap();
+        let with = |change: fn(&mut NodeRegisterRequest)| {
+            let mut req = request();
+            change(&mut req);
+            encode(&req).unwrap()
+        };
+        // The secret where the node should be.
+        let odd = IndexMap::from([("Node", SECRET)]);
+        for (body, want) in [
+            (
+                with(|r| r.region = "eu".into()),
+                "region \"eu\" is not served here".to_owned(),
+            ),
+            (
+                with(|r| r.region = "é".repeat(9999)),
+                format!("region \"{}\" is not served here", "é".repeat(64)),
+            ),
+            (with(|r| r.node = None), ERR_NO_NODE.into()),
+            (
+                with(|r| r.node.as_mut().unwrap().id = "x".into()),
+                ERR_NODE_ID.into(),
+            ),
+            (
+                with(|r| r.node.as_mut().unwrap().secret_id = "other".into()),
+                ERR_SECRET.into(),
+            ),
+            (vec![0; MAX_BODY + 1], ERR_BODY.into()),
+        ] {
+            let refused = rpc.call(METHOD_REGISTER, &body, false).await;
+            assert_eq!(refused.unwrap_err().text, want);
+        }
+        for body in [encode(&odd).unwrap(), vec![0xc1], vec![0; MAX_BODY]] {
+            let refused = rpc.call(METHOD_REGISTER, &body, false).await;
+            let text = refused.unwrap_err().text;
+            assert!(!text.is_empty() && !text.contains("5ec2e700"), "{text}");
+        }
+        assert_eq!(index(&rpc), 1);
+    }
+
+    // req: WIRE-001 (only a leader with its majority answers)
+    #[tokio::test]
+    async fn a_registration_needs_a_leader() {
+        let refused = Err(ERR_NO_LEADER.to_owned());
+        let lost = leading();
+        let lost = NodeRpc {
+            api: Api {
+                cluster: Arc::new(StaticCluster::default()),
+                ..lost.api
+            },
+            ..lost
+        };
+        assert_eq!(register(&lost, &request()).await, refused);
+        let deposed = leading();
+        deposed.api.leader.as_ref().unwrap().with(Leader::revoke);
+        assert_eq!(register(&deposed, &request()).await, refused);
+        for rpc in [lost, deposed] {
+            assert_eq!(index(&rpc), 0);
+        }
+    }
+
+    // req: WIRE-001 (a client is told of the write's refusal as it is, and that
+    // the leader is gone as anywhere else)
+    #[test]
+    fn a_failed_write_says_why() {
+        let gone = LogError::NotLeader(LEADER.into());
+        assert_eq!(refused(gone), ERR_NO_LEADER);
+        let other = LogError::Commit(CommitError::Refused(ERR_SECRET));
+        assert_eq!(refused(other), ERR_SECRET);
+        let halted = LogError::Halted("x".into());
+        assert_eq!(refused(halted), "the log halted: x");
+    }
+
+    // req: WIRE-004 (a call that was passed on is one of the node methods: none
+    // of ronin's own, so nothing is passed on twice)
+    #[tokio::test]
+    async fn no_other_method_is_passed_on() {
+        let rpc = leading();
+        for method in [METHOD_NODE, "Ronin.Http", "Status.Ping", "Node.Nope"] {
+            let refused = rpc.call(method, &[0xc0], true).await.unwrap_err();
+            assert_eq!(refused.text, unknown_method(method).text);
+        }
+    }
+}
