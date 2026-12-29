@@ -106,30 +106,34 @@ ronin's own, provisional: nothing recorded shows such a bound in the reference.
   - `PUT /v1/job/:id/plan` answers 400 with the same text.
 - **Steps are counted, not timed**, so the same input takes the same steps on every server. They are
   counted before the work. What counts:
-  - each allocation of a job that is not stopped, to compare it with the job; each canary, whose
-    number nothing else limits; for `system` and `sysbatch` the size of the job for each group;
-  - each node that is looked at, with its class, its datacenter, the job's `Datacenters` with the
-    length of their patterns, and the allocations on it with the ports, devices and cores that they
-    hold, those that the plan stops included;
+  - each allocation of a job that is not stopped, with the length of its group's name; each older
+    version of the job that one of them has, by what is compared with it; each canary, whose number
+    nothing else limits;
+  - for `system` and `sysbatch` the size of each group, and of the job outside of its groups;
+  - each node that is looked at, with its class, its datacenter, and the allocations on it with the
+    ports, devices and cores that they hold, those that the plan stops included;
+  - each of the job's `Datacenters` that is tried, once for each datacenter that nodes have;
   - each check of a constraint or an affinity, and one step more for each 64 bytes of its texts;
     for `version` and the sets the product of both lengths; the requirement of a `version` or
     `semver` once more by its length whenever it is parsed;
   - for `regexp` the compilation, and each byte of the text times the compiled size of the pattern:
     1, 8, 64, 512, 4096 or 10 240 KiB, the first of them that it fits;
   - ports, devices, and each round of a preemption;
-  - each placement, with the size of its job;
+  - each placement, with the size of its group, and of the job outside of its groups;
   - with `distinct_hosts`, `distinct_property` or a `spread` all allocations of the job, once for
     each of these: for each placement again, and for `system` and `sysbatch` for each group;
   - for a plan also the sizes of the stored and the submitted job, times the depth of their JSON.
 - **Ordinary jobs are far below it.** 50 000 placements on 5000 nodes with ten constraints take
   about 26 million steps, and 91 million when they fill the cluster to the last place.
 - **What reaches it:** some 10 000 new allocations of one job with a `spread` or a `distinct_*`
-  constraint, some 6000 with three of them; many groups in a job with many allocations; many groups
-  without a place on very many nodes; long texts, or costly patterns, that are compared with each
-  node.
+  constraint, some 6000 with three of them; many groups without a place on very many nodes; long
+  texts, or costly patterns, that are compared with each node.
+  - Allocations of such a job that run already count, too, for each new one. So a very large job may
+    not get its replacements, though they are few: with 100 000 allocations some 250 at once are
+    too many.
 - **It is not a bound on the time.** The worst input that was found took 49 s up to it, in a release
   build on the machine of the measurements. That others take longer is not ruled out, and a slower
-  machine takes longer for each.
+  machine takes longer for each: the same machine in its low power mode took 105 s.
 
 ## SCH-004 coverage
 
