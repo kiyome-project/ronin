@@ -8,10 +8,12 @@
 )] // test-only
 
 use indexmap::IndexMap;
+use kiyome_codec::Value;
 use ronin_scheduler::update::{Change, change};
 use ronin_structs::{
-    Constraint, Job, MigrateStrategy, NetworkResource, ReschedulePolicy, Resources, ScalingPolicy,
-    Service, Task, TaskGroup, UpdateStrategy,
+    Constraint, Consul, DisconnectStrategy, EphemeralDisk, Job, MigrateStrategy, NetworkResource,
+    ReschedulePolicy, Resources, RestartPolicy, ScalingPolicy, Service, Task, TaskGroup,
+    UpdateStrategy,
 };
 
 /// A named edit of the job.
@@ -176,6 +178,64 @@ fn task_and_placement_changes_are_destructive() {
     for (what, edit) in edits {
         let new = next(|j| edit(j));
         assert_eq!(change(&old, &new, "g"), Change::Destructive, "{what}");
+    }
+}
+
+// req: SCH-001 (destructive updates: every other setting of the group)
+#[test]
+fn other_changes_of_the_group_are_destructive() {
+    let old = job();
+    let edits: Vec<Edit> = vec![
+        ("affinities", Box::new(|j| grp(j).affinities = Some(vec![]))),
+        (
+            "consul",
+            Box::new(|j| grp(j).consul = Some(Box::new(Consul::default()))),
+        ),
+        (
+            "disconnect",
+            Box::new(|j| grp(j).disconnect = Some(Box::new(DisconnectStrategy::default()))),
+        ),
+        (
+            "ephemeral disk",
+            Box::new(|j| grp(j).ephemeral_disk = Some(Box::new(EphemeralDisk::default()))),
+        ),
+        (
+            "volumes per allocation",
+            Box::new(|j| grp(j).has_per_alloc_volumes = true),
+        ),
+        (
+            "max client disconnect",
+            Box::new(|j| grp(j).max_client_disconnect = Some(1)),
+        ),
+        (
+            "max run duration",
+            Box::new(|j| grp(j).max_run_duration = Value::Int(1)),
+        ),
+        (
+            "prevent reschedule on lost",
+            Box::new(|j| grp(j).prevent_reschedule_on_lost = true),
+        ),
+        (
+            "restart",
+            Box::new(|j| grp(j).restart_policy = Some(Box::new(RestartPolicy::default()))),
+        ),
+        ("spreads", Box::new(|j| grp(j).spreads = Some(vec![]))),
+        (
+            "stop after client disconnect",
+            Box::new(|j| grp(j).stop_after_client_disconnect = Some(1)),
+        ),
+        (
+            "volumes",
+            Box::new(|j| grp(j).volumes = Some(IndexMap::new())),
+        ),
+    ];
+    for (what, edit) in edits {
+        let new = next(|j| edit(j));
+        assert_eq!(change(&old, &new, "g"), Change::Destructive, "{what}");
+        // The same in both versions is no change.
+        let mut old = job();
+        edit(&mut old);
+        assert_eq!(change(&old, &new, "g"), Change::InPlace, "{what}");
     }
 }
 

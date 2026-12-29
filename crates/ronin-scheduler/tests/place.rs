@@ -661,6 +661,27 @@ fn allocations_and_nodes_are_listed_once() {
     assert_eq!(v.2.get(), 2);
 }
 
+// req: SCH-001 (an evaluation without placements counts no work for them)
+#[test]
+fn nothing_to_place_takes_no_steps() {
+    let v = two_nodes();
+    let j = job(vec![group("a", 2, 100)]);
+    let mut matcher = Matcher::default();
+    let p = place_all(
+        &mut Overlay::new(&v),
+        &j,
+        &[],
+        &|_| false,
+        &|_| false,
+        &params(),
+        &Seeded::new(1),
+        &mut matcher,
+    );
+    assert!(p.allocs.is_empty() && p.failed.is_empty());
+    assert_eq!(p.queued, IndexMap::from([("a".to_string(), 0)]));
+    assert_eq!(matcher.steps.used(), 0);
+}
+
 // req: SCH-001 (nothing is placed any more once the steps are spent)
 #[test]
 fn a_spent_matcher_places_nothing() {

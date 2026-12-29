@@ -232,6 +232,13 @@ fn host_volumes_must_exist_and_be_writable_when_needed() {
         ),
         Some("logs".into())
     );
+    // One that is there is not looked up once the steps are spent.
+    let mut spent = Steps::default();
+    spent.limit(0);
+    assert_eq!(
+        missing_host_volume(&with(vec![("a", vol("data", false))]), &n, &mut spent),
+        Some("data".into())
+    );
     // Not host volumes: not checked here.
     let csi = Some(VolumeRequest {
         r#type: "csi".into(),

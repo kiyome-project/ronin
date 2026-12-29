@@ -874,6 +874,33 @@ impl Random for First {
     }
 }
 
+// req: SCH-005 (what does not parse in the reserved ports is no range to read)
+#[test]
+fn only_ranges_that_parse_count() {
+    let of = |ports: &str| {
+        let mut n = node("n1");
+        n.reserved_resources = Some(Box::new(NodeReservedResources {
+            networks: NodeReservedNetworkResources {
+                reserved_host_ports: ports.into(),
+            },
+            ..Default::default()
+        }));
+        let ask = PortAsk {
+            label: "http".into(),
+            value: Some(1),
+            to: 0,
+            host_network: "none".into(),
+        };
+        let mut s = Steps::default();
+        let _ = ports::assign(&n, &Usage::default(), &[ask], &First, &mut s);
+        s.used()
+    };
+    let text = of("1000000");
+    assert_eq!(of("x-60000"), text);
+    assert_eq!(of("60000-x"), text);
+    assert_eq!(of("100-600"), text + 500);
+}
+
 // req: SCH-001, SCH-005 (the weights of ports)
 #[test]
 fn ports_count_what_is_read() {
@@ -1362,6 +1389,33 @@ fn old_jobs_count_what_is_compared() {
     assert_eq!(of(2, 0, 6400) - plain, 100 + 2 * 200);
     // Both allocations share it.
     assert_eq!(of(1, 0, 6400) - of(1, 0, 0), 100 + 200);
+}
+
+// req: SCH-001 (nothing is updated in place unless all of it was compared)
+#[test]
+fn a_spent_comparison_updates_nothing_in_place() {
+    let old = job(1, 100);
+    let mut new = old.clone();
+    new.version = 1;
+    let v = view(&["n1"]).with_alloc(Allocation {
+        name: "web.g[0]".into(),
+        job_id: "web".into(),
+        task_group: "g".into(),
+        job: Some(Arc::new(old)),
+        ..other("a1", "n1", 1)
+    });
+    let in_place = |limit| {
+        let mut s = Steps::default();
+        s.limit(limit);
+        let r = reconcile(&v, Some(&new), "default", "web", None, 0, &mut s);
+        (r.in_place, s.used())
+    };
+    let (updated, all) = in_place(u64::MAX);
+    assert_eq!(updated, ["a1"]);
+    assert_eq!(in_place(all).0, ["a1"]);
+    for limit in 0..all {
+        assert!(in_place(limit).0.is_empty(), "{limit}");
+    }
 }
 
 // req: SCH-001 (the distinct constraints of a system job count the job's
