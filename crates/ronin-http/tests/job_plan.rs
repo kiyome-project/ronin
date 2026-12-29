@@ -344,6 +344,28 @@ async fn an_unknown_type_is_a_500() {
     );
 }
 
+// req: API-003 (a plan of more steps than an evaluation may take is refused)
+#[tokio::test]
+async fn a_plan_of_too_much_work_is_a_400() {
+    let (api, mut store) = api();
+    let mut n = node();
+    n.attributes
+        .get_or_insert_default()
+        .insert("long".into(), "x".repeat(1 << 20));
+    let mut txn = store.txn(10).unwrap();
+    txn.upsert_node(n);
+    txn.commit();
+    let mut body: Value = serde_json::from_str(&request_body("plan-scale-up")).unwrap();
+    body["Job"]["Constraints"] =
+        json!([{"LTarget": "${attr.long}", "Operand": "regexp", "RTarget": r"\p{L}{3}"}]);
+    let r = send(api, "POST", PLAN, &body.to_string()).await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_text(r).await,
+        "evaluation takes more than 500000000 steps"
+    );
+}
+
 // req: API-003 (a namespace that is no string is a malformed job)
 #[tokio::test]
 async fn a_namespace_that_is_no_string_is_a_400() {

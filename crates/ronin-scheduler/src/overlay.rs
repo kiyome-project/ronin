@@ -65,6 +65,11 @@ impl<V: ClusterView> ClusterView for Overlay<'_, V> {
             .filter(|a| self.visible(a))
     }
 
+    fn hidden_by_node(&self, node_id: &str) -> usize {
+        let allocs = self.inner.allocs_by_node(node_id);
+        allocs.filter(|a| !self.visible(a)).count()
+    }
+
     fn allocs_by_job(
         &self,
         namespace: &str,

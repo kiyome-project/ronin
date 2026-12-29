@@ -10,6 +10,7 @@
 )] // test-only
 
 use indexmap::IndexMap;
+use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::distinct::Proposed;
 use ronin_scheduler::feasible::{Feasibility, Filtered};
 use ronin_scheduler::testing::MemView;
@@ -85,7 +86,7 @@ fn job(constraints: Vec<Constraint>) -> Job {
 }
 
 fn check(v: &MemView, job: &Job, group: &TaskGroup, n: &Node) -> Result<(), Filtered> {
-    Feasibility::new(v, job, group, &[]).check(n)
+    Feasibility::new(v, job, group, &[], &mut Matcher::default()).check(n)
 }
 
 // req: SCH-002 (feasibility)
@@ -205,7 +206,8 @@ fn each_filter_reports_its_reason() {
 fn class_cache_skips_repeated_class_checks() {
     let v = MemView::new("global");
     let (j, g) = (job(vec![c("${attr.kernel.name}", "=", "windows")]), group());
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     let windows = Filtered::Constraint("${attr.kernel.name} = windows".into());
     for i in 0..100 {
         assert_eq!(f.check(&node(&format!("n{i}"))), Err(windows.clone()));
@@ -239,7 +241,8 @@ fn unique_constraints_bypass_the_class_cache() {
     let v = MemView::new("global");
     let j = job(vec![c("${attr.unique.hostname}", "=", "n2")]);
     let g = group();
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     assert_eq!(
         f.check(&node("n1")),
         Err(Filtered::Constraint("${attr.unique.hostname} = n2".into()))
@@ -247,7 +250,8 @@ fn unique_constraints_bypass_the_class_cache() {
     // Same computed class, but its own answer.
     assert_eq!(f.check(&node("n2")), Ok(()));
     let j = job(vec![c("${node.unique.id}", "!=", "n1")]);
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     assert!(f.check(&node("n1")).is_err());
     assert_eq!(f.check(&node("n3")), Ok(()));
 }
@@ -271,7 +275,8 @@ fn metrics_count_evaluated_filtered_and_reasons() {
         node_id: "x",
         task_group: "web",
     }];
-    let mut f = Feasibility::new(&v, &j, &g, &proposed);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &proposed, &mut m);
     let windows = |id: &str| Node {
         attributes: Some(IndexMap::from([(
             "kernel.name".to_string(),
@@ -336,7 +341,8 @@ fn a_node_outside_the_datacenters_is_not_counted() {
         datacenters: Some(vec!["dc3".into()]),
         ..job(vec![])
     };
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     assert_eq!(f.check(&node("n1")), Err(Filtered::Datacenter));
     assert_eq!(*f.metric(), fresh());
 }
@@ -346,7 +352,8 @@ fn a_node_outside_the_datacenters_is_not_counted() {
 fn a_missing_driver_is_counted_as_a_constraint() {
     let v = MemView::new("global");
     let (j, g) = (job(vec![]), group());
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     let bare = Node {
         drivers: None,
         ..node("n1")
@@ -372,7 +379,8 @@ fn distinct_hosts_is_counted_as_a_constraint_and_per_class() {
         node_id: "n1",
         task_group: "web",
     }];
-    let mut f = Feasibility::new(&v, &j, &g, &proposed);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &proposed, &mut m);
     assert_eq!(f.check(&node("n1")), Err(Filtered::DistinctHosts));
     let m = f.metric();
     assert_eq!(
@@ -390,7 +398,8 @@ fn distinct_hosts_is_counted_as_a_constraint_and_per_class() {
 fn driver_health_is_checked_per_node() {
     let v = MemView::new("global");
     let (j, g) = (job(vec![]), group());
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     assert_eq!(f.check(&node("n1")), Ok(()));
     // Same computed class, but its driver turned unhealthy.
     let sick = Node {
@@ -413,7 +422,8 @@ fn the_datacenter_is_part_of_the_class_key() {
     let v = MemView::new("global");
     let j = job(vec![c("${node.datacenter}", "=", "dc1")]);
     let g = group();
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     assert_eq!(f.check(&node("n1")), Ok(()));
     let elsewhere = Node {
         datacenter: "dc2".into(),
@@ -431,7 +441,8 @@ fn class_eligibility_is_true_when_any_node_of_the_class_passes() {
     let v = MemView::new("global");
     let j = job(vec![c("${node.datacenter}", "=", "dc2")]);
     let g = group();
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     assert!(f.class_eligibility().is_empty());
     let a = node("a");
     let mut b = node("b");
@@ -456,7 +467,8 @@ fn classes_failing_everywhere_are_ineligible() {
     let v = MemView::new("global");
     let j = job(vec![c("${node.class}", "=", "small")]);
     let g = group();
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     let mut small = node("s");
     small.node_class = "small".into();
     small.computed_class = "v1:small".into();
@@ -497,7 +509,8 @@ fn unique_constraints_escape_the_class() {
 fn admits_ignores_readiness() {
     let v = MemView::new("global");
     let (j, g) = (job(vec![]), group());
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     let ineligible = Node {
         scheduling_eligibility: "ineligible".into(),
         ..node("a")
@@ -521,7 +534,8 @@ fn admits_ignores_readiness() {
 fn admits_rejects_a_node_outside_the_datacenters() {
     let v = MemView::new("global");
     let (j, g) = (job(vec![]), group());
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     let eu = Node {
         datacenter: "eu1".into(),
         ..node("n1")
@@ -536,22 +550,26 @@ fn admits_rejects_a_failed_constraint() {
     let v = MemView::new("global");
     let g = group();
     let j = job(vec![c("${attr.kernel.name}", "=", "windows")]);
-    assert!(!Feasibility::new(&v, &j, &g, &[]).admits(&node("n1")));
+    assert!(!Feasibility::new(&v, &j, &g, &[], &mut Matcher::default()).admits(&node("n1")));
     let j = job(vec![c("${attr.unique.hostname}", "=", "n2")]);
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     assert!(!f.admits(&node("n1")));
     assert!(f.admits(&node("n2")));
     let other_pool = Node {
         node_pool: "gpu".into(),
         ..node("n1")
     };
-    assert!(!Feasibility::new(&v, &job(vec![]), &g, &[]).admits(&other_pool));
+    assert!(
+        !Feasibility::new(&v, &job(vec![]), &g, &[], &mut Matcher::default()).admits(&other_pool)
+    );
     let no_driver = Node {
         drivers: None,
         ..node("n1")
     };
     let j = job(vec![]);
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     assert!(!f.admits(&no_driver));
     assert_eq!(f.metric(), &fresh());
 }
@@ -566,7 +584,8 @@ fn admits_ignores_distinct_constraints() {
         node_id: "n1",
         task_group: "web",
     }];
-    let mut f = Feasibility::new(&v, &j, &g, &proposed);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &proposed, &mut m);
     assert!(f.admits(&node("n1")));
     assert_eq!(f.check(&node("n1")), Err(Filtered::DistinctHosts));
 }
@@ -577,7 +596,8 @@ fn admits_leaves_the_metric_alone() {
     let v = MemView::new("global");
     let g = group();
     let j = job(vec![c("${attr.kernel.name}", "=", "windows")]);
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     assert!(!f.admits(&node("n1")));
     assert_eq!(f.metric(), &fresh());
 }
@@ -587,7 +607,8 @@ fn admits_leaves_the_metric_alone() {
 fn admits_needs_a_detected_driver_only() {
     let v = MemView::new("global");
     let (j, g) = (job(vec![]), group());
-    let mut f = Feasibility::new(&v, &j, &g, &[]);
+    let mut m = Matcher::default();
+    let mut f = Feasibility::new(&v, &j, &g, &[], &mut m);
     let mut sick = node("n1");
     sick.drivers.as_mut().unwrap()["docker"]
         .as_mut()

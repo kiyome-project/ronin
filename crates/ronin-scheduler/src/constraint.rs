@@ -26,33 +26,54 @@ use regex::bytes::Regex;
 use ronin_structs::{Constraint, Node, filter};
 
 use crate::interp::resolve;
+use crate::steps::{Steps, TEXT};
 use crate::units::quantity;
 use crate::version::VersionReq;
 
-/// The compiled size limit of a pattern, in bytes: the default of the crate
-/// `regex`, not the 256 KiB of a filter's. A pattern of a stored job over it
-/// matches no node any more, which stops the allocations of a system job.
-const REGEX_SIZE: usize = 10 << 20;
+/// The compiled size limits that a pattern is tried with, in KiB, since the
+/// crate `regex` does not tell the size: a search takes time in proportion to
+/// it. The last one is the limit: the default of the crate, not the 256 KiB of
+/// a filter's. A pattern of a stored job over it matches no node any more,
+/// which stops the allocations of a system job.
+const REGEX_KIB: [usize; 6] = [1, 8, 64, 512, 4096, 10 << 10];
+/// The steps to try to compile a pattern, for each of its bytes and for each
+/// KiB of the limit.
+const COMPILE_BYTE: usize = 60;
+const COMPILE_KIB: usize = 25;
+/// Of the product of the lengths of a version and its requirement, or of two
+/// sets, what is one step.
+const VERSION_PRODUCT: usize = 768;
+const SET_PRODUCT: usize = 40;
 
 /// The most compiled patterns that a [`Matcher`] keeps, so that they take at
-/// most 1 GiB (request limits plan, Q2). A placement has two matchers, so 2 GiB.
+/// most 1 GiB (request limits plan, Q2), and the most version requirements.
 const MAX_PATTERNS: usize = 100;
 
+/// A compiled pattern and the limit in KiB that it fits; `None` when it does
+/// not compile.
+type Compiled = Option<(Regex, usize)>;
+
 /// Checks constraints against nodes, compiling each pattern once, but those
-/// behind the first [`MAX_PATTERNS`] at each use.
+/// behind the first [`MAX_PATTERNS`] at each use. One matcher serves all of a
+/// delivery, and counts its [`Steps`]: once they are spent nothing matches.
 #[derive(Debug, Default)]
 pub struct Matcher {
-    /// Pattern → compiled regex (`None` when it does not compile), at most
-    /// [`MAX_PATTERNS`].
-    patterns: HashMap<String, Option<Regex>>,
+    /// The work so far.
+    pub steps: Steps,
+    /// Pattern → compiled regex, at most [`MAX_PATTERNS`].
+    patterns: HashMap<String, Compiled>,
     /// (`semver`?, requirement) → parsed requirement (`None` when it does
-    /// not parse).
+    /// not parse), at most [`MAX_PATTERNS`].
     versions: HashMap<(bool, String), Option<VersionReq>>,
 }
 
 impl Matcher {
     /// Whether `node` (in `region`) satisfies `c`.
     pub fn matches(&mut self, c: &Constraint, node: &Node, region: &str) -> bool {
+        let targets = c.l_target.len() + c.r_target.len();
+        if !self.steps.charge(targets / TEXT) {
+            return false;
+        }
         let left = resolve(&c.l_target, node, region);
         let right = resolve(&c.r_target, node, region);
         self.compare(&c.operand, left.as_deref(), right.as_deref())
@@ -61,6 +82,14 @@ impl Matcher {
     /// Whether `left <op> right` holds, for values already resolved
     /// (`None`: the variable is missing). See the module docs.
     pub fn compare(&mut self, op: &str, left: Option<&str>, right: Option<&str>) -> bool {
+        let bytes = [left, right]
+            .iter()
+            .flatten()
+            .map(|v| v.len())
+            .sum::<usize>();
+        if !self.steps.charge(1 + bytes / TEXT) {
+            return false;
+        }
         match op {
             "distinct_hosts" | "distinct_property" => return true,
             "is_set" => return left.is_some(),
@@ -87,6 +116,7 @@ impl Matcher {
                     _ => o.is_le(),
                 });
         }
+        let product = left.len().saturating_mul(right.len());
         match op {
             "" | "=" => left == right,
             "!=" => left != right,
@@ -95,12 +125,16 @@ impl Matcher {
             "<" => order(left, right).is_lt(),
             "<=" => order(left, right).is_le(),
             "regexp" => self.is_match(right, left),
-            "version" => self
-                .version(false, right)
-                .is_some_and(|req| req.matches(left)),
-            "semver" => self
-                .version(true, right)
-                .is_some_and(|req| req.matches(left)),
+            // Each clause can read the whole version, each item the whole set.
+            "version" => {
+                self.steps.charge(product / VERSION_PRODUCT) && self.version(false, right, left)
+            }
+            "semver" => self.version(true, right, left),
+            "set_contains" | "set_contains_all" | "set_contains_any"
+                if !self.steps.charge(product / SET_PRODUCT) =>
+            {
+                false
+            }
             "set_contains" | "set_contains_all" => {
                 let have = items(left);
                 items(right).all(|want| have.clone().any(|h| h == want))
@@ -119,38 +153,62 @@ impl Matcher {
         self.patterns.len()
     }
 
-    /// The number of distinct version requirements parsed so far.
+    /// The number of version requirements that are kept.
     #[must_use]
     pub fn cached_versions(&self) -> usize {
         self.versions.len()
     }
 
-    fn version(&mut self, semver: bool, req: &str) -> Option<&VersionReq> {
-        self.versions
-            .entry((semver, req.to_owned()))
-            .or_insert_with(|| {
-                if semver {
-                    VersionReq::parse_semver(req)
-                } else {
-                    VersionReq::parse_version(req)
-                }
-            })
-            .as_ref()
+    fn version(&mut self, semver: bool, req: &str, version: &str) -> bool {
+        let key = (semver, req.to_owned());
+        if let Some(req) = self.versions.get(&key) {
+            return req.as_ref().is_some_and(|req| req.matches(version));
+        }
+        let req = if semver {
+            VersionReq::parse_semver(req)
+        } else {
+            VersionReq::parse_version(req)
+        };
+        let matches = req.as_ref().is_some_and(|req| req.matches(version));
+        if self.versions.len() < MAX_PATTERNS {
+            self.versions.insert(key, req);
+        }
+        matches
     }
 
     fn is_match(&mut self, pattern: &str, text: &str) -> bool {
-        let matches =
-            |re: &Option<Regex>| re.as_ref().is_some_and(|re| re.is_match(text.as_bytes()));
-        if let Some(re) = self.patterns.get(pattern) {
-            return matches(re);
+        if let Some(compiled) = self.patterns.get(pattern) {
+            return search(&mut self.steps, compiled, text);
         }
-        let re = filter::compile(pattern, REGEX_SIZE).ok();
-        let found = matches(&re);
+        let compiled = compile(&mut self.steps, pattern);
+        let found = search(&mut self.steps, &compiled, text);
         if self.patterns.len() < MAX_PATTERNS {
-            self.patterns.insert(pattern.to_owned(), re);
+            self.patterns.insert(pattern.to_owned(), compiled);
         }
         found
     }
+}
+
+/// Compiles `pattern` with the first limit that it fits.
+fn compile(steps: &mut Steps, pattern: &str) -> Compiled {
+    for kib in REGEX_KIB {
+        let work = pattern.len().saturating_mul(COMPILE_BYTE);
+        if !steps.charge(work.saturating_add(kib * COMPILE_KIB)) {
+            return None;
+        }
+        if let Ok(re) = filter::compile(pattern, kib << 10) {
+            return Some((re, kib));
+        }
+    }
+    None
+}
+
+/// Whether `text` has a match: at worst each byte takes time in proportion to
+/// the size of the pattern.
+fn search(steps: &mut Steps, compiled: &Compiled, text: &str) -> bool {
+    compiled.as_ref().is_some_and(|(re, kib)| {
+        steps.charge(text.len().saturating_mul(*kib)) && re.is_match(text.as_bytes())
+    })
 }
 
 /// The key of a constraint in `AllocMetric.ConstraintFiltered`.

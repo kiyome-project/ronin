@@ -33,6 +33,7 @@ use ronin_structs::{Affinity, Node, Spread};
 use crate::constraint::Matcher;
 use crate::fit::Fit;
 use crate::interp::resolve;
+use crate::steps::TEXT;
 
 /// Score name: bin packing (or spreading).
 pub const SCORE_BINPACK: &str = "binpack";
@@ -123,7 +124,7 @@ pub fn score(input: &ScoreInput<'_>, matcher: &mut Matcher) -> Scores {
         (SCORE_JOB_ANTI_AFFINITY, anti.clamp(-1.0, 1.0)),
         (SCORE_RESCHEDULE_PENALTY, penalty),
         (SCORE_NODE_AFFINITY, affinity(input, matcher)),
-        (SCORE_SPREAD, spread(input)),
+        (SCORE_SPREAD, spread(input, matcher)),
     ]))
 }
 
@@ -142,6 +143,16 @@ fn affinity(input: &ScoreInput<'_>, matcher: &mut Matcher) -> f64 {
         .filter(|a| {
             let left = resolve(&a.l_target, input.node, input.region);
             let right = resolve(&a.r_target, input.node, input.region);
+            let texts = [
+                Some(&*a.l_target),
+                Some(&*a.r_target),
+                left.as_deref(),
+                right.as_deref(),
+            ];
+            let bytes = texts.iter().flatten().map(|t| t.len()).sum::<usize>();
+            if !matcher.steps.charge(1 + bytes / TEXT) {
+                return false;
+            }
             match (a.operand.as_str(), &left, &right) {
                 (op @ (">" | ">=" | "<" | "<="), Some(l), Some(r)) => {
                     let o = l.as_ref().cmp(r.as_ref());
@@ -160,7 +171,7 @@ fn affinity(input: &ScoreInput<'_>, matcher: &mut Matcher) -> f64 {
     won / total
 }
 
-fn spread(input: &ScoreInput<'_>) -> f64 {
+fn spread(input: &ScoreInput<'_>, matcher: &mut Matcher) -> f64 {
     let total: f64 = input.spreads.iter().map(|s| f64::from(s.weight)).sum();
     if total <= 0.0 {
         return 0.0;
@@ -173,7 +184,7 @@ fn spread(input: &ScoreInput<'_>) -> f64 {
         .map(|(i, s)| {
             let counts = input.spread_counts.get(i).unwrap_or(&empty);
             let total = input.spread_totals.get(i).copied().unwrap_or(0);
-            f64::from(s.weight) * one_spread(input, s, counts, total)
+            f64::from(s.weight) * one_spread(input, s, counts, total, matcher)
         })
         .sum();
     (weighted / total).clamp(-1.0, 1.0)
@@ -184,11 +195,18 @@ fn one_spread(
     s: &Spread,
     counts: &HashMap<String, usize>,
     total: i64,
+    matcher: &mut Matcher,
 ) -> f64 {
     let Some(value) = resolve(&s.attribute, input.node, input.region) else {
         return -1.0;
     };
     let value = value.as_ref();
+    let targets = s.spread_target.as_deref().unwrap_or_default();
+    let texts = targets.iter().map(|t| 1 + t.value.len() / TEXT);
+    let texts = texts.sum::<usize>() + (s.attribute.len() + value.len()) / TEXT;
+    if !matcher.steps.charge(3 + texts) {
+        return 0.0;
+    }
     let group = count_i64(total.max(0));
     // The values counted, and the node's.
     let seen = |v: &str| v == value || counts.contains_key(v);

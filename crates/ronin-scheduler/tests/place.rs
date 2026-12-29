@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
+use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::overlay::Overlay;
 use ronin_scheduler::place::{Placed, place_all};
 use ronin_scheduler::reconcile::Place;
@@ -140,6 +141,7 @@ fn params() -> SchedulerParams {
         oversubscription: false,
         node_limit: 100,
         preemption: Preemption::default(),
+        max_steps: u64::MAX,
     }
 }
 
@@ -158,6 +160,7 @@ fn run(view: &Overlay<'_, MemView>, j: &Job, places: &[Place], seed: u64) -> Pla
         &|_| false,
         &params(),
         &Seeded::new(seed),
+        &mut Matcher::default(),
     )
 }
 
@@ -371,6 +374,7 @@ fn canaries_are_tracked_by_the_deployment() {
         &|g| g == "a",
         &params(),
         &Seeded::new(1),
+        &mut Matcher::default(),
     );
     let tracked: Vec<(bool, bool)> = p
         .allocs
@@ -399,6 +403,7 @@ fn deferred_stops_hold_until_their_replacement_is_placed() {
         &|_| false,
         &params(),
         &Seeded::new(1),
+        &mut Matcher::default(),
     );
     assert_eq!(nodes(&p), ["n1"]);
     assert_eq!(p.allocs[0].place.previous.as_deref(), Some("old"));
@@ -415,6 +420,7 @@ fn deferred_stops_hold_until_their_replacement_is_placed() {
         &|_| false,
         &params(),
         &Seeded::new(1),
+        &mut Matcher::default(),
     );
     assert!(p.allocs.is_empty());
     assert_eq!(o.allocs_by_node("n1").count(), 1);
@@ -510,6 +516,7 @@ fn victims_are_not_evicted_twice() {
             ..params()
         },
         &Seeded::new(1),
+        &mut Matcher::default(),
     );
     assert_eq!(nodes(&p), ["n1", "n1"]);
     let mut victims: Vec<&str> = p
@@ -543,6 +550,7 @@ fn victims_are_not_evicted_twice() {
             ..params()
         },
         &Seeded::new(1),
+        &mut Matcher::default(),
     );
     assert_eq!(p.allocs.len(), 2);
     assert_eq!(p.queued["g"], 1);
@@ -581,6 +589,7 @@ fn a_sticky_replacement_does_not_preempt_while_another_node_has_room() {
                 ..params()
             },
             &Seeded::new(seed),
+            &mut Matcher::default(),
         );
         assert_eq!(nodes(&p), ["n2"], "seed {seed}");
         assert!(p.allocs[0].placement.preempted.is_empty(), "seed {seed}");
@@ -645,6 +654,7 @@ fn allocations_and_nodes_are_listed_once() {
         &|_| false,
         &params(),
         &Seeded::new(1),
+        &mut Matcher::default(),
     );
     assert_eq!(p.allocs.len(), 20);
     assert_eq!(v.1.get(), 10);

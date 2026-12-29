@@ -26,6 +26,7 @@ use ronin_structs::{Allocation, Job, TaskGroup};
 
 use crate::alloc::is_live;
 use crate::classify::classify;
+use crate::constraint::Matcher;
 use crate::feasible::Feasibility;
 use crate::filters::ready;
 use crate::names::alloc_name;
@@ -35,7 +36,7 @@ use crate::view::ClusterView;
 
 /// Reconciles `system` (or, with `sysbatch`, `sysbatch`) job `job_id` in
 /// `namespace` (`job` is `None` once purged) with its allocations at `now`
-/// (Unix nanoseconds).
+/// (Unix nanoseconds); it stops once the steps of `matcher` are spent.
 pub fn reconcile_system<V: ClusterView>(
     view: &V,
     job: Option<&Job>,
@@ -43,6 +44,7 @@ pub fn reconcile_system<V: ClusterView>(
     job_id: &str,
     sysbatch: bool,
     now: i64,
+    matcher: &mut Matcher,
 ) -> Reconciled {
     let mut out = Reconciled::default();
     let allocs: Vec<&Allocation> = view
@@ -74,7 +76,7 @@ pub fn reconcile_system<V: ClusterView>(
             sysbatch,
             now,
         }
-        .reconcile(view, &mine, &mut out);
+        .reconcile(view, &mine, &mut out, matcher);
     }
     for a in allocs.iter().filter(|a| is_live(a)) {
         if !groups.iter().any(|g| g.name == a.task_group) {
@@ -104,13 +106,14 @@ impl GroupRun<'_> {
         view: &V,
         mine: &[&'a Allocation],
         out: &mut Reconciled,
+        matcher: &mut Matcher,
     ) {
         let name = &self.group.name;
         let sets = classify(view, self.group, mine);
         for a in &sets.lost {
             out.stop(a, StopReason::Lost, true);
         }
-        let mut feasibility = Feasibility::new(view, self.job, self.group, &[]);
+        let mut feasibility = Feasibility::new(view, self.job, self.group, &[], matcher);
         // Node → the live allocations it holds, best first.
         let mut held: IndexMap<&str, Vec<&Allocation>> = IndexMap::new();
         for a in sets
@@ -130,6 +133,9 @@ impl GroupRun<'_> {
         };
         let mut destructive = Vec::new();
         for (node_id, list) in &mut held {
+            if feasibility.matcher.steps.spent() {
+                return;
+            }
             list.sort_by_key(|a| {
                 std::cmp::Reverse((a.job.as_ref().map(|j| j.version), a.create_index))
             });
@@ -156,6 +162,9 @@ impl GroupRun<'_> {
             }
         }
         for node in view.nodes() {
+            if feasibility.matcher.steps.spent() {
+                return;
+            }
             if held.contains_key(node.id.as_str()) || feasibility.check(node).is_err() {
                 continue;
             }

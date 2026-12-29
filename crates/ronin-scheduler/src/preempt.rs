@@ -24,7 +24,7 @@ use ronin_structs::{Allocation, Job, Node};
 
 use crate::alloc::is_live;
 use crate::ask::Ask;
-use crate::capacity::{Capacity, Usage};
+use crate::capacity::{Capacity, Usage, alloc_steps, capacity_steps};
 use crate::constraint::Matcher;
 use crate::fit::fit;
 use crate::random::Random;
@@ -48,8 +48,10 @@ pub fn eligible(alloc: &Allocation, job: &Job) -> bool {
 /// The allocations among `live` (the node's allocations) to evict so that
 /// `ask` of `job` fits on `node`, next to `planned` (what the plan already
 /// placed there); `rng` draws dynamic ports. Empty when it fits as it is; `None` when even evicting
-/// every eligible allocation is not enough. See the module docs.
+/// every eligible allocation is not enough, or once the steps of `matcher` are spent. See the
+/// module docs.
 #[must_use]
+#[allow(clippy::too_many_arguments)] // the selection's state, passed through
 pub fn victims<'a>(
     node: &Node,
     live: &[&'a Allocation],
@@ -58,6 +60,7 @@ pub fn victims<'a>(
     job: &Job,
     oversubscription: bool,
     rng: &dyn Random,
+    matcher: &mut Matcher,
 ) -> Option<Vec<&'a Allocation>> {
     node.node_resources.as_ref()?;
     let cap = Capacity::of(node);
@@ -71,15 +74,19 @@ pub fn victims<'a>(
         used.add(planned);
         used
     };
-    let fits_without = |evicted: &[&Allocation]| {
-        fits(
-            node,
-            &cap,
-            &used_without(evicted),
-            ask,
-            oversubscription,
-            rng,
-        )
+    // Every round adds up all of them a few times.
+    let round = capacity_steps(node) + 3 * alloc_steps(live.iter().copied()) + planned.steps();
+    let mut fits_without = |evicted: &[&Allocation]| {
+        matcher.steps.charge(round)
+            && fits(
+                node,
+                &cap,
+                &used_without(evicted),
+                ask,
+                oversubscription,
+                rng,
+                matcher,
+            )
     };
     let mut candidates: Vec<&'a Allocation> =
         live.iter().copied().filter(|a| eligible(a, job)).collect();
@@ -114,7 +121,7 @@ pub fn victims<'a>(
             chosen = without;
         }
     }
-    Some(chosen)
+    (!matcher.steps.spent()).then_some(chosen)
 }
 
 /// What evicting `victims` costs on `node`, to rank nodes (module docs).
@@ -163,10 +170,11 @@ fn fits(
     ask: &Ask,
     oversubscription: bool,
     rng: &dyn Random,
+    matcher: &mut Matcher,
 ) -> bool {
     fit(cap, used, ask, oversubscription).is_ok()
-        && ports::assign(node, used, &ask.ports, rng).is_ok()
-        && devices::assign(node, used, &ask.devices, &mut Matcher::default()).is_ok()
+        && ports::assign(node, used, &ask.ports, rng, &mut matcher.steps).is_ok()
+        && devices::assign(node, used, &ask.devices, matcher).is_ok()
 }
 
 /// CPU, memory and disk still missing for `ask`, as fractions of `cap`.

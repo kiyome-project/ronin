@@ -49,6 +49,7 @@ use crate::filters::{
     undetected_driver,
 };
 use crate::interp::is_unique;
+use crate::steps::TEXT;
 use crate::view::ClusterView;
 
 /// The `ConstraintFiltered` key of a node without a task's driver
@@ -61,6 +62,18 @@ const MISSING_DRIVERS: &str = "missing drivers";
 /// counts per node class too (recorded:
 /// `fixtures/sched/recorded/distinct-hosts.json`).
 const DISTINCT_HOSTS: &str = "distinct_hosts";
+
+/// The steps to look at one node, without its constraints: at worst nothing of
+/// it is in the processor's caches.
+const NODE: usize = 7;
+/// The steps more for a node that is filtered, and for the first one of a
+/// class.
+const FILTERED: usize = 3;
+const CLASS: usize = 8;
+
+/// (computed class, datacenter) → the result of a group's class checks, which
+/// is the same for each placement of it.
+pub type Classes = HashMap<(String, String), Result<(), Filtered>>;
 
 /// Why a node is not feasible.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,9 +107,13 @@ pub struct Feasibility<'a> {
     /// Constraints on unique node values.
     unique_constraints: Vec<&'a Constraint>,
     distinct: Distinct,
-    matcher: Matcher,
-    /// (computed class, datacenter) → result of the class checks.
-    classes: HashMap<(String, String), Result<(), Filtered>>,
+    /// The matcher of the delivery, with its steps.
+    pub(crate) matcher: &'a mut Matcher,
+    /// What each node takes for the group's drivers and volumes and the job's
+    /// datacenters, in steps.
+    node_steps: usize,
+    /// The results of the class checks so far.
+    pub(crate) classes: Classes,
     /// Computed class → whether a node of it passed the class checks.
     eligibility: IndexMap<String, bool>,
     class_checks: usize,
@@ -111,7 +128,23 @@ impl<'a> Feasibility<'a> {
         job: &'a Job,
         group: &'a TaskGroup,
         proposed: &[Proposed<'_>],
+        matcher: &'a mut Matcher,
     ) -> Self {
+        let names = group
+            .tasks
+            .iter()
+            .flatten()
+            .map(|t| &t.driver)
+            .chain(
+                group
+                    .volumes
+                    .iter()
+                    .flatten()
+                    .filter_map(|(_, v)| v.as_ref())
+                    .map(|v| &v.source),
+            )
+            .chain(job.datacenters.iter().flatten());
+        let node_steps = NODE + names.map(|n| 1 + n.len() / TEXT).sum::<usize>();
         let constraints = all_constraints(job, group)
             .filter(|c| !matches!(c.operand.as_str(), "distinct_hosts" | "distinct_property"));
         let (unique_constraints, class_constraints) =
@@ -122,9 +155,10 @@ impl<'a> Feasibility<'a> {
             region: view.region().to_owned(),
             class_constraints,
             unique_constraints,
-            distinct: Distinct::new(view, job, group, proposed),
-            matcher: Matcher::default(),
-            classes: HashMap::new(),
+            distinct: Distinct::new(view, job, group, proposed, &mut matcher.steps),
+            matcher,
+            node_steps,
+            classes: Classes::new(),
             eligibility: IndexMap::new(),
             class_checks: 0,
             metric: AllocMetric {
@@ -135,11 +169,23 @@ impl<'a> Feasibility<'a> {
         }
     }
 
+    /// Charges the steps to look at `node`.
+    fn visit(&mut self, node: &Node) -> bool {
+        let datacenters = self.job.datacenters.as_ref().map_or(0, Vec::len);
+        let texts = [&node.computed_class, &node.node_class, &node.datacenter];
+        let bytes = texts.iter().map(|t| t.len()).sum::<usize>()
+            + datacenters.saturating_mul(node.datacenter.len());
+        self.matcher.steps.charge(self.node_steps + bytes / TEXT)
+    }
+
     /// Whether `node` can take the group, and why not.
     ///
     /// # Errors
-    /// The first check the node fails.
+    /// The first check the node fails; any of them once the steps are spent.
     pub fn check(&mut self, node: &Node) -> Result<(), Filtered> {
+        if !self.visit(node) {
+            return Err(Filtered::Pool);
+        }
         // Not a candidate: not counted (module docs).
         if !in_pool(self.job, node) {
             return Err(Filtered::Pool);
@@ -153,9 +199,13 @@ impl<'a> Feasibility<'a> {
         self.metric.nodes_evaluated += 1;
         let result = self.run(node);
         if let Err(why) = &result {
+            self.matcher.steps.charge(FILTERED);
             self.metric.nodes_filtered += 1;
             match why {
-                Filtered::Constraint(key) => bump(&mut self.metric.constraint_filtered, key),
+                Filtered::Constraint(key) => {
+                    self.matcher.steps.charge(key.len() / TEXT);
+                    bump(&mut self.metric.constraint_filtered, key);
+                }
                 Filtered::Driver(_) => {
                     bump(&mut self.metric.constraint_filtered, MISSING_DRIVERS);
                 }
@@ -174,7 +224,7 @@ impl<'a> Feasibility<'a> {
     /// `distinct_*` (plan Q28, final review: a briefly unhealthy driver
     /// is not a mismatch). The metric is left alone.
     pub fn admits(&mut self, node: &Node) -> bool {
-        self.takes(node, false).is_ok()
+        self.visit(node) && self.takes(node, false).is_ok()
     }
 
     fn run(&mut self, node: &Node) -> Result<(), Filtered> {
@@ -182,6 +232,10 @@ impl<'a> Feasibility<'a> {
             return Err(Filtered::NotReady);
         }
         self.takes(node, true)?;
+        let distinct = self.distinct.steps(node, &self.region);
+        if !self.matcher.steps.charge(distinct) {
+            return Err(Filtered::DistinctHosts);
+        }
         self.distinct
             .allows(node, &self.region)
             .map_err(|v| match v {
@@ -251,6 +305,7 @@ impl<'a> Feasibility<'a> {
     /// The checks every node of the class answers alike.
     fn class_check(&mut self, node: &Node) -> Result<(), Filtered> {
         self.class_checks += 1;
+        self.matcher.steps.charge(CLASS);
         self.constraints(true, node)
     }
 
@@ -264,7 +319,11 @@ impl<'a> Feasibility<'a> {
             .iter()
             .find(|c| !self.matcher.matches(c, node, &self.region))
         {
-            Some(c) => Err(Filtered::Constraint(constraint_key(c).into())),
+            Some(c) => {
+                let key = constraint_key(c);
+                self.matcher.steps.charge(key.len() / TEXT);
+                Err(Filtered::Constraint(key.into()))
+            }
             None => Ok(()),
         }
     }

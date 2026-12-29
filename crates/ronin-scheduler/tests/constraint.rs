@@ -202,6 +202,11 @@ fn version_operators_use_version_req() {
     // The same text as `semver` is another requirement.
     assert!(!m.matches(&c("${attr.x}", "semver", "~> 1.1"), &n, "global"));
     assert_eq!(m.cached_versions(), 2);
+    // Not more than the patterns; those behind them are still checked.
+    for i in 0..110 {
+        assert!(m.compare("version", Some("200.0"), Some(&format!("> {i}"))));
+    }
+    assert_eq!(m.cached_versions(), 100);
 }
 
 // req: SCH-002 (constraint operators)

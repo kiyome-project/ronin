@@ -33,14 +33,19 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use ronin_structs::{AllocMetric, Allocation, Job, Node, TaskGroup};
 
-use crate::distinct::{Planned, Proposed};
-use crate::feasible::escapes;
+use crate::constraint::Matcher;
+use crate::distinct::{Planned, Proposed, counting};
+use crate::feasible::{Classes, escapes};
 use crate::overlay::Overlay;
 use crate::plan::PlannedAlloc;
 use crate::random::Random;
 use crate::reconcile::Place;
 use crate::select::{Placement, Preemption, SchedulerParams, candidates, select_tracked};
+use crate::steps::{ALLOC, TEXT};
 use crate::view::ClusterView;
+
+/// The steps of a placement, without its nodes.
+const PLACE: usize = 50;
 
 /// What placing gave.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -58,9 +63,28 @@ pub struct Placed {
     pub escaped: bool,
 }
 
+impl Placed {
+    /// Adds a placement of `group` that failed with `metric`, having `seen`
+    /// these classes.
+    fn fail(&mut self, group: &str, metric: AllocMetric, seen: IndexMap<String, bool>) {
+        *self.queued.entry(group.to_owned()).or_insert(0) += 1;
+        for (class, ok) in seen {
+            *self.eligibility.entry(class).or_insert(false) |= ok;
+        }
+        match self.failed.get_mut(group) {
+            Some(m) => m.coalesced_failures += 1,
+            None => {
+                self.failed.insert(group.to_owned(), metric);
+            }
+        }
+    }
+}
+
 /// Places `places` of `job`, replacements first, otherwise in order;
 /// `deferred` tells whether an allocation's stop waits on its replacement,
 /// `tracked` whether a group's placements belong to the job's deployment.
+/// It stops once the steps of `matcher` are spent.
+#[allow(clippy::too_many_arguments)] // the run's state
 pub fn place_all<V: ClusterView>(
     view: &mut Overlay<'_, V>,
     job: &Job,
@@ -69,6 +93,7 @@ pub fn place_all<V: ClusterView>(
     tracked: &dyn Fn(&str) -> bool,
     params: &SchedulerParams,
     rng: &dyn Random,
+    matcher: &mut Matcher,
 ) -> Placed {
     let mut out = Placed {
         queued: job
@@ -81,7 +106,9 @@ pub fn place_all<V: ClusterView>(
     };
     let mut planned = Planned::default();
     let base = view.base();
-    let mut nodes = candidates(base, job);
+    // A placement reads the whole job at worst, twice for a sticky disk.
+    let job_steps = PLACE + job_bytes(job) / TEXT * 2;
+    let mut nodes = candidates(base, job, &mut matcher.steps);
     let by_id: HashMap<&str, &Allocation> = base
         .allocs_by_job(&job.namespace, &job.id)
         .map(|a| (a.id.as_str(), a.as_ref()))
@@ -94,6 +121,9 @@ pub fn place_all<V: ClusterView>(
         .rev()
         .map(|g| (g.name.as_str(), g))
         .collect();
+    // The class checks of the group at hand: only one group's are kept.
+    let mut classes = Classes::new();
+    let mut checked = "";
     let (replacing, fresh): (Vec<&Place>, Vec<&Place>) =
         places.iter().partition(|p| p.previous.is_some());
     for p in replacing.into_iter().chain(fresh) {
@@ -107,6 +137,16 @@ pub fn place_all<V: ClusterView>(
             }
             continue;
         };
+        // What counts the job's allocations reads them each time.
+        let counted = by_id.len() + planned.proposed.len();
+        let counted = counting(job, group).saturating_mul(counted * ALLOC);
+        if !matcher.steps.charge(job_steps.saturating_add(counted)) {
+            break;
+        }
+        if checked != p.group {
+            classes.clear();
+            checked = &p.group;
+        }
         let previous = p.previous.as_deref().and_then(|id| by_id.get(id).copied());
         let held = p.previous.as_deref().filter(|id| deferred(id));
         if let Some(id) = held {
@@ -127,6 +167,8 @@ pub fn place_all<V: ClusterView>(
             rng,
             &mut metric,
             &mut seen,
+            &mut classes,
+            matcher,
         );
         if let Some(placement) = picked {
             // Its victims are gone for the rest of the plan (plan Q54).
@@ -150,20 +192,16 @@ pub fn place_all<V: ClusterView>(
             if let Some(id) = held {
                 view.unstop(id);
             }
-            *out.queued.entry(p.group.clone()).or_insert(0) += 1;
-            for (class, ok) in seen {
-                *out.eligibility.entry(class).or_insert(false) |= ok;
-            }
             out.escaped |= escapes(job, group);
-            match out.failed.get_mut(&p.group) {
-                Some(m) => m.coalesced_failures += 1,
-                None => {
-                    out.failed.insert(p.group.clone(), metric);
-                }
-            }
+            out.fail(&p.group, metric, seen);
         }
     }
     out
+}
+
+/// The size of `job` as JSON.
+pub(crate) fn job_bytes(job: &Job) -> usize {
+    serde_json::to_vec(job).map_or(usize::MAX, |json| json.len())
 }
 
 /// One placement: the previous node first for sticky disks, then every
@@ -182,6 +220,8 @@ fn pick<'v, V: ClusterView>(
     rng: &dyn Random,
     metric: &mut AllocMetric,
     seen: &mut IndexMap<String, bool>,
+    classes: &mut Classes,
+    matcher: &mut Matcher,
 ) -> Option<Placement> {
     // Only a reschedule avoids the nodes it ran on.
     let penalized = previous.filter(|_| reschedule);
@@ -197,6 +237,8 @@ fn pick<'v, V: ClusterView>(
             rng,
             metric,
             seen,
+            classes,
+            matcher,
         );
     }
     let sticky = group.ephemeral_disk.as_ref().is_some_and(|d| d.sticky);
@@ -217,6 +259,8 @@ fn pick<'v, V: ClusterView>(
             rng,
             metric,
             seen,
+            classes,
+            matcher,
         );
         if found.is_some() {
             return found;
@@ -225,6 +269,6 @@ fn pick<'v, V: ClusterView>(
         seen.clear();
     }
     select_tracked(
-        view, nodes, job, group, planned, penalized, params, rng, metric, seen,
+        view, nodes, job, group, planned, penalized, params, rng, metric, seen, classes, matcher,
     )
 }

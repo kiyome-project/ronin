@@ -21,6 +21,7 @@ use crate::alloc::is_live;
 use crate::capacity::Usage;
 use crate::constraint::constraint_key;
 use crate::interp::resolve;
+use crate::steps::{Steps, TEXT};
 use crate::view::ClusterView;
 
 const DISTINCT_HOSTS: &str = "distinct_hosts";
@@ -33,6 +34,17 @@ pub struct Proposed<'a> {
     pub node_id: &'a str,
     /// The task group placed.
     pub task_group: &'a str,
+}
+
+/// How many constraints and spreads of `group` count the job's allocations.
+pub(crate) fn counting(job: &Job, group: &TaskGroup) -> usize {
+    let spreads = [&job.spreads, &group.spreads];
+    let distinct = [&job.constraints, &group.constraints]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|c| matches!(c.operand.as_str(), DISTINCT_HOSTS | DISTINCT_PROPERTY));
+    distinct.count() + spreads.into_iter().flatten().flatten().count()
 }
 
 /// What the plan holds so far, for the placements after it.
@@ -89,12 +101,14 @@ pub struct Distinct {
 }
 
 impl Distinct {
-    /// Collects what the distinct constraints of `job` and `group` count.
+    /// Collects what the distinct constraints of `job` and `group` count, as
+    /// far as `steps` allow.
     pub fn new<V: ClusterView>(
         view: &V,
         job: &Job,
         group: &TaskGroup,
         proposed: &[Proposed<'_>],
+        steps: &mut Steps,
     ) -> Self {
         let scoped = [(true, &job.constraints), (false, &group.constraints)];
         let constraints = || {
@@ -128,9 +142,20 @@ impl Distinct {
             .map(|job_level| counted(job_level).map(str::to_owned).collect());
         let properties = constraints()
             .filter(|(_, c)| c.operand == DISTINCT_PROPERTY)
-            .map(|(job_level, c)| property(view, c, counted(job_level)))
+            .map(|(job_level, c)| property(view, c, counted(job_level), steps))
             .collect();
         Self { taken, properties }
+    }
+
+    /// What [`Self::allows`] takes for `node`.
+    pub(crate) fn steps(&self, node: &Node, region: &str) -> usize {
+        self.properties
+            .iter()
+            .map(|p| {
+                let value = resolve(&p.attribute, node, region).map_or(0, |v| v.len());
+                2 + (p.key.len() + value) / TEXT
+            })
+            .sum()
     }
 
     /// Whether `node` (in `region`) may take one more allocation.
@@ -154,26 +179,41 @@ impl Distinct {
     }
 }
 
+/// The values of `attribute` → how many of `nodes` have them, as far as
+/// `steps` allow: a node may be there often, and its value may be long.
+pub(crate) fn count_values<'a, V: ClusterView>(
+    view: &V,
+    attribute: &str,
+    nodes: impl Iterator<Item = &'a str>,
+    steps: &mut Steps,
+) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for node in nodes.filter_map(|id| view.node(id)) {
+        if let Some(v) = resolve(attribute, node, view.region()) {
+            if !steps.charge((attribute.len() + v.len()) / TEXT) {
+                break;
+            }
+            *counts.entry(v.into_owned()).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
 fn property<'a, V: ClusterView>(
     view: &V,
     c: &Constraint,
     nodes: impl Iterator<Item = &'a str>,
+    steps: &mut Steps,
 ) -> Property {
     let limit = if c.r_target.is_empty() {
         Some(1)
     } else {
         c.r_target.parse::<usize>().ok().filter(|n| *n >= 1)
     };
-    let mut counts = HashMap::new();
-    for node in nodes.filter_map(|id| view.node(id)) {
-        if let Some(v) = resolve(&c.l_target, node, view.region()) {
-            *counts.entry(v.into_owned()).or_insert(0) += 1;
-        }
-    }
     Property {
         key: constraint_key(c),
         attribute: c.l_target.clone(),
         limit,
-        counts,
+        counts: count_values(view, &c.l_target, nodes, steps),
     }
 }

@@ -21,6 +21,7 @@ use ronin_structs::{AllocatedPortMapping, Node};
 use crate::ask::PortAsk;
 use crate::capacity::Usage;
 use crate::random::{Random, below};
+use crate::steps::Steps;
 
 const DEFAULT_HOST_NETWORK: &str = "default";
 const DEFAULT_MIN_DYNAMIC: u16 = 20000;
@@ -34,17 +35,26 @@ const DRAWS: usize = 16;
 /// asked.
 ///
 /// # Errors
-/// The exhausted dimension.
+/// The exhausted dimension; an empty text once the steps are spent.
 pub fn assign(
     node: &Node,
     used: &Usage,
     asks: &[PortAsk],
     rng: &dyn Random,
+    steps: &mut Steps,
 ) -> Result<Vec<AllocatedPortMapping>, String> {
     if asks.is_empty() {
         return Ok(Vec::new());
     }
     let res = node.node_resources.as_deref();
+    let reserved = node
+        .reserved_resources
+        .as_deref()
+        .map_or(0, |r| port_steps(&r.networks.reserved_host_ports));
+    if !steps.charge(used.steps().saturating_add(reserved)) {
+        return Err(String::new());
+    }
+    let addresses = address_steps(node);
     let global = node
         .reserved_resources
         .as_deref()
@@ -68,6 +78,9 @@ pub fn assign(
         .filter(|(_, a)| a.value.is_some())
         .chain(asks.iter().enumerate().filter(|(_, a)| a.value.is_none()));
     for (i, ask) in order {
+        if !steps.charge(addresses) {
+            return Err(String::new());
+        }
         let (ip, reserved) = address(node, &ask.host_network)
             .ok_or_else(|| format!("network: host network {}", ask.host_network))?;
         let on_ip = taken.entry(ip.clone()).or_default();
@@ -77,7 +90,7 @@ pub fn assign(
         let port = if let Some(p) = ask.value {
             free(p, on_ip).then_some(p)
         } else {
-            dynamic(min, max, rng, |p| free(p, on_ip))
+            dynamic(min, max, rng, steps, |p| free(p, on_ip))
         }
         .ok_or_else(|| format!("network: port {}", ask.label))?;
         on_ip.insert(port);
@@ -98,7 +111,13 @@ pub fn assign(
 
 /// A free port in `min..=max`: a few uniform draws, then a uniform pick
 /// among the free ports.
-fn dynamic(min: u16, max: u16, rng: &dyn Random, free: impl Fn(u16) -> bool) -> Option<u16> {
+fn dynamic(
+    min: u16,
+    max: u16,
+    rng: &dyn Random,
+    steps: &mut Steps,
+    free: impl Fn(u16) -> bool,
+) -> Option<u16> {
     if min > max {
         return None;
     }
@@ -110,6 +129,9 @@ fn dynamic(min: u16, max: u16, rng: &dyn Random, free: impl Fn(u16) -> bool) -> 
         if free(p) {
             return Some(p);
         }
+    }
+    if !steps.charge(usize::from(max - min)) {
+        return None;
     }
     let candidates: Vec<u16> = (min..=max).filter(|p| free(*p)).collect();
     below(rng, candidates.len() as u64)
@@ -140,6 +162,29 @@ fn address(node: &Node, network: &str) -> Option<(String, BTreeSet<u16>)> {
             .flatten()
             .map(|n| (n.ip.clone(), BTreeSet::new()))
     })
+}
+
+/// The steps to parse `list` ([`parse_ports`]): each port of a range is one
+/// entry of the set.
+fn port_steps(list: &str) -> usize {
+    let ranges = list.split(',').filter_map(|part| {
+        let (a, b) = part.split_once('-')?;
+        let (a, b) = (a.trim().parse::<u16>().ok()?, b.trim().parse::<u16>().ok()?);
+        Some(usize::from(b.saturating_sub(a)))
+    });
+    1 + list.len() / 8 + ranges.sum::<usize>()
+}
+
+/// The steps to look for a host network on `node`.
+fn address_steps(node: &Node) -> usize {
+    let networks = node
+        .node_resources
+        .iter()
+        .flat_map(|r| r.node_networks.iter().flatten());
+    let addresses = networks.flat_map(|n| n.addresses.iter().flatten());
+    3 + addresses
+        .map(|a| port_steps(&a.reserved_ports))
+        .sum::<usize>()
 }
 
 fn port_or(value: i64, default: u16) -> u16 {

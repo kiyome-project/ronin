@@ -30,7 +30,9 @@
 //! them only from the evaluation's current delivery.
 //!
 //! A job type no scheduler runs fails the evaluation, with the type in its
-//! status description. An evaluation that ended, or is gone, is left
+//! status description, and so does one that takes more than
+//! [`ronin_scheduler::select::MAX_STEPS`] over all its runs; neither is tried
+//! again. An evaluation that ended, or is gone, is left
 //! alone.
 
 use std::fmt::Debug;
@@ -38,6 +40,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kiyome_core::{Clock, IdGen, Rng};
+use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::generic::{EvalInput, Unsupported, process};
 use ronin_scheduler::plan::{EvalStatus, Outcome, Plan};
 use ronin_scheduler::random::Random;
@@ -149,6 +152,8 @@ impl SchedulerProcessor {
         let token = delivery.token.as_str();
         // The run's one blocked evaluation: a rerun rewrites it (Q117).
         let mut blocked: Option<Evaluation> = None;
+        // All runs share the steps that the evaluation may take.
+        let mut matcher = Matcher::default();
         for _ in 0..MAX_PLANS {
             // The state's copy decides, not the broker's: the evaluation may
             // have ended while it waited.
@@ -160,12 +165,10 @@ impl SchedulerProcessor {
             }
             let now = nanos(self.clock.now());
             // A job's constraints can take long (`http-api.md`, slow filters).
-            let planned = blocking(|| self.plan(&eval, &snapshot, now));
+            let planned = blocking(|| self.plan(&eval, &snapshot, now, &mut matcher));
             let (job, plan, outcome) = match planned {
                 Ok(planned) => planned,
-                Err(Unsupported::JobType(kind)) => {
-                    return self.fail(&eval, token, &kind, now).await;
-                }
+                Err(why) => return self.fail(&eval, token, why.to_string(), now).await,
             };
             // First the blocked evaluation, on its own (Q117).
             let id = match &blocked {
@@ -254,24 +257,32 @@ impl SchedulerProcessor {
         eval: &Evaluation,
         state: &State,
         now: i64,
+        matcher: &mut Matcher,
     ) -> Result<(Option<Arc<Job>>, Plan, Outcome), Unsupported> {
         let job = state.job(&eval.namespace, &eval.job_id).cloned();
-        let (plan, outcome) =
-            run_scheduler(state, &self.region, eval, job.as_deref(), now, &*self.rng)?;
+        let (plan, outcome) = run_scheduler(
+            state,
+            &self.region,
+            eval,
+            job.as_deref(),
+            now,
+            &*self.rng,
+            matcher,
+        )?;
         Ok((job, plan, outcome))
     }
 
-    /// Fails `eval`: no scheduler runs `kind` jobs.
+    /// Fails `eval` for good, with `why` as its status description.
     async fn fail(
         &self,
         eval: &Evaluation,
         token: &str,
-        kind: &str,
+        why: String,
         now: i64,
     ) -> Result<(), ProcessError> {
         let mut update = eval.clone();
         EvalStatus::Failed.as_str().clone_into(&mut update.status);
-        update.status_description = format!("no scheduler for job type \"{kind}\"");
+        update.status_description = why;
         update.modify_time = now;
         self.sink
             .write_evals(
@@ -333,6 +344,7 @@ pub(crate) fn run_scheduler(
     job: Option<&Job>,
     now: i64,
     rng: &dyn Rng,
+    matcher: &mut Matcher,
 ) -> Result<(Plan, Outcome), Unsupported> {
     let deployment = state
         .deployments_by_job(&eval.namespace, &eval.job_id)
@@ -359,7 +371,12 @@ pub(crate) fn run_scheduler(
         ),
         now,
     };
-    process(&StateView::new(state, region), &input, &AgentRandom(rng))
+    process(
+        &StateView::new(state, region),
+        &input,
+        &AgentRandom(rng),
+        matcher,
+    )
 }
 
 /// The deployment a completion names (jobs HTTP API plan Q117, recorded at

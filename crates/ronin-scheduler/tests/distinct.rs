@@ -10,6 +10,7 @@
 
 use indexmap::IndexMap;
 use ronin_scheduler::distinct::{Distinct, DistinctViolation, Proposed};
+use ronin_scheduler::steps::Steps;
 use ronin_scheduler::testing::MemView;
 use ronin_structs::{Allocation, Constraint, Job, Node, TaskGroup};
 
@@ -88,7 +89,13 @@ fn allows(d: &Distinct, v: &MemView, id: &str) -> Result<(), DistinctViolation> 
 #[test]
 fn distinct_hosts_at_job_level_counts_every_group() {
     let v = view(vec![alloc("a1", "n1", "api")]);
-    let d = Distinct::new(&v, &job(vec![hosts()]), &group("web", vec![]), &[]);
+    let d = Distinct::new(
+        &v,
+        &job(vec![hosts()]),
+        &group("web", vec![]),
+        &[],
+        &mut Steps::default(),
+    );
     assert_eq!(allows(&d, &v, "n1"), Err(DistinctViolation::Hosts));
     assert_eq!(allows(&d, &v, "n2"), Ok(()));
 }
@@ -97,11 +104,23 @@ fn distinct_hosts_at_job_level_counts_every_group() {
 #[test]
 fn distinct_hosts_at_group_level_counts_its_group() {
     let v = view(vec![alloc("a1", "n1", "api"), alloc("a2", "n2", "web")]);
-    let d = Distinct::new(&v, &job(vec![]), &group("web", vec![hosts()]), &[]);
+    let d = Distinct::new(
+        &v,
+        &job(vec![]),
+        &group("web", vec![hosts()]),
+        &[],
+        &mut Steps::default(),
+    );
     assert_eq!(allows(&d, &v, "n1"), Ok(()));
     assert_eq!(allows(&d, &v, "n2"), Err(DistinctViolation::Hosts));
     // Without the constraint, anything goes.
-    let free = Distinct::new(&v, &job(vec![]), &group("web", vec![]), &[]);
+    let free = Distinct::new(
+        &v,
+        &job(vec![]),
+        &group("web", vec![]),
+        &[],
+        &mut Steps::default(),
+    );
     assert_eq!(allows(&free, &v, "n2"), Ok(()));
 }
 
@@ -113,13 +132,25 @@ fn proposed_placements_count() {
         node_id: "n3",
         task_group: "web",
     }];
-    let d = Distinct::new(&v, &job(vec![]), &group("web", vec![hosts()]), &planned);
+    let d = Distinct::new(
+        &v,
+        &job(vec![]),
+        &group("web", vec![hosts()]),
+        &planned,
+        &mut Steps::default(),
+    );
     assert_eq!(allows(&d, &v, "n3"), Err(DistinctViolation::Hosts));
     let other = [Proposed {
         node_id: "n3",
         task_group: "api",
     }];
-    let d = Distinct::new(&v, &job(vec![]), &group("web", vec![hosts()]), &other);
+    let d = Distinct::new(
+        &v,
+        &job(vec![]),
+        &group("web", vec![hosts()]),
+        &other,
+        &mut Steps::default(),
+    );
     assert_eq!(allows(&d, &v, "n3"), Ok(()));
 }
 
@@ -137,6 +168,7 @@ fn distinct_property_allows_its_count_per_value() {
         &job(vec![]),
         &group("web", vec![property("2")]),
         &planned,
+        &mut Steps::default(),
     );
     assert_eq!(allows(&d, &v, "n3"), Err(DistinctViolation::Property(key)));
     assert_eq!(allows(&d, &v, "n4"), Ok(()));
@@ -146,7 +178,13 @@ fn distinct_property_allows_its_count_per_value() {
         ..property("")
     };
     let v = view(vec![alloc("a1", "n1", "api")]);
-    let d = Distinct::new(&v, &job(vec![one]), &group("web", vec![]), &[]);
+    let d = Distinct::new(
+        &v,
+        &job(vec![one]),
+        &group("web", vec![]),
+        &[],
+        &mut Steps::default(),
+    );
     assert!(allows(&d, &v, "n2").is_err());
     assert_eq!(allows(&d, &v, "n4"), Ok(()));
 }
@@ -156,7 +194,13 @@ fn distinct_property_allows_its_count_per_value() {
 fn invalid_counts_refuse_every_node() {
     let v = view(vec![]);
     for limit in ["0", "-1", "many"] {
-        let d = Distinct::new(&v, &job(vec![]), &group("web", vec![property(limit)]), &[]);
+        let d = Distinct::new(
+            &v,
+            &job(vec![]),
+            &group("web", vec![property(limit)]),
+            &[],
+            &mut Steps::default(),
+        );
         assert!(allows(&d, &v, "n4").is_err(), "{limit}");
     }
 }
@@ -182,6 +226,7 @@ fn stopped_allocations_do_not_count() {
         &job(vec![]),
         &group("web", vec![hosts(), property("1")]),
         &[],
+        &mut Steps::default(),
     );
     assert_eq!(allows(&d, &v, "n1"), Ok(()));
 }
@@ -190,7 +235,13 @@ fn stopped_allocations_do_not_count() {
 #[test]
 fn nodes_without_the_property_are_refused() {
     let v = view(vec![]);
-    let d = Distinct::new(&v, &job(vec![]), &group("web", vec![property("3")]), &[]);
+    let d = Distinct::new(
+        &v,
+        &job(vec![]),
+        &group("web", vec![property("3")]),
+        &[],
+        &mut Steps::default(),
+    );
     assert!(allows(&d, &v, "bare").is_err());
     assert_eq!(allows(&d, &v, "n1"), Ok(()));
 }
@@ -203,14 +254,26 @@ fn distinct_hosts_false_does_nothing() {
         r_target: "false".into(),
         ..hosts()
     };
-    let d = Distinct::new(&v, &job(vec![]), &group("web", vec![off]), &[]);
+    let d = Distinct::new(
+        &v,
+        &job(vec![]),
+        &group("web", vec![off]),
+        &[],
+        &mut Steps::default(),
+    );
     assert_eq!(allows(&d, &v, "n1"), Ok(()));
     // Set without a value: on.
     let bare = Constraint {
         r_target: String::new(),
         ..hosts()
     };
-    let d = Distinct::new(&v, &job(vec![]), &group("web", vec![bare]), &[]);
+    let d = Distinct::new(
+        &v,
+        &job(vec![]),
+        &group("web", vec![bare]),
+        &[],
+        &mut Steps::default(),
+    );
     assert_eq!(allows(&d, &v, "n1"), Err(DistinctViolation::Hosts));
 }
 
@@ -218,6 +281,12 @@ fn distinct_hosts_false_does_nothing() {
 #[test]
 fn allocations_on_unknown_or_propertyless_nodes_count_nothing() {
     let v = view(vec![alloc("a1", "bare", "web"), alloc("a2", "gone", "web")]);
-    let d = Distinct::new(&v, &job(vec![]), &group("web", vec![property("1")]), &[]);
+    let d = Distinct::new(
+        &v,
+        &job(vec![]),
+        &group("web", vec![property("1")]),
+        &[],
+        &mut Steps::default(),
+    );
     assert_eq!(allows(&d, &v, "n1"), Ok(()));
 }

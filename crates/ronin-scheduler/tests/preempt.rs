@@ -122,7 +122,17 @@ fn pick(
     job: &Job,
 ) -> Option<Vec<String>> {
     let live: Vec<&Allocation> = live.iter().collect();
-    victims(n, &live, planned, ask, job, false, &Seeded::new(1)).map(|v| ids(&v))
+    victims(
+        n,
+        &live,
+        planned,
+        ask,
+        job,
+        false,
+        &Seeded::new(1),
+        &mut ronin_scheduler::constraint::Matcher::default(),
+    )
+    .map(|v| ids(&v))
 }
 
 // req: SCH-003 (preemption: priority delta of 10 or more)

@@ -89,6 +89,35 @@ Each step of `constraints.json` places one allocation on the single node that sa
 constraint: `=`, `!=`, `regexp`, `version`, `set_contains` and `is_set` on client meta, and
 `${node.class}`.
 
+## The work of an evaluation
+
+ronin's own, provisional: nothing recorded shows such a bound in the reference.
+
+- **A job whose evaluation takes too much work fails.** What an evaluation does is counted in steps
+  of about 0.1 µs, and it may take 500 000 000 of them, all runs of the scheduler for one delivery
+  together. Beyond that it ends as `failed`, with
+  `evaluation takes more than 500000000 steps` as its `StatusDescription`.
+  - It plans nothing: no allocation is placed or stopped, and there is no blocked or follow-up
+    evaluation. Nothing tries it again; the next evaluation of the job starts from zero. Until then
+    the job stays as it is: allocations of a lost node are not replaced, and a drain waits.
+  - `PUT /v1/job/:id/plan` answers 400 with the same text.
+- **Steps are counted, not timed**, so the same input takes the same steps on every server. They are
+  counted before the work. What counts:
+  - each node that is looked at, with its class, its datacenter and the allocations on it, those
+    that the plan stops included;
+  - each check of a constraint or an affinity, and one step more for each 64 bytes of its texts;
+    for `version` and the sets the product of both lengths;
+  - for `regexp` the compilation, and each byte of the text times the compiled size of the pattern:
+    1, 8, 64, 512, 4096 or 10 240 KiB, the first of them that it fits;
+  - ports, devices, and each round of a preemption;
+  - each placement, with the size of its job; and with `distinct_hosts`, `distinct_property` or a
+    `spread` all allocations of the job, for each placement again.
+- **Ordinary jobs are far below it.** 50 000 placements on 5000 nodes with ten constraints take
+  about 26 million steps, and 91 million when they fill the cluster to the last place.
+- **What reaches it:** some 15 000 new allocations of one job with a `spread` or a `distinct_*`
+  constraint, some 8800 with three of them; many groups without a place on very many nodes; long
+  texts, or costly patterns, that are compared with each node.
+
 ## SCH-004 coverage
 
 SCH-004 asks for the same counts and metrics as the reference, the same nodes where randomness

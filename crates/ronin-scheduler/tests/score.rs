@@ -229,6 +229,19 @@ fn spread_prefers_values_below_their_share() {
         ..Case::default()
     });
     assert_eq!(get(&s, "allocation-spread"), 0.5);
+    // Not a target: a share of what the targets leave, over the values seen
+    // that are none (dc1, dc3): 8 * 50 % / 2 = 2.
+    let s = run(&Case {
+        group_count: 8,
+        spreads: vec![spread(
+            "${node.datacenter}",
+            100,
+            &[("dc2", 25), ("dc9", 25)],
+        )],
+        spread_counts: vec![counts(&[("dc1", 1), ("dc2", 1), ("dc3", 1)])],
+        ..Case::default()
+    });
+    assert_eq!(get(&s, "allocation-spread"), 0.5);
     // Weighted over two spreads; a missing attribute scores -1.
     let s = run(&Case {
         spreads: vec![

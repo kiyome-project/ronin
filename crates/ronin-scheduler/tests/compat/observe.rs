@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use indexmap::IndexMap;
+use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::generic::{EvalInput, process};
 use ronin_scheduler::select::{SchedulerParams, nomad_defaults};
 use ronin_scheduler::testing::Seeded;
@@ -199,7 +200,8 @@ pub fn observe_ronin(step: &Step, seed: u64) -> Result<Observed, String> {
         params: params(step),
         now: created,
     };
-    let (plan, out) = process(&view, &input, &Seeded::new(seed)).map_err(|e| format!("{e:?}"))?;
+    let (plan, out) = process(&view, &input, &Seeded::new(seed), &mut Matcher::default())
+        .map_err(|e| format!("{e:?}"))?;
     let names = names(&step.before);
     let groups: HashMap<&str, &str> = step
         .before

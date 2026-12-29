@@ -8,9 +8,12 @@
 
 use std::collections::BTreeSet;
 
+use indexmap::IndexMap;
 use ronin_structs::{Allocation, NetworkResource, Node};
 
 use crate::alloc::is_live;
+use crate::steps::ALLOC;
+use crate::view::ClusterView;
 
 /// What a node can give to allocations.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,9 +40,12 @@ impl Capacity {
         };
         let reserved = node.reserved_resources.as_deref();
         let held = |f: fn(&ronin_structs::NodeReservedResources) -> i64| reserved.map_or(0, f);
-        let reserved_cores: Vec<u16> = reserved
-            .and_then(|r| r.cpu.reserved_cpu_cores.clone())
-            .unwrap_or_default();
+        let reserved_cores: BTreeSet<u16> = reserved
+            .and_then(|r| r.cpu.reserved_cpu_cores.as_ref())
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
         Self {
             cpu_mhz: (res.cpu.cpu_shares - held(|r| r.cpu.cpu_shares)).max(0),
             memory_mb: (res.memory.memory_mb - held(|r| r.memory.memory_mb)).max(0),
@@ -63,6 +69,38 @@ impl Capacity {
             },
         }
     }
+}
+
+/// The steps to add up what `allocs` hold.
+pub(crate) fn alloc_steps<'a>(allocs: impl Iterator<Item = &'a Allocation>) -> usize {
+    allocs
+        .map(|a| {
+            let tasks = a
+                .allocated_resources
+                .as_ref()
+                .and_then(|r| r.tasks.as_ref());
+            ALLOC + 2 * tasks.map_or(0, IndexMap::len)
+        })
+        .sum()
+}
+
+/// The steps to add up what is on the node `id`; what is hidden is looked up
+/// at each reading.
+pub(crate) fn on_node_steps<V: ClusterView>(view: &V, id: &str) -> usize {
+    alloc_steps(view.allocs_by_node(id).map(AsRef::as_ref)) + 3 * ALLOC * view.hidden_by_node(id)
+}
+
+/// The steps to read the capacity of `node`.
+pub(crate) fn capacity_steps(node: &Node) -> usize {
+    let cores = node
+        .node_resources
+        .as_ref()
+        .and_then(|r| r.cpu.reservable_cpu_cores.as_ref());
+    let reserved = node
+        .reserved_resources
+        .as_ref()
+        .and_then(|r| r.cpu.reserved_cpu_cores.as_ref());
+    [cores, reserved].into_iter().flatten().map(Vec::len).sum()
 }
 
 /// What a node's live allocations use.
@@ -109,6 +147,11 @@ impl Usage {
             }
         }
         u
+    }
+
+    /// The steps to read or copy it.
+    pub(crate) fn steps(&self) -> usize {
+        self.cores.len() + 2 * (self.ports.len() + self.device_ids.len())
     }
 
     /// Adds `other`, for example placements already in the plan.

@@ -60,6 +60,8 @@ fn stopped_allocations_vanish_from_both_indexes() {
     assert_eq!(ids(o.allocs_by_node("n1")), ["a2"]);
     assert_eq!(ids(o.allocs_by_node("n2")), ["a3"]);
     assert_eq!(ids(o.allocs_by_job("default", "web")), ["a2", "a3"]);
+    assert_eq!((o.hidden_by_node("n1"), o.hidden_by_node("n2")), (1, 0));
+    assert_eq!(base.hidden_by_node("n1"), 0);
 }
 
 // req: SCH-001 (the overlay changes nothing else)

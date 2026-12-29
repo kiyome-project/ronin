@@ -19,7 +19,9 @@ use indexmap::IndexMap;
 use kiyome_core::{Env, Supervisor};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::applier::{PlanResult, apply};
+use ronin_server::commit::{Submission, Write};
 use ronin_server::eval_writes::EvalWrites;
+use ronin_server::log::Log;
 use ronin_server::plan_request::PlanRequest;
 use ronin_server::scheduler::{PlanSink, SchedulerProcessor};
 use ronin_server::worker::BoxFuture;
@@ -596,6 +598,91 @@ async fn unsupported_types_fail_the_evaluation() {
         e.status_description
     );
     assert!(sink.plans.lock().unwrap().is_empty());
+}
+
+/// `j` with a constraint, and an attribute for `n`, whose search takes more
+/// steps than an evaluation may, all counted before the first of them.
+fn too_much_work(j: &mut Job, n: &mut Node) {
+    j.constraints = Some(vec![Constraint {
+        l_target: "${attr.long}".into(),
+        operand: "regexp".into(),
+        r_target: r"\p{L}{3}".into(),
+    }]);
+    n.attributes = Some(IndexMap::from([("long".to_string(), "x".repeat(1 << 20))]));
+}
+const TOO_MUCH_WORK: &str = "evaluation takes more than 500000000 steps";
+
+// req: SCH-001 (an evaluation of more steps than it may take fails for good:
+// the worker acks it)
+#[tokio::test]
+async fn an_evaluation_of_too_much_work_fails() {
+    let (mut j, mut n) = (job("service", 2, 100), node("n1"));
+    too_much_work(&mut j, &mut n);
+    let mut st = store(&[], Some(j), vec![]);
+    let mut txn = st.txn(11).unwrap();
+    txn.upsert_node(n);
+    txn.commit();
+    let sink = Sink::new(st, Mode::Apply);
+    run_eval(&sink, eval("pending")).await.unwrap();
+    let s = sink.snapshot();
+    let e = s.eval("e1").unwrap();
+    assert_eq!(e.status, "failed");
+    assert_eq!(e.status_description, TOO_MUCH_WORK);
+    assert_eq!((e.blocked_eval.as_str(), e.next_eval.as_str()), ("", ""));
+    assert_eq!(s.evals().count(), 1, "none blocked, none to follow");
+    assert!(sink.plans.lock().unwrap().is_empty());
+}
+
+// req: SCH-001 (the runs of a delivery share the steps)
+#[tokio::test]
+async fn the_reruns_of_a_delivery_count_together() {
+    let (mut j, mut n) = (job("service", 1, 100), node("n1"));
+    too_much_work(&mut j, &mut n);
+    // Two searches of this text are under the bound, three are over it.
+    n.attributes = Some(IndexMap::from([("long".to_string(), "x".repeat(400_000))]));
+    let mut st = store(&[], Some(j), vec![]);
+    let mut txn = st.txn(11).unwrap();
+    txn.upsert_node(n);
+    txn.commit();
+    let sink = Sink::new(st, Mode::Reject);
+    run_eval(&sink, eval("pending")).await.unwrap();
+    assert_eq!(sink.plans.lock().unwrap().len(), 2, "the third run ends");
+    let s = sink.snapshot();
+    assert_eq!(s.eval("e1").unwrap().status_description, TOO_MUCH_WORK);
+}
+
+// req: SCH-001 (such an evaluation leaves the broker: nothing runs it, or
+// another of its job, again)
+#[tokio::test]
+async fn an_evaluation_of_too_much_work_is_not_delivered_again() {
+    let s = stack::start(|inner| inner).await;
+    let (mut j, mut n) = (stack::cf(), node("n1"));
+    too_much_work(&mut j, &mut n);
+    n.node_pool = "empty".into();
+    n.drivers = Some(IndexMap::from([(
+        "raw_exec".to_string(),
+        Some(DriverInfo {
+            detected: true,
+            healthy: true,
+            ..Default::default()
+        }),
+    )]));
+    s.log.write(Write::UpsertNode(Box::new(n))).await.unwrap();
+    let write = Write::Register {
+        job: Box::new(j),
+        eval_id: Some("e-reg".into()),
+        submission: Submission::Carried,
+    };
+    s.log.write(write).await.unwrap();
+    s.settle().await;
+    let state = s.state();
+    let evals: Vec<_> = state.evals().map(|e| (&*e.id, &*e.status)).collect();
+    assert_eq!(evals, [("e-reg", "failed")]);
+    let e = state.eval("e-reg").unwrap();
+    assert_eq!(e.status_description, TOO_MUCH_WORK);
+    assert_eq!(state.allocs().count(), 0);
+    assert_eq!(state.deployments_by_job("default", "cf").count(), 0);
+    s.stop().await;
 }
 
 // req: SCH-001 (a delayed reschedule keeps its follow-up across a retry)

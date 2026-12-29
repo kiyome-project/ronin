@@ -87,6 +87,7 @@ fn params() -> SchedulerParams {
         oversubscription: false,
         node_limit: 100,
         preemption: Preemption::default(),
+        max_steps: u64::MAX,
     }
 }
 
@@ -1097,7 +1098,7 @@ fn select_tracked_reports_the_classes_it_saw() {
     let mut m = AllocMetric::default();
     let placed = select_tracked(
         &v,
-        &mut candidates(&v, &j),
+        &mut candidates(&v, &j, &mut ronin_scheduler::steps::Steps::default()),
         &j,
         g,
         &Planned::default(),
@@ -1106,6 +1107,8 @@ fn select_tracked_reports_the_classes_it_saw() {
         &Seeded::new(1),
         &mut m,
         &mut seen,
+        &mut ronin_scheduler::feasible::Classes::new(),
+        &mut ronin_scheduler::constraint::Matcher::default(),
     );
     assert_eq!(placed.unwrap().node_id, "a");
     let mut keys: Vec<(&str, bool)> = seen.iter().map(|(k, v)| (k.as_str(), *v)).collect();
@@ -1116,7 +1119,7 @@ fn select_tracked_reports_the_classes_it_saw() {
     let mut m = AllocMetric::default();
     select_tracked(
         &v,
-        &mut candidates(&v, &j),
+        &mut candidates(&v, &j, &mut ronin_scheduler::steps::Steps::default()),
         &j,
         g,
         &Planned::default(),
@@ -1125,6 +1128,8 @@ fn select_tracked_reports_the_classes_it_saw() {
         &Seeded::new(1),
         &mut m,
         &mut seen,
+        &mut ronin_scheduler::feasible::Classes::new(),
+        &mut ronin_scheduler::constraint::Matcher::default(),
     );
     assert!(seen["v1:b"]);
     assert!(seen["v1:a"]);
@@ -1361,6 +1366,8 @@ fn pinned_placements_preempt_on_their_node() {
         &Seeded::new(1),
         &mut AllocMetric::default(),
         &mut IndexMap::new(),
+        &mut ronin_scheduler::feasible::Classes::new(),
+        &mut ronin_scheduler::constraint::Matcher::default(),
     )
     .unwrap();
     assert_eq!(placed.node_id, "a");

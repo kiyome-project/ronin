@@ -18,11 +18,13 @@
 //! of a stopped job, which places nothing).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
 
 use ronin_structs::{Deployment, Evaluation, Job, PlanAnnotations};
 
+use crate::constraint::Matcher;
 use crate::overlay::Overlay;
-use crate::place::{Placed, place_all};
+use crate::place::{Placed, job_bytes, place_all};
 use crate::plan::{
     Blocked, EvalStatus, FollowUp, Outcome, Plan, PlannedAlloc, PlannedStop, alloc_stub,
     stop_description,
@@ -30,6 +32,7 @@ use crate::plan::{
 use crate::random::Random;
 use crate::reconcile::{DEPLOYMENT_TERMINAL, Reconciled, StopReason, reconcile};
 use crate::select::SchedulerParams;
+use crate::steps::TEXT;
 use crate::system::reconcile_system;
 use crate::view::ClusterView;
 
@@ -37,6 +40,9 @@ use crate::view::ClusterView;
 const GENERIC_TYPES: [&str; 3] = ["", "service", "batch"];
 /// Job types of the system schedulers.
 const SYSTEM_TYPES: [&str; 2] = ["system", "sysbatch"];
+
+/// The steps to reconcile one allocation.
+const RECONCILE: usize = 20;
 
 /// What one run needs.
 #[derive(Debug, Clone)]
@@ -53,25 +59,49 @@ pub struct EvalInput<'a> {
     pub now: i64,
 }
 
-/// An evaluation this scheduler does not run.
+/// An evaluation this scheduler does not run to its end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsupported {
     /// Not a `service`, `batch`, `system` or `sysbatch` job.
     JobType(String),
+    /// It takes more steps than it may ([`crate::steps`]).
+    TooMuchWork {
+        /// How many it may take.
+        limit: u64,
+    },
 }
 
-/// Runs the evaluation in `input`.
+impl fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::JobType(kind) => write!(f, "no scheduler for job type \"{kind}\""),
+            Self::TooMuchWork { limit } => {
+                write!(f, "evaluation takes more than {limit} steps")
+            }
+        }
+    }
+}
+
+/// Runs the evaluation in `input`. `matcher` counts the steps, those of an
+/// earlier run for the same delivery included.
 ///
 /// # Errors
 /// [`Unsupported`] when the job (or, without one, the evaluation) has a
-/// type no scheduler runs; the caller fails the evaluation.
+/// type no scheduler runs, or its steps are spent; the caller fails the
+/// evaluation.
 pub fn process<V: ClusterView>(
     view: &V,
     input: &EvalInput<'_>,
     rng: &dyn Random,
+    matcher: &mut Matcher,
 ) -> Result<(Plan, Outcome), Unsupported> {
     let eval = input.eval;
-    let (r, system) = reconciled(view, input)?;
+    let limit = input.params.max_steps;
+    matcher.steps.limit(limit);
+    let (r, system) = reconciled(view, input, matcher)?;
+    if matcher.steps.spent() {
+        return Err(Unsupported::TooMuchWork { limit });
+    }
     // Destructive and migrate stops wait on their replacement.
     let replaced: HashSet<&str> = r
         .place
@@ -109,10 +139,14 @@ pub fn process<V: ClusterView>(
                 &tracked,
                 &input.params,
                 rng,
+                matcher,
             )
         }
         None => Placed::default(),
     };
+    if matcher.steps.spent() {
+        return Err(Unsupported::TooMuchWork { limit });
+    }
     let stop = planned_stops(view, eval, &r, &deferred, &placed);
     let annotations = annotations(view, &r, &placed.allocs);
     let outcome = Outcome {
@@ -165,6 +199,7 @@ fn scheduler_kind<'a>(job: Option<&'a Job>, eval: &'a Evaluation) -> &'a str {
 fn reconciled<V: ClusterView>(
     view: &V,
     input: &EvalInput<'_>,
+    matcher: &mut Matcher,
 ) -> Result<(Reconciled, bool), Unsupported> {
     let eval = input.eval;
     let job_type = input.job.map_or("", |j| j.r#type.as_str());
@@ -172,6 +207,22 @@ fn reconciled<V: ClusterView>(
     let known = |t: &str| SYSTEM_TYPES.contains(&t) || GENERIC_TYPES.contains(&t);
     if let Some(unknown) = [job_type, kind].into_iter().find(|t| !known(t)) {
         return Err(Unsupported::JobType(unknown.to_owned()));
+    }
+    // Each group looks for its allocations among all of the job, and compares
+    // itself with the versions that they run.
+    let groups = input
+        .job
+        .and_then(|j| j.task_groups.as_ref())
+        .map_or(0, Vec::len);
+    let allocs = view.allocs_by_job(&eval.namespace, &eval.job_id).count();
+    let sorted = allocs.saturating_mul(RECONCILE + groups / 2);
+    if !matcher
+        .steps
+        .charge(sorted.saturating_add(input.job.map_or(0, job_bytes) / TEXT))
+    {
+        return Err(Unsupported::TooMuchWork {
+            limit: input.params.max_steps,
+        });
     }
     let system = SYSTEM_TYPES.contains(&kind);
     let r = if system {
@@ -182,6 +233,7 @@ fn reconciled<V: ClusterView>(
             &eval.job_id,
             kind == "sysbatch",
             input.now,
+            matcher,
         )
     } else {
         reconcile(

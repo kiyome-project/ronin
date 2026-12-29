@@ -52,16 +52,16 @@ use ronin_structs::{
 
 use crate::alloc::is_live;
 use crate::ask::Ask;
-use crate::capacity::{Capacity, Usage};
+use crate::capacity::{Capacity, Usage, capacity_steps, on_node_steps};
 use crate::constraint::Matcher;
-use crate::distinct::{Planned, Proposed};
-use crate::feasible::Feasibility;
+use crate::distinct::{Planned, Proposed, count_values};
+use crate::feasible::{Classes, Feasibility};
 use crate::filters::{in_datacenters, in_pool};
 use crate::fit::fit;
-use crate::interp::resolve;
 use crate::preempt::{Cost, cost, victims};
 use crate::random::{Random, draw};
 use crate::score::{Algorithm, ScoreInput, Scores, score};
+use crate::steps::{Steps, TEXT};
 use crate::view::ClusterView;
 use crate::{devices, ports};
 
@@ -70,6 +70,15 @@ const DEFAULT_NODE_LIMIT: usize = 100;
 pub const DIM_RESOURCES: &str = "resources";
 const ALGORITHM_SPREAD: &str = "spread";
 const BATCH_TYPES: [&str; 2] = ["batch", "sysbatch"];
+
+/// The steps that one evaluation may take ([`crate::steps`]), over all runs of
+/// the scheduler for one delivery. The worst input found then stays under the
+/// 60 s that the broker gives a delivery, and 50 000 placements with ten
+/// constraints on 5000 nodes take less than a tenth, a fifth in a cluster that
+/// they fill (measured: node registration plan, Task 4).
+pub const MAX_STEPS: u64 = 500_000_000;
+/// The steps to score a node, without its affinities and spreads.
+const SCORE: usize = 10;
 
 /// The scheduler configuration that matters for picking nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +91,8 @@ pub struct SchedulerParams {
     pub node_limit: usize,
     /// `PreemptionConfig`.
     pub preemption: Preemption,
+    /// The most steps that one evaluation may take ([`MAX_STEPS`]).
+    pub max_steps: u64,
 }
 
 /// Which scheduler types may preempt (`PreemptionConfig`).
@@ -159,6 +170,7 @@ impl SchedulerParams {
                 batch: cfg.preemption_config.batch_scheduler_enabled,
                 service: cfg.preemption_config.service_scheduler_enabled,
             },
+            max_steps: MAX_STEPS,
         }
     }
 }
@@ -237,7 +249,7 @@ pub fn select<V: ClusterView, H: BuildHasher>(
     }
     select_tracked(
         view,
-        &mut candidates(view, job),
+        &mut candidates(view, job, &mut Steps::default()),
         job,
         group,
         &in_plan,
@@ -246,20 +258,33 @@ pub fn select<V: ClusterView, H: BuildHasher>(
         rng,
         metric,
         &mut IndexMap::new(),
+        &mut Classes::new(),
+        &mut Matcher::default(),
     )
 }
 
-/// The nodes in the job's pool and datacenters.
-pub fn candidates<'v, V: ClusterView>(view: &'v V, job: &Job) -> Vec<&'v Arc<Node>> {
+/// The nodes in the job's pool and datacenters, as far as `steps` allow.
+pub fn candidates<'v, V: ClusterView>(
+    view: &'v V,
+    job: &Job,
+    steps: &mut Steps,
+) -> Vec<&'v Arc<Node>> {
     let datacenters = job.datacenters.as_deref().unwrap_or(&[]);
+    let names = datacenters.iter().map(|d| 1 + d.len() / TEXT);
+    let each = 2 + names.sum::<usize>();
     view.nodes()
+        .take_while(|n| {
+            let compared = datacenters.len().saturating_mul(n.datacenter.len() / TEXT);
+            steps.charge(each.saturating_add(compared))
+        })
         .filter(|n| in_pool(job, n) && in_datacenters(datacenters, &n.datacenter))
         .collect()
 }
 
 /// [`select`] among `nodes`, whose order it changes and need not be random;
 /// also adds the computed classes it checked to `eligibility` (a class stays
-/// eligible once a node of it passed).
+/// eligible once a node of it passed), and to `classes` what the class checks
+/// gave, which holds for the later placements of the group.
 #[allow(clippy::too_many_arguments)]
 pub fn select_tracked<V: ClusterView>(
     view: &V,
@@ -272,6 +297,8 @@ pub fn select_tracked<V: ClusterView>(
     rng: &dyn Random,
     metric: &mut AllocMetric,
     eligibility: &mut IndexMap<String, bool>,
+    classes: &mut Classes,
+    matcher: &mut Matcher,
 ) -> Option<Placement> {
     let limit = node_limit(job, group, params, nodes.len());
     let ranking = Ranking {
@@ -283,17 +310,17 @@ pub fn select_tracked<V: ClusterView>(
         rng,
         ask: Ask::of(group),
         affinities: affinities(job, group),
-        spreads: Spreads::of(view, job, group, &planned.proposed),
+        spreads: Spreads::of(view, job, group, &planned.proposed, &mut matcher.steps),
         previous_nodes: previous_nodes(previous),
     };
-    let mut feasible = Feasibility::new(view, job, group, &planned.proposed);
-    let mut matcher = Matcher::default();
+    let mut feasible = Feasibility::new(view, job, group, &planned.proposed, matcher);
+    feasible.classes = std::mem::take(classes);
     let mut ranked: Vec<(Placement, f64)> = Vec::new();
     // Feasible nodes that ran out of something, with what the plan holds
     // there: the candidates for preemption.
     let mut exhausted: Vec<(&Arc<Node>, Usage)> = Vec::new();
     for at in 0..nodes.len() {
-        if ranked.len() >= limit {
+        if ranked.len() >= limit || feasible.matcher.steps.spent() {
             break;
         }
         let Some(node) = draw(rng, nodes, at) else {
@@ -307,9 +334,17 @@ pub fn select_tracked<V: ClusterView>(
             .get(node.id.as_str())
             .cloned()
             .unwrap_or_default();
+        let on_node = on_node_steps(view, &node.id);
+        if !feasible
+            .matcher
+            .steps
+            .charge(on_node.saturating_add(held.steps()))
+        {
+            break;
+        }
         let mut used = Usage::of(view.allocs_by_node(&node.id).map(AsRef::as_ref));
         used.add(&held);
-        match ranking.place(node, &used, &mut matcher) {
+        match ranking.place(node, &used, feasible.matcher) {
             Ok(ranked_node) => ranked.push(ranked_node),
             Err(dimension) => {
                 metric.nodes_exhausted += 1;
@@ -319,6 +354,7 @@ pub fn select_tracked<V: ClusterView>(
             }
         }
     }
+    *classes = std::mem::take(&mut feasible.classes);
     merge(metric, feasible.metric());
     for (class, ok) in feasible.class_eligibility() {
         *eligibility.entry(class).or_insert(false) |= ok;
@@ -337,7 +373,7 @@ pub fn select_tracked<V: ClusterView>(
     if best.is_some() || !params.preemption.allows(&job.r#type) {
         return best;
     }
-    ranking.preempt(&exhausted, limit, &mut matcher)
+    ranking.preempt(&exhausted, limit, feasible.matcher)
 }
 
 /// What ranking nodes for one allocation needs.
@@ -364,11 +400,21 @@ impl<V: ClusterView> Ranking<'_, V> {
         matcher: &mut Matcher,
     ) -> Result<(Placement, f64), String> {
         let ask = &self.ask;
+        if !matcher
+            .steps
+            .charge(1 + capacity_steps(node) + used.cores.len())
+        {
+            return Err(String::new());
+        }
         if node.node_resources.is_none() {
             return Err(DIM_RESOURCES.to_owned());
         }
         let f = fit(&Capacity::of(node), used, ask, self.params.oversubscription)?;
-        let ports = ports::assign(node, used, &ask.ports, self.rng)?;
+        let steps = SCORE + self.previous_nodes.len() + used.steps();
+        if !matcher.steps.charge(steps) {
+            return Err(String::new());
+        }
+        let ports = ports::assign(node, used, &ask.ports, self.rng, &mut matcher.steps)?;
         let devices = devices::assign(node, used, &ask.devices, matcher)?;
         let scores = score(
             &ScoreInput {
@@ -416,7 +462,10 @@ impl<V: ClusterView> Ranking<'_, V> {
         let mut best: Option<(Cost, f64, Placement)> = None;
         let mut scored = 0;
         for (node, held) in exhausted {
-            if scored >= limit {
+            if scored >= limit || matcher.steps.spent() {
+                break;
+            }
+            if !matcher.steps.charge(on_node_steps(self.view, &node.id)) {
                 break;
             }
             let live: Vec<&Allocation> = self
@@ -434,9 +483,17 @@ impl<V: ClusterView> Ranking<'_, V> {
                 self.job,
                 self.params.oversubscription,
                 self.rng,
+                matcher,
             ) else {
                 continue;
             };
+            // Each of them is compared with each victim.
+            if !matcher
+                .steps
+                .charge(live.len().saturating_mul(evicted.len()) / 8)
+            {
+                break;
+            }
             let mut used = Usage::of(
                 live.iter()
                     .copied()
@@ -510,6 +567,7 @@ impl<'a> Spreads<'a> {
         job: &'a Job,
         group: &'a TaskGroup,
         proposed: &[Proposed<'_>],
+        steps: &mut Steps,
     ) -> Self {
         let job_spreads = job.spreads.iter().flatten().map(|s| (s, None));
         let group_spreads = group
@@ -523,7 +581,7 @@ impl<'a> Spreads<'a> {
             list: scoped.iter().map(|(s, _)| *s).collect(),
             counts: scoped
                 .iter()
-                .map(|(s, scope)| spread_counts(view, job, proposed, s, *scope))
+                .map(|(s, scope)| spread_counts(view, job, proposed, s, *scope, steps))
                 .collect(),
             totals: scoped
                 .iter()
@@ -608,6 +666,7 @@ fn spread_counts<V: ClusterView>(
     proposed: &[Proposed<'_>],
     spread: &ronin_structs::Spread,
     scope: Option<&str>,
+    steps: &mut Steps,
 ) -> HashMap<String, usize> {
     let in_scope = |group: &str| scope.is_none_or(|g| g == group);
     let nodes = view
@@ -620,13 +679,7 @@ fn spread_counts<V: ClusterView>(
                 .filter(|p| in_scope(p.task_group))
                 .map(|p| p.node_id),
         );
-    let mut counts = HashMap::new();
-    for node in nodes.filter_map(|id| view.node(id)) {
-        if let Some(v) = resolve(&spread.attribute, node, view.region()) {
-            *counts.entry(v.into_owned()).or_insert(0) += 1;
-        }
-    }
-    counts
+    count_values(view, &spread.attribute, nodes, steps)
 }
 
 /// Adds the feasibility work of one selection to `into`; the pool, its

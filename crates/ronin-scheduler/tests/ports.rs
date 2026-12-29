@@ -13,12 +13,24 @@ use std::collections::BTreeSet;
 
 use ronin_scheduler::ask::PortAsk;
 use ronin_scheduler::capacity::Usage;
-use ronin_scheduler::ports::assign;
+use ronin_scheduler::ports;
+use ronin_scheduler::random::Random;
+use ronin_scheduler::steps::Steps;
 use ronin_scheduler::testing::Seeded as SeededRng;
 use ronin_structs::{
-    Node, NodeNetworkAddress, NodeNetworkResource, NodeReservedNetworkResources,
-    NodeReservedResources, NodeResources,
+    AllocatedPortMapping, Node, NodeNetworkAddress, NodeNetworkResource,
+    NodeReservedNetworkResources, NodeReservedResources, NodeResources,
 };
+
+/// [`ports::assign`] without a limit on the steps.
+fn assign(
+    node: &Node,
+    used: &Usage,
+    asks: &[PortAsk],
+    rng: &dyn Random,
+) -> Result<Vec<AllocatedPortMapping>, String> {
+    ports::assign(node, used, asks, rng, &mut Steps::default())
+}
 
 fn node(min: i64, max: i64) -> Node {
     Node {

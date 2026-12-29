@@ -452,3 +452,22 @@ fn what_the_diff_ignores_keeps_the_version() {
         }
     );
 }
+
+// req: SCH-006 (a plan has the bound of an evaluation)
+#[test]
+fn a_plan_of_too_much_work_is_refused() {
+    let mut n = node();
+    n.attributes = Some(IndexMap::from([("long".to_string(), "x".repeat(1 << 20))]));
+    let mut store = StateStore::new();
+    let mut txn = store.txn(9).unwrap();
+    txn.upsert_node(n);
+    let state = txn.commit();
+    let mut j = job(1, 50);
+    j.constraints = Some(vec![ronin_structs::Constraint {
+        l_target: "${attr.long}".into(),
+        operand: "regexp".into(),
+        r_target: r"\p{L}{3}".into(),
+    }]);
+    let e = plan_job(&state, &j, None, "global", NOW, &SeededRng::new(1), &ids()).unwrap_err();
+    assert_eq!(e.to_string(), "evaluation takes more than 500000000 steps");
+}

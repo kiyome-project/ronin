@@ -16,6 +16,10 @@ pub trait ClusterView {
     fn node(&self, id: &str) -> Option<&Arc<Node>>;
     /// The allocations on node `node_id`, terminal ones included.
     fn allocs_by_node(&self, node_id: &str) -> impl Iterator<Item = &Arc<Allocation>>;
+    /// How many allocations [`Self::allocs_by_node`] reads and leaves out.
+    fn hidden_by_node(&self, _node_id: &str) -> usize {
+        0
+    }
     /// The allocations of job `job_id` in `namespace`, terminal ones
     /// included.
     fn allocs_by_job(

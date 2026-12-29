@@ -1,0 +1,859 @@
+//! The steps of an evaluation (node registration plan, Q3): what each kind of
+//! work counts, and that an evaluation ends at its bound. The weights are
+//! measured in a release build; a change here needs a new measurement.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::many_single_char_names
+)] // test-only
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+use indexmap::IndexMap;
+use kiyome_codec::Value;
+use ronin_scheduler::ask::{Ask, DeviceAsk, PortAsk};
+use ronin_scheduler::capacity::Usage;
+use ronin_scheduler::constraint::Matcher;
+use ronin_scheduler::distinct::Proposed;
+use ronin_scheduler::feasible::{Feasibility, Filtered};
+use ronin_scheduler::fit::Fit;
+use ronin_scheduler::generic::{EvalInput, Unsupported, process};
+use ronin_scheduler::plan::{Outcome, Plan};
+use ronin_scheduler::preempt::victims;
+use ronin_scheduler::random::Random;
+use ronin_scheduler::score::{Algorithm, ScoreInput, score};
+use ronin_scheduler::select::{MAX_STEPS, Preemption, SchedulerParams};
+use ronin_scheduler::steps::Steps;
+use ronin_scheduler::testing::{MemView, Seeded};
+use ronin_scheduler::{devices, ports};
+use ronin_structs::{
+    Affinity, AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation,
+    Constraint, DriverInfo, Evaluation, Job, Node, NodeCpuResources, NodeDevice,
+    NodeDeviceResource, NodeDiskResources, NodeMemoryResources, NodeNetworkAddress,
+    NodeNetworkResource, NodeReservedCpuResources, NodeReservedNetworkResources,
+    NodeReservedResources, NodeResources, Resources, Spread, SpreadTarget, Task, TaskGroup,
+};
+
+fn c(l: &str, op: &str, r: &str) -> Constraint {
+    Constraint {
+        l_target: l.into(),
+        operand: op.into(),
+        r_target: r.into(),
+    }
+}
+
+/// A node with 1000 MHz, one core, `rack` r1 and an attribute `long` of 640
+/// bytes.
+fn node(id: &str) -> Node {
+    Node {
+        id: id.into(),
+        name: id.into(),
+        status: "ready".into(),
+        scheduling_eligibility: "eligible".into(),
+        node_pool: "default".into(),
+        datacenter: "dc1".into(),
+        computed_class: "v1:std".into(),
+        attributes: Some(IndexMap::from([
+            ("rack".to_string(), "r1".to_string()),
+            ("long".to_string(), "x".repeat(640)),
+            ("pattern".to_string(), "[a-z]+".to_string()),
+        ])),
+        drivers: Some(IndexMap::from([(
+            "docker".to_string(),
+            Some(DriverInfo {
+                detected: true,
+                healthy: true,
+                ..Default::default()
+            }),
+        )])),
+        node_resources: Some(Box::new(NodeResources {
+            cpu: NodeCpuResources {
+                cpu_shares: 1000,
+                total_cpu_cores: 1,
+                reservable_cpu_cores: Some(vec![0]),
+            },
+            memory: NodeMemoryResources { memory_mb: 4096 },
+            disk: NodeDiskResources { disk_mb: 10_000 },
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
+fn group(count: i64, cpu: i64) -> TaskGroup {
+    TaskGroup {
+        name: "g".into(),
+        count,
+        tasks: Some(vec![Task {
+            name: "t".into(),
+            driver: "docker".into(),
+            resources: Some(Box::new(Resources {
+                cpu,
+                memory_mb: 64,
+                ..Default::default()
+            })),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    }
+}
+
+fn job(count: i64, cpu: i64) -> Job {
+    Job {
+        id: "web".into(),
+        namespace: "default".into(),
+        r#type: "service".into(),
+        priority: 50,
+        datacenters: Some(vec!["dc1".into()]),
+        task_groups: Some(vec![group(count, cpu)]),
+        ..Default::default()
+    }
+}
+
+/// A live allocation of another job with priority 10 holding `cpu` MHz on
+/// `node`, with one task: 6 steps.
+fn other(id: &str, node: &str, cpu: i64) -> Allocation {
+    Allocation {
+        id: id.into(),
+        node_id: node.into(),
+        namespace: "default".into(),
+        job_id: "other".into(),
+        job: Some(Arc::new(Job {
+            id: "other".into(),
+            namespace: "default".into(),
+            priority: 10,
+            ..Default::default()
+        })),
+        desired_status: "run".into(),
+        client_status: "running".into(),
+        allocated_resources: Some(Box::new(AllocatedResources {
+            tasks: Some(IndexMap::from([(
+                "t".to_string(),
+                Some(AllocatedTaskResources {
+                    cpu: AllocatedCpuResources {
+                        cpu_shares: cpu,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            )])),
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
+/// Runs an evaluation of `j` with `matcher`.
+fn run_with(
+    v: &MemView,
+    j: &Job,
+    max_steps: u64,
+    matcher: &mut Matcher,
+) -> Result<(Plan, Outcome), Unsupported> {
+    let eval = Evaluation {
+        id: "e1".into(),
+        namespace: "default".into(),
+        job_id: "web".into(),
+        r#type: j.r#type.clone(),
+        priority: 50,
+        ..Default::default()
+    };
+    let input = EvalInput {
+        eval: &eval,
+        job: Some(j),
+        deployment: None,
+        params: SchedulerParams {
+            algorithm: Algorithm::Binpack,
+            oversubscription: false,
+            node_limit: 100,
+            preemption: Preemption {
+                service: j.priority > 50,
+                ..Default::default()
+            },
+            max_steps,
+        },
+        now: 1,
+    };
+    process(v, &input, &Seeded::new(1), matcher)
+}
+
+/// The steps of an evaluation of `j`.
+fn steps(v: &MemView, j: &Job) -> u64 {
+    let mut matcher = Matcher::default();
+    run_with(v, j, u64::MAX, &mut matcher).unwrap();
+    matcher.steps.used()
+}
+
+/// 64 bytes of `j` are one step.
+fn json(j: &Job) -> u64 {
+    serde_json::to_vec(j).unwrap().len() as u64 / 64
+}
+
+fn view(nodes: &[&str]) -> MemView {
+    nodes
+        .iter()
+        .fold(MemView::new("global"), |v, n| v.with_node(node(n)))
+}
+
+// req: SCH-001 (the bound on the work of an evaluation)
+#[test]
+fn steps_end_at_their_limit() {
+    let mut s = Steps::default();
+    assert!(s.charge(usize::MAX) && s.charge(5), "no limit");
+    assert_eq!(s.used(), u64::MAX, "no overflow");
+    let mut s = Steps::default();
+    s.limit(5);
+    assert!(s.charge(5) && !s.spent());
+    assert!(!s.charge(1) && s.spent());
+    assert!(!s.charge(0), "it stays spent");
+    assert_eq!(s.used(), 6);
+}
+
+// req: SCH-001 (an evaluation over the bound fails and plans nothing; the same
+// input takes the same steps)
+#[test]
+fn an_evaluation_over_its_steps_fails() {
+    let service = job(3, 100);
+    let mut preempting = job(3, 900);
+    preempting.priority = 80;
+    let mut system = job(1, 100);
+    system.r#type = "system".into();
+    for j in [service, preempting, system] {
+        let v = view(&["n1", "n2", "n3"])
+            .with_alloc(other("a1", "n1", 500))
+            .with_alloc(other("a2", "n2", 500));
+        let all = steps(&v, &j);
+        assert_eq!(steps(&v, &j), all);
+        let (plan, _) = run_with(&v, &j, all, &mut Matcher::default()).unwrap();
+        assert_eq!(plan.place.len(), 3);
+        for limit in 0..all {
+            let mut matcher = Matcher::default();
+            let e = run_with(&v, &j, limit, &mut matcher).unwrap_err();
+            assert_eq!(e, Unsupported::TooMuchWork { limit });
+            assert_eq!(
+                e.to_string(),
+                format!("evaluation takes more than {limit} steps")
+            );
+            assert!(matcher.steps.used() <= all);
+        }
+    }
+}
+
+// req: SCH-001 (the bound holds for all runs of a delivery together)
+#[test]
+fn a_matcher_counts_over_its_runs() {
+    let v = view(&["n1"]);
+    let j = job(1, 100);
+    let once = steps(&v, &j);
+    let mut matcher = Matcher::default();
+    run_with(&v, &j, 2 * once, &mut matcher).unwrap();
+    run_with(&v, &j, 2 * once, &mut matcher).unwrap();
+    assert_eq!(matcher.steps.used(), 2 * once);
+    assert!(run_with(&v, &j, 2 * once, &mut matcher).is_err());
+}
+
+// req: SCH-001 (the server's bound)
+#[test]
+fn the_configuration_does_not_change_the_bound() {
+    let params = SchedulerParams::of(&ronin_structs::SchedulerConfiguration::default(), None);
+    assert_eq!(params.max_steps, MAX_STEPS);
+}
+
+// req: SCH-001 (the weights of a placement)
+#[test]
+fn a_placement_counts_its_parts() {
+    let j = job(1, 100);
+    let text = json(&j);
+    // The job, once to reconcile and twice to place it, 50 for a placement; of
+    // the node 3 as a candidate, 9 to look at it, 8 for its class, 1 to rank it
+    // with 1 for its core, and 10 to score it.
+    let one = 3 * text + 50 + 3 + 9 + 8 + 2 + 10;
+    assert_eq!(steps(&view(&["n1"]), &j), one);
+    // The class is checked once.
+    assert_eq!(steps(&view(&["n1", "n2"]), &j), one + 3 + 9 + 2 + 10);
+    // What is on a node is added up.
+    let v = view(&["n1"]).with_alloc(other("a1", "n1", 100));
+    assert_eq!(steps(&v, &j), one + 6);
+    let mut three = other("a1", "n1", 100);
+    let tasks = three.allocated_resources.as_mut().unwrap();
+    let tasks = tasks.tasks.as_mut().unwrap();
+    tasks.insert("u".into(), None);
+    tasks.insert("v".into(), None);
+    assert_eq!(steps(&view(&["n1"]).with_alloc(three), &j), one + 4 + 6);
+    // The cores held there are read twice.
+    let mut core = other("a1", "n1", 0);
+    let tasks = core.allocated_resources.as_mut().unwrap();
+    let task = tasks.tasks.as_mut().unwrap().get_mut("t").unwrap();
+    task.as_mut().unwrap().cpu.reserved_cores = Some(vec![0]);
+    assert_eq!(steps(&view(&["n1"]).with_alloc(core), &j), one + 6 + 2);
+    // The text of a datacenter, as a candidate and when it is looked at.
+    let mut far = job(1, 100);
+    far.datacenters = Some(vec!["dc1".into(), "e".repeat(128)]);
+    let more = 3 * (json(&far) - text) + 3 + 3;
+    assert_eq!(steps(&view(&["n1"]), &far), one + more);
+    // The nodes that a rescheduled allocation ran on.
+    let mut again = job(1, 100);
+    again.task_groups.as_mut().unwrap()[0].reschedule_policy =
+        Some(Box::new(ronin_structs::ReschedulePolicy {
+            unlimited: true,
+            ..Default::default()
+        }));
+    let failed = Allocation {
+        name: "web.g[0]".into(),
+        job_id: "web".into(),
+        task_group: "g".into(),
+        client_status: "failed".into(),
+        job: Some(Arc::new(again.clone())),
+        ..other("a1", "gone", 100)
+    };
+    let v = view(&["n1"]).with_alloc(failed);
+    let more = 3 * (json(&again) - text) + 20 + 1;
+    assert_eq!(steps(&v, &again), one + more);
+    // A node that has no room is not scored.
+    let v = view(&["n1"]).with_alloc(other("a1", "n1", 1000));
+    assert_eq!(steps(&v, &j), one + 6 - 10);
+}
+
+// req: SCH-001 (the weights of a placement: the class checks of a group are
+// kept for its next placement; the job's text counts for each)
+#[test]
+fn each_placement_counts() {
+    let v = view(&["n1"]);
+    let mut two = job(2, 100);
+    two.task_groups.as_mut().unwrap()[0].count = 2;
+    let one = job(1, 100);
+    let next = 2 * json(&two) + 50 + 9 + 2 + 10;
+    assert_eq!(steps(&v, &two), steps(&v, &one) + next);
+    // Another group's are not.
+    let mut b = job(1, 100);
+    let mut second = group(1, 100);
+    second.name = "h".into();
+    b.task_groups.as_mut().unwrap().push(second);
+    assert_eq!(
+        steps(&v, &b),
+        5 * json(&b) + 3 + 2 * (50 + 9 + 8 + 2 + 10),
+        "two placements"
+    );
+}
+
+// req: SCH-001 (the weights of a job's allocations)
+#[test]
+fn the_jobs_allocations_count() {
+    let mut j = job(3, 100);
+    j.version = 1;
+    let mine = |i: usize| Allocation {
+        id: format!("a{i}"),
+        name: format!("web.g[{i}]"),
+        job_id: "web".into(),
+        task_group: "g".into(),
+        job: Some(Arc::new(j.clone())),
+        ..other("", "n1", 100)
+    };
+    let v = |n: usize| (0..n).fold(view(&["n1"]), |v, i| v.with_alloc(mine(i)));
+    // Nothing to place: 20 for each, and the node as a candidate.
+    assert_eq!(steps(&v(3), &j), json(&j) + 60 + 3);
+    // Half a step more for each group.
+    let mut four = j.clone();
+    let groups = four.task_groups.as_mut().unwrap();
+    groups[0].count = 1;
+    for name in ["h", "i", "k"] {
+        let mut empty = group(0, 100);
+        empty.name = name.into();
+        groups.push(empty);
+    }
+    assert_eq!(steps(&v(1), &four), json(&four) + 20 + 2 + 3);
+    // A spread and a distinct constraint read them for each placement, 4 a
+    // piece and constraint; one is placed already the second time.
+    let plain = steps(&v(1), &j);
+    let mut counted = j.clone();
+    counted.task_groups.as_mut().unwrap()[0].constraints =
+        Some(vec![c("", "distinct_hosts", "false")]);
+    let v1 = v(1);
+    let text = 5 * (json(&counted) - json(&j));
+    let more = steps(&v1, &counted) - plain - text;
+    // `distinct_hosts` with "false" is off, but reads them.
+    assert_eq!(more, 4 + 8);
+    let mut counted = j.clone();
+    counted.spreads = Some(vec![Spread {
+        attribute: "${attr.rack}".into(),
+        weight: 50,
+        spread_target: None,
+    }]);
+    let text = 5 * (json(&counted) - json(&j));
+    let more = steps(&v1, &counted) - plain - text;
+    assert_eq!(more, 4 + 8 + 2 * 3, "and to score the node with it");
+}
+
+// req: SCH-001 (an allocation that the plan stops is read with its node, too)
+#[test]
+fn stopped_allocations_of_a_node_count() {
+    let mut old = job(1, 200);
+    old.version = 0;
+    let mut j = job(1, 100);
+    j.version = 1;
+    let mine = |status: &str| Allocation {
+        name: "web.g[0]".into(),
+        job_id: "web".into(),
+        task_group: "g".into(),
+        client_status: status.into(),
+        job: Some(Arc::new(old.clone())),
+        ..other("a1", "n1", 200)
+    };
+    let replaced = steps(&view(&["n1"]).with_alloc(mine("running")), &j);
+    let placed = steps(&view(&["n1"]), &j);
+    assert_eq!(replaced - placed, 20 + 12);
+}
+
+// req: SCH-001 (the weights of a system job)
+#[test]
+fn a_system_jobs_nodes_count() {
+    let mut j = job(1, 100);
+    j.r#type = "system".into();
+    let one = steps(&view(&["n1"]), &j);
+    let two = steps(&view(&["n1", "n2"]), &j);
+    // Once to see which nodes take it, once to place it there; the class once
+    // each time.
+    assert_eq!(two - one, 9 + 2 * json(&j) + 50 + 3 + 9 + 2 + 10);
+}
+
+// req: SCH-001, SCH-002 (the weights of a node)
+#[test]
+fn a_node_counts_what_is_read_of_it() {
+    let v = MemView::new("global");
+    let used = |j: &Job, n: &Node, g: &TaskGroup| {
+        let mut matcher = Matcher::default();
+        let mut f = Feasibility::new(&v, j, g, &[], &mut matcher);
+        let found = f.check(n);
+        (found, matcher.steps.used())
+    };
+    let j = job(1, 1);
+    let g = group(1, 1);
+    let ok = 7 + 2 + 8;
+    assert_eq!(used(&j, &node("n1"), &g), (Ok(()), ok));
+    // Long names, of which the datacenter is compared with each of the job's.
+    let mut n = node("n1");
+    n.datacenter = "d".repeat(640);
+    n.node_class = "c".repeat(64);
+    let mut two = j.clone();
+    two.datacenters = Some(vec!["e".repeat(128), "*".into()]);
+    assert_eq!(used(&two, &n, &g), (Ok(()), ok + 1 + 2 + 31));
+    // A node that is not ready.
+    let mut n = node("n1");
+    n.status = "down".into();
+    assert_eq!(used(&j, &n, &g), (Err(Filtered::NotReady), 9 + 3));
+    // A constraint, and its key.
+    let mut long = g.clone();
+    long.constraints = Some(vec![c("${attr.long}", "=", &"y".repeat(128))]);
+    let key = format!("${{attr.long}} = {}", "y".repeat(128));
+    assert_eq!(
+        used(&j, &node("n1"), &long),
+        (
+            Err(Filtered::Constraint(key.into())),
+            ok + 3 + 2 + 1 + 12 + 2 * 2
+        )
+    );
+    // Volumes.
+    let mut volume = g.clone();
+    volume.volumes = Some(IndexMap::from([(
+        "v".to_string(),
+        Some(ronin_structs::VolumeRequest {
+            r#type: "host".into(),
+            source: "s".repeat(64),
+            ..Default::default()
+        }),
+    )]));
+    assert_eq!(used(&j, &node("n1"), &volume).1, ok + 3 + 2);
+}
+
+// req: SCH-001 (distinct_property: a node's value is compared)
+#[test]
+fn a_distinct_property_counts() {
+    let v = MemView::new("global");
+    let mut g = group(1, 1);
+    g.constraints = Some(vec![c("${attr.long}", "distinct_property", "2")]);
+    let j = job(1, 1);
+    let taken: [Proposed<'_>; 0] = [];
+    let mut matcher = Matcher::default();
+    Feasibility::new(&v, &j, &g, &taken, &mut matcher)
+        .check(&node("n1"))
+        .unwrap();
+    assert_eq!(matcher.steps.used(), 17 + 2 + 10);
+    // The value of each allocation's node is read once.
+    let v = v.with_node(node("n1")).with_alloc(Allocation {
+        job_id: "web".into(),
+        task_group: "g".into(),
+        ..other("a1", "n1", 1)
+    });
+    let mut matcher = Matcher::default();
+    Feasibility::new(&v, &j, &g, &taken, &mut matcher);
+    assert_eq!(matcher.steps.used(), 10);
+}
+
+// req: SCH-001, SCH-002 (the weights of a check)
+#[test]
+fn a_check_counts_its_texts() {
+    let of = |op: &str, l: &str, r: &str| {
+        let mut m = Matcher::default();
+        m.compare(op, Some(l), Some(r));
+        m.steps.used()
+    };
+    let x = |n: usize| "x".repeat(n);
+    assert_eq!(of("=", "a", "b"), 1);
+    assert_eq!(of("=", &x(64), &x(64)), 3);
+    // At worst each item of one set is compared with each of the other.
+    for op in ["set_contains", "set_contains_all", "set_contains_any"] {
+        assert_eq!(of(op, &x(80), &x(100)), 1 + 2 + 200, "{op}");
+    }
+    assert_eq!(of("version", &x(768), ">= 1"), 1 + 12 + 4);
+    assert_eq!(of("semver", &x(768), ">= 1"), 1 + 12);
+    // The targets themselves, then the values.
+    let mut m = Matcher::default();
+    m.matches(&c(&x(640), "=", &x(64)), &node("n1"), "global");
+    assert_eq!(m.steps.used(), 11 + 12);
+}
+
+// req: SCH-001, SCH-002 (the weights of a pattern: the first limit that it
+// fits is what a byte of the text counts)
+#[test]
+fn a_pattern_counts_its_size() {
+    let limits = [1, 8, 64, 512, 4096, 10 << 10];
+    // A pattern, which of the limits it fits, and the bytes of the text.
+    for (pattern, at) in [
+        ("a".to_string(), 0),
+        (r"\p{L}{3}".to_string(), 3),
+        (format!("(?i)n1|{}", r"\p{Any}".repeat(15)), 2),
+    ] {
+        let mut m = Matcher::default();
+        m.compare("regexp", Some(&"b".repeat(32)), Some(&pattern));
+        let tried: u64 = limits[..=at].iter().sum();
+        let compile = 60 * pattern.len() as u64 * (at as u64 + 1) + 25 * tried;
+        let check = 1 + (32 + pattern.len() as u64) / 64;
+        assert_eq!(
+            m.steps.used(),
+            check + compile + 32 * limits[at],
+            "{pattern}"
+        );
+        // It is compiled once.
+        let before = m.steps.used();
+        m.compare("regexp", Some(&"b".repeat(32)), Some(&pattern));
+        assert_eq!(
+            m.steps.used() - before,
+            check + 32 * limits[at],
+            "{pattern}"
+        );
+    }
+    // One that compiles with no limit costs all of them, and no search.
+    let mut m = Matcher::default();
+    assert!(!m.compare("regexp", Some("("), Some("(")));
+    assert_eq!(m.steps.used(), 1 + 6 * 60 + 25 * limits.iter().sum::<u64>());
+}
+
+// req: SCH-001 (once the steps are spent no work is done)
+#[test]
+fn a_spent_matcher_matches_nothing() {
+    for (op, l, r) in [
+        ("=", "a", "a"),
+        ("regexp", "a", "a"),
+        ("version", "1.2.3", ">= 1"),
+        ("set_contains", "a", "a"),
+        ("set_contains_any", "a", "a"),
+    ] {
+        let mut m = Matcher::default();
+        assert!(m.compare(op, Some(l), Some(r)), "{op}");
+        let all = m.steps.used();
+        let mut m = Matcher::default();
+        m.steps.limit(all - 1);
+        assert!(!m.compare(op, Some(l), Some(r)), "{op}");
+        // Nor when it was compiled before.
+        let mut m = Matcher::default();
+        m.compare(op, Some(l), Some(r));
+        m.steps.limit(all);
+        assert!(!m.compare(op, Some(l), Some(r)), "{op}");
+    }
+}
+
+// req: SCH-001 (patterns in the attributes of nodes count too)
+#[test]
+fn patterns_of_nodes_count() {
+    let mut j = job(1, 100);
+    j.constraints = Some(vec![c("${node.unique.name}", "regexp", "${attr.pattern}")]);
+    let same = view(&["n1", "n2"]);
+    let mut n2 = node("n2");
+    n2.attributes
+        .as_mut()
+        .unwrap()
+        .insert("pattern".into(), "[a-y]+".into());
+    let differ = view(&["n1"]).with_node(n2);
+    let more = steps(&differ, &j) - steps(&same, &j);
+    let mut m = Matcher::default();
+    m.compare("regexp", Some(""), Some("[a-y]+"));
+    assert_eq!(more, m.steps.used() - 1);
+}
+
+/// Always the smallest value.
+#[derive(Debug)]
+struct First;
+
+impl Random for First {
+    fn next_u64(&self) -> u64 {
+        0
+    }
+}
+
+// req: SCH-001, SCH-005 (the weights of ports)
+#[test]
+fn ports_count_what_is_read() {
+    let mut n = node("n1");
+    n.node_resources.as_mut().unwrap().node_networks = Some(vec![NodeNetworkResource {
+        addresses: Some(vec![NodeNetworkAddress {
+            alias: "default".into(),
+            address: "10.0.0.1".into(),
+            reserved_ports: "9000-9010".into(),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    }]);
+    n.reserved_resources = Some(Box::new(NodeReservedResources {
+        networks: NodeReservedNetworkResources {
+            reserved_host_ports: "22,80-82, 90 - 95  ".into(),
+        },
+        ..Default::default()
+    }));
+    let ask = |value| PortAsk {
+        label: "http".into(),
+        value,
+        to: 0,
+        host_network: "default".into(),
+    };
+    let of = |ports: &[u16], asks: &[PortAsk]| {
+        let used = Usage {
+            ports: ports.iter().map(|p| ("10.0.0.1".into(), *p)).collect(),
+            cores: BTreeSet::from([0]),
+            device_ids: BTreeSet::from(["d".into(), "e".into()]),
+            ..Default::default()
+        };
+        let mut s = Steps::default();
+        let ok = ports::assign(&n, &used, asks, &First, &mut s).is_ok();
+        (ok, s.used())
+    };
+    assert_eq!(of(&[], &[]), (true, 0));
+    // The core, the devices, the text and the entries of the reserved ports;
+    // for each port the addresses and theirs.
+    let read = 1 + 4 + 1 + 19 / 8 + 2 + 5;
+    let address = 3 + 1 + 9 / 8 + 10;
+    assert_eq!(of(&[], &[ask(Some(1))]), (true, read + address));
+    let two = [ask(Some(1)), ask(None)];
+    assert_eq!(of(&[], &two), (true, read + 2 * address));
+    // The range is read when no draw is free.
+    let range = 32000 - 20000;
+    assert_eq!(
+        of(&[20000], &[ask(None)]),
+        (true, read + 2 + address + range)
+    );
+    for limit in [read + 1, read + 2 + address - 1, read + 2 + address] {
+        let mut s = Steps::default();
+        s.limit(limit);
+        let used = Usage {
+            ports: BTreeSet::from([("10.0.0.1".into(), 20000)]),
+            cores: BTreeSet::from([0]),
+            device_ids: BTreeSet::from(["d".into(), "e".into()]),
+            ..Default::default()
+        };
+        assert!(ports::assign(&n, &used, &[ask(None)], &First, &mut s).is_err());
+    }
+}
+
+// req: SCH-001, SCH-005 (the weights of devices)
+#[test]
+fn devices_count_what_is_read() {
+    let map = Value::Map(vec![
+        (Value::str("Unit"), Value::str("MHz")),
+        (Value::str("Int"), Value::Int(1500)),
+    ]);
+    let device = |name: &str| NodeDeviceResource {
+        vendor: "nvidia".into(),
+        r#type: "gpu".into(),
+        name: name.into(),
+        instances: Some(
+            (0..12)
+                .map(|i| NodeDevice {
+                    id: format!("{name}-{i}"),
+                    healthy: true,
+                    ..Default::default()
+                })
+                .collect(),
+        ),
+        attributes: Some(IndexMap::from([
+            ("memory".to_string(), Some(Value::Int(1))),
+            ("clock".to_string(), Some(map.clone())),
+        ])),
+    };
+    let mut n = node("n1");
+    n.node_resources.as_mut().unwrap().devices = Some(vec![device("a"), device("b")]);
+    let of = |name: &str, constraints: Vec<Constraint>| {
+        let ask = DeviceAsk {
+            task: "t".into(),
+            name: name.into(),
+            count: 1,
+            constraints,
+            affinities: vec![],
+        };
+        let mut m = Matcher::default();
+        let ok = devices::assign(&n, &Usage::default(), &[ask], &mut m).is_ok();
+        (ok, m.steps.used())
+    };
+    // 12 instances, a number and a quantity of two entries.
+    let read = 12 + 1 + 3;
+    assert_eq!(of("gpu", vec![]), (true, 3 + read));
+    assert_eq!(of("fpga", vec![]), (false, 3));
+    assert_eq!(of(&"g".repeat(128), vec![]), (false, 1 + 2 * 3));
+    let check = c("${device.model}", "=", "b");
+    assert_eq!(
+        of("gpu", vec![check]),
+        (true, 3 + 2 * (read + 1 + read / 4 + 1))
+    );
+    let mut m = Matcher::default();
+    m.steps.limit(3 + read - 1);
+    let ask = DeviceAsk {
+        task: "t".into(),
+        name: "gpu".into(),
+        count: 1,
+        constraints: vec![],
+        affinities: vec![],
+    };
+    assert!(devices::assign(&n, &Usage::default(), &[ask], &mut m).is_err());
+}
+
+// req: SCH-001, SCH-003 (the weights of affinities and spreads)
+#[test]
+fn scores_count_their_texts() {
+    let n = node("n1");
+    let fit = Fit {
+        cpu_mhz: 0,
+        cores: vec![],
+        memory_max_mb: 0,
+        cpu_after: 0.5,
+        memory_after: 0.5,
+    };
+    let of = |affinities: &[&Affinity], spreads: &[&Spread]| {
+        let mut m = Matcher::default();
+        score(
+            &ScoreInput {
+                node: &n,
+                fit: &fit,
+                algorithm: Algorithm::Binpack,
+                same_group_on_node: 0,
+                group_count: 1,
+                previous_nodes: &[],
+                affinities,
+                spreads,
+                spread_counts: &vec![HashMap::new(); spreads.len()],
+                spread_totals: &vec![1; spreads.len()],
+                region: "global",
+            },
+            &mut m,
+        );
+        m.steps.used()
+    };
+    assert_eq!(of(&[], &[]), 0);
+    let affinity = |l: &str, op: &str, r: &str| Affinity {
+        l_target: l.into(),
+        operand: op.into(),
+        r_target: r.into(),
+        weight: 50,
+    };
+    // Its own step and that of the check.
+    assert_eq!(of(&[&affinity("${attr.rack}", "=", "r1")], &[]), 2);
+    // 11 + 128 bytes of targets, 640 + 128 of values.
+    let long = affinity("${attr.long}", "=", &"y".repeat(128));
+    assert_eq!(of(&[&long], &[]), 1 + 14 + 1 + 12);
+    let spread = |attribute: &str, targets: Vec<SpreadTarget>| Spread {
+        attribute: attribute.into(),
+        weight: 50,
+        spread_target: Some(targets),
+    };
+    assert_eq!(of(&[], &[&spread("${attr.rack}", vec![])]), 3);
+    let target = |value: String| SpreadTarget { value, percent: 50 };
+    let long = spread(
+        "${attr.long}",
+        vec![target("r1".into()), target("y".repeat(192))],
+    );
+    assert_eq!(of(&[], &[&long]), 3 + 1 + 4 + 10);
+    assert_eq!(of(&[], &[&spread("${attr.none}", vec![])]), 0);
+}
+
+// req: SCH-001, SCH-003 (the weights of preemption: all of a node's
+// allocations are added up in each round)
+#[test]
+fn preemption_counts_its_rounds() {
+    let mut n = node("n1");
+    n.reserved_resources = Some(Box::new(NodeReservedResources {
+        cpu: NodeReservedCpuResources {
+            cpu_shares: 0,
+            reserved_cpu_cores: Some(vec![0]),
+        },
+        ..Default::default()
+    }));
+    let live = [
+        other("a", "n1", 300),
+        other("b", "n1", 300),
+        other("c", "n1", 400),
+    ];
+    let live: Vec<&Allocation> = live.iter().collect();
+    let mut j = job(1, 0);
+    j.priority = 80;
+    let planned = Usage {
+        cores: BTreeSet::from([0, 1]),
+        ..Default::default()
+    };
+    // The cores of the node and those reserved, the three allocations of 6
+    // steps three times, and the cores of the plan.
+    let round = 2 + 3 * 18 + 2;
+    let of = |cpu: i64, limit: u64| {
+        let ask = Ask {
+            cpu_mhz: cpu,
+            ..Default::default()
+        };
+        let mut m = Matcher::default();
+        m.steps.limit(limit);
+        let found = victims(
+            &n,
+            &live,
+            &planned,
+            &ask,
+            &j,
+            false,
+            &Seeded::new(1),
+            &mut m,
+        );
+        (found.map(|v| v.len()), m.steps.used())
+    };
+    // Without all of them, and as it is.
+    assert_eq!(of(0, u64::MAX), (Some(0), 2 * round));
+    let (found, used) = of(400, u64::MAX);
+    assert_eq!(found, Some(1));
+    assert_eq!(used % round, 0);
+    assert!(used > 2 * round);
+    assert_eq!(of(400, used).0, Some(1));
+    assert_eq!(of(400, used - 1).0, None, "spent");
+}
+
+// req: SCH-001, SCH-003 (preemption counts what is on the nodes again)
+#[test]
+fn preempting_counts_in_an_evaluation() {
+    let v = view(&["n1"]).with_alloc(other("a1", "n1", 1000));
+    let j = job(1, 900);
+    let mut above = j.clone();
+    above.priority = 80;
+    // The same work until the node has no room, then the allocation is read
+    // again, the rounds of `victims`, and the node ranked once more.
+    let round = 1 + 3 * 6;
+    let more = steps(&v, &above) - steps(&v, &j);
+    let rest = 6 + 2 + 10;
+    assert_eq!((more - rest) % round, 0, "{more}");
+    assert!(more > rest + round);
+}

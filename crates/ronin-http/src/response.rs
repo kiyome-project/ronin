@@ -144,11 +144,14 @@ impl From<JoinError> for ApiError {
     }
 }
 
-/// A job type no scheduler runs fails validation, as [`invalid_type`].
+/// A job type no scheduler runs fails validation, as [`invalid_type`]; a plan
+/// of more steps than an evaluation may take is refused.
 impl From<Unsupported> for ApiError {
     fn from(u: Unsupported) -> Self {
-        let Unsupported::JobType(kind) = u;
-        Self::Invalid(vec![invalid_type(&kind)])
+        match u {
+            Unsupported::JobType(kind) => Self::Invalid(vec![invalid_type(&kind)]),
+            why @ Unsupported::TooMuchWork { .. } => Self::BadRequest(why.to_string()),
+        }
     }
 }
 

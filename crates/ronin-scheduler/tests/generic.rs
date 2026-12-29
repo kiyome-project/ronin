@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
+use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::generic::{EvalInput, Unsupported, process};
 use ronin_scheduler::plan::{EvalStatus, FollowUp, Outcome, Plan, stop_description};
 use ronin_scheduler::reconcile::StopReason;
@@ -108,6 +109,7 @@ fn params() -> SchedulerParams {
         oversubscription: false,
         node_limit: 100,
         preemption: Preemption::default(),
+        max_steps: u64::MAX,
     }
 }
 
@@ -162,7 +164,7 @@ fn run(
         params: params(),
         now: NOW,
     };
-    process(v, &input, &Seeded::new(seed))
+    process(v, &input, &Seeded::new(seed), &mut Matcher::default())
 }
 
 fn ok(v: &MemView, j: Option<&Job>) -> (Plan, Outcome) {
@@ -593,7 +595,7 @@ fn a_preempting_plan_is_annotated() {
         },
         now: NOW,
     };
-    let (p, _) = process(&v, &input, &Seeded::new(1)).unwrap();
+    let (p, _) = process(&v, &input, &Seeded::new(1), &mut Matcher::default()).unwrap();
     assert_eq!(p.place.len(), 1);
     assert_eq!(p.place[0].placement.preempted, ["victim"]);
     let a = p.annotations.unwrap();
@@ -623,7 +625,13 @@ fn a_preempting_plan_is_annotated() {
     assert_eq!(s.desired_status, "run");
     // Without annotations nothing else changes.
     e.annotate_plan = false;
-    let (p, _) = process(&v, &input_with(&e, &j), &Seeded::new(1)).unwrap();
+    let (p, _) = process(
+        &v,
+        &input_with(&e, &j),
+        &Seeded::new(1),
+        &mut Matcher::default(),
+    )
+    .unwrap();
     assert!(p.annotations.is_none());
     assert_eq!(p.place[0].placement.preempted, ["victim"]);
 }

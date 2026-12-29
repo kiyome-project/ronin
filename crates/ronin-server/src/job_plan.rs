@@ -15,6 +15,7 @@
 //! `Updates` ([`job_diff_within`], plan Q32, Q55–Q60).
 
 use kiyome_core::{IdGen, Rng};
+use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::diff::{job_diff_within, same_job};
 use ronin_scheduler::generic::Unsupported;
 use ronin_state::State;
@@ -29,7 +30,8 @@ use crate::scheduler::run_scheduler;
 /// which are written nowhere.
 ///
 /// # Errors
-/// [`Unsupported`] when no scheduler runs the job's type.
+/// [`Unsupported`] when no scheduler runs the job's type, or the plan takes
+/// more steps than an evaluation may.
 pub fn plan_job(
     state: &State,
     job: &Job,
@@ -60,7 +62,15 @@ pub fn plan_job(
         annotate_plan: true,
         ..Default::default()
     };
-    let (plan, outcome) = run_scheduler(state, region, &eval, Some(&planned), now, rng)?;
+    let (plan, outcome) = run_scheduler(
+        state,
+        region,
+        &eval,
+        Some(&planned),
+        now,
+        rng,
+        &mut Matcher::default(),
+    )?;
     drop(planned);
     // Recorded without a `SnapshotIndex`.
     let blocked = blocked_eval(&eval, &outcome, &ids.generate().to_string(), 0, now);

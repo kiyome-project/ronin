@@ -133,7 +133,15 @@ fn nodes(n: usize) -> MemView {
 }
 
 fn rec(v: &MemView, j: Option<&Job>, sysbatch: bool) -> Reconciled {
-    reconcile_system(v, j, "default", "sys", sysbatch, NOW)
+    reconcile_system(
+        v,
+        j,
+        "default",
+        "sys",
+        sysbatch,
+        NOW,
+        &mut Matcher::default(),
+    )
 }
 
 /// The nodes the places are pinned to.
@@ -500,6 +508,24 @@ fn system_replaces_failed_allocations_on_their_node() {
     assert!(r.stop.is_empty());
 }
 
+// req: SCH-001 (the latest of a node's ended allocations is replaced)
+#[test]
+fn the_latest_ended_allocation_is_the_previous_one() {
+    let j = system();
+    for (first, second, latest) in [(5, 3, "a1"), (3, 5, "a2")] {
+        let ended = |id: &str, create_index| Allocation {
+            create_index,
+            ..alloc(id, &j, "n0", "failed")
+        };
+        let v = nodes(1)
+            .with_alloc(ended("a1", first))
+            .with_alloc(ended("a2", second));
+        let r = rec(&v, Some(&j), false);
+        assert_eq!(r.place.len(), 1);
+        assert_eq!(r.place[0].previous.as_deref(), Some(latest));
+    }
+}
+
 // req: SCH-001 (sysbatch: a task that exits is not restarted on that client)
 #[test]
 fn sysbatch_does_not_rerun_completed_allocations() {
@@ -529,6 +555,7 @@ fn sysbatch_reruns_after_a_job_update() {
 
 // --- `process` with system jobs (plan Task 30) ---
 
+use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::generic::{EvalInput, process};
 use ronin_scheduler::plan::{EvalStatus, FollowUp, Outcome, Plan};
 use ronin_scheduler::score::Algorithm;
@@ -554,6 +581,7 @@ fn run(v: &MemView, j: &Job, seed: u64) -> (Plan, Outcome) {
         job: Some(j),
         deployment: None,
         params: SchedulerParams {
+            max_steps: u64::MAX,
             algorithm: Algorithm::Binpack,
             oversubscription: false,
             node_limit: 100,
@@ -561,7 +589,7 @@ fn run(v: &MemView, j: &Job, seed: u64) -> (Plan, Outcome) {
         },
         now: NOW,
     };
-    process(v, &input, &Seeded::new(seed)).unwrap()
+    process(v, &input, &Seeded::new(seed), &mut Matcher::default()).unwrap()
 }
 
 fn placed(p: &Plan) -> Vec<&str> {
@@ -612,6 +640,7 @@ fn a_service_deregister_of_a_system_job_runs_the_service_scheduler() {
             job: Some(&stopped),
             deployment: None,
             params: SchedulerParams {
+                max_steps: u64::MAX,
                 algorithm: Algorithm::Binpack,
                 oversubscription: false,
                 node_limit: 100,
@@ -619,7 +648,7 @@ fn a_service_deregister_of_a_system_job_runs_the_service_scheduler() {
             },
             now: NOW,
         };
-        let (p, o) = process(&nodes(2), &input, &Seeded::new(1)).unwrap();
+        let (p, o) = process(&nodes(2), &input, &Seeded::new(1), &mut Matcher::default()).unwrap();
         assert!(p.place.is_empty() && p.stop.is_empty(), "{kind}");
         let desired = o.annotations.desired_tg_updates.as_ref().unwrap();
         let g = desired["g"].as_ref().unwrap();
@@ -636,7 +665,7 @@ fn a_service_deregister_of_a_system_job_runs_the_service_scheduler() {
             eval: &untyped,
             ..input
         };
-        let (_, o) = process(&nodes(2), &input, &Seeded::new(1)).unwrap();
+        let (_, o) = process(&nodes(2), &input, &Seeded::new(1), &mut Matcher::default()).unwrap();
         let desired = o.annotations.desired_tg_updates.unwrap_or_default();
         assert!(!desired.contains_key("g"), "{kind}");
     }
@@ -660,6 +689,7 @@ fn a_service_deregister_of_a_live_system_job_runs_the_system_scheduler() {
             job: Some(&j),
             deployment: None,
             params: SchedulerParams {
+                max_steps: u64::MAX,
                 algorithm: Algorithm::Binpack,
                 oversubscription: false,
                 node_limit: 100,
@@ -667,7 +697,7 @@ fn a_service_deregister_of_a_live_system_job_runs_the_system_scheduler() {
             },
             now: NOW,
         };
-        let (p, o) = process(&nodes(3), &input, &Seeded::new(1)).unwrap();
+        let (p, o) = process(&nodes(3), &input, &Seeded::new(1), &mut Matcher::default()).unwrap();
         assert_eq!(placed(&p), ["n0", "n1", "n2"], "{kind}");
         assert_eq!(o.status, EvalStatus::Complete);
     }
@@ -811,6 +841,7 @@ fn system_plans_create_no_deployment() {
         job: Some(&j),
         deployment: Some(&d),
         params: SchedulerParams {
+            max_steps: u64::MAX,
             algorithm: Algorithm::Binpack,
             oversubscription: false,
             node_limit: 100,
@@ -818,7 +849,7 @@ fn system_plans_create_no_deployment() {
         },
         now: NOW,
     };
-    let (p, _) = process(&nodes(2), &input, &Seeded::new(1)).unwrap();
+    let (p, _) = process(&nodes(2), &input, &Seeded::new(1), &mut Matcher::default()).unwrap();
     assert_eq!(placed(&p), ["n0", "n1"]);
     assert!(p.place.iter().all(|a| !a.in_deployment));
 }
@@ -976,7 +1007,7 @@ fn a_system_job_preempts_by_default() {
         params: SchedulerParams::of(&ronin_scheduler::select::nomad_defaults(), None),
         now: NOW,
     };
-    let (p, o) = process(&v, &input, &Seeded::new(1)).unwrap();
+    let (p, o) = process(&v, &input, &Seeded::new(1), &mut Matcher::default()).unwrap();
     assert_eq!(placed(&p), ["n0"]);
     assert_eq!(p.place[0].placement.preempted, ["victim"]);
     assert!(o.failed_tg_allocs.is_empty());
