@@ -16,7 +16,7 @@
 
 use kiyome_core::{IdGen, Rng};
 use ronin_scheduler::constraint::Matcher;
-use ronin_scheduler::diff::{job_diff_within, same_job};
+use ronin_scheduler::diff::{diff_steps, job_diff_within, same_job};
 use ronin_scheduler::generic::Unsupported;
 use ronin_state::State;
 use ronin_structs::{Evaluation, Job, JobPlanResponse};
@@ -42,6 +42,11 @@ pub fn plan_job(
     ids: &dyn IdGen,
 ) -> Result<JobPlanResponse, Unsupported> {
     let stored = state.job(&job.namespace, &job.id);
+    let mut matcher = Matcher::default();
+    // To compare them, here and for the diff; the run ends when that is too much.
+    for j in stored.map(AsRef::as_ref).into_iter().chain([job]) {
+        matcher.steps.charge(diff_steps(j));
+    }
     let version = match stored {
         None => 0,
         Some(s) if same_job(s, job) => s.version,
@@ -62,15 +67,8 @@ pub fn plan_job(
         annotate_plan: true,
         ..Default::default()
     };
-    let (plan, outcome) = run_scheduler(
-        state,
-        region,
-        &eval,
-        Some(&planned),
-        now,
-        rng,
-        &mut Matcher::default(),
-    )?;
+    let (plan, outcome) =
+        run_scheduler(state, region, &eval, Some(&planned), now, rng, &mut matcher)?;
     drop(planned);
     // Recorded without a `SnapshotIndex`.
     let blocked = blocked_eval(&eval, &outcome, &ids.generate().to_string(), 0, now);

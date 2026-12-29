@@ -21,6 +21,8 @@
 //! The follow-ups' `TriggeredBy` strings are not documented; they are
 //! provisional and kept in the constants below (plan Q34).
 
+use std::collections::HashSet;
+
 use indexmap::IndexMap;
 use kiyome_core::IdGen;
 use ronin_scheduler::plan::{Outcome, Plan};
@@ -237,7 +239,7 @@ pub fn followup_evals(
 /// replacements when there is room.
 #[must_use]
 pub fn preemption_evals(plan: &Plan, state: &State, ids: &dyn IdGen, now: i64) -> Vec<Evaluation> {
-    let mut seen: Vec<(&str, &str)> = Vec::new();
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
     let mut out = Vec::new();
     let victims = plan
         .place
@@ -246,10 +248,9 @@ pub fn preemption_evals(plan: &Plan, state: &State, ids: &dyn IdGen, now: i64) -
         .filter_map(|id| state.alloc(id));
     for v in victims {
         let key = (v.namespace.as_str(), v.job_id.as_str());
-        if seen.contains(&key) {
+        if !seen.insert(key) {
             continue;
         }
-        seen.push(key);
         let Some(job) = state.job(key.0, key.1) else {
             continue;
         };

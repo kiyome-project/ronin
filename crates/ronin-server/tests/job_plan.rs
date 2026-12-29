@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
+use kiyome_codec::Value;
 use kiyome_testkit::{SeededRng, SeqIdGen};
 use ronin_server::job_plan::plan_job;
 use ronin_state::{Snapshot, StateStore};
@@ -468,6 +469,21 @@ fn a_plan_of_too_much_work_is_refused() {
         operand: "regexp".into(),
         r_target: r"\p{L}{3}".into(),
     }]);
+    let e = plan_job(&state, &j, None, "global", NOW, &SeededRng::new(1), &ids()).unwrap_err();
+    assert_eq!(e.to_string(), "evaluation takes more than 500000000 steps");
+}
+
+// req: SCH-006 (comparing the jobs counts, too: a deep job takes long)
+#[test]
+fn a_plan_of_a_job_that_is_long_to_compare_is_refused() {
+    let mut value = Value::str("x".repeat(16 << 20).as_str());
+    for _ in 0..92 {
+        value = Value::Map(vec![(Value::str("a"), value)]);
+    }
+    let mut j = job(1, 50);
+    let group = &mut j.task_groups.as_mut().unwrap()[0];
+    group.tasks.as_mut().unwrap()[0].config = Some(IndexMap::from([("deep".into(), value)]));
+    let state = StateStore::new().txn(9).unwrap().commit();
     let e = plan_job(&state, &j, None, "global", NOW, &SeededRng::new(1), &ids()).unwrap_err();
     assert_eq!(e.to_string(), "evaluation takes more than 500000000 steps");
 }
