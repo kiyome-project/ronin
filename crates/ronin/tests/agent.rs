@@ -76,12 +76,12 @@ async fn a_dev_agent_serves_the_api() {
     let agent = Agent::start(&dev(), Ports::ephemeral(), rng())
         .await
         .unwrap();
-    let addr = agent.http_addr;
+    let (addr, rpc) = (agent.http_addr, agent.rpc_addr());
     assert_eq!(addr.ip().to_string(), "127.0.0.1");
     let leader = request(addr, "GET", "/v1/status/leader", "").await;
-    assert_eq!(body(&leader), "\"127.0.0.1:4647\"");
+    assert_eq!(body(&leader), format!("\"{rpc}\""));
     let peers = request(addr, "GET", "/v1/status/peers", "").await;
-    assert_eq!(body(&peers), "[\"127.0.0.1:4647\"]");
+    assert_eq!(body(&peers), format!("[\"{rpc}\"]"));
     let jobs = request(addr, "GET", "/v1/jobs", "").await.to_lowercase();
     // A fresh agent: nothing wrote the jobs table (plan Q61).
     assert!(jobs.contains("x-nomad-index: 0\r\n"), "{jobs}");
@@ -222,7 +222,8 @@ async fn bind_and_region_are_used() {
     let addr = agent.http_addr;
     assert_eq!(addr.ip().to_string(), bind);
     let leader = request(addr, "GET", "/v1/status/leader", "").await;
-    assert_eq!(body(&leader), format!("\"{bind}:4647\""));
+    let port = agent.rpc_addr().port();
+    assert_eq!(body(&leader), format!("\"{bind}:{port}\""));
     let job = r#"{"Diff": true, "Job": {"ID": "x", "TaskGroups": [{"Name": "g", "Tasks": [{"Name": "t", "Driver": "raw_exec"}]}]}}"#;
     let plan = request(addr, "POST", "/v1/job/x/plan", job).await;
     let plan: serde_json::Value = serde_json::from_str(body(&plan)).unwrap();
@@ -251,7 +252,8 @@ async fn the_leader_is_a_valid_address() {
         .await
         .unwrap();
     let leader = request(agent.http_addr, "GET", "/v1/status/leader", "").await;
-    assert_eq!(body(&leader), "\"[::1]:4647\"");
+    let port = agent.rpc_addr().port();
+    assert_eq!(body(&leader), format!("\"[::1]:{port}\""));
     agent.stop().await.unwrap();
 }
 
@@ -395,9 +397,8 @@ fn the_binary_prints_its_address_and_stops_on_sigterm() {
         line.trim_end(),
         "ronin agent: HTTP API on http://127.0.0.1:4646"
     );
-    let mut second = String::new();
-    reader.read_line(&mut second).unwrap();
-    assert_eq!(second.trim_end(), ronin::agent::MSG_NO_RPC);
+    let rpc = std::net::TcpStream::connect("127.0.0.1:4647");
+    assert!(rpc.is_ok(), "it serves its RPC port: {rpc:?}");
     let killed = Command::new("kill")
         .args(["-TERM", &child.0.id().to_string()])
         .status()
@@ -1311,7 +1312,7 @@ async fn the_dev_agent_is_its_one_raft_server() {
     let server = &raft["Servers"][0];
     assert_eq!(raft["Servers"].as_array().unwrap().len(), 1);
     assert_eq!(server["ID"], members["Members"][0]["Tags"]["id"]);
-    assert_eq!(server["Address"], "127.0.0.1:4647");
+    assert_eq!(server["Address"], agent.rpc_addr().to_string());
     assert_eq!(server["Node"], members["Members"][0]["Name"]);
     assert_eq!(server["Leader"], true);
     let r = request(agent.http_addr, "GET", "/v1/operator/autopilot/health", "").await;
@@ -1401,7 +1402,7 @@ async fn snapshot_routes_over_a_socket() {
     assert_eq!(body(&request(addr, "GET", "/v1/jobs", "").await), jobs);
     let r = request(addr, "GET", "/v1/operator/raft/configuration", "").await;
     let raft: serde_json::Value = serde_json::from_str(body(&r)).unwrap();
-    assert_eq!(raft["Servers"][0]["Address"], "127.0.0.1:4647");
+    assert_eq!(raft["Servers"][0]["Address"], agent.rpc_addr().to_string());
     assert_eq!(raft["Index"], 0);
     agent.stop().await.unwrap();
 }
@@ -1997,16 +1998,14 @@ async fn agent_self_reports_raft_metrics() {
         );
     }
     assert_eq!(raft["num_peers"], "0");
+    let rpc = agent.rpc_addr().to_string();
     let me = call(addr, "GET", "/v1/agent/members", "").await;
     let id = me["Members"][0]["Tags"]["id"].as_str().unwrap();
     assert_eq!(
         raft["latest_configuration"],
-        format!("[{{Suffrage:Voter ID:{id} Address:127.0.0.1:4647}}]")
+        format!("[{{Suffrage:Voter ID:{id} Address:{rpc}}}]")
     );
-    assert_eq!(
-        call(addr, "GET", "/v1/status/leader", "").await,
-        "127.0.0.1:4647"
-    );
+    assert_eq!(call(addr, "GET", "/v1/status/leader", "").await, rpc);
     agent.stop().await.unwrap();
 }
 
@@ -2076,7 +2075,7 @@ async fn a_learner_shows_in_the_configuration() {
     );
     assert_eq!(
         call(addr, "GET", "/v1/status/peers", "").await,
-        serde_json::json!(["127.0.0.1:4647"])
+        serde_json::json!([agent.rpc_addr().to_string()])
     );
     agent.stop().await.unwrap();
 }
@@ -2110,7 +2109,7 @@ async fn the_agent_lists_itself_from_the_pool() {
     let tags = serde_json::json!({
         "role": "nomad", "region": "global", "dc": "dc1", "build": "2.0.7",
         "revision": option_env!("RONIN_REVISION").unwrap_or_default(), "id": id,
-        "rpc_addr": "127.0.0.1", "port": "4647", "vsn": "1", "raft_vsn": "3",
+        "rpc_addr": "127.0.0.1", "port": agent.rpc_addr().port().to_string(), "vsn": "1", "raft_vsn": "3",
         "expect": "1", "bootstrap": "1",
     });
     assert_eq!(m["Tags"], tags);
@@ -2928,8 +2927,7 @@ async fn retry_join_retries_up_to_its_max() {
     }
 }
 
-// req: ARC-1 (-dev with -server is a dev agent: no data dir, no RPC
-// listener)
+// req: ARC-1 (-dev with -server is a dev agent: no data dir)
 #[tokio::test]
 async fn dev_wins_over_server() {
     let args = AgentArgs {
@@ -2939,7 +2937,6 @@ async fn dev_wins_over_server() {
     let agent = Agent::start(&args, Ports::ephemeral(), rng())
         .await
         .unwrap();
-    assert_eq!(agent.rpc_addr().port(), 4647);
     assert!(
         agent
             .data_dir()

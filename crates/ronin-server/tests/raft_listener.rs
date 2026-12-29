@@ -20,10 +20,10 @@ use kiyome_raft::openraft::raft::{AppendEntriesRequest, AppendEntriesResponse};
 use kiyome_raft::openraft::{
     BasicNode, Entry as RaftEntry, EntryPayload, LogId, ServerState, Vote,
 };
-use kiyome_rpc::{CallError, Pool, PoolConfig, Preamble, Reply, Router, TokioNet};
+use kiyome_rpc::{CallError, Pool, Reply, Router, TokioNet};
 use ronin_rpc::{
     ArchivePart, ArchiveRequest, GROUP_LEN, MAX_VALUE, METHOD_ARCHIVE, METHOD_HTTP, RAFT_BYTE,
-    SESSION_BYTE, decode, encode, group_hex,
+    SESSION_BYTE, STREAM_BYTE, decode, encode, group_hex, pool_config,
 };
 use ronin_server::log::{Log, LogError};
 use ronin_server::raft::log::{STAGE_TURN, STILL_TAKING};
@@ -216,10 +216,10 @@ async fn limited(
 }
 
 /// The session byte, then a yamux data frame (SYN, stream 1) holding the
-/// header `{Seq: 0, ServiceMethod: "A.B"}` and `body`.
+/// stream's byte, the header `{Seq: 0, ServiceMethod: "A.B"}` and `body`.
 fn opening(body: &[u8]) -> Vec<u8> {
     let request = [
-        &[0x82, 0xa3][..],
+        &[STREAM_BYTE, 0x82, 0xa3][..],
         b"Seq",
         &[0x00, 0xad],
         b"ServiceMethod",
@@ -263,15 +263,9 @@ async fn until_flag(client: &mut TcpStream, flag: u16) -> Vec<u8> {
         .expect("a frame with the flag")
 }
 
-/// A pool of sessions with the default limits.
+/// A pool of sessions as ronin dials them.
 fn sessions() -> Pool<TokioNet> {
-    Pool::new(
-        TokioNet,
-        PoolConfig::new(Preamble {
-            tls: None,
-            byte: SESSION_BYTE,
-        }),
-    )
+    Pool::new(TokioNet, pool_config(WAIT))
 }
 
 /// A msgpack bin 32 value of `len` bytes in all.
@@ -650,6 +644,49 @@ async fn refused_connections_are_reported() {
     let line = lines.lock().unwrap()[3].clone();
     assert!(line.contains(": session failed: yamux: "), "{line}");
     assert_eq!(lines.lock().unwrap().len(), 4, "{lines:?}");
+}
+
+// req: WIRE-004 (every stream starts with 0x01: one without it, as an older
+// ronin server opens it, is closed without an answer, which is reported once
+// for its IP)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stream_without_its_byte_is_closed_unanswered() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = single(dir.path()).await;
+    let (addr, lines, _serving) = reporting(&s, WAIT).await;
+    let mut call = opening(&[0xc0]);
+    // The session byte, the frame's header with its length, the stream's byte.
+    assert_eq!(call.remove(13), STREAM_BYTE);
+    call[12] -= 1;
+    let mut held = Vec::new();
+    for from in [1, 1, 2] {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, from], 0).into()).unwrap();
+        let mut client = socket.connect(addr.parse().unwrap()).await.unwrap();
+        client.write_all(&call).await.unwrap();
+        assert_eq!(until_flag(&mut client, 4).await, b"");
+        held.push(client);
+    }
+    tokio::time::timeout(WAIT, async {
+        while !lines
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("127.0.0.2"))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the other IP is reported");
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for (line, client) in lines.iter().zip([&held[0], &held[2]]) {
+        let peer = client.local_addr().unwrap();
+        let why = "a stream starts with 0x82, not 0x01: it comes from an older ronin server, or \
+                   is of a kind that is not served";
+        assert_eq!(*line, format!("rpc: refused {peer}: {why}"));
+    }
 }
 
 // --- Group identity (raft safety plan Q1, Q2) ---

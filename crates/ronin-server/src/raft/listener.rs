@@ -4,11 +4,17 @@
 //! sends one Raft request; [`serve_rpc`] answers it on the same
 //! connection. One that opens with
 //! [`SESSION_BYTE`](ronin_rpc::SESSION_BYTE) gets a msgpack-RPC session
-//! served by a [`Router`]. Every other preamble byte is closed unanswered.
-//! Each
+//! served by a [`Router`]. Every other preamble byte is closed unanswered, and
+//! so is the Raft byte by a dev agent, which has no peers
+//! ([`serve_sessions`]). Each
 //! connection refused, cut or failed is reported on one line,
 //! `rpc: refused <peer>: <reason>`; one served, or closed before its byte,
 //! is not, nor is an accept error.
+//!
+//! **Streams.** Each stream of a session starts with
+//! [`STREAM_BYTE`](ronin_rpc::STREAM_BYTE). One that starts with another byte
+//! is closed unanswered, and reported once per peer IP: an older ronin server
+//! sends none, and what it forwards would fail without a word here.
 //!
 //! **Group (raft safety plan Q2).** After the Raft byte a peer sends the 16
 //! bytes of its Raft group ID, all zero while it knows none. A server that
@@ -65,9 +71,11 @@ use kiyome_raft::openraft::raft::{AppendEntriesRequest, AppendEntriesResponse};
 use kiyome_raft::openraft::{BasicNode, LogId, Membership, Raft, Vote};
 use kiyome_rpc::{
     BodyDeadline, Closed, Conn, Handler, ListenerConfig, Reply, Report, Router, SessionConfig,
-    TokioNet, serve_session,
+    StreamClosed, StreamReport, TokioNet, serve_session,
 };
-use ronin_rpc::{GROUP_LEN, MAX_VALUE, Route, dispatch_table, group_hex, unknown_method};
+use ronin_rpc::{
+    GROUP_LEN, Route, STREAM_BYTE, dispatch_table, group_hex, session_config, unknown_method,
+};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
@@ -112,6 +120,8 @@ pub struct RpcLimits {
     pub read_budget: usize,
     /// Open connections in all, but for those of the group's own servers.
     pub max_conns: NonZeroUsize,
+    /// Whether it takes Raft connections.
+    pub raft: bool,
 }
 
 impl Default for RpcLimits {
@@ -122,6 +132,7 @@ impl Default for RpcLimits {
             write: REPLY_WRITE_DEADLINE,
             read_budget: RPC_READ_BUDGET,
             max_conns: const { NonZeroUsize::new(1024).unwrap() },
+            raft: true,
         }
     }
 }
@@ -155,10 +166,34 @@ pub fn serve_rpc(
     router: impl Router,
     stop: CancellationToken,
 ) -> JoinHandle<()> {
-    let stderr: Lines = Arc::new(|line| {
+    serve_rpc_with(
+        listener,
+        (log, router),
+        stop,
+        RpcLimits::default(),
+        stderr(),
+    )
+}
+
+/// [`serve_rpc`] without Raft: its byte is refused like an unknown one.
+pub fn serve_sessions(
+    listener: TcpListener,
+    log: &RaftLog,
+    router: impl Router,
+    stop: CancellationToken,
+) -> JoinHandle<()> {
+    let limits = RpcLimits {
+        raft: false,
+        ..RpcLimits::default()
+    };
+    serve_rpc_with(listener, (log, router), stop, limits, stderr())
+}
+
+/// The agent's stderr.
+fn stderr() -> Lines {
+    Arc::new(|line| {
         let _ = writeln!(std::io::stderr().lock(), "{line}");
-    });
-    serve_rpc_with(listener, (log, router), stop, RpcLimits::default(), stderr)
+    })
 }
 
 /// [`serve_rpc`] with sessions that serve no method.
@@ -221,7 +256,7 @@ pub fn serve_rpc_with(
     let serving = kiyome_rpc::serve(
         TokioNet,
         listener,
-        Arc::new(dispatch_table()),
+        Arc::new(dispatch_table(limits.raft)),
         cfg,
         Serve {
             raft: log.raft().clone(),
@@ -296,8 +331,8 @@ struct Serve<R> {
     held: Arc<AtomicU64>,
     /// This server's Raft node ID.
     node: u64,
-    /// The peer IPs refused for another group or [`OTHER_NODE`]: reported
-    /// once each.
+    /// The peer IPs refused for another group, [`OTHER_NODE`] or a stream's
+    /// first byte: reported once each.
     refused: Arc<Mutex<HashSet<Refusal>>>,
     router: R,
     limits: RpcLimits,
@@ -310,8 +345,8 @@ impl<R: Router> Handler<Route> for Serve<R> {
     async fn handle(&self, conn: Conn<Route>) {
         match conn.route {
             Route::Session => {
+                let serve = self.clone();
                 let cfg = SessionConfig {
-                    max_value: MAX_VALUE,
                     budget: Some(Arc::clone(&self.reads)),
                     header_deadline: Some(self.limits.deadline),
                     body_deadline: Some(BodyDeadline {
@@ -321,7 +356,8 @@ impl<R: Router> Handler<Route> for Serve<R> {
                     draining: Some(conn.draining),
                     idle_timeout: Some(self.limits.idle),
                     write_deadline: Some(self.limits.write),
-                    ..SessionConfig::default()
+                    report: Some(Arc::new(move |r| serve.stream_ended(&r))),
+                    ..session_config()
                 };
                 let served = serve_session(conn.io, conn.peer, self.router.clone(), cfg).await;
                 if let Err(e) = served {
@@ -354,6 +390,19 @@ impl<R> Serve<R> {
     fn first(&self, peer: SocketAddr, why: &'static str) -> bool {
         let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
         note(&mut refused, (peer.ip(), why))
+    }
+
+    /// Reports a stream that did not start with [`STREAM_BYTE`] (module docs).
+    fn stream_ended(&self, r: &StreamReport) {
+        if let Some(StreamClosed::StreamByte(byte)) = r.closed
+            && self.first(r.peer, "stream")
+        {
+            let reason = format!(
+                "a stream starts with {byte:#04x}, not {STREAM_BYTE:#04x}: it comes from an older \
+                 ronin server, or is of a kind that is not served"
+            );
+            (self.lines)(line(r.peer, reason));
+        }
     }
 
     /// Reads `peer`'s group, then answers its Raft request on `io` unless

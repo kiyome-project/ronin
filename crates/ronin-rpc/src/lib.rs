@@ -2,7 +2,8 @@
 //! (`docs/protocol/rpc.md` §1; spec 04 §4).
 //!
 //! ronin routes [`RAFT_BYTE`], its own, and [`SESSION_BYTE`], the observed
-//! multiplexed session, on which it serves ronin-internal methods
+//! multiplexed session, whose streams each start with [`STREAM_BYTE`]. It
+//! serves what a Go client calls ([`METHOD_PING`]) and ronin-internal methods
 //! ([`METHOD_HTTP`], [`METHOD_ELECT`], [`METHOD_ARCHIVE`], [`METHOD_STAGE`],
 //! [`METHOD_RESTORE`], [`METHOD_INDEX`], [`METHOD_BOOTSTRAP`]; WIRE-004,
 //! ADR-0017); every other byte is refused.
@@ -16,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use kiyome_raft::network::Connector;
 use kiyome_rpc::{
-    Action, BoxIo, CallError, DispatchTable, ErrorReply, PoolConfig, Preamble, ReadError, TokioNet,
-    dial,
+    Action, BoxIo, CallError, DispatchTable, ErrorReply, PoolConfig, Preamble, ReadError,
+    SessionConfig, StreamByte, TokioNet, dial,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -28,13 +29,18 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 pub const RAFT_BYTE: u8 = 0x52;
 
 /// The preamble byte of a multiplexed msgpack-RPC session (`rpc.md` §1).
-// shortcut: no per-stream type byte, add it when kiyome-rpc supports Nomad's 0x01 (Phase 2
-// clients)
 pub const SESSION_BYTE: u8 = 0x06;
+
+/// The first byte of every stream of a session, written once by whoever opens
+/// the stream: msgpack-RPC (`rpc.md` §2).
+pub const STREAM_BYTE: u8 = 0x01;
 
 /// The largest msgpack value a session reads: a forwarded request or its
 /// answer, whole.
 pub const MAX_VALUE: usize = 16 << 20;
+
+/// Asks a server whether it answers: any body → an empty map (`rpc.md` §4).
+pub const METHOD_PING: &str = "Status.Ping";
 
 /// Forwards an HTTP request to the leader: [`HttpRequest`] →
 /// [`HttpResponse`] (ronin-internal).
@@ -90,12 +96,15 @@ pub enum Route {
 
 /// The RPC port's table: [`RAFT_BYTE`] is [`Route::Raft`],
 /// [`SESSION_BYTE`] is [`Route::Session`], every other byte is unknown and
-/// closed.
+/// closed; so is [`RAFT_BYTE`] without `raft`.
 #[must_use]
-pub fn dispatch_table() -> DispatchTable<Route> {
-    DispatchTable::new()
-        .byte(RAFT_BYTE, Action::Serve(Route::Raft))
-        .byte(SESSION_BYTE, Action::Serve(Route::Session))
+pub fn dispatch_table(raft: bool) -> DispatchTable<Route> {
+    let table = DispatchTable::new().byte(SESSION_BYTE, Action::Serve(Route::Session));
+    if raft {
+        table.byte(RAFT_BYTE, Action::Serve(Route::Raft))
+    } else {
+        table
+    }
 }
 
 /// The answer to a method a session does not serve.
@@ -346,13 +355,26 @@ impl Group {
     }
 }
 
+/// What a session is served with: values up to [`MAX_VALUE`], and streams that
+/// start with [`STREAM_BYTE`].
+#[must_use]
+pub fn session_config() -> SessionConfig {
+    SessionConfig {
+        max_value: MAX_VALUE,
+        stream_byte: StreamByte::Required(STREAM_BYTE),
+        ..SessionConfig::default()
+    }
+}
+
 /// What a pool of sessions to other servers is made from: values up to
-/// [`MAX_VALUE`], and calls of at most `call_timeout`.
+/// [`MAX_VALUE`], streams that start with [`STREAM_BYTE`], and calls of at most
+/// `call_timeout`.
 #[must_use]
 pub fn pool_config(call_timeout: Duration) -> PoolConfig {
     PoolConfig {
         max_value: MAX_VALUE,
         call_timeout,
+        stream_byte: Some(STREAM_BYTE),
         ..PoolConfig::new(Preamble {
             tls: None,
             byte: SESSION_BYTE,

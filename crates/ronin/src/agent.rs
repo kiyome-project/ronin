@@ -9,9 +9,8 @@
 //!
 //! - **Dev mode** binds `127.0.0.1` by default and keeps a single-server
 //!   log, Raft node 1, in a temporary data directory that goes when the
-//!   agent stops. It runs no RPC listener: it reports itself at
-//!   `<bind>:4647`, as Nomad's status sample shows a leader's RPC address
-//!   (plan Q21), and peers cannot join its Raft.
+//!   agent stops. It serves the RPC session on `<bind>:4647`, but takes no
+//!   Raft connection: peers cannot join its Raft.
 //! - **Server mode** keeps its log and its agent UUID (`node-id`) under
 //!   `<data_dir>/server/`; its Raft node ID is derived from that UUID
 //!   ([`raft_id`]). It serves Raft and the RPC session to its peers on
@@ -55,7 +54,9 @@ use ronin_http::{
 };
 use ronin_server::events::{BUFFER_BYTES, BUFFER_FRAMES, EventBroker};
 use ronin_server::log::Log;
-use ronin_server::raft::{LogDeps, RaftLog, RaftLogConfig, serve_rpc, way_out, write_atomic};
+use ronin_server::raft::{
+    LogDeps, RaftLog, RaftLogConfig, serve_rpc, serve_sessions, way_out, write_atomic,
+};
 use ronin_server::scheduler::SchedulerProcessor;
 use ronin_server::worker::BoxFuture;
 use ronin_server::{
@@ -74,7 +75,7 @@ use crate::warnings;
 
 /// The HTTP port (configuration docs: `ports { http = 4646 }`).
 pub const HTTP_PORT: u16 = 4646;
-/// The RPC port (`ports { rpc = 4647 }`); a dev agent only reports it.
+/// The RPC port (`ports { rpc = 4647 }`).
 pub const RPC_PORT: u16 = 4647;
 /// Where a dev agent binds by default ("Dev mode (-dev) defaults to
 /// localhost").
@@ -96,7 +97,7 @@ const RONIN_TAG: u32 = 1;
 pub struct Ports {
     /// The HTTP API's.
     pub http: u16,
-    /// The RPC listener's, in server mode.
+    /// The RPC listener's.
     pub rpc: u16,
     /// The server gossip pool's, UDP and TCP.
     pub serf: u16,
@@ -380,10 +381,6 @@ pub const MSG_LISTENING: &str = "ronin agent: HTTP API on http://";
 /// A second stop signal while requests in flight were finishing
 /// (provisional).
 pub const ERR_FORCED: &str = "stopped before the requests in flight finished";
-/// What a dev agent prints next: it is no server peers can join
-/// (provisional, plan Q21, Q22).
-pub const MSG_NO_RPC: &str =
-    "ronin agent: dev mode without an RPC listener; the reported leader address cannot be joined";
 
 /// How long the server's tasks get to stop.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -401,8 +398,8 @@ pub struct Agent {
     pool: Arc<ServerPool>,
     stop: oneshot::Sender<()>,
     server: JoinHandle<std::io::Result<()>>,
-    /// The RPC listener and the guard that stops it; `None` in dev mode.
-    rpc: Option<(DropGuard, JoinHandle<()>)>,
+    /// The RPC listener and the guard that stops it.
+    rpc: (DropGuard, JoinHandle<()>),
     /// The `-retry-join` loop, while it runs.
     joining: Option<JoinHandle<()>>,
     /// Why `-retry-join` gave up, once it did.
@@ -457,23 +454,11 @@ impl Agent {
             .await
             .and_then(|l| l.local_addr().map(|a| (l, a)))
             .with_context(|| format!("binding {bind}:{}", ports.http))?;
-        let rpc_listener = if server {
-            Some(
-                // On the HTTP API's IP, which it advertises (plan Q6).
-                TcpListener::bind((http_addr.ip(), ports.rpc))
-                    .await
-                    .with_context(|| {
-                        format!("binding {}", SocketAddr::new(http_addr.ip(), ports.rpc))
-                    })?,
-            )
-        } else {
-            None
-        };
-        let rpc_port = match &rpc_listener {
-            Some(l) => l.local_addr().context("the RPC listener's address")?.port(),
-            None => RPC_PORT,
-        };
-        let rpc_addr = SocketAddr::new(http_addr.ip(), rpc_port);
+        // On the HTTP API's IP, which it advertises (plan Q6).
+        let (rpc_listener, rpc_addr) = TcpListener::bind((http_addr.ip(), ports.rpc))
+            .await
+            .and_then(|l| l.local_addr().map(|a| (l, a)))
+            .with_context(|| format!("binding {}", SocketAddr::new(http_addr.ip(), ports.rpc)))?;
         let region = args.region.as_deref().unwrap_or(DEFAULT_REGION).to_owned();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
         let ids: Arc<dyn IdGen> = Arc::new(RandomIdGen);
@@ -506,11 +491,10 @@ impl Agent {
             log: Some(Arc::clone(&log)),
             ..Methods::default()
         };
-        let rpc = rpc_listener.map(|l| {
-            let stop = CancellationToken::new();
-            let task = serve_rpc(l, &log, methods.clone(), stop.clone());
-            (stop.drop_guard(), task)
-        });
+        let stop_rpc = CancellationToken::new();
+        let serve_on = if server { serve_rpc } else { serve_sessions };
+        let listening = serve_on(rpc_listener, &log, methods.clone(), stop_rpc.clone());
+        let rpc = (stop_rpc.drop_guard(), listening);
         lead_alone(&log, &leadership, expect == 1).await?;
         let supervisor = Supervisor::new("agent");
         let following = leadership.clone();
@@ -646,8 +630,7 @@ impl Agent {
         })
     }
 
-    /// The RPC address peers reach this server's Raft at; a dev agent only
-    /// reports it.
+    /// Where the RPC port listens: the sessions, and a server's Raft.
     #[must_use]
     pub fn rpc_addr(&self) -> SocketAddr {
         self.rpc_addr
@@ -747,10 +730,9 @@ impl Agent {
             .shutdown(&*self.clock, SHUTDOWN_GRACE)
             .await
             .map_err(anyhow::Error::from);
-        if let Some((stop, listener)) = self.rpc {
-            drop(stop);
-            let _ = listener.await;
-        }
+        let (stop, listener) = self.rpc;
+        drop(stop);
+        let _ = listener.await;
         self.log.shutdown().await;
         drop(self.temp_dir);
         served.and(stopped)
@@ -842,9 +824,9 @@ impl Membership for PoolMembership {
 }
 
 /// Runs an agent for `args` on `ports` with `rng` until `shutdown`
-/// completes; prints [`MSG_LISTENING`] with the address and, for a dev
-/// agent, [`MSG_NO_RPC`] once it serves. While it then waits for requests in flight, `force`
-/// ends it at once ([`ERR_FORCED`]).
+/// completes; prints [`MSG_LISTENING`] with the address once it serves. While
+/// it then waits for requests in flight, `force` ends it at once
+/// ([`ERR_FORCED`]).
 /// Returns the exit code: 0, or 1 when it could not start or failed.
 pub async fn run_until(
     args: &AgentArgs,
@@ -855,20 +837,14 @@ pub async fn run_until(
 ) -> u8 {
     let ended = async {
         let agent = Agent::start(args, ports, rng).await?;
-        announce(&agent);
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "{MSG_LISTENING}{}",
+            agent.http_addr
+        );
         Ok(serve_until(agent, Box::pin(shutdown), Box::pin(force)).await)
     };
     ended.await.unwrap_or_else(|e| exit_code(Err(e)))
-}
-
-/// Prints [`MSG_LISTENING`] with the address and, for a dev agent,
-/// [`MSG_NO_RPC`]; not generic, so one copy covers both.
-fn announce(agent: &Agent) {
-    let mut err = std::io::stderr().lock();
-    let _ = writeln!(err, "{MSG_LISTENING}{}", agent.http_addr);
-    if agent.rpc.is_none() {
-        let _ = writeln!(err, "{MSG_NO_RPC}");
-    }
 }
 
 /// Serves with `agent` until `shutdown` completes or it halts

@@ -877,7 +877,7 @@ mod tests {
 
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use kiyome_rpc::{Reply, Router, SessionConfig, serve_session};
+    use kiyome_rpc::{Reply, Router, serve_session};
     use ronin_fsm::archive::{Configuration, SnapshotMeta, write_archive};
     use ronin_state::StateExt as _;
 
@@ -1067,7 +1067,7 @@ mod tests {
         tokio::spawn(async move {
             let (mut io, peer) = listener.accept().await.unwrap();
             tokio::io::AsyncReadExt::read_u8(&mut io).await.unwrap();
-            serve_session(Box::new(io), peer, source, SessionConfig::default()).await
+            serve_session(Box::new(io), peer, source, ronin_rpc::session_config()).await
         });
         addr
     }

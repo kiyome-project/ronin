@@ -1784,7 +1784,7 @@ mod tests {
     use kiyome_core::{Env, RandomIdGen, SystemClock};
     use kiyome_raft::openraft::raft::VoteRequest;
     use kiyome_raft::openraft::{ChangeMembers, Membership, StoredMembership};
-    use kiyome_rpc::{Reply, Router, SessionConfig, serve_session};
+    use kiyome_rpc::{Reply, Router, serve_session};
     use kiyome_testkit::SeededRng;
     use ronin_structs::Evaluation;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1974,7 +1974,7 @@ mod tests {
                 // Its Raft never answers, nor does the first session.
                 if byte == ronin_rpc::SESSION_BYTE {
                     let Some(vanishes) = vanishes.take() else {
-                        let (io, config) = (Box::new(io), SessionConfig::default());
+                        let (io, config) = (Box::new(io), ronin_rpc::session_config());
                         tokio::spawn(serve_session(io, peer, Slow::default(), config));
                         continue;
                     };

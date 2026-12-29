@@ -833,7 +833,7 @@ mod tests {
     use super::*;
     use crate::agent::{NODE, lone_log, test_log};
     use crate::rpc::forward_pool;
-    use kiyome_rpc::{Reply, Router, SessionConfig, serve_session};
+    use kiyome_rpc::{Reply, Router, serve_session};
     use ronin_rpc::{METHOD_STAGE, StageRequest, decode};
     use ronin_server::raft::log::STILL_TAKING;
 
@@ -955,7 +955,7 @@ mod tests {
             loop {
                 let (mut io, peer) = listener.accept().await.unwrap();
                 let _ = tokio::io::AsyncReadExt::read_u8(&mut io).await;
-                let config = SessionConfig::default();
+                let config = ronin_rpc::session_config();
                 tokio::spawn(serve_session(Box::new(io), peer, server.clone(), config));
             }
         });

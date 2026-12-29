@@ -24,8 +24,9 @@ use ronin_http::snapshot::restore_error;
 use ronin_rpc::{
     ArchiveId, ArchivePart, ArchiveRequest, BootstrapRequest, ERR_TOO_LARGE, ElectRequest,
     GROUP_LEN, HttpRequest, HttpResponse, IndexRequest, MAX_VALUE, METHOD_ARCHIVE,
-    METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_HTTP, METHOD_INDEX, METHOD_RESTORE, METHOD_STAGE,
-    RestoreRequest, StageRequest, decode, encode, forward_error, pool_config, unknown_method,
+    METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_HTTP, METHOD_INDEX, METHOD_PING, METHOD_RESTORE,
+    METHOD_STAGE, RestoreRequest, StageRequest, decode, encode, forward_error, pool_config,
+    unknown_method,
 };
 use ronin_server::log::LogError;
 use ronin_server::raft::{RaftLog, StageError};
@@ -40,6 +41,9 @@ const ERR_NO_ROOM: &str = "the leader is short of room for answers; repeat the r
 
 /// The request names another server, or its sender is in another Raft group.
 const ERR_NOT_OURS: &str = "the request is for another server or Raft group";
+
+/// The answer to [`METHOD_PING`], as recorded (`rpc.md` §4).
+const EMPTY_MAP: &[u8] = &[0x80];
 
 /// The bytes the answers of [`METHOD_HTTP`] and [`METHOD_ARCHIVE`] may hold
 /// while they wait for their peers to read them (provisional). One answer is
@@ -57,7 +61,8 @@ const FORWARD_TIMEOUT: Duration = Duration::from_secs(90);
 /// before ([`PoolForwarder::given_up`]).
 const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 
-/// The RPC session's methods (WIRE-004): [`METHOD_HTTP`], answered by this
+/// The RPC session's methods (WIRE-004): [`METHOD_PING`], which a client calls
+/// before anything else, so without a leader too; [`METHOD_HTTP`], answered by this
 /// server's routes once they are built, [`METHOD_ELECT`], which starts an
 /// election on this server's Raft `log`, [`METHOD_ARCHIVE`] and
 /// [`METHOD_STAGE`], with which servers hand each other the archives of
@@ -108,6 +113,7 @@ impl Router for Methods {
 
     async fn call_charged(&self, method: String, body: Body, _: SocketAddr) -> ChargedReply {
         match method.as_str() {
+            METHOD_PING => Ok(Body::new(EMPTY_MAP.to_vec())),
             METHOD_HTTP => {
                 let req: HttpRequest = decode(&body).map_err(ErrorReply::from)?;
                 let local = self.http.get().cloned().ok_or(ERR_NOT_SERVING)?;
@@ -390,10 +396,10 @@ mod tests {
     use kiyome_core::{RandomIdGen, SystemClock};
     use kiyome_raft::openraft::raft::AppendEntriesRequest;
     use kiyome_raft::openraft::{BasicNode, Vote};
-    use kiyome_rpc::{PoolConfig, SessionConfig, serve_session};
+    use kiyome_rpc::{PoolConfig, serve_session};
     use ronin_http::forward::LEADER_WAIT;
     use ronin_http::{AgentInfo, Api};
-    use ronin_rpc::SESSION_BYTE;
+    use ronin_rpc::{SESSION_BYTE, STREAM_BYTE, session_config};
     use ronin_server::log::Log;
     use ronin_server::raft::{RpcLimits, serve_rpc, serve_rpc_with};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -482,7 +488,8 @@ mod tests {
 
     // req: WIRE-004 (a forwarded long-poll outlasts the longest blocking
     // query, its jitter and 30 s, a restore has an hour, every other forward ends
-    // after 90 s; all read answers up to 16 MiB on the session byte)
+    // after 90 s; all read answers up to 16 MiB on the session byte, on streams
+    // that start with theirs)
     #[test]
     fn only_the_blocking_pool_outlasts_a_blocking_query() {
         // 10 min, 10 min / 16 of jitter, 30 s.
@@ -495,6 +502,7 @@ mod tests {
             assert!(cfg.contains(&format!("call_timeout: {timeout}")), "{cfg}");
             assert!(cfg.contains("max_value: 16777216"), "{cfg}");
             assert!(cfg.contains("byte: 6"), "{cfg}");
+            assert!(cfg.contains("stream_byte: Some(1)"), "{cfg}");
         }
     }
 
@@ -841,12 +849,13 @@ mod tests {
             limits,
             Arc::new(|_| {}),
         );
-        // The session byte, then a yamux data frame (SYN, stream 1).
+        // The session byte, then a yamux data frame (SYN, stream 1) that starts
+        // with the stream's byte.
         let head = kiyome_rpc::RequestHeader {
             seq: 1,
             service_method: METHOD_HTTP.into(),
         };
-        let call = [encode(&head).unwrap(), request].concat();
+        let call = [vec![STREAM_BYTE], encode(&head).unwrap(), request].concat();
         let mut frame = vec![SESSION_BYTE, 0, 0, 0, 1, 0, 0, 0, 1];
         frame.extend(u32::try_from(call.len()).unwrap().to_be_bytes());
         frame.extend(call);
@@ -1238,7 +1247,7 @@ mod tests {
         loop {
             let (mut io, peer) = listener.accept().await.unwrap();
             assert_eq!(io.read_u8().await.unwrap(), SESSION_BYTE);
-            let config = SessionConfig::default();
+            let config = session_config();
             tokio::spawn(serve_session(Box::new(io), peer, router.clone(), config));
         }
     }

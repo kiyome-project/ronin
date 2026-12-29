@@ -14,12 +14,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kiyome_raft::openraft::ChangeMembers;
-use kiyome_rpc::{CallError, Pool, PoolConfig, Preamble, TokioNet};
+use kiyome_rpc::{CallError, Pool, TokioNet};
 use ronin::agent::{Agent, Ports};
 use ronin_cli::AgentArgs;
 use ronin_fsm::archive::{Configuration, SnapshotMeta, read_archive};
 use ronin_gossip::{ServerPool, raft_id};
-use ronin_rpc::{HttpRequest, HttpResponse, MAX_VALUE, METHOD_HTTP, SESSION_BYTE};
+use ronin_rpc::{HttpRequest, HttpResponse, MAX_VALUE, METHOD_HTTP, SESSION_BYTE, pool_config};
 use ronin_server::log::Log as _;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpSocket, TcpStream};
@@ -311,13 +311,7 @@ async fn an_unknown_rpc_method_is_refused() {
         ..args("one", dir.path(), None)
     };
     let agent = Agent::start(&one, own_ports(), rng()).await.unwrap();
-    let pool = Pool::new(
-        TokioNet,
-        PoolConfig::new(Preamble {
-            tls: None,
-            byte: SESSION_BYTE,
-        }),
-    );
+    let pool = Pool::new(TokioNet, pool_config(Duration::from_secs(30)));
     let addr = agent.rpc_addr().to_string();
     let refused = pool.call(&addr, "Ronin.Nope", &[0xc0]).await.unwrap_err();
     assert_eq!(refused.to_string(), "unknown method Ronin.Nope");

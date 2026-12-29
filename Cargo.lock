@@ -2294,6 +2294,7 @@ dependencies = [
  "ronin-server",
  "ronin-state",
  "ronin-structs",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

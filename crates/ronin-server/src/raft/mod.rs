@@ -18,7 +18,7 @@ pub use entry::{
 };
 pub use listener::{
     Heard, REPLY_WRITE_DEADLINE, REQUEST_DEADLINE, RPC_READ_BUDGET, RpcLimits, SESSION_IDLE,
-    refusal, serve_raft, serve_raft_with, serve_rpc, serve_rpc_with,
+    refusal, serve_raft, serve_raft_with, serve_rpc, serve_rpc_with, serve_sessions,
 };
 pub use log::{LogDeps, OpenError, RaftLog, RaftLogConfig, StageError, way_out};
 pub(crate) use restores::DISK_RESERVE;
