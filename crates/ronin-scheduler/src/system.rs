@@ -19,16 +19,18 @@
 //! current version failed or completed (Q29). No deployment is created
 //! (Q25).
 
+use std::collections::{HashMap, HashSet};
+
 use indexmap::IndexMap;
 use ronin_structs::{Allocation, Job, TaskGroup};
 
 use crate::alloc::is_live;
-use crate::classify::{Sets, classify};
+use crate::classify::classify;
 use crate::feasible::Feasibility;
 use crate::filters::ready;
 use crate::names::alloc_name;
 use crate::reconcile::{Delayed, Place, Reconciled, StopReason};
-use crate::update::{Change, change};
+use crate::update::{Change, Changes};
 use crate::view::ClusterView;
 
 /// Reconciles `system` (or, with `sysbatch`, `sysbatch`) job `job_id` in
@@ -82,6 +84,13 @@ pub fn reconcile_system<V: ClusterView>(
     out
 }
 
+/// What [`GroupRun::keep`] needs to know of the others.
+struct Kept<'a> {
+    disconnecting: HashSet<&'a str>,
+    reconnecting: HashSet<&'a str>,
+    changes: Changes,
+}
+
 struct GroupRun<'a> {
     job: &'a Job,
     group: &'a TaskGroup,
@@ -90,7 +99,12 @@ struct GroupRun<'a> {
 }
 
 impl GroupRun<'_> {
-    fn reconcile<V: ClusterView>(&self, view: &V, mine: &[&Allocation], out: &mut Reconciled) {
+    fn reconcile<'a, V: ClusterView>(
+        &self,
+        view: &V,
+        mine: &[&'a Allocation],
+        out: &mut Reconciled,
+    ) {
         let name = &self.group.name;
         let sets = classify(view, self.group, mine);
         for a in &sets.lost {
@@ -108,6 +122,12 @@ impl GroupRun<'_> {
         {
             held.entry(a.node_id.as_str()).or_default().push(a);
         }
+        let ids = |list: &[&'a Allocation]| list.iter().map(|a| a.id.as_str()).collect();
+        let mut kept = Kept {
+            disconnecting: ids(&sets.disconnecting),
+            reconnecting: ids(&sets.reconnecting),
+            changes: Changes::default(),
+        };
         let mut destructive = Vec::new();
         for (node_id, list) in &mut held {
             list.sort_by_key(|a| {
@@ -120,23 +140,26 @@ impl GroupRun<'_> {
                 if i > 0 {
                     out.stop(a, StopReason::Shrink, false);
                 } else if admitted {
-                    self.keep(a, &sets, takes_new, out, &mut destructive);
+                    self.keep(a, &mut kept, takes_new, out, &mut destructive);
                 } else {
                     out.stop(a, StopReason::NodeInfeasible, false);
                 }
             }
         }
         self.pace(&destructive, out);
+        // Node → its latest ended allocation.
+        let mut ended: HashMap<&str, &Allocation> = HashMap::new();
+        for a in sets.failed.iter().chain(&sets.complete) {
+            let latest = ended.entry(a.node_id.as_str()).or_insert(a);
+            if a.create_index >= latest.create_index {
+                *latest = a;
+            }
+        }
         for node in view.nodes() {
             if held.contains_key(node.id.as_str()) || feasibility.check(node).is_err() {
                 continue;
             }
-            let ended = sets
-                .failed
-                .iter()
-                .chain(&sets.complete)
-                .filter(|a| a.node_id == node.id)
-                .max_by_key(|a| a.create_index);
+            let ended = ended.get(node.id.as_str());
             let done = self.sysbatch && ended.is_some_and(|a| !self.is_old(a));
             if done {
                 out.desired_mut(name).ignore += 1;
@@ -164,27 +187,26 @@ impl GroupRun<'_> {
     fn keep<'a>(
         &self,
         alloc: &'a Allocation,
-        sets: &Sets<'_>,
+        kept: &mut Kept<'_>,
         takes_new: bool,
         out: &mut Reconciled,
         destructive: &mut Vec<&'a Allocation>,
     ) {
         let name = &self.group.name;
-        let is = |list: &[&Allocation]| list.iter().any(|a| a.id == alloc.id);
-        if is(&sets.disconnecting) {
+        if kept.disconnecting.contains(alloc.id.as_str()) {
             out.disconnect.push(alloc.id.clone());
             out.desired_mut(name).disconnect += 1;
             return;
         }
-        if is(&sets.reconnecting) {
+        if kept.reconnecting.contains(alloc.id.as_str()) {
             out.reconnect.push(alloc.id.clone());
             out.desired_mut(name).reconnect += 1;
             return;
         }
         let how = alloc
             .job
-            .as_deref()
-            .map_or(Change::None, |old| change(old, self.job, name));
+            .as_ref()
+            .map_or(Change::None, |old| kept.changes.of(old, self.job, name));
         match how {
             Change::InPlace => {
                 out.in_place.push(alloc.id.clone());

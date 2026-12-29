@@ -86,10 +86,18 @@ pub fn place_all<V: ClusterView>(
         .allocs_by_job(&job.namespace, &job.id)
         .map(|a| (a.id.as_str(), a.as_ref()))
         .collect();
+    // The first group of a name counts, so it goes in last.
+    let groups: HashMap<&str, &TaskGroup> = job
+        .task_groups
+        .iter()
+        .flatten()
+        .rev()
+        .map(|g| (g.name.as_str(), g))
+        .collect();
     let (replacing, fresh): (Vec<&Place>, Vec<&Place>) =
         places.iter().partition(|p| p.previous.is_some());
     for p in replacing.into_iter().chain(fresh) {
-        let group = job.task_groups.iter().flatten().find(|g| g.name == p.group);
+        let group = groups.get(p.group.as_str()).copied();
         // A pinned place is tried even after its group failed elsewhere.
         let skip = p.node.is_none() && out.failed.contains_key(&p.group);
         let (Some(group), false) = (group, skip) else {

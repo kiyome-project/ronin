@@ -25,7 +25,7 @@
 //! The final score is the mean of the scores that are not zero, which
 //! agrees with the docs' example (0.225, −0.6, 0 and 1 give 0.208).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
 use ronin_structs::{Affinity, Node, Spread};
@@ -190,19 +190,22 @@ fn one_spread(
     };
     let value = value.as_ref();
     let group = count_i64(total.max(0));
-    let mut seen: BTreeSet<&str> = counts.keys().map(String::as_str).collect();
-    seen.insert(value);
+    // The values counted, and the node's.
+    let seen = |v: &str| v == value || counts.contains_key(v);
+    let all = counts.len() + usize::from(!counts.contains_key(value));
     let desired = match s.spread_target.as_deref().filter(|t| !t.is_empty()) {
-        None => group / count(seen.len()),
+        None => group / count(all),
         Some(targets) => {
             if let Some(t) = targets.iter().find(|t| t.value == value) {
                 group * f64::from(t.percent) / 100.0
             } else {
                 let listed: f64 = targets.iter().map(|t| f64::from(t.percent)).sum();
-                let others = seen
+                let listed_seen: HashSet<&str> = targets
                     .iter()
-                    .filter(|v| !targets.iter().any(|t| t.value == **v))
-                    .count();
+                    .map(|t| t.value.as_str())
+                    .filter(|v| seen(v))
+                    .collect();
+                let others = all - listed_seen.len();
                 group * ((100.0 - listed).max(0.0) / 100.0) / count(others)
             }
         }

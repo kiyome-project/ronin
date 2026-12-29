@@ -9,6 +9,9 @@
 //! the job's `datacenters`, `node_pool`, `constraints`, `affinities` or
 //! `spreads`, is destructive.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use ronin_structs::{Job, TaskGroup};
 
 /// How an allocation of `old` must change to run `new`.
@@ -41,6 +44,20 @@ pub fn change(old: &Job, new: &Job, group: &str) -> Change {
         Change::InPlace
     } else {
         Change::Destructive
+    }
+}
+
+/// [`change`] for the allocations of one group, compared once for each old
+/// job that they share.
+#[derive(Debug, Default)]
+pub(crate) struct Changes(HashMap<*const Job, Change>);
+
+impl Changes {
+    pub(crate) fn of(&mut self, old: &Arc<Job>, new: &Job, group: &str) -> Change {
+        *self
+            .0
+            .entry(Arc::as_ptr(old))
+            .or_insert_with(|| change(old, new, group))
     }
 }
 

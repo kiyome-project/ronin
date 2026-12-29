@@ -25,7 +25,7 @@ use crate::names::{Indexes, alloc_index, alloc_name};
 use crate::reconnect::{Keep, keep};
 use crate::reschedule::{Policy, Reschedule, decide};
 use crate::rollout::{Progress, plan};
-use crate::update::{Change, change};
+use crate::update::{Change, Changes};
 use crate::view::ClusterView;
 
 /// An allocation to place.
@@ -206,10 +206,6 @@ impl Reconciled {
         self.desired_mut(&alloc.task_group).stop += 1;
     }
 
-    fn stops(&self, alloc: &Allocation) -> bool {
-        self.stop.iter().any(|s| s.alloc_id == alloc.id)
-    }
-
     pub(crate) fn stop_uncounted(&mut self, alloc: &Allocation, reason: StopReason) {
         self.stop.push(Stop {
             alloc_id: alloc.id.clone(),
@@ -370,11 +366,21 @@ impl GroupCtx<'_> {
             .map_or("", |d| d.reconcile.as_str());
         let by_id: HashMap<&str, &Allocation> =
             allocs.iter().map(|a| (a.id.as_str(), *a)).collect();
+        // Allocation → the first live one that replaces it, directly or
+        // through a chain of replacements.
+        let mut partners: HashMap<&str, &Allocation> = HashMap::new();
+        for &r in allocs.iter().filter(|r| is_live(r)) {
+            let mut prev = r.previous_allocation.as_str();
+            // Behind one that has a partner, all have one; so a cycle ends.
+            while !prev.is_empty() && !partners.contains_key(prev) {
+                partners.insert(prev, r);
+                prev = by_id
+                    .get(prev)
+                    .map_or("", |p| p.previous_allocation.as_str());
+            }
+        }
         for &a in reconnecting {
-            let partner = allocs
-                .iter()
-                .copied()
-                .find(|r| is_live(r) && descends_from(r, &a.id, &by_id));
+            let partner = partners.get(a.id.as_str()).copied();
             let kept = match partner.map(|r| (r, keep(a, r, strategy))) {
                 Some((r, Keep::Original)) => {
                     out.stop(r, StopReason::ReconnectLoser, false);
@@ -456,9 +462,13 @@ impl GroupCtx<'_> {
         }
         let indexes: Vec<Option<usize>> = slots.iter().map(|s| alloc_index(s.name())).collect();
         let mut order: Vec<usize> = (0..slots.len()).collect();
+        let mut uses: HashMap<Option<usize>, usize> = HashMap::new();
+        for index in &indexes {
+            *uses.entry(*index).or_insert(0) += 1;
+        }
         order.sort_by_key(|&i| {
             let index = indexes.get(i).copied().flatten();
-            let shared = indexes.iter().filter(|x| **x == index).count() > 1;
+            let shared = uses.get(&index).is_some_and(|n| *n > 1);
             let rank = match slots.get(i) {
                 Some(Slot::New(..)) => 0,
                 Some(Slot::Keep(a, _)) if self.is_old(a) => 1,
@@ -467,10 +477,11 @@ impl GroupCtx<'_> {
             (!shared, std::cmp::Reverse(index), rank, i)
         });
         let excess = slots.len() - count;
-        let drop: Vec<usize> = order.into_iter().take(excess).collect();
-        for &i in &drop {
+        let drop: HashSet<usize> = order.iter().copied().take(excess).collect();
+        let stopped: HashSet<String> = out.stop.iter().map(|s| s.alloc_id.clone()).collect();
+        for i in order.into_iter().take(excess) {
             match slots.get(i) {
-                Some(&Slot::Keep(a, _)) if is_live(a) && !out.stops(a) => {
+                Some(&Slot::Keep(a, _)) if is_live(a) && !stopped.contains(&a.id) => {
                     out.stop(a, StopReason::Shrink, false);
                 }
                 Some(Slot::New(_, Why::Migrate)) => out.desired_mut(&self.group.name).stop += 1,
@@ -539,6 +550,7 @@ impl GroupCtx<'_> {
         let name = self.group.name.clone();
         let mut old: Vec<&Allocation> = Vec::new();
         let mut in_flight = 0;
+        let mut changes = Changes::default();
         for slot in slots {
             match *slot {
                 Slot::New(a, why) => {
@@ -553,8 +565,8 @@ impl GroupCtx<'_> {
                 Slot::Keep(a, Role::Running) => {
                     let version = a
                         .job
-                        .as_deref()
-                        .map_or(Change::None, |j| change(j, self.job, &self.group.name));
+                        .as_ref()
+                        .map_or(Change::None, |j| changes.of(j, self.job, &name));
                     match version {
                         Change::None => {
                             out.desired_mut(&name).ignore += 1;
@@ -629,23 +641,4 @@ impl GroupCtx<'_> {
             .is_some_and(|d| d.id == alloc.deployment_id)
             && alloc.deployment_status.as_ref().and_then(|s| s.healthy) != Some(true)
     }
-}
-
-/// Whether `alloc` replaces the allocation `ancestor`, directly or through
-/// a chain of replacements.
-fn descends_from(alloc: &Allocation, ancestor: &str, by_id: &HashMap<&str, &Allocation>) -> bool {
-    let mut prev = alloc.previous_allocation.as_str();
-    for _ in 0..by_id.len() {
-        if prev.is_empty() {
-            return false;
-        }
-        if prev == ancestor {
-            return true;
-        }
-        match by_id.get(prev) {
-            Some(p) => prev = p.previous_allocation.as_str(),
-            None => return false,
-        }
-    }
-    false
 }

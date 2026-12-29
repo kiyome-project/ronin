@@ -1091,3 +1091,42 @@ fn shrinking_at_a_shared_index_follows_the_rank() {
         }
     );
 }
+
+// req: SCH-001, ARC-6 (node registration plan, Task 4: the time grows with
+// the allocations, not with their square, nor with each one's job)
+#[test]
+fn a_job_with_many_allocations_is_reconciled_quickly() {
+    const N: usize = 10_000;
+    let begun = std::time::Instant::now();
+    // Every allocation is back while its replacement runs.
+    let mut pairs = Vec::new();
+    for i in 0..N {
+        let mut original = alloc(&format!("o{i}"), i, 1, "n1");
+        original.client_status = "unknown".into();
+        let mut replacement = alloc(&format!("r{i}"), i, 1, "n1");
+        replacement.previous_allocation = format!("o{}", N - 1 - i);
+        pairs.extend([original, replacement]);
+    }
+    let r = run(&cluster(pairs), Some(&job(10)), None);
+    assert_eq!(r.stop.len(), 2 * N - 10);
+    // An update of a large job.
+    let mut old = job(1);
+    old.version = 0;
+    let task = group(&mut old).tasks.as_ref().unwrap()[0].clone();
+    group(&mut old).tasks = Some(vec![task; 1000]);
+    let old = Arc::new(old);
+    let allocs = (0..N)
+        .map(|i| Allocation {
+            job: Some(Arc::clone(&old)),
+            ..alloc(&format!("a{i}"), i, 1, "n1")
+        })
+        .collect();
+    let r = run(
+        &cluster(allocs),
+        Some(&job(i64::try_from(N).unwrap())),
+        None,
+    );
+    assert_eq!(desired(&r).destructive_update, N as u64);
+    let took = begun.elapsed();
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
