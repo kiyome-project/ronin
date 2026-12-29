@@ -327,10 +327,14 @@ fn bad_filter(e: filter::FilterError) -> ApiError {
 }
 
 /// An item as JSON (the listed types always serialize), as a filter reads it
-/// and the page answers it. A `SecretID` is empty in it: a filter would else
-/// tell a node's secret, a few characters at a time.
+/// and the page answers it.
 fn to_json<T: Serialize>(item: &T) -> Value {
-    let mut item = serde_json::to_value(item).unwrap_or_default();
+    without_secret(serde_json::to_value(item).unwrap_or_default())
+}
+
+/// `item` with an empty `SecretID`, if it has one: a filter would else tell a
+/// node's secret, a few characters at a time.
+fn without_secret(mut item: Value) -> Value {
     if let Some(secret) = item.get_mut("SecretID") {
         *secret = "".into();
     }

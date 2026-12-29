@@ -16,7 +16,9 @@ use ronin_rpc::{METHOD_REGISTER, encode, unknown_method};
 use ronin_server::commit::Write;
 use ronin_server::log::LogError;
 use ronin_server::node_pools::POOL_DEFAULT;
-use ronin_server::nodes::{ERR_BODY, MAX_BODY, check, computed_class, decode, full, merge};
+use ronin_server::nodes::{
+    ERR_BODY, MAX_BODY, NodeRefused, check, computed_class, decode, full, merge,
+};
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
 use ronin_structs::{Node, NodeRegisterRequest, NodeServerInfo, NodeUpdateResponse};
@@ -58,9 +60,9 @@ impl NodeRpc {
         }
         let forwarder = self.forwarder.as_ref().filter(|_| !passed_on);
         if let Some(forwarder) = forwarder
-            && let Some(answer) = forwarder.node(method, body).await
+            && let Some(answer) = forwarder.node(method, body).await?
         {
-            return Ok(answer?);
+            return Ok(answer);
         }
         match method {
             METHOD_REGISTER => Ok(self.register(body).await?),
@@ -116,18 +118,19 @@ impl NodeRpc {
         if node.node_pool.is_empty() {
             POOL_DEFAULT.clone_into(&mut node.node_pool);
         }
-        check(&node).map_err(|e| e.to_string())?;
+        let why = |NodeRefused(why)| why.to_owned();
+        check(&node).map_err(why)?;
         node.computed_class = computed_class(&node);
         let state = self.api.log.reader().snapshot();
         let stored = state.node(&node.id).map(AsRef::as_ref);
         if stored.is_none() {
-            full(state.node_count()).map_err(|e| e.to_string())?;
+            full(state.node_count()).map_err(why)?;
         }
         let pool = &node.node_pool;
         if !req.create_node_pool && pool != POOL_DEFAULT && state.node_pool(pool).is_none() {
             return Err(ERR_NO_POOL.to_owned());
         }
-        let merged = merge(stored, Node::clone(&node)).map_err(|e| e.to_string())?;
+        let merged = merge(stored, Node::clone(&node)).map_err(why)?;
         Ok(Registration {
             node_id: node.id.clone(),
             write: (stored != Some(&merged)).then(|| Write::RegisterNode {

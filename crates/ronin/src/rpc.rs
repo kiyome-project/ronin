@@ -131,9 +131,10 @@ impl Methods {
             drop((body, held));
             answer
         });
+        let panicked = Err(ERR_NODE_PANICKED.into());
         let answer = tokio::select! {
             biased;
-            answer = call => answer.unwrap_or_else(|_| Err(ERR_NODE_PANICKED.into())),
+            answer = call => answer.unwrap_or(panicked),
             () = cluster.majority_lost() => Err(ERR_LEADERSHIP_LOST.into()),
         };
         self.charged(answer?, false)
@@ -329,23 +330,23 @@ impl PoolForwarder {
 
     /// What the leader answers to `method`, which a client called for its node;
     /// `None` when this server leads or no leader is known.
-    pub(crate) async fn node(&self, method: &str, body: &[u8]) -> Option<Result<Vec<u8>, String>> {
-        let (leader, addr) = self.target()?;
+    pub(crate) async fn node(&self, method: &str, body: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        let Some((leader, addr)) = self.target() else {
+            return Ok(None);
+        };
         let request = encode(&NodeRequest {
             leader,
             group: self.log.group().get(),
             method: method.to_owned(),
             body: body.to_vec(),
-        });
-        let request = match request {
-            Ok(request) => request,
-            Err(e) => return Some(Err(e)),
-        };
-        Some(tokio::select! {
+        })?;
+        tokio::select! {
             biased;
-            answer = self.pool.call(&addr, METHOD_NODE, &request) => answer.map_err(forward_error),
+            answer = self.pool.call(&addr, METHOD_NODE, &request) => {
+                answer.map(Some).map_err(forward_error)
+            }
             () = self.given_up(leader) => Err(ERR_LEADERSHIP_LOST.to_owned()),
-        })
+        }
     }
 
     /// Ends once this server has not followed `leader` for `leader_wait`:
@@ -465,11 +466,11 @@ pub(crate) mod tests {
     use kiyome_raft::openraft::{BasicNode, Vote};
     use kiyome_rpc::{PoolConfig, serve_session};
     use ronin_http::forward::LEADER_WAIT;
-    use ronin_http::{AgentInfo, Api};
+    use ronin_http::{AgentInfo, Api, ClusterStatus};
     use ronin_rpc::{SESSION_BYTE, STREAM_BYTE, session_config};
     use ronin_server::log::Log;
     use ronin_server::raft::{RpcLimits, serve_rpc, serve_rpc_with};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::{TcpListener, TcpStream};
@@ -1305,15 +1306,15 @@ pub(crate) mod tests {
         follows.await.unwrap();
     }
 
-    /// Answers every request with this error, or never; tells the methods.
+    /// Answers every request with this, or never; tells the methods.
     #[derive(Clone)]
-    struct Fake(Option<fn(&str) -> ErrorReply>, UnboundedSender<String>);
+    struct Fake(Option<fn(&str) -> Reply>, UnboundedSender<String>);
 
     impl Router for Fake {
         async fn call(&self, method: String, _: Vec<u8>, _: SocketAddr) -> Reply {
             self.1.send(method.clone()).unwrap();
             match self.0 {
-                Some(error) => Err(error(&method)),
+                Some(answer) => answer(&method),
                 None => std::future::pending().await,
             }
         }
@@ -1342,7 +1343,7 @@ pub(crate) mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let (asks, _asked) = unbounded_channel();
-        let full = Fake(Some(|_| ERR_NO_ROOM.into()), asks);
+        let full = Fake(Some(|_| Err(ERR_NO_ROOM.into())), asks);
         tokio::spawn(fake(listener, full));
         let forwarder = followed(&dirs, addr).await;
         for path in ["/v1/jobs", "/v1/jobs?index=1"] {
@@ -1358,7 +1359,7 @@ pub(crate) mod tests {
     // restored)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_leader_that_refuses_a_restore_is_heard() {
-        let own: fn(&str) -> ErrorReply = |_| "its own words".into();
+        let own: fn(&str) -> Reply = |_| Err("its own words".into());
         let at = |addr: &str| {
             [
                 format!(
@@ -1370,7 +1371,7 @@ pub(crate) mod tests {
                 ),
             ]
         };
-        for (answer, older) in [(own, false), (unknown_method as fn(&str) -> _, true)] {
+        for (answer, older) in [(own, false), (|method| Err(unknown_method(method)), true)] {
             let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap().to_string();
@@ -1526,7 +1527,7 @@ pub(crate) mod tests {
     #[derive(Debug)]
     struct Lost;
 
-    impl ronin_http::ClusterStatus for Lost {
+    impl ClusterStatus for Lost {
         fn leader(&self) -> String {
             "127.0.0.1:1".into()
         }
@@ -1555,6 +1556,8 @@ pub(crate) mod tests {
             }
             node_methods(None, nodes)
         };
+        assert!(Lost.peers().is_empty(), "nothing asks for them");
+        assert!(Lost.servers().is_empty(), "nor for these");
         let lost = gated(Some(Lost));
         let register = METHOD_REGISTER.to_owned();
         let answer = lost.call(register.clone(), registration(), PEER);
@@ -1585,8 +1588,18 @@ pub(crate) mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let (asks, mut asked) = unbounded_channel();
-        let refuses = Fake(Some(|_| "Permission denied".into()), asks);
-        tokio::spawn(fake(listener, refuses));
+        let leader = Fake(
+            Some(|_| {
+                static ASKED: AtomicBool = AtomicBool::new(false);
+                if ASKED.swap(true, Ordering::Relaxed) {
+                    Ok(encode(&"done").unwrap())
+                } else {
+                    Err("Permission denied".into())
+                }
+            }),
+            asks,
+        );
+        tokio::spawn(fake(listener, leader));
         let forwarder = Arc::new(followed(&dirs, addr).await);
         let follower = NodeRpc {
             forwarder: Some(Arc::clone(&forwarder)),
@@ -1601,7 +1614,10 @@ pub(crate) mod tests {
             }
         };
         assert_eq!(call(false).await, Err("Permission denied".into()));
-        assert_eq!(asked.try_recv().unwrap(), METHOD_NODE);
+        assert_eq!(call(false).await, Ok(encode(&"done").unwrap()));
+        for _ in 0..2 {
+            assert_eq!(asked.try_recv().unwrap(), METHOD_NODE);
+        }
         assert!(
             call(true).await.is_ok(),
             "answered here, not passed on again"
@@ -1633,7 +1649,7 @@ pub(crate) mod tests {
         assert_eq!(sent.expect("sent").unwrap(), METHOD_NODE);
         follow(&forwarder, 9, NODE + 2).await;
         let answer = tokio::time::timeout(WAIT, call).await.expect("answered");
-        assert_eq!(answer.unwrap(), Some(Err(ERR_LEADERSHIP_LOST.to_owned())));
+        assert_eq!(answer.unwrap(), Err(ERR_LEADERSHIP_LOST.to_owned()));
         forwarder.log.shutdown().await;
     }
 

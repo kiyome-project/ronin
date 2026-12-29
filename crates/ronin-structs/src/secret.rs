@@ -77,7 +77,8 @@ mod tests {
         }
         assert_eq!(format!("{secret:?}"), "<secret>");
         assert_eq!(format!("{:?}", Secret::default()), "\"\"");
-        assert!(!secret.is_empty() && !secret.is_go_zero());
-        assert!(Secret::default().is_empty() && Secret::default().is_go_zero());
+        assert_eq!((secret.is_empty(), secret.is_go_zero()), (false, false));
+        let none = Secret::default();
+        assert_eq!((none.is_empty(), none.is_go_zero()), (true, true));
     }
 }
