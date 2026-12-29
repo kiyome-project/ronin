@@ -1629,7 +1629,8 @@ pub(crate) mod tests {
             let forwarder = Arc::clone(&forwarder);
             async move { forwarder.node(METHOD_REGISTER, &registration()).await }
         });
-        assert_eq!(asked.recv().await.unwrap(), METHOD_NODE);
+        let sent = tokio::time::timeout(WAIT, asked.recv()).await;
+        assert_eq!(sent.expect("sent").unwrap(), METHOD_NODE);
         follow(&forwarder, 9, NODE + 2).await;
         let answer = tokio::time::timeout(WAIT, call).await.expect("answered");
         assert_eq!(answer.unwrap(), Some(Err(ERR_LEADERSHIP_LOST.to_owned())));

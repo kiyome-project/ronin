@@ -377,7 +377,8 @@ pub(crate) mod tests {
         for body in [encode(&odd).unwrap(), vec![0xc1], vec![0; MAX_BODY]] {
             let refused = rpc.call(METHOD_REGISTER, &body, false).await;
             let text = refused.unwrap_err().text;
-            assert!(!text.is_empty() && !text.contains("5ec2e700"), "{text}");
+            assert!(!text.contains("5ec2e700"), "{text}");
+            assert_ne!(text, ERR_BODY, "it was decoded");
         }
         assert_eq!(index(&rpc), 1);
     }
