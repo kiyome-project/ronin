@@ -313,3 +313,16 @@ fn a_single_port_range_gives_that_port() {
         assert_eq!(got[0].value, 30000);
     }
 }
+
+// req: SCH-005 (network: dynamic ports, both ends of the range are drawn)
+#[test]
+fn the_ends_of_a_range_are_drawn() {
+    let n = node(30000, 30002);
+    let drawn: BTreeSet<i64> = (0..100)
+        .map(|seed| {
+            let asks = [want("a", None, "default")];
+            assign(&n, &used(&[]), &asks, &SeededRng::new(seed)).unwrap()[0].value
+        })
+        .collect();
+    assert_eq!(drawn, BTreeSet::from([30000, 30001, 30002]));
+}
