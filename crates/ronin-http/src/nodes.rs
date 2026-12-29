@@ -125,7 +125,7 @@ pub async fn list(
 
 /// `GET /v1/node/:node_id`: the node, at its own `ModifyIndex` (recorded
 /// `backlog-client` `node`, plan Q130); a missing one at the nodes
-/// table's index.
+/// table's index. Its `SecretID` is empty (recorded).
 ///
 /// # Errors
 /// [`ApiError::NotFound`] when there is none with that ID.
@@ -144,7 +144,7 @@ pub async fn read(
             index,
             known_leader: api.known_leader(),
         })?;
-        json_read(&api, node.modify_index, node.as_ref())
+        json_read(&api, node.modify_index, &node.without_secret())
     })
     .await
 }

@@ -7,6 +7,8 @@ use std::fmt;
 use kiyome_gotypes::GoZero;
 use serde::{Deserialize, Serialize};
 
+use crate::Node;
+
 /// A string that no `Debug` text shows, and whose comparison takes as long for
 /// a near miss as for a match. It still serializes in clear: the Raft log and
 /// a snapshot need it.
@@ -47,6 +49,17 @@ impl fmt::Debug for Secret {
 impl GoZero for Secret {
     fn is_go_zero(&self) -> bool {
         self.is_empty()
+    }
+}
+
+impl Node {
+    /// The node without its secret, as answers and events show it.
+    #[must_use]
+    pub fn without_secret(&self) -> Self {
+        Self {
+            secret_id: Secret::default(),
+            ..self.clone()
+        }
     }
 }
 

@@ -326,9 +326,15 @@ fn bad_filter(e: filter::FilterError) -> ApiError {
     }
 }
 
-/// An answered item as JSON (the answered types always serialize).
+/// An item as JSON (the listed types always serialize), as a filter reads it
+/// and the page answers it. A `SecretID` is empty in it: a filter would else
+/// tell a node's secret, a few characters at a time.
 fn to_json<T: Serialize>(item: &T) -> Value {
-    serde_json::to_value(item).unwrap_or_default()
+    let mut item = serde_json::to_value(item).unwrap_or_default();
+    if let Some(secret) = item.get_mut("SecretID") {
+        *secret = "".into();
+    }
+    item
 }
 
 /// How many of `items` the filter of `l` matches; only a filter reads them,

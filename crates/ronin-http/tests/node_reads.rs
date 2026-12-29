@@ -10,7 +10,11 @@
 mod common;
 
 use common::{Recorded, get, matches_recording, text};
-use serde_json::Value;
+use ronin_http::Api;
+use ronin_server::commit::Write;
+use ronin_server::log::Log;
+use ronin_structs::Node;
+use serde_json::{Value, json};
 
 /// Before any job: the registered node, and the allocations table as it
 /// stood (index 1).
@@ -169,5 +173,77 @@ async fn the_address_is_the_host() {
             address,
             "{http}"
         );
+    }
+}
+
+/// A node with a secret, made up, and the paths that show nodes.
+async fn with_secret() -> Api {
+    let (api, log) = common::writable_api();
+    log.write(Write::UpsertNode(Box::new(Node {
+        id: NODE.into(),
+        name: "n1".into(),
+        node_pool: "default".into(),
+        secret_id: SECRET.into(),
+        ..Default::default()
+    })))
+    .await
+    .unwrap();
+    api
+}
+
+/// A made-up secret, and a node's ID.
+const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
+const NODE: &str = "00000000-0000-0000-0000-000000000001";
+
+// req: SEC-004, API-002 (a read shows an empty `SecretID`, as recorded; no
+// list shows one)
+#[tokio::test]
+async fn no_node_read_shows_the_secret() {
+    let api = with_secret().await;
+    let node = common::json_of(get(api.clone(), &format!("/v1/node/{NODE}")).await).await;
+    assert_eq!(node["SecretID"], "");
+    assert_eq!(node["Name"], "n1");
+    let search = json!({"Prefix": "0000", "Context": "nodes"});
+    let found = common::send(api.clone(), "PUT", "/v1/search", &search).await;
+    let mut texts = vec![text(found).await];
+    let fuzzy = json!({"Text": "5ec2e700", "Context": "all"});
+    let found = common::send(api.clone(), "PUT", "/v1/search/fuzzy", &fuzzy).await;
+    texts.push(text(found).await);
+    for uri in [
+        "/v1/nodes?resources=true&os=true",
+        "/v1/node/pool/all/nodes",
+    ] {
+        texts.push(text(get(api.clone(), uri).await).await);
+    }
+    for text in texts {
+        assert!(!text.contains("5ec2e700"), "{text}");
+    }
+}
+
+// req: SEC-004 (nor does a filter find a node by it, whole or in part: that
+// would let anyone read it character by character)
+#[tokio::test]
+async fn no_filter_finds_the_secret() {
+    let api = with_secret().await;
+    for list in ["/v1/nodes", "/v1/node/pool/default/nodes"] {
+        for (filter, found) in [
+            (format!("SecretID == \"{SECRET}\""), 0),
+            ("SecretID matches \"^5ec2\"".to_owned(), 0),
+            ("SecretID contains \"beef\"".to_owned(), 0),
+            ("SecretID != \"\"".to_owned(), 0),
+            ("Name == \"n1\"".to_owned(), 1),
+        ] {
+            let uri = format!(
+                "{list}?filter={}",
+                filter
+                    .replace('"', "%22")
+                    .replace(' ', "%20")
+                    .replace('=', "%3D")
+            );
+            let r = get(api.clone(), &uri).await;
+            let text = text(r).await;
+            let nodes: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(nodes.as_array().map(Vec::len), Some(found), "{uri}");
+        }
     }
 }

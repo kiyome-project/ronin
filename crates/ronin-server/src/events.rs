@@ -258,8 +258,8 @@ fn one<S: Serializer, T: Serialize + ?Sized>(
 }
 
 /// The object with what its payload shows: an allocation without its job
-/// ("no job information", the docs; the `Job` key is then omitted), and a
-/// variable without its items. A buffered frame would else keep them in
+/// ("no job information", the docs; the `Job` key is then omitted), a
+/// variable without its items, and a node without its secret. A buffered frame would else keep them in
 /// memory, and its size does not count them.
 fn as_sent(object: &Object) -> Object {
     match object {
@@ -268,6 +268,7 @@ fn as_sent(object: &Object) -> Object {
             ..Allocation::clone(a)
         })),
         Object::Variable(v) => Object::Variable(Arc::new(v.without_items())),
+        Object::Node(n) => Object::Node(Arc::new(n.without_secret())),
         _ => object.clone(),
     }
 }

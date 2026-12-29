@@ -185,6 +185,23 @@ fn only_event(frames: &[Frame]) -> Value {
     v["Events"][0].clone()
 }
 
+// req: SEC-004 (no event carries a node's secret, nor does a buffered frame
+// that a panic or a log line could print)
+#[test]
+fn a_nodes_event_has_no_secret() {
+    let secret = Node {
+        secret_id: "5ec2e700-0000-4000-8000-00000000beef".into(),
+        ..node()
+    };
+    let write = Write::UpsertNode(Box::new(secret.clone()));
+    let frames = frames(&tag(&write), 9, &[up(Object::Node(Arc::new(secret)))]);
+    assert_eq!(
+        only_event(&frames)["Payload"],
+        json!({"Node": value(&node())})
+    );
+    assert!(!format!("{frames:?}").contains("<secret>"), "{frames:?}");
+}
+
 // req: API-007 (a registration is the job's frame, then the evaluation's,
 // at one index; recorded `from-register`)
 #[test]
