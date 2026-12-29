@@ -697,9 +697,9 @@ async fn a_halted_leader_is_replaced() {
 // that another server leads)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_halted_follower_that_comes_to_lead_gives_way() {
-    // An election may be lost, or won only when the 3 s for the requests in
-    // flight are over: then it says nothing.
-    for n in 1..=5 {
+    // A machine that stalls may let the 3 s for the requests in flight pass
+    // before the election: then a try says nothing.
+    for n in 1..=2 {
         let gave_way = gave_way().await;
         println!("try {n}: {gave_way}");
         if gave_way {
@@ -732,6 +732,15 @@ async fn gave_way() -> bool {
         Box::pin(std::future::pending()),
         Box::pin(std::future::pending()),
     ));
+    // Within the leader's lease the voters refuse the election it is asked for.
+    // Everybody may call the next one a second later, and the leader asks again
+    // only after 3 s: only the target is to call it.
+    let elect = |on| {
+        for agent in &agents {
+            agent.raft_log().raft().runtime_config().elect(on);
+        }
+    };
+    elect(false);
     let transfer = tokio::spawn(async move { request(old, "PUT", &path, "").await });
     let mut metrics = log.raft().metrics();
     // The metrics may skip the moment in which it leads. A Raft that does not
@@ -739,9 +748,11 @@ async fn gave_way() -> bool {
     let over = metrics.wait_for(|m| m.running_state.is_err());
     let over = tokio::time::timeout(Duration::from_millis(2500), over).await;
     let in_time = over.is_ok() && !query.is_finished();
+    elect(true);
     let r = transfer.await.unwrap();
     // The target may end its Raft before it answers the old leader.
     let transferred = status(&r) == 200 || (status(&r) == 500 && body(&r) == "raft stopped");
+    println!("ended in time: {in_time}, transferred: {transferred}, {r}");
     formed(&agents.iter().collect::<Vec<_>>(), 15).await;
     let ended = tokio::time::timeout(Duration::from_secs(15), ended).await;
     assert_eq!(ended.expect("the halted agent ends").unwrap(), 1);
