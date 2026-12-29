@@ -123,11 +123,12 @@ fn dynamic(
     }
     let span = u64::from(max - min) + 1;
     for _ in 0..DRAWS {
-        let p = below(rng, span)
+        let drawn = below(rng, span)
             .and_then(|i| u16::try_from(i).ok())
-            .and_then(|i| min.checked_add(i))?;
-        if free(p) {
-            return Some(p);
+            .and_then(|i| min.checked_add(i))
+            .filter(|p| free(*p));
+        if drawn.is_some() {
+            return drawn;
         }
     }
     if !steps.charge(usize::from(max - min)) {
