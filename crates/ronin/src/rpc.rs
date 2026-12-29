@@ -428,6 +428,15 @@ mod tests {
         assert_eq!(refused.text, ERR_NOT_SERVING);
     }
 
+    // req: WIRE-001 (a client pings before anything else: it is answered
+    // without a leader, a log or the routes)
+    #[tokio::test]
+    async fn a_ping_needs_nothing() {
+        let methods = Methods::default();
+        let pong = methods.call(METHOD_PING.into(), vec![0xc0], PEER).await;
+        assert_eq!(pong.unwrap(), EMPTY_MAP);
+    }
+
     // req: RFT-004 (`Ronin.Elect` needs this server's Raft: before it, with
     // another body or once it stopped, it is refused)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
