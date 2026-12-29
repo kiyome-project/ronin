@@ -139,7 +139,7 @@ A client cannot restore the save of the job of small objects, before this task o
   | the same in a cluster that they fill | 86 s | 2.6 s | 90 million, 1/5.5 of the bound |
   | the same with ten short `regexp` constraints on unique values | | 4.1 s | 431 million |
   | 5000 patterns, 1000 nodes | 70 s | ends after 9.3 s | the bound |
-  | 1000 groups that no node of 100 000 takes, with 5 allocations on each node that preemption looks at; the worst found | | ends after 49 s | the bound |
+  | 1000 groups that no node of 100 000 takes, with 5 allocations on each node that preemption looks at; the worst found | | ends after 51 s | the bound |
   | 50 000 allocations on one node, all replaced | | ends after 14 s | the bound |
   | 10 000 placements with a `spread` over 100 000 nodes | | 39 s | 442 million |
 

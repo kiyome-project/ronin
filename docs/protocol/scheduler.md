@@ -131,7 +131,7 @@ ronin's own, provisional: nothing recorded shows such a bound in the reference.
   - Allocations of such a job that run already count, too, for each new one. So a very large job may
     not get its replacements, though they are few: with 100 000 allocations some 250 at once are
     too many.
-- **It is not a bound on the time.** The worst input that was found took 49 s up to it, in a release
+- **It is not a bound on the time.** The worst input that was found took 51 s up to it, in a release
   build on the machine of the measurements. That others take longer is not ruled out, and a slower
   machine takes longer for each: the same machine in its low power mode took 105 s.
 
