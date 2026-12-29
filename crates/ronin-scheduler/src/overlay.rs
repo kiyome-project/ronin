@@ -3,7 +3,6 @@
 //! Allocations the plan stops no longer hold their node's resources,
 //! ports or `distinct_*` slots, so later placements of the same plan can
 //! use them (a destructive update replaces an allocation on its own node).
-//! A restricted copy offers a single node, for sticky placement.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -17,7 +16,6 @@ use crate::view::ClusterView;
 pub struct Overlay<'v, V> {
     inner: &'v V,
     stopped: HashSet<String>,
-    only: Option<String>,
 }
 
 impl<'v, V: ClusterView> Overlay<'v, V> {
@@ -27,7 +25,6 @@ impl<'v, V: ClusterView> Overlay<'v, V> {
         Self {
             inner,
             stopped: HashSet::new(),
-            only: None,
         }
     }
 
@@ -39,17 +36,6 @@ impl<'v, V: ClusterView> Overlay<'v, V> {
     /// Shows the allocation `alloc_id` again.
     pub fn unstop(&mut self, alloc_id: &str) {
         self.stopped.remove(alloc_id);
-    }
-
-    /// A copy whose node list is just `node_id`; lookups still find every
-    /// node.
-    #[must_use]
-    pub fn only(&self, node_id: &str) -> Self {
-        Self {
-            inner: self.inner,
-            stopped: self.stopped.clone(),
-            only: Some(node_id.to_owned()),
-        }
     }
 
     /// The cluster without the plan's stops, to look up a stopped
@@ -66,9 +52,7 @@ impl<'v, V: ClusterView> Overlay<'v, V> {
 
 impl<V: ClusterView> ClusterView for Overlay<'_, V> {
     fn nodes(&self) -> impl Iterator<Item = &Arc<Node>> {
-        self.inner
-            .nodes()
-            .filter(|n| self.only.as_ref().is_none_or(|id| *id == n.id))
+        self.inner.nodes()
     }
 
     fn node(&self, id: &str) -> Option<&Arc<Node>> {

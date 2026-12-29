@@ -60,26 +60,6 @@ fn stopped_allocations_vanish_from_both_indexes() {
     assert_eq!(ids(o.allocs_by_node("n1")), ["a2"]);
     assert_eq!(ids(o.allocs_by_node("n2")), ["a3"]);
     assert_eq!(ids(o.allocs_by_job("default", "web")), ["a2", "a3"]);
-    // The stop survives a restricted copy.
-    let only = o.only("n1");
-    assert_eq!(ids(only.allocs_by_node("n1")), ["a2"]);
-    assert_eq!(ids(only.allocs_by_job("default", "web")), ["a2", "a3"]);
-}
-
-// req: SCH-001 (sticky placement tries one node)
-#[test]
-fn only_restricts_the_node_list() {
-    let base = view();
-    let o = Overlay::new(&base);
-    let all: Vec<&str> = o.nodes().map(|n| n.id.as_str()).collect();
-    assert_eq!(all, ["n1", "n2"]);
-    let only = o.only("n2");
-    let some: Vec<&str> = only.nodes().map(|n| n.id.as_str()).collect();
-    assert_eq!(some, ["n2"]);
-    // Every node can still be looked up.
-    assert!(only.node("n1").is_some());
-    let none = o.only("gone");
-    assert_eq!(none.nodes().count(), 0);
 }
 
 // req: SCH-001 (the overlay changes nothing else)
@@ -87,6 +67,8 @@ fn only_restricts_the_node_list() {
 fn everything_else_delegates() {
     let base = view();
     let o = Overlay::new(&base);
+    let all: Vec<&str> = o.nodes().map(|n| n.id.as_str()).collect();
+    assert_eq!(all, ["n1", "n2"]);
     assert_eq!(o.node("n2").unwrap().id, "n2");
     assert!(o.node("n3").is_none());
     assert_eq!(o.job("default", "web").unwrap().id, "web");

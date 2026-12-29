@@ -1078,7 +1078,7 @@ fn filtered_reasons_add_up_over_placements() {
 #[test]
 fn select_tracked_reports_the_classes_it_saw() {
     use ronin_scheduler::distinct::Planned;
-    use ronin_scheduler::select::select_tracked;
+    use ronin_scheduler::select::{candidates, select_tracked};
     let mut b = node("b", 8192);
     b.node_class = "b".into();
     b.computed_class = "v1:b".into();
@@ -1097,6 +1097,7 @@ fn select_tracked_reports_the_classes_it_saw() {
     let mut m = AllocMetric::default();
     let placed = select_tracked(
         &v,
+        &mut candidates(&v, &j),
         &j,
         g,
         &Planned::default(),
@@ -1115,6 +1116,7 @@ fn select_tracked_reports_the_classes_it_saw() {
     let mut m = AllocMetric::default();
     select_tracked(
         &v,
+        &mut candidates(&v, &j),
         &j,
         g,
         &Planned::default(),
@@ -1347,11 +1349,22 @@ fn pinned_placements_preempt_on_their_node() {
         .with_node(node("a", 1024))
         .with_alloc(low("a", 1024, 10))
         .with_node(node("b", 1024));
-    let pinned = ronin_scheduler::overlay::Overlay::new(&v).only("a");
-    assert_eq!(
-        placed_with_victims(&pinned, &urgent("batch"), &preempting(true, false), 1),
-        Some(("a".into(), vec!["low-a".into()]))
-    );
+    let j = urgent("batch");
+    let placed = ronin_scheduler::select::select_tracked(
+        &v,
+        &mut [&v.nodes[0]],
+        &j,
+        &j.task_groups.as_ref().unwrap()[0],
+        &ronin_scheduler::distinct::Planned::default(),
+        None,
+        &preempting(true, false),
+        &Seeded::new(1),
+        &mut AllocMetric::default(),
+        &mut IndexMap::new(),
+    )
+    .unwrap();
+    assert_eq!(placed.node_id, "a");
+    assert_eq!(placed.preempted, ["low-a"]);
 }
 
 // req: SCH-003 (preemption: equal costs, the better score wins)

@@ -7,7 +7,7 @@
     clippy::indexing_slicing
 )] // test-only
 
-use ronin_scheduler::random::{Random, below, shuffle};
+use ronin_scheduler::random::{Random, below, draw};
 use ronin_scheduler::testing::Seeded;
 
 /// Always the same value.
@@ -32,21 +32,49 @@ fn below_stays_in_range_and_refuses_zero() {
     assert_eq!(below(&Fixed(17), 5), Some(2));
 }
 
+/// Draws every item.
+fn draw_all(rng: &dyn Random, items: &mut [u32]) -> Vec<u32> {
+    (0..=items.len())
+        .map_while(|at| draw(rng, items, at))
+        .collect()
+}
+
 // req: SCH-007 (seeded randomness)
 #[test]
-fn shuffle_permutes_and_repeats_with_the_seed() {
-    let mut a: Vec<u32> = (0..50).collect();
-    let mut b = a.clone();
-    shuffle(&Seeded::new(1), &mut a);
-    shuffle(&Seeded::new(1), &mut b);
-    assert_eq!(a, b);
+fn drawing_permutes_and_repeats_with_the_seed() {
+    let all = |seed| draw_all(&Seeded::new(seed), &mut (0..50).collect::<Vec<_>>());
+    let a = all(1);
+    assert_eq!(a, all(1));
+    assert_ne!(a, all(2));
     assert_ne!(a, (0..50).collect::<Vec<_>>());
-    let mut sorted = a.clone();
+    let mut sorted = a;
     sorted.sort_unstable();
     assert_eq!(sorted, (0..50).collect::<Vec<_>>());
-    let mut c: Vec<u32> = (0..50).collect();
-    shuffle(&Seeded::new(2), &mut c);
-    assert_ne!(a, c);
+    assert_eq!(draw::<u32>(&Seeded::new(1), &mut [], 0), None);
+}
+
+// req: SCH-007, SCH-004 (node registration plan, Task 4: each item is as
+// likely at each place, also when the items stay as the last draws left them,
+// which may have stopped early)
+#[test]
+fn each_item_is_as_likely_at_each_place() {
+    const ROUNDS: u32 = 20_000;
+    let rng = Seeded::new(5);
+    let mut items = [0_u32, 1, 2, 3, 4];
+    let mut seen = [[0_u32; 5]; 5];
+    for _ in 0..ROUNDS {
+        for (at, item) in draw_all(&rng, &mut items).into_iter().enumerate() {
+            seen[at][item as usize] += 1;
+        }
+        // One that stops early.
+        draw(&rng, &mut items, 0);
+    }
+    // 4000 of each, with a standard deviation of 57.
+    for (at, items) in seen.iter().enumerate() {
+        for (item, n) in items.iter().enumerate() {
+            assert!((3700..4300).contains(n), "{item} at {at}: {n} times");
+        }
+    }
 }
 
 /// Yields the given values in turn.
@@ -66,17 +94,4 @@ fn values_in_the_biased_tail_are_drawn_again() {
     // u64::MAX % 10 = 5: values from u64::MAX - 5 on are rejected.
     let rng = Sequence(std::cell::Cell::new(0), vec![u64::MAX, u64::MAX - 1, 13]);
     assert_eq!(below(&rng, 10), Some(3));
-}
-
-// req: SCH-007 (seeded randomness)
-#[test]
-fn two_items_are_sometimes_swapped_and_sometimes_not() {
-    let outcomes: std::collections::BTreeSet<Vec<u8>> = (0..32)
-        .map(|seed| {
-            let mut v = vec![0, 1];
-            shuffle(&Seeded::new(seed), &mut v);
-            v
-        })
-        .collect();
-    assert_eq!(outcomes.len(), 2);
 }

@@ -25,14 +25,13 @@ pub fn below(rng: &dyn Random, bound: u64) -> Option<u64> {
     }
 }
 
-/// Shuffles `items` in place (Fisher–Yates).
-pub fn shuffle<T>(rng: &dyn Random, items: &mut [T]) {
-    for i in (1..items.len()).rev() {
-        let bound = u64::try_from(i + 1).unwrap_or(u64::MAX);
-        // `bound` is at least 2, so `below` always has a value.
-        let j = below(rng, bound)
-            .and_then(|j| usize::try_from(j).ok())
-            .unwrap_or(i);
-        items.swap(i, j);
-    }
+/// Draws one of the items from `at` on, each as likely, and swaps it to `at`;
+/// `None` past the end. Drawing at 0, 1, 2 and so on visits the items in a
+/// random order, whatever their order was, for the cost of those visited.
+pub fn draw<T: Copy>(rng: &dyn Random, items: &mut [T], at: usize) -> Option<T> {
+    let rest = items.get_mut(at..)?;
+    let bound = u64::try_from(rest.len()).unwrap_or(u64::MAX);
+    let i = below(rng, bound).and_then(|i| usize::try_from(i).ok())?;
+    rest.swap(0, i);
+    rest.first().copied()
 }

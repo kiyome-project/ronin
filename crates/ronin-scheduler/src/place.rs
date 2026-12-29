@@ -28,9 +28,10 @@
 //! later placements of the plan neither use nor evict them again (Q54).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
-use ronin_structs::{AllocMetric, Allocation, Job, TaskGroup};
+use ronin_structs::{AllocMetric, Allocation, Job, Node, TaskGroup};
 
 use crate::distinct::{Planned, Proposed};
 use crate::feasible::escapes;
@@ -38,7 +39,7 @@ use crate::overlay::Overlay;
 use crate::plan::PlannedAlloc;
 use crate::random::Random;
 use crate::reconcile::Place;
-use crate::select::{Placement, Preemption, SchedulerParams, select_tracked};
+use crate::select::{Placement, Preemption, SchedulerParams, candidates, select_tracked};
 use crate::view::ClusterView;
 
 /// What placing gave.
@@ -80,6 +81,7 @@ pub fn place_all<V: ClusterView>(
     };
     let mut planned = Planned::default();
     let base = view.base();
+    let mut nodes = candidates(base, job);
     let by_id: HashMap<&str, &Allocation> = base
         .allocs_by_job(&job.namespace, &job.id)
         .map(|a| (a.id.as_str(), a.as_ref()))
@@ -106,6 +108,7 @@ pub fn place_all<V: ClusterView>(
         let mut metric = AllocMetric::default();
         let picked = pick(
             view,
+            &mut nodes,
             job,
             group,
             &planned,
@@ -158,8 +161,9 @@ pub fn place_all<V: ClusterView>(
 /// One placement: the previous node first for sticky disks, then every
 /// node (whose metric and classes are kept).
 #[allow(clippy::too_many_arguments)]
-fn pick<V: ClusterView>(
-    view: &Overlay<'_, V>,
+fn pick<'v, V: ClusterView>(
+    view: &Overlay<'v, V>,
+    nodes: &mut [&'v Arc<Node>],
     job: &Job,
     group: &TaskGroup,
     planned: &Planned<'_>,
@@ -175,7 +179,8 @@ fn pick<V: ClusterView>(
     let penalized = previous.filter(|_| reschedule);
     if let Some(node) = pin {
         return select_tracked(
-            &view.only(node),
+            view,
+            view.base().node(node).as_mut_slice(),
             job,
             group,
             planned,
@@ -194,7 +199,8 @@ fn pick<V: ClusterView>(
             ..*params
         };
         let found = select_tracked(
-            &view.only(&prev.node_id),
+            view,
+            view.base().node(&prev.node_id).as_mut_slice(),
             job,
             group,
             planned,
@@ -211,6 +217,6 @@ fn pick<V: ClusterView>(
         seen.clear();
     }
     select_tracked(
-        view, job, group, planned, penalized, params, rng, metric, seen,
+        view, nodes, job, group, planned, penalized, params, rng, metric, seen,
     )
 }

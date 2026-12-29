@@ -107,7 +107,7 @@ is empty: no scenario needs a deviation, and none is pending Q1.
 | `spread-preloaded` | 1 | 5 | nodes exact | at parity |
 | `sysbatch` | 1 | 5 | nodes exact | at parity |
 | `system-mixed` | 1 | 5 | nodes exact | at parity |
-| `equal-nodes` | 1 | 200 | χ², α = 0.01 | at parity, p = 0.84 (provisional: 200 runs) |
+| `equal-nodes` | 1 | 200 | χ², α = 0.01 | at parity, p = 0.76 (provisional: 200 runs) |
 | `spread-algorithm` | 1 | 200 | χ², α = 0.01 | at parity, p = 0.62 (provisional: 200 runs) |
 | `reschedule` | – | – | – | open: needs a capture sequence for failed allocations |
 

@@ -1,8 +1,8 @@
 //! Picking a node for one allocation (public scheduling, affinity and
 //! scheduler configuration docs).
 //!
-//! The nodes are shuffled with the injected randomness, then checked in
-//! that order: feasibility ([`crate::feasible`]), resources
+//! The nodes are drawn with the injected randomness ([`draw`]) and checked
+//! in that order: feasibility ([`crate::feasible`]), resources
 //! ([`crate::fit`]), ports and devices. A node that is feasible but runs
 //! out of something counts as exhausted, by dimension and node class.
 //! Nodes that fit are scored ([`crate::score`]) until the node limit is
@@ -60,7 +60,7 @@ use crate::filters::{in_datacenters, in_pool};
 use crate::fit::fit;
 use crate::interp::resolve;
 use crate::preempt::{Cost, cost, victims};
-use crate::random::{Random, shuffle};
+use crate::random::{Random, draw};
 use crate::score::{Algorithm, ScoreInput, Scores, score};
 use crate::view::ClusterView;
 use crate::{devices, ports};
@@ -237,6 +237,7 @@ pub fn select<V: ClusterView, H: BuildHasher>(
     }
     select_tracked(
         view,
+        &mut candidates(view, job),
         job,
         group,
         &in_plan,
@@ -248,11 +249,21 @@ pub fn select<V: ClusterView, H: BuildHasher>(
     )
 }
 
-/// [`select`], also adding the computed classes it checked to
-/// `eligibility` (a class stays eligible once a node of it passed).
+/// The nodes in the job's pool and datacenters.
+pub fn candidates<'v, V: ClusterView>(view: &'v V, job: &Job) -> Vec<&'v Arc<Node>> {
+    let datacenters = job.datacenters.as_deref().unwrap_or(&[]);
+    view.nodes()
+        .filter(|n| in_pool(job, n) && in_datacenters(datacenters, &n.datacenter))
+        .collect()
+}
+
+/// [`select`] among `nodes`, whose order it changes and need not be random;
+/// also adds the computed classes it checked to `eligibility` (a class stays
+/// eligible once a node of it passed).
 #[allow(clippy::too_many_arguments)]
 pub fn select_tracked<V: ClusterView>(
     view: &V,
+    nodes: &mut [&Arc<Node>],
     job: &Job,
     group: &TaskGroup,
     planned: &Planned<'_>,
@@ -262,9 +273,7 @@ pub fn select_tracked<V: ClusterView>(
     metric: &mut AllocMetric,
     eligibility: &mut IndexMap<String, bool>,
 ) -> Option<Placement> {
-    let mut nodes: Vec<&Arc<Node>> = view.nodes().collect();
-    shuffle(rng, &mut nodes);
-    let limit = node_limit(job, group, params, &nodes);
+    let limit = node_limit(job, group, params, nodes.len());
     let ranking = Ranking {
         view,
         job,
@@ -283,10 +292,13 @@ pub fn select_tracked<V: ClusterView>(
     // Feasible nodes that ran out of something, with what the plan holds
     // there: the candidates for preemption.
     let mut exhausted: Vec<(&Arc<Node>, Usage)> = Vec::new();
-    for node in nodes {
+    for at in 0..nodes.len() {
         if ranked.len() >= limit {
             break;
         }
+        let Some(node) = draw(rng, nodes, at) else {
+            break;
+        };
         if feasible.check(node).is_err() {
             continue;
         }
@@ -527,13 +539,8 @@ impl<'a> Spreads<'a> {
     }
 }
 
-/// How many fitting nodes to score (see the module docs).
-fn node_limit(
-    job: &Job,
-    group: &TaskGroup,
-    params: &SchedulerParams,
-    nodes: &[&Arc<Node>],
-) -> usize {
+/// How many fitting nodes to score of `candidates` (see the module docs).
+fn node_limit(job: &Job, group: &TaskGroup, params: &SchedulerParams, candidates: usize) -> usize {
     let preferences = job.affinities.as_ref().is_some_and(|a| !a.is_empty())
         || job.spreads.as_ref().is_some_and(|s| !s.is_empty())
         || group.affinities.as_ref().is_some_and(|a| !a.is_empty())
@@ -546,13 +553,8 @@ fn node_limit(
     let base = if BATCH_TYPES.contains(&job.r#type.as_str()) {
         2
     } else {
-        let datacenters = job.datacenters.as_deref().unwrap_or(&[]);
-        let in_scope = nodes
-            .iter()
-            .filter(|n| in_pool(job, n) && in_datacenters(datacenters, &n.datacenter))
-            .count();
         // ceil(log2(n)) for n >= 2; at least two.
-        let log2 = usize::try_from(in_scope.saturating_sub(1).bit_width()).unwrap_or(usize::MAX);
+        let log2 = usize::try_from(candidates.saturating_sub(1).bit_width()).unwrap_or(usize::MAX);
         log2.max(2)
     };
     if preferences {
