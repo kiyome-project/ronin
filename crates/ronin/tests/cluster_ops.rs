@@ -701,8 +701,8 @@ async fn a_halted_follower_that_comes_to_lead_gives_way() {
     // before the election: then a try says nothing.
     for n in 1..=2 {
         let gave_way = gave_way().await;
-        println!("try {n}: {gave_way}");
-        if gave_way {
+        println!("try {n}: {gave_way:?}");
+        if gave_way.is_ok() {
             return;
         }
     }
@@ -710,9 +710,9 @@ async fn a_halted_follower_that_comes_to_lead_gives_way() {
 }
 
 /// Halts a follower with a request in flight, and has the leader hand over to
-/// it; whether the hand-over went through and its Raft ended while the request
-/// was still open.
-async fn gave_way() -> bool {
+/// it; an error unless the hand-over went through and its Raft ended while the
+/// request was still open.
+async fn gave_way() -> Result<(), String> {
     let (_dirs, mut agents) = three().await;
     let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
     let path = format!(
@@ -752,13 +752,13 @@ async fn gave_way() -> bool {
     let r = transfer.await.unwrap();
     // The target may end its Raft before it answers the old leader.
     let transferred = status(&r) == 200 || (status(&r) == 500 && body(&r) == "raft stopped");
-    println!("ended in time: {in_time}, transferred: {transferred}, {r}");
     formed(&agents.iter().collect::<Vec<_>>(), 15).await;
     let ended = tokio::time::timeout(Duration::from_secs(15), ended).await;
     assert_eq!(ended.expect("the halted agent ends").unwrap(), 1);
     query.abort();
     stop_all(agents).await;
-    in_time && transferred
+    let why = format!("ended in time: {in_time}, transferred: {transferred}, {r}");
+    (in_time && transferred).then_some(()).ok_or(why)
 }
 
 // req: RFT-004 (transfer-leadership to a follower answers `Noop: false`
