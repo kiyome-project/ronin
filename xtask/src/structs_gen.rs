@@ -40,6 +40,16 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
         "    pub auth_token: String,\n",
         "    pub auth_token: crate::secret::Secret,\n",
     ),
+    (
+        "NodeSpecificRequest",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
+        "NodeSpecificRequest",
+        "    pub secret_id: String,\n",
+        "    pub secret_id: crate::secret::Secret,\n",
+    ),
     ("JobDiff", OBJECTS, OBJECT_TEXTS),
     ("TaskGroupDiff", OBJECTS, OBJECT_TEXTS),
     ("TaskDiff", OBJECTS, OBJECT_TEXTS),
@@ -61,7 +71,8 @@ pub fn override_fields(mut source: String, fields: &[(&str, &str, &str)]) -> Res
             .find(&head)
             .with_context(|| format!("structs-gen override: no struct {ty}"))?;
         let body = source.get(start..).unwrap_or_default();
-        let end = start + body.find("\n}\n").unwrap_or(body.len());
+        // With the newline of the last field.
+        let end = start + body.find("\n}\n").map_or(body.len(), |end| end + 1);
         let block = source.get(start..end).unwrap_or_default();
         let Some(at) = block.find(from) else {
             bail!("structs-gen override: {ty} has no field {:?}", from.trim());
@@ -118,11 +129,14 @@ mod tests {
     fn an_override_replaces_its_field_in_its_struct_only() {
         let out = override_fields(
             SOURCE.into(),
-            &[("B", "    pub x: u8,\n", "    pub x: X,\n")],
+            &[
+                ("B", "    pub x: u8,\n", "    pub x: X,\n"),
+                ("B", "    pub y: u8,\n", "    pub y: Y,\n"),
+            ],
         );
         assert_eq!(
             out.unwrap(),
-            SOURCE.replacen("pub x: u8,\n    pub y", "pub x: X,\n    pub y", 1)
+            SOURCE.replace("pub x: u8,\n    pub y: u8", "pub x: X,\n    pub y: Y")
         );
         let missing = |ty, from| {
             override_fields(SOURCE.into(), &[(ty, from, "")])

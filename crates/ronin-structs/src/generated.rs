@@ -6130,7 +6130,7 @@ pub struct NodeSpecificRequest {
     pub allow_stale: bool,
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `Filter`, Go type `string`.
     #[serde(rename = "Filter")]
     pub filter: String,
@@ -6166,7 +6166,7 @@ pub struct NodeSpecificRequest {
     pub reverse: bool,
     /// Wire key `SecretID`, Go type `string`.
     #[serde(rename = "SecretID")]
-    pub secret_id: String,
+    pub secret_id: crate::secret::Secret,
 }
 
 impl Serialize for NodeSpecificRequest {
