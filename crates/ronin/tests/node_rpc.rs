@@ -12,7 +12,7 @@ use ronin::agent::{Agent, Ports};
 use ronin_cli::AgentArgs;
 use ronin_rpc::{RAFT_BYTE, SESSION_BYTE, STREAM_BYTE, decode, encode, pool_config};
 use ronin_structs::{
-    DriverInfo, NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
+    NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
     NodeUpdateResponse, NodeUpdateStatusRequest,
 };
 use serde::Serialize;
@@ -27,7 +27,7 @@ mod own_process;
 mod recorded;
 
 use own_process::stderr_of;
-use recorded::{SECRET, data, recorded, registration};
+use recorded::{SECRET, data, job, recorded, registration, runs_jobs};
 
 /// How long a test waits for an answer.
 const WAIT: Duration = Duration::from_secs(20);
@@ -254,14 +254,7 @@ async fn a_drained_node_stays_drained() {
 #[tokio::test]
 async fn a_waiting_job_is_placed_on_a_new_node() {
     let agent = start(Ports::ephemeral()).await.unwrap();
-    let job = json!({"Job": {
-        "ID": "j", "Name": "j", "Type": "service", "Datacenters": ["dc1"],
-        "TaskGroups": [{"Name": "g", "Tasks": [{
-            "Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/true"},
-            "Resources": {"CPU": 1, "MemoryMB": 10},
-        }]}],
-    }});
-    let taken = http(&agent, "PUT", "/v1/jobs", &job.to_string()).await;
+    let taken = http(&agent, "PUT", "/v1/jobs", &job()).await;
     assert!(taken.starts_with("HTTP/1.1 200 "), "{taken}");
     let until = async |path: &str, done: fn(&Value) -> bool| {
         tokio::time::timeout(WAIT, async {
@@ -279,16 +272,7 @@ async fn a_waiting_job_is_placed_on_a_new_node() {
     .await;
     let mut req = registration().await;
     let node = req.node.as_mut().unwrap();
-    let driver = DriverInfo {
-        detected: true,
-        healthy: true,
-        ..DriverInfo::default()
-    };
-    node.drivers = Some(
-        [("raw_exec".to_owned(), Some(driver))]
-            .into_iter()
-            .collect(),
-    );
+    runs_jobs(node);
     let path = format!("/v1/node/{}/allocations", node.id);
     let beat = heartbeat(&node.id);
     let client = Client::new(agent.rpc_addr());
@@ -400,26 +384,10 @@ async fn show_everything() {
     let mut req = registration().await;
     let node = req.node.as_mut().unwrap();
     node.status = "ready".into();
-    let driver = DriverInfo {
-        detected: true,
-        healthy: true,
-        ..DriverInfo::default()
-    };
-    node.drivers = Some(
-        [("raw_exec".to_owned(), Some(driver))]
-            .into_iter()
-            .collect(),
-    );
+    runs_jobs(node);
     let id = node.id.clone();
     let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
-    let job = json!({"Job": {
-        "ID": "j", "Name": "j", "Type": "service", "Datacenters": ["dc1"],
-        "TaskGroups": [{"Name": "g", "Tasks": [{
-            "Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/true"},
-            "Resources": {"CPU": 1, "MemoryMB": 10},
-        }]}],
-    }});
-    http(&agent, "PUT", "/v1/jobs", &job.to_string()).await;
+    http(&agent, "PUT", "/v1/jobs", &job()).await;
     let mut read = NodeSpecificRequest {
         region: "global".into(),
         node_id: id.clone(),

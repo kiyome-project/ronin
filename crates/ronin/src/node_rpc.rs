@@ -1,7 +1,8 @@
 //! What a client calls for its node (WIRE-001; `docs/protocol/rpc.md` §4):
 //! the leader answers, a follower passes the call on to it once
-//! ([`METHOD_NODE`](ronin_rpc::METHOD_NODE)). The read of a node's allocations
-//! is answered by any server that knows the node, if its client allows it.
+//! ([`METHOD_NODE`](ronin_rpc::METHOD_NODE)). A read of a node's allocations
+//! waits on the server that was asked, which asks the leader only what is
+//! answered at once.
 //!
 //! A request carries the node's secret, so no error quotes one. The texts are
 //! provisional, but for [`ERR_PERMISSION`]: no recording shows a registration
@@ -13,9 +14,9 @@ use std::time::Duration;
 
 use kiyome_rpc::{Body, Reply};
 use ronin_gossip::ServerTags;
-use ronin_http::Api;
 use ronin_http::blocking::{DEFAULT_WAIT, jittered};
 use ronin_http::job_routes::ERR_NO_LEADER;
+use ronin_http::{Api, Forwarder as _};
 use ronin_rpc::{
     METHOD_GET_CLIENT_ALLOCS, METHOD_REGISTER, METHOD_UPDATE_STATUS, encode, unknown_method,
 };
@@ -28,7 +29,7 @@ use ronin_server::nodes::{
 };
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
-use ronin_state::{Snapshot, State, Table, WatchKey, WatchSet};
+use ronin_state::{State, Table, WatchKey, WatchSet};
 use ronin_structs::secret::Secret;
 use ronin_structs::{
     Node, NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
@@ -79,7 +80,7 @@ impl NodeRpc {
         }
         let forwarder = self.forwarder.as_ref().filter(|_| !passed_on);
         if let Some(forwarder) = forwarder
-            && let Some(answer) = forwarder.node(method, body, false).await?
+            && let Some(answer) = forwarder.node(method, body).await?
         {
             return Ok(answer);
         }
@@ -92,11 +93,14 @@ impl NodeRpc {
 
     /// Answers `Node.GetClientAllocs`: the allocations of a client's node, once
     /// one of them changed after the index that the client has seen, or its wait
-    /// is over. `held` is the request that a follower passed it on in.
+    /// is over. `held` is the request that a follower asked with: that one is
+    /// answered at once.
     ///
-    /// This server answers if the client allows it (`AllowStale`) and it knows
-    /// the node with its secret. Else the leader does: a follower that is behind
-    /// lacks a new node, and a refusal makes a client register again.
+    /// A read waits here, on this server's state, and nowhere else. The leader is
+    /// asked what this server cannot say: an answer that may not be stale, and
+    /// whether a node exists that is not here, or not with this secret. A
+    /// follower that is behind may lack it, and a client stops what an answer
+    /// lacks and registers again when it is refused.
     ///
     /// Drop the future when the caller goes away. While it waits it holds neither
     /// the request nor a state.
@@ -109,111 +113,147 @@ impl NodeRpc {
             blocking(|| decode(&body))?
         };
         self.in_region(&req.region)?;
-        let (id, seen) = (req.node_id.as_str(), req.min_query_index);
-        let mut secret = None;
-        if req.allow_stale && held.is_none() {
-            secret = self.secret(&req);
+        if held.is_some() {
+            return Ok(self.as_leader(&req)?);
         }
-        let leads = secret.is_none();
-        if leads {
-            let forwarder = self.forwarder.as_ref().filter(|_| held.is_none());
-            if let Some(forwarder) = forwarder {
-                let answer = forwarder.node(METHOD_GET_CLIENT_ALLOCS, &body, seen > 0);
-                if let Some(answer) = answer.await? {
-                    return Ok(answer);
+        let (stale, seen) = (req.allow_stale, req.min_query_index);
+        let leader = self.forwarder.as_ref().and_then(|f| f.leader());
+        if !stale && leader.is_none() {
+            self.leader()?;
+        }
+        let question = |secret: &Secret| NodeSpecificRequest {
+            node_id: req.node_id.clone(),
+            secret_id: secret.clone(),
+            min_query_index: seen,
+            ..NodeSpecificRequest::default()
+        };
+        let mut known_here = None;
+        if stale || seen > 0 {
+            known_here = secret(&self.api.reader().snapshot(), &req);
+        }
+        let asked = known_here.is_none();
+        let node = if let Some(secret) = known_here {
+            question(&secret)
+        } else {
+            let auth = Some(&req.auth_token).filter(|t| **t != req.secret_id);
+            let mut there = None;
+            for token in [Some(&req.secret_id), auth].into_iter().flatten() {
+                let node = question(token);
+                match self.ask(&node).await {
+                    Ok(answer) if seen == 0 => return Ok(answer),
+                    Ok(_) => {
+                        there = Some(node);
+                        break;
+                    }
+                    Err(e) if e == ERR_PERMISSION => {}
+                    Err(e) => return Err(e.into()),
                 }
             }
-            self.leader()?;
-            secret = self.secret(&req);
-        }
-        let secret = secret.ok_or(ERR_PERMISSION)?;
+            there.ok_or(ERR_PERMISSION)?
+        };
         // 0 and less stand for the default.
         let wait = u64::try_from(req.max_query_time).ok().filter(|n| *n > 0);
         let wait = wait.map_or(DEFAULT_WAIT, Duration::from_nanos);
-        let id = id.to_owned();
-        drop((req, body, held));
+        drop((req, body));
+        Ok(self.allocs_after(&node, asked, stale, wait).await?)
+    }
 
-        let state = self.allocs_after(&id, &secret, seen, wait).await?;
-        if leads {
-            self.leader()?;
+    /// The answer to the question `node` once there is news for its client, or
+    /// after `wait` and its jitter. `asked`: the leader has just said that it
+    /// knows the node, which is not here yet. `any_server`: the answer may be stale.
+    async fn allocs_after(
+        &self,
+        node: &NodeSpecificRequest,
+        mut asked: bool,
+        any_server: bool,
+        wait: Duration,
+    ) -> Result<Vec<u8>, String> {
+        let reader = self.api.reader();
+        let mut set = WatchSet::new();
+        set.key(&WatchKey::AllocsByNode(node.node_id.clone()));
+        set.key(&WatchKey::Node(node.node_id.clone()));
+        let mut deadline = self.api.clock.sleep(jittered(&self.api, wait));
+        let (mut before, mut waited) = (None, false);
+        let state = loop {
+            let state = reader.snapshot();
+            let index = state.index();
+            match look(&state, node, &mut before) {
+                Look::News => break Some(state),
+                Look::Gone if !asked => {
+                    drop(state);
+                    // It may have been registered again.
+                    match self.ask(node).await {
+                        Err(e) if e == ERR_PERMISSION => return self.told(None, node),
+                        known => drop(known?),
+                    }
+                }
+                Look::Gone | Look::Nothing => drop(state),
+            }
+            (asked, waited) = (false, true);
+            tokio::select! {
+                () = reader.watch(&set, index) => {}
+                () = &mut deadline => break None,
+            }
+        };
+        let state = state.unwrap_or_else(|| reader.snapshot());
+        // What a client is told of an old state, it stops.
+        let here = state.index() >= node.min_query_index
+            && known(&state, &node.node_id, &node.secret_id).is_ok();
+        if any_server && here || self.leader().is_ok() {
+            return self.told(Some(&state), node);
         }
-        // Purged meanwhile: no allocations, as recorded; its next call is refused.
-        let known = known(&state, &id, &secret).is_ok();
-        let allocs = state.allocs_by_node(&id).filter(|_| known);
+        drop(state);
+        match self.ask(node).await {
+            Err(e) if e == ERR_PERMISSION && waited => self.told(None, node),
+            answer => answer,
+        }
+    }
+
+    /// What the leader answers to the question `node`, at once.
+    async fn ask(&self, node: &NodeSpecificRequest) -> Result<Vec<u8>, String> {
+        if let Some(forwarder) = &self.forwarder {
+            let body = encode(node)?;
+            let answer = forwarder.node(METHOD_GET_CLIENT_ALLOCS, &body);
+            if let Some(answer) = answer.await? {
+                return Ok(answer);
+            }
+        }
+        self.as_leader(node)
+    }
+
+    /// [`Self::ask`] on the leader. One whose state is behind what the client has
+    /// seen has no answer.
+    fn as_leader(&self, node: &NodeSpecificRequest) -> Result<Vec<u8>, String> {
+        self.leader()?;
+        let state = self.api.reader().snapshot();
+        secret(&state, node).ok_or(ERR_PERMISSION)?;
+        if state.index() < node.min_query_index {
+            return Err(ERR_NO_LEADER.to_owned());
+        }
+        self.told(Some(&state), node)
+    }
+
+    /// The answer that `state` has; without one, that the node was purged: no
+    /// allocations, as recorded. The client's next call is refused.
+    fn told(&self, state: Option<&State>, node: &NodeSpecificRequest) -> Result<Vec<u8>, String> {
+        let allocs = state
+            .into_iter()
+            .flat_map(|s| s.allocs_by_node(&node.node_id));
+        let allocs = allocs.map(|a| (a.id.clone(), a.alloc_modify_index));
+        let allocs = Some(allocs.collect());
+        let now = self.api.reader().snapshot();
+        let state = state.unwrap_or(&now);
         let answer = NodeClientAllocsResponse {
-            allocs: Some(
-                allocs
-                    .map(|a| (a.id.clone(), a.alloc_modify_index))
-                    .collect(),
-            ),
+            allocs,
             // Never below what the client has seen, if this state has all of that.
-            index: allocs_index(&state).max(seen.min(state.index())),
+            index: allocs_index(state).max(node.min_query_index.min(state.index())),
             known_leader: self.api.known_leader(),
             last_contact: i64::try_from(self.api.cluster.last_contact().as_nanos())
                 .unwrap_or(i64::MAX),
             migrate_tokens: Some(<_>::default()),
             ..NodeClientAllocsResponse::default()
         };
-        Ok(encode(&answer)?)
-    }
-
-    /// That one of the two tokens in `req` that is the secret of its node.
-    fn secret(&self, req: &NodeSpecificRequest) -> Option<Secret> {
-        let state = self.api.reader().snapshot();
-        let mut tokens = [&req.secret_id, &req.auth_token].into_iter();
-        let own = tokens.find(|t| known(&state, &req.node_id, t).is_ok());
-        own.cloned()
-    }
-
-    /// The first state with news for a client of the node `id` that has `seen`
-    /// an index: another set of its allocations, one of them changed, a restore,
-    /// or the node gone. After `wait` and its jitter the state as it is then.
-    async fn allocs_after(
-        &self,
-        id: &str,
-        secret: &Secret,
-        seen: u64,
-        wait: Duration,
-    ) -> Result<Snapshot, String> {
-        let reader = self.api.reader();
-        let of_node = WatchKey::AllocsByNode(id.to_owned());
-        let mut set = WatchSet::new();
-        set.key(&of_node).key(&WatchKey::Node(id.to_owned()));
-        let mut deadline = self.api.clock.sleep(jittered(&self.api, wait));
-        let mut before = None;
-        loop {
-            let state = reader.snapshot();
-            let index = state.index();
-            // An older state than the client has seen may lack what it knows.
-            if index >= seen {
-                if known(&state, id, secret).is_err() {
-                    return Ok(state);
-                }
-                let modified = state.allocs_by_node(id).map(|a| a.modify_index);
-                let now = modified
-                    .fold((state.restored_at(), 0_usize, 0), |(at, count, last), m| {
-                        (at, count + 1, last.max(m))
-                    });
-                // Keys share buckets, so the key's index may be that of another:
-                // hence the look at the table's, and at what was there before.
-                let changed = state.key_index(&of_node) > seen && allocs_index(&state) > seen;
-                if seen == 0 || changed && before != Some(now) {
-                    return Ok(state);
-                }
-                before = Some(now);
-            }
-            drop(state);
-            tokio::select! {
-                () = reader.watch(&set, index) => {}
-                () = &mut deadline => break,
-            }
-        }
-        let state = reader.snapshot();
-        // A client that is shown an old state stops what it lacks.
-        if state.index() < seen {
-            self.leader()?;
-        }
-        Ok(state)
+        encode(&answer)
     }
 
     /// This server's leader while it leads and has its majority.
@@ -378,6 +418,50 @@ impl NodeRpc {
     }
 }
 
+/// That one of the two tokens in `req` that is the secret of its node, as the
+/// state has it.
+fn secret(state: &State, req: &NodeSpecificRequest) -> Option<Secret> {
+    let mut tokens = [&req.secret_id, &req.auth_token].into_iter();
+    let node = tokens.find_map(|t| known(state, &req.node_id, t).ok());
+    node.map(|n| n.secret_id.clone())
+}
+
+/// What a state has for a read that waits.
+enum Look {
+    /// Another set of the node's allocations than the client has seen, one of
+    /// them changed, or a restore.
+    News,
+    /// The node is not here, or has another secret.
+    Gone,
+    Nothing,
+}
+
+/// What `state` has for the client that asks `node`. `before` is what the last
+/// look saw.
+fn look(state: &State, node: &NodeSpecificRequest, before: &mut Option<(u64, usize, u64)>) -> Look {
+    let (id, seen) = (&node.node_id, node.min_query_index);
+    // An older state than the client has seen may lack what it knows.
+    if state.index() < seen {
+        return Look::Nothing;
+    }
+    if known(state, id, &node.secret_id).is_err() {
+        return Look::Gone;
+    }
+    let modified = state.allocs_by_node(id).map(|a| a.modify_index);
+    let now = modified.fold((state.restored_at(), 0, 0), |(at, count, last), m| {
+        (at, count + 1, last.max(m))
+    });
+    // Keys share buckets, so the key's index may be that of another: hence the
+    // look at the table's, and at what was there before.
+    let of_node = WatchKey::AllocsByNode(id.clone());
+    let changed = state.key_index(&of_node) > seen && allocs_index(state) > seen;
+    let last = before.replace(now);
+    if seen == 0 || changed && last != Some(now) {
+        return Look::News;
+    }
+    Look::Nothing
+}
+
 /// The index of an answer about allocations: that of their table, as recorded,
 /// also for a node without any; 1 if none was ever written. After a restore, its
 /// index at least: the table's may be from long before.
@@ -421,7 +505,7 @@ pub(crate) mod tests {
     const LEADER: &str = "127.0.0.1:4647";
     const ID: &str = "00000000-0000-4000-8000-000000000001";
     /// Made up; no text may have it.
-    const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
+    pub(crate) const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
 
     /// What the leader serves, over a log of its own.
     pub(crate) fn leading() -> NodeRpc {
@@ -1008,6 +1092,25 @@ pub(crate) mod tests {
             change(&mut txn);
             txn.commit();
         }
+
+        /// The node has the allocation `id`, written at `index`.
+        pub(crate) fn has_alloc(&self, id: &str, index: u64) {
+            self.at(index, |txn| txn.upsert_alloc(alloc(id, ID, index)));
+        }
+
+        /// The node goes.
+        pub(crate) fn purge(&self, index: u64) {
+            self.at(index, |txn| {
+                txn.delete_node(ID).unwrap();
+            });
+        }
+
+        /// The node of [`request`] comes.
+        pub(crate) fn register(&self, index: u64) {
+            self.at(index, |txn| {
+                txn.upsert_node(Node::clone(request().node.as_ref().unwrap()));
+            });
+        }
     }
 
     impl Log for Kept {
@@ -1023,9 +1126,7 @@ pub(crate) mod tests {
     /// A server that leads, and has the node of [`request`] since index 5.
     pub(crate) fn reading() -> (NodeRpc, Arc<Kept>, FakeClock) {
         let kept = Arc::new(Kept::default());
-        kept.at(5, |txn| {
-            txn.upsert_node(Node::clone(request().node.as_ref().unwrap()));
-        });
+        kept.register(5);
         let clock = FakeClock::default();
         let mut rpc = leading();
         rpc.api.log = Arc::clone(&kept) as Arc<dyn Log>;
@@ -1319,19 +1420,14 @@ pub(crate) mod tests {
     // a client stops what an answer lacks. A purge from before that is none)
     #[tokio::test]
     async fn an_old_state_is_not_told() {
-        let node = |txn: &mut Txn<'_>| {
-            txn.upsert_node(Node::clone(request().node.as_ref().unwrap()));
-        };
         let (rpc, kept, clock) = reading();
         let mut call = pin!(allocs(&rpc, read(20)));
         assert_eq!(now(&mut call).await, None);
         kept.at(8, |txn| txn.upsert_alloc(alloc("a", ID, 8)));
         assert_eq!(now(&mut call).await, None);
-        kept.at(9, |txn| {
-            txn.delete_node(ID).unwrap();
-        });
+        kept.purge(9);
         assert_eq!(now(&mut call).await, None, "purged before");
-        kept.at(10, node);
+        kept.register(10);
         // The table's index is lower than what the client has seen.
         kept.at(21, |_| {});
         assert_eq!(now(&mut call).await, None);
@@ -1400,17 +1496,13 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_waiting_read_holds_no_request() {
         let (rpc, _, clock) = reading();
-        let room = Arc::new(Semaphore::new(2));
-        let charged = |bytes| {
-            let mut body = Body::new(bytes);
-            body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
-            body
-        };
-        let (body, held) = (charged(encode(&read(1)).unwrap()), charged(Vec::new()));
+        let room = Arc::new(Semaphore::new(1));
+        let mut body = Body::new(encode(&read(1)).unwrap());
+        body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
         {
-            let mut call = pin!(rpc.client_allocs(body, Some(held)));
+            let mut call = pin!(rpc.client_allocs(body, None));
             assert!(now(&mut call).await.is_none());
-            assert_eq!(room.available_permits(), 2);
+            assert_eq!(room.available_permits(), 1);
             assert_eq!(clock.pending_sleepers(), 1);
         }
         let watches = rpc.api.reader().watch_registrations();

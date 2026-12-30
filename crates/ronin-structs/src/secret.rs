@@ -3,6 +3,7 @@
 //! of the `String` that the schema names.
 
 use std::fmt;
+use std::sync::Arc;
 
 use kiyome_gotypes::GoZero;
 use serde::{Deserialize, Serialize};
@@ -11,10 +12,10 @@ use crate::Node;
 
 /// A string that no `Debug` text shows, and whose comparison takes as long for
 /// a near miss as for a match. It still serializes in clear: the Raft log and
-/// a snapshot need it.
+/// a snapshot need it. Clones share the text: thousands of reads wait with one.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Secret(String);
+pub struct Secret(Arc<str>);
 
 impl Secret {
     /// Whether there is none.
@@ -26,7 +27,7 @@ impl Secret {
 
 impl From<&str> for Secret {
     fn from(s: &str) -> Self {
-        Self(s.to_owned())
+        Self(s.into())
     }
 }
 

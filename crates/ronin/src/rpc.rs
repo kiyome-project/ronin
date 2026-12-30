@@ -74,11 +74,11 @@ const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 /// server's routes once they are built, [`METHOD_ELECT`], which starts an
 /// election on this server's Raft `log`, [`METHOD_REGISTER`],
 /// [`METHOD_UPDATE_STATUS`] and [`METHOD_GET_CLIENT_ALLOCS`], which a client
-/// calls for its node, and [`METHOD_NODE`], with which a follower passes it on, [`METHOD_ARCHIVE`] and
-/// [`METHOD_STAGE`], with which servers hand each other the archives of
-/// restores, [`METHOD_RESTORE`] and [`METHOD_INDEX`], what a follower needs of
-/// its leader for a restore and a save (raft restore plan Q6, Q8), and
-/// [`METHOD_BOOTSTRAP`], which a server asks before it starts a group.
+/// calls for its node, and [`METHOD_NODE`], with which a follower passes it on,
+/// [`METHOD_ARCHIVE`] and [`METHOD_STAGE`], with which servers hand each other
+/// the archives of restores, [`METHOD_RESTORE`] and [`METHOD_INDEX`], what a
+/// follower needs of its leader for a restore and a save (raft restore plan Q6,
+/// Q8), and [`METHOD_BOOTSTRAP`], which a server asks before it starts a group.
 #[derive(Debug, Clone)]
 pub(crate) struct Methods {
     pub(crate) http: Arc<OnceLock<Local>>,
@@ -348,14 +348,8 @@ impl PoolForwarder {
     }
 
     /// What the leader answers to `method`, which a client called for its node;
-    /// `None` when this server leads or no leader is known. One that `waits` takes
-    /// no stream from the others.
-    pub(crate) async fn node(
-        &self,
-        method: &str,
-        body: &[u8],
-        waits: bool,
-    ) -> Result<Option<Vec<u8>>, String> {
+    /// `None` when this server leads or no leader is known.
+    pub(crate) async fn node(&self, method: &str, body: &[u8]) -> Result<Option<Vec<u8>>, String> {
         let Some((leader, addr)) = self.target() else {
             return Ok(None);
         };
@@ -365,14 +359,9 @@ impl PoolForwarder {
             method: method.to_owned(),
             body: body.to_vec(),
         })?;
-        let pool = if waits {
-            &self.blocking_pool
-        } else {
-            &*self.pool
-        };
         tokio::select! {
             biased;
-            answer = pool.call(&addr, METHOD_NODE, &request) => {
+            answer = self.pool.call(&addr, METHOD_NODE, &request) => {
                 answer.map(Some).map_err(node_error)
             }
             () = self.given_up(leader) => Err(ERR_LEADERSHIP_LOST.to_owned()),
@@ -493,12 +482,15 @@ pub(crate) mod tests {
     use kiyome_raft::openraft::raft::AppendEntriesRequest;
     use kiyome_raft::openraft::{BasicNode, Vote};
     use kiyome_rpc::{PoolConfig, serve_session};
+    use kiyome_testkit::FakeClock;
     use ronin_http::forward::LEADER_WAIT;
-    use ronin_http::{AgentInfo, Api};
+    use ronin_http::{AgentInfo, Api, ClusterStatus};
     use ronin_rpc::{SESSION_BYTE, STREAM_BYTE, session_config};
+    use ronin_server::Leader;
     use ronin_server::log::Log;
     use ronin_server::raft::{RpcLimits, serve_rpc, serve_rpc_with};
     use ronin_structs::{NodeClientAllocsResponse, NodeSpecificRequest};
+    use std::pin::{Pin, pin};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -1709,135 +1701,222 @@ pub(crate) mod tests {
         forwarder.log.shutdown().await;
     }
 
-    // req: WIRE-001, WIRE-004 (cancel-safety: a read that waits ends with its
-    // caller, on the server that was asked and on the leader that a follower
-    // passed it on to; the charge of its request goes too)
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_waiting_read_ends_with_its_caller() {
-        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
-        let stop = CancellationToken::new();
-        let mut servers = Vec::new();
-        for (node, dir) in (NODE..).zip(&dirs) {
+    /// A server with a state of its own, which only the test writes.
+    struct Alone {
+        log: Arc<RaftLog>,
+        addr: String,
+        methods: Methods,
+        kept: Arc<node_rpc::Kept>,
+        clock: FakeClock,
+        cluster: Arc<dyn ClusterStatus>,
+    }
+
+    impl Alone {
+        /// How many calls run here: each holds the cluster's status.
+        fn calls(&self) -> usize {
+            Arc::strong_count(&self.cluster) - 2
+        }
+
+        /// What a client is told that has seen `seen`.
+        async fn read(&self, seen: u64, allow_stale: bool) -> Result<(u64, Vec<String>), String> {
+            self.ask(&NodeSpecificRequest {
+                allow_stale,
+                ..node_rpc::read(seen)
+            })
+            .await
+        }
+
+        async fn ask(&self, req: &NodeSpecificRequest) -> Result<(u64, Vec<String>), String> {
+            let body = Body::new(encode(req).unwrap());
+            let method = METHOD_GET_CLIENT_ALLOCS.to_owned();
+            let answer = self.methods.call_charged(method, body, PEER);
+            let answer = tokio::time::timeout(WAIT, answer).await.unwrap();
+            let answer: NodeClientAllocsResponse = decode(&answer.map_err(|e| e.text)?).unwrap();
+            Ok((answer.index, answer.allocs.unwrap().into_keys().collect()))
+        }
+    }
+
+    /// A leader and its follower, both with the node of [`node_rpc::request`].
+    /// They end with the test's runtime.
+    async fn leader_and_follower(dirs: &[tempfile::TempDir; 2]) -> [Alone; 2] {
+        let one = async |node: u64, dir: &tempfile::TempDir| {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap().to_string();
             let log = test_log(dir.path(), (node, addr.clone(), node == NODE)).await;
-            let nodes = NodeRpc {
-                forwarder: Some(Arc::new(forwarder(&log))),
-                ..node_rpc::reading().0
-            };
-            // A call holds it as long as it runs.
-            let calls = Arc::clone(&nodes.api.cluster);
-            let calls = move || Arc::strong_count(&calls) - 2;
-            let methods = node_methods(Some(&log), nodes);
-            let served = serve_rpc(listener, &log, methods.clone(), stop.clone());
-            servers.push((log, addr, served, methods, calls));
-        }
-        let (leader, leads_at, _, _, at_leader) = servers.first().unwrap();
-        let (follower, follows_at, _, methods, at_follower) = servers.last().unwrap();
-        let learner = BasicNode::new(follows_at);
-        leader.raft().add_learner(2, learner, true).await.unwrap();
-        let mut follows = follower.raft().metrics();
+            let (nodes, kept, clock) = node_rpc::reading();
+            if node != NODE {
+                nodes.api.leader.as_ref().unwrap().with(Leader::revoke);
+            }
+            let cluster = Arc::clone(&nodes.api.cluster);
+            let forwarder = Some(Arc::new(forwarder(&log)));
+            let methods = node_methods(Some(&log), NodeRpc { forwarder, ..nodes });
+            let stop = CancellationToken::new();
+            drop(serve_rpc(listener, &log, methods.clone(), stop));
+            Alone {
+                log,
+                addr,
+                methods,
+                kept,
+                clock,
+                cluster,
+            }
+        };
+        let servers = [one(NODE, &dirs[0]).await, one(NODE + 1, &dirs[1]).await];
+        let [leader, follower] = &servers;
+        let learner = BasicNode::new(&follower.addr);
+        let added = leader.log.raft().add_learner(NODE + 1, learner, true);
+        added.await.unwrap();
+        let mut follows = follower.log.raft().metrics();
         let known = follows.wait_for(|m| m.current_leader == Some(NODE));
         known.await.unwrap();
+        servers
+    }
+
+    /// Whether `call` still waits after a while.
+    async fn waits<T>(call: &mut Pin<&mut impl Future<Output = T>>) -> bool {
+        let while_ = Duration::from_millis(100);
+        tokio::time::timeout(while_, call).await.is_err()
+    }
+
+    // req: WIRE-001, WIRE-004 (a read waits on the server that was asked and
+    // nowhere else, holding nothing of its request, and ends with its caller)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_waiting_read_ends_with_its_caller() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
         let running = |want| async move {
             let come = tokio::time::timeout(WAIT, async {
-                while (at_follower(), at_leader()) != want {
+                while (follower.calls(), leader.calls()) != want {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             });
             let come = come.await.is_ok();
-            assert!(come, "{:?}, not {want:?}", (at_follower(), at_leader()));
+            let got = (follower.calls(), leader.calls());
+            assert!(come, "{got:?}, not {want:?}");
         };
         let request = |allow_stale| {
             let req = NodeSpecificRequest {
                 allow_stale,
-                ..node_rpc::read(1)
+                ..node_rpc::read(5)
             };
             encode(&req).unwrap()
         };
         for (asked, stale, want) in [
-            (follows_at, false, (1, 1)),
-            (follows_at, true, (1, 0)),
-            (leads_at, false, (0, 1)),
+            (follower, false, (1, 0)),
+            (follower, true, (1, 0)),
+            (leader, false, (0, 1)),
         ] {
+            let room = Arc::new(Semaphore::new(1));
+            let mut body = Body::new(request(stale));
+            body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
+            let method = METHOD_GET_CLIENT_ALLOCS.to_owned();
+            {
+                let mut call = pin!(asked.methods.call_charged(method, body, PEER));
+                assert!(waits(&mut call).await);
+                assert_eq!(room.available_permits(), 1, "{stale}");
+            }
+
             let (pool, body) = (Pool::new(TokioNet, pool_config(WAIT * 2)), request(stale));
             tokio::select! {
-                r = pool.call(asked, METHOD_GET_CLIENT_ALLOCS, &body) => panic!("{r:?}"),
+                r = pool.call(&asked.addr, METHOD_GET_CLIENT_ALLOCS, &body) => panic!("{r:?}"),
                 () = running(want) => {}
             }
             running((0, 0)).await;
         }
-        let room = Arc::new(Semaphore::new(1));
-        let mut body = Body::new(request(false));
-        body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
-        let method = METHOD_GET_CLIENT_ALLOCS.to_owned();
-        let waits = running((1, 1));
-        let free = tokio::select! {
-            _ = methods.call_charged(method, body, PEER) => panic!("it waits"),
-            free = async { waits.await; room.available_permits() } => free,
-        };
-        assert_eq!(free, 0);
-        running((0, 0)).await;
-        assert_eq!(room.available_permits(), 1);
-        for (log, ..) in servers.iter().rev() {
-            log.shutdown().await;
-        }
-        stop.cancel();
-        for (_, _, served, ..) in servers {
-            served.await.unwrap();
+        for server in [follower, leader] {
+            server.log.shutdown().await;
         }
     }
 
-    // req: WIRE-001, WIRE-004 (reads that wait at the leader take no stream from
-    // what does not wait: a registration, and a client's first read)
+    // req: WIRE-001, WIRE-004 (what may not be stale waits for the news here,
+    // and is the leader's, which can have more; so it is at the end of the wait.
+    // A leader that is behind what the client has seen has no answer)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_waiting_read_holds_up_no_other_call() {
+    async fn a_followers_strict_read_has_the_leaders_news() {
         let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
-        let (asks, mut asked) = unbounded_channel();
-        tokio::spawn(fake(listener, Fake(None, asks)));
-        let mut forwarder = followed(&dirs, addr).await;
-        let one = |streams| {
-            let cfg = PoolConfig {
-                max_streams: streams,
-                ..pool_config(WAIT * 2)
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        let mut call = pin!(follower.read(5, false));
+        assert!(waits(&mut call).await);
+        leader.kept.has_alloc("a", 8);
+        leader.kept.has_alloc("b", 9);
+        assert!(waits(&mut call).await, "no news here yet");
+        follower.kept.has_alloc("a", 8);
+        let both = vec!["a".to_owned(), "b".to_owned()];
+        assert_eq!(call.await, Ok((9, both)));
+
+        let mut call = pin!(follower.read(9, false));
+        assert!(waits(&mut call).await);
+        leader.kept.has_alloc("c", 10);
+        follower.clock.advance(Duration::from_mins(6));
+        assert_eq!(call.await.unwrap().0, 10);
+
+        let mut call = pin!(follower.read(30, false));
+        assert!(waits(&mut call).await);
+        follower.kept.has_alloc("a", 31);
+        assert_eq!(call.await, Err(ERR_NO_LEADER.to_owned()));
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
+    // req: WIRE-001, WIRE-004 (a follower that lacks the node, from the first or
+    // after a purge, asks the leader: it may only be behind. Then it waits until
+    // it has the node, or tells what the leader has when the time is over)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_follower_that_lacks_the_node_asks_the_leader() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        for server in [leader, follower] {
+            server.kept.has_alloc("a", 8);
+        }
+        // Purged and registered again, which the follower has not seen yet.
+        let mut open = pin!(follower.read(8, true));
+        assert!(waits(&mut open).await);
+        follower.kept.purge(9);
+        assert!(waits(&mut open).await, "it is there again");
+        // The same for one that comes only now.
+        let mut late = pin!(follower.read(8, true));
+        assert!(waits(&mut late).await);
+        for (secret, token) in [("other", node_rpc::SECRET), (node_rpc::SECRET, "other")] {
+            let req = NodeSpecificRequest {
+                secret_id: secret.into(),
+                auth_token: token.into(),
+                ..node_rpc::read(0)
             };
-            Pool::new(TokioNet, cfg)
-        };
-        forwarder.pool = Arc::new(one(2));
-        forwarder.blocking_pool = one(1);
-        let log = Arc::clone(&forwarder.log);
-        let nodes = NodeRpc {
-            forwarder: Some(Arc::new(forwarder)),
-            ..node_rpc::leading()
-        };
-        let methods = node_methods(Some(&log), nodes);
-        // The first two are not known here, though they may be answered here.
-        let read = |seen| encode(&node_rpc::read(seen)).unwrap();
-        let mut calls = Vec::new();
-        for (method, body, sent) in [
-            (METHOD_GET_CLIENT_ALLOCS, read(5), true),
-            (METHOD_GET_CLIENT_ALLOCS, read(5), false),
-            (METHOD_GET_CLIENT_ALLOCS, read(0), true),
-            (METHOD_REGISTER, registration(), true),
-        ] {
-            let methods = methods.clone();
-            let call = async move { methods.call(method.into(), body, PEER).await };
-            calls.push(tokio::spawn(call));
-            if sent {
-                let got = tokio::time::timeout(WAIT, asked.recv()).await;
-                assert_eq!(got.expect("sent").unwrap(), METHOD_NODE);
-            } else {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                assert!(asked.is_empty(), "it waits for the stream");
+            assert_eq!(follower.ask(&req).await.unwrap().0, 8, "the leader's");
+        }
+        follower.kept.register(10);
+        follower.kept.has_alloc("b", 11);
+        let both = vec!["a".to_owned(), "b".to_owned()];
+        assert_eq!(open.await, Ok((11, both.clone())));
+        assert_eq!(late.await, Ok((11, both)));
+
+        // It never comes here: the leader's answer.
+        let mut open = pin!(follower.read(8, true));
+        follower.kept.purge(12);
+        assert!(waits(&mut open).await);
+        follower.clock.advance(Duration::from_mins(6));
+        assert_eq!(open.await, Ok((8, vec!["a".to_owned()])));
+
+        // Purged on both: the open one ends, the next is refused.
+        follower.kept.register(13);
+        let mut open = pin!(follower.read(13, true));
+        let mut strict = pin!(follower.read(13, false));
+        assert!(waits(&mut open).await && waits(&mut strict).await);
+        leader.kept.purge(14);
+        follower.clock.advance(Duration::from_mins(6));
+        assert_eq!(strict.await, Ok((13, Vec::new())), "only the leader knows");
+        follower.kept.purge(14);
+        assert_eq!(open.await, Ok((13, Vec::new())));
+        for stale in [false, true] {
+            for seen in [0, 13] {
+                let refused = follower.read(seen, stale).await;
+                assert_eq!(refused, Err("Permission denied".to_owned()));
             }
         }
-        for call in calls {
-            assert!(!call.is_finished());
-            call.abort();
+        for server in [follower, leader] {
+            server.log.shutdown().await;
         }
-        log.shutdown().await;
     }
 
     // req: WIRE-004 (a call that waits for a leader that is gone is answered)
@@ -1851,23 +1930,15 @@ pub(crate) mod tests {
         let mut forwarder = followed(&dirs, addr).await;
         forwarder.leader_wait = Duration::from_millis(50);
         let forwarder = Arc::new(forwarder);
-        // A write, and a read that waits.
-        for (term, waits) in [(9, false), (11, true)] {
-            let call = tokio::spawn({
-                let forwarder = Arc::clone(&forwarder);
-                async move {
-                    forwarder
-                        .node(METHOD_REGISTER, &registration(), waits)
-                        .await
-                }
-            });
-            let sent = tokio::time::timeout(WAIT, asked.recv()).await;
-            assert_eq!(sent.expect("sent").unwrap(), METHOD_NODE);
-            follow(&forwarder, term, NODE + 2).await;
-            let answer = tokio::time::timeout(WAIT, call).await.expect("answered");
-            assert_eq!(answer.unwrap(), Err(ERR_LEADERSHIP_LOST.to_owned()));
-            follow(&forwarder, term + 1, NODE).await;
-        }
+        let call = tokio::spawn({
+            let forwarder = Arc::clone(&forwarder);
+            async move { forwarder.node(METHOD_REGISTER, &registration()).await }
+        });
+        let sent = tokio::time::timeout(WAIT, asked.recv()).await;
+        assert_eq!(sent.expect("sent").unwrap(), METHOD_NODE);
+        follow(&forwarder, 9, NODE + 2).await;
+        let answer = tokio::time::timeout(WAIT, call).await.expect("answered");
+        assert_eq!(answer.unwrap(), Err(ERR_LEADERSHIP_LOST.to_owned()));
         forwarder.log.shutdown().await;
     }
 

@@ -20,8 +20,8 @@ use ronin_gossip::raft_id;
 use ronin_rpc::{decode, encode, pool_config};
 use ronin_server::raft::TypeConfig;
 use ronin_structs::{
-    DriverInfo, NodeClientAllocsResponse, NodeRegisterRequest, NodeSpecificRequest,
-    NodeUpdateResponse, NodeUpdateStatusRequest,
+    NodeClientAllocsResponse, NodeRegisterRequest, NodeSpecificRequest, NodeUpdateResponse,
+    NodeUpdateStatusRequest,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -40,7 +40,7 @@ use agents::{
     register_body, request, status, stop_all, three, three_in, uuid_of, voters,
 };
 use pool::rng;
-use recorded::{SECRET, registration};
+use recorded::{SECRET, job, registration, runs_jobs};
 use support::{once_closed, own_ports};
 
 // req: RFT-004 (three servers with -bootstrap-expect=3 form one group)
@@ -536,6 +536,64 @@ async fn a_node_outlives_its_leader() {
     }
 }
 
+// req: WIRE-001, WIRE-004 (reads that wait at a follower hold up nothing there:
+// no registration, no heartbeat, and no long poll that goes on to the leader)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn waiting_reads_hold_up_nothing_at_a_follower() {
+    let mut req = registration().await;
+    req.node.as_mut().unwrap().status = "ready".into();
+    let id = req.node.as_ref().unwrap().id.clone();
+    let (_dirs, agents) = three().await;
+    let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
+    let at = &agents[follower(leader)];
+    let seen = register_node(at, &req).await.unwrap().index;
+    let addr = at.rpc_addr().to_string();
+    let read = |allow_stale| {
+        let req = NodeSpecificRequest {
+            node_id: id.clone(),
+            secret_id: SECRET.into(),
+            min_query_index: seen,
+            allow_stale,
+            ..NodeSpecificRequest::default()
+        };
+        encode(&req).unwrap()
+    };
+    // More than one session holds.
+    let pools = [(); 2].map(|()| Pool::new(TokioNet, pool_config(Duration::from_mins(1))));
+    let pools = pools.map(std::sync::Arc::new);
+    let mut reads = tokio::task::JoinSet::new();
+    for n in 0..300 {
+        let (pool, addr) = (pools[n % 2].clone(), addr.clone());
+        let body = read(n % 10 == 0);
+        reads.spawn(async move { pool.call(&addr, "Node.GetClientAllocs", &body).await });
+    }
+    let open = tokio::time::timeout(Duration::from_secs(1), reads.join_next()).await;
+    assert!(open.is_err(), "they wait: {open:?}");
+
+    let others = async {
+        req.node.as_mut().unwrap().name = "another".into();
+        register_node(at, &req).await.unwrap();
+        let beat = NodeUpdateStatusRequest {
+            node_id: id.clone(),
+            auth_token: SECRET.into(),
+            status: "ready".into(),
+            ..NodeUpdateStatusRequest::default()
+        };
+        let beat = call::<NodeUpdateResponse>(at, "Node.UpdateStatus", &beat).await;
+        beat.unwrap();
+        let polled = "/v1/nodes?index=100000&wait=100ms";
+        assert_eq!(json_at(at, polled).await[0]["Name"], "another");
+    };
+    tokio::select! {
+        read = reads.join_next() => panic!("they wait: {read:?}"),
+        others = tokio::time::timeout(Duration::from_secs(10), others) => {
+            others.expect("nothing is held up");
+        }
+    }
+    reads.shutdown().await;
+    stop_all(agents).await;
+}
+
 // req: WIRE-001, WIRE-004 (every server tells a client that allows it of a new
 // allocation from its own state; what may not be stale comes from the leader,
 // also through a follower. When the leader crashes, a read that waits at a
@@ -545,16 +603,7 @@ async fn every_server_tells_a_client_of_its_allocations() {
     let mut req = registration().await;
     let client = req.node.as_mut().unwrap();
     client.status = "ready".into();
-    let driver = DriverInfo {
-        detected: true,
-        healthy: true,
-        ..DriverInfo::default()
-    };
-    client.drivers = Some(
-        [("raw_exec".to_owned(), Some(driver))]
-            .into_iter()
-            .collect(),
-    );
+    runs_jobs(client);
     let read = |seen, allow_stale| NodeSpecificRequest {
         region: "global".into(),
         node_id: req.node.as_ref().unwrap().id.clone(),
@@ -574,17 +623,9 @@ async fn every_server_tells_a_client_of_its_allocations() {
     let none = told(&agents[through], read(0, true)).await.unwrap();
     assert_eq!(none.allocs, Some(<_>::default()));
 
-    let job = serde_json::json!({"Job": {
-        "ID": "j", "Name": "j", "Type": "service", "Datacenters": ["dc1"],
-        "TaskGroups": [{"Name": "g", "Tasks": [{
-            "Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/true"},
-            "Resources": {"CPU": 1, "MemoryMB": 10},
-        }]}],
-    }});
-    let job = job.to_string();
     let ((), strict, first, second, third) = tokio::join!(
         async {
-            let r = request(agents[leader].http_addr, "PUT", "/v1/jobs", &job).await;
+            let r = request(agents[leader].http_addr, "PUT", "/v1/jobs", &job()).await;
             assert_eq!(status(&r), 200, "{r}");
         },
         told(&agents[through], read(none.index, false)),

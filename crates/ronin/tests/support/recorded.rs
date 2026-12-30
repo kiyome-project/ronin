@@ -1,7 +1,7 @@
 //! A recorded connection of a Nomad 2.0.7 client, and the registration in it.
 
 use ronin_rpc::decode;
-use ronin_structs::NodeRegisterRequest;
+use ronin_structs::{DriverInfo, Node, NodeRegisterRequest};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
 /// One direction of the recorded connection.
@@ -43,3 +43,29 @@ pub async fn registration() -> NodeRegisterRequest {
 
 /// Made up; no answer may have it.
 pub const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
+
+/// Gives `node` the driver of [`job`].
+pub fn runs_jobs(node: &mut Node) {
+    let driver = DriverInfo {
+        detected: true,
+        healthy: true,
+        ..DriverInfo::default()
+    };
+    node.drivers = Some(
+        [("raw_exec".to_owned(), Some(driver))]
+            .into_iter()
+            .collect(),
+    );
+}
+
+/// The body of the registration of a job with one allocation.
+pub fn job() -> String {
+    let job = serde_json::json!({"Job": {
+        "ID": "j", "Name": "j", "Type": "service", "Datacenters": ["dc1"],
+        "TaskGroups": [{"Name": "g", "Tasks": [{
+            "Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/true"},
+            "Resources": {"CPU": 1, "MemoryMB": 10},
+        }]}],
+    }});
+    job.to_string()
+}

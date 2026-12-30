@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # One Nomad 2.0.7 server and one client that reaches it only through the
 # recording proxy, sourced by capture.sh and devenv/scripts/client-interop.sh.
+# The latter also puts ronin in the server's place: one behind the proxy, or
+# three (codec-server, -2, -3) that the client reaches without it.
 # Needs ROOT (the repository) and RAW (where egress-probe.txt goes).
 #
 # RULE (fixtures/README.md, "Network isolation"): every container here sits
