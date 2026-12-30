@@ -191,6 +191,17 @@ async fn a_recorded_client_registers_its_node() {
     agent.stop().await.unwrap();
 }
 
+/// The heartbeat of the node `id`, which is `ready`.
+fn heartbeat(id: &str) -> NodeUpdateStatusRequest {
+    NodeUpdateStatusRequest {
+        region: "global".into(),
+        node_id: id.into(),
+        auth_token: SECRET.into(),
+        status: "ready".into(),
+        ..NodeUpdateStatusRequest::default()
+    }
+}
+
 // req: WIRE-001, SEC-004 (a client's heartbeats: `ready` after its registration
 // is written at once, a further one not, and without its secret it is refused)
 #[tokio::test]
@@ -200,13 +211,7 @@ async fn a_heartbeat_makes_a_node_ready() {
     let req = registration().await;
     let id = req.node.as_ref().unwrap().id.clone();
     let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
-    let mut beat = NodeUpdateStatusRequest {
-        region: "global".into(),
-        node_id: id.clone(),
-        auth_token: SECRET.into(),
-        status: "ready".into(),
-        ..NodeUpdateStatusRequest::default()
-    };
+    let mut beat = heartbeat(&id);
     let method = "Node.UpdateStatus";
     let ready: NodeUpdateResponse = client.call(method, &beat).await.unwrap();
     let same: NodeUpdateResponse = client.call(method, &beat).await.unwrap();
@@ -243,7 +248,8 @@ async fn a_drained_node_stays_drained() {
     agent.stop().await.unwrap();
 }
 
-// req: WIRE-001 (a job that waits for a node gets the one that registers)
+// req: WIRE-001 (a job that waits for a node gets the one that registers, once
+// its heartbeat says that it is `ready`)
 #[tokio::test]
 async fn a_waiting_job_is_placed_on_a_new_node() {
     let agent = start(Ports::ephemeral()).await.unwrap();
@@ -272,7 +278,6 @@ async fn a_waiting_job_is_placed_on_a_new_node() {
     .await;
     let mut req = registration().await;
     let node = req.node.as_mut().unwrap();
-    node.status = "ready".into();
     let driver = DriverInfo {
         detected: true,
         healthy: true,
@@ -284,10 +289,11 @@ async fn a_waiting_job_is_placed_on_a_new_node() {
             .collect(),
     );
     let path = format!("/v1/node/{}/allocations", node.id);
-    let _: NodeUpdateResponse = Client::new(agent.rpc_addr())
-        .call("Node.Register", &req)
-        .await
-        .unwrap();
+    let beat = heartbeat(&node.id);
+    let client = Client::new(agent.rpc_addr());
+    let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    assert_eq!(json_at(&agent, &path).await, json!([]));
+    let _: NodeUpdateResponse = client.call("Node.UpdateStatus", &beat).await.unwrap();
     until(&path, |allocs| !allocs.as_array().unwrap().is_empty()).await;
     agent.stop().await.unwrap();
 }
