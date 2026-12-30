@@ -305,13 +305,17 @@ fn long_poll(req: &HttpRequest) -> bool {
     req.method == "GET" && has_index(&req.path_and_query)
 }
 
+/// Whether nobody listened: only a dial ends so, and nothing was sent.
+fn refused_dial(e: &CallError) -> bool {
+    matches!(e, CallError::Io(e) if e.kind() == ErrorKind::ConnectionRefused)
+}
+
 /// What a client is told when its node's call to the leader ends with `e`.
 fn node_error(e: CallError) -> String {
-    match e {
-        // Only a dial ends so: nothing was sent.
-        CallError::Io(e) if e.kind() == ErrorKind::ConnectionRefused => ERR_NO_LEADER.to_owned(),
-        e => forward_error(e),
+    if refused_dial(&e) {
+        return ERR_NO_LEADER.to_owned();
     }
+    forward_error(e)
 }
 
 /// Forwards requests to the leader of this server's Raft over the RPC
@@ -435,10 +439,7 @@ impl Forwarder for PoolForwarder {
                     false,
                 )),
                 Err(CallError::Remote(why)) => Err(why),
-                // Only a dial ends so: nothing was sent.
-                Err(CallError::Io(e)) if e.kind() == ErrorKind::ConnectionRefused => {
-                    Err(ERR_NO_LEADER.into())
-                }
+                Err(e) if refused_dial(&e) => Err(ERR_NO_LEADER.into()),
                 Err(_) => Err(ERR_LEADERSHIP_LOST.into()),
             }
         })
