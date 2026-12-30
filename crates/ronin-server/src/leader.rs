@@ -298,27 +298,13 @@ impl Leader {
         self.revoke();
         self.broker.set_enabled(true);
         self.blocked.set_enabled(true);
-        self.heartbeats.set_enabled(true);
         self.drainer.set_enabled(true);
         self.periodic.set_enabled(true);
         self.gc.set_enabled(true);
         self.deployments.set_enabled(true);
         self.established_at = state.index();
         self.generation += 1;
-        for node in state.nodes() {
-            match node.status.as_str() {
-                NODE_READY | NODE_INITIALIZING => self.heartbeats.await_failover(&node.id),
-                NODE_DISCONNECTED => {
-                    let lost_after = match missed_heartbeat(state, &node.id) {
-                        MissedHeartbeat::Disconnected { lost_after } => lost_after,
-                        MissedHeartbeat::Down => Duration::ZERO,
-                    };
-                    self.heartbeats
-                        .await_failover_disconnected(&node.id, lost_after);
-                }
-                _ => {}
-            }
-        }
+        self.watch_nodes(state);
         let mut evals: Vec<&Arc<Evaluation>> = state
             .evals()
             .filter(|e| e.status == EVAL_PENDING || e.status == EVAL_BLOCKED)
@@ -334,6 +320,34 @@ impl Leader {
         self.deployments.update(state);
         self.locks.reset(state, self.clock.monotonic());
         self.follow_scheduler_config(state);
+    }
+
+    /// Starts the heartbeat timers over from the committed `state`: each node
+    /// that is not down has the time that an election gives it. An expiry that
+    /// is not proposed yet is no longer due.
+    pub fn watch_nodes(&mut self, state: &State) {
+        self.heartbeats.set_enabled(false);
+        self.heartbeats.set_enabled(true);
+        for node in state.nodes() {
+            match node.status.as_str() {
+                NODE_READY | NODE_INITIALIZING => self.heartbeats.await_failover(&node.id),
+                NODE_DISCONNECTED => {
+                    let lost_after = match missed_heartbeat(state, &node.id) {
+                        MissedHeartbeat::Disconnected { lost_after } => lost_after,
+                        MissedHeartbeat::Down => Duration::ZERO,
+                    };
+                    self.heartbeats
+                        .await_failover_disconnected(&node.id, lost_after);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Lets no heartbeat timer run out until [`Leader::watch_nodes`] (see
+    /// [`Heartbeats::hold`]).
+    pub fn hold_heartbeats(&mut self) {
+        self.heartbeats.hold();
     }
 
     /// Stops leading: disables the broker, the tracker and the heartbeats,

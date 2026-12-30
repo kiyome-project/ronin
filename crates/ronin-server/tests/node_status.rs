@@ -5,10 +5,11 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // test-only
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use kiyome_core::Env;
+use kiyome_core::{Env, Supervisor};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::commit::{Applied, CommitError, Write, apply};
 use ronin_server::log::{LocalLog, Log};
@@ -626,7 +627,7 @@ async fn an_expiry_on_its_way_loses_the_nodes_that_heartbeat() {
     server.handle.with(Leader::tick);
     let outbox = server.handle.with(Leader::take_outbox);
     let entry = || expired(outbox.expired.clone());
-    let due = |write| server.handle.read(|l| l.still_due(write));
+    let due = |write| server.handle.still_due(write);
     assert_eq!(due(entry()), Some(entry()));
     server.handle.with(|l| l.node_heartbeat("heard"));
     assert_eq!(due(entry()), Some(missed("silent")));
@@ -636,4 +637,107 @@ async fn an_expiry_on_its_way_loses_the_nodes_that_heartbeat() {
         due(Write::ReconcileSummaries),
         Some(Write::ReconcileSummaries)
     );
+}
+
+/// `server` leads with its timers and writes its outbox; the flag says that its
+/// majority is lost.
+fn with_timers(server: &Leading, sup: &Supervisor) -> Arc<AtomicBool> {
+    let lost = Arc::new(AtomicBool::new(false));
+    let judged = Arc::clone(&lost);
+    server
+        .handle
+        .judge_majority(move || judged.load(Ordering::SeqCst));
+    let (handle, reader) = (server.handle.clone(), server.log.reader());
+    let leads = tokio::sync::watch::Sender::new(Some(1));
+    let (leadership, child) = (leads.subscribe(), sup.child("leader"));
+    drop(sup.spawn(move |stop| async move {
+        tokio::select! {
+            () = ronin_server::run(handle, reader, leadership, child) => {}
+            () = stop.cancelled() => drop(leads),
+        }
+    }));
+    server.run();
+    lost
+}
+
+/// Lets every task run until it waits.
+async fn settle() {
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+}
+
+// req: spec 05 §3 (a leader without its majority refuses heartbeats: no node goes
+// down meanwhile, however long it lasts, and after it each has the time that an
+// election gives it, a disconnected one at least its `lost_after`)
+#[tokio::test]
+async fn no_node_goes_down_while_the_majority_is_lost() {
+    let nodes = vec![node("n", "ready"), node("away", "disconnected")];
+    let jobs = vec![job("web", "service", 600)];
+    let allocs = vec![alloc("a", "web", "away", "unknown")];
+    let server = Leading::new(store(nodes, jobs, allocs));
+    let sup = Supervisor::new("test");
+    let lost = with_timers(&server, &sup);
+    settle().await;
+    let status = || {
+        let state = server.state();
+        ["n", "away"].map(|id| state.node(id).unwrap().status.clone())
+    };
+    let after = async |secs| {
+        server.clock.advance(Duration::from_secs(secs));
+        settle().await;
+        status()
+    };
+    assert_eq!(after(299).await, ["ready", "disconnected"]);
+    lost.store(true, Ordering::SeqCst);
+    assert_eq!(after(10).await, ["ready", "disconnected"]);
+    assert_eq!(after(3600).await, ["ready", "disconnected"]);
+    server.handle.majority_back();
+    lost.store(false, Ordering::SeqCst);
+    settle().await;
+    assert_eq!(after(299).await, ["ready", "disconnected"]);
+    assert_eq!(after(2).await, ["down", "disconnected"]);
+    assert_eq!(after(298).await, ["down", "disconnected"]);
+    assert_eq!(after(2).await, ["down", "down"]);
+}
+
+// req: spec 05 §3 (a majority that was lost and is back between two looks: the
+// time of a node that could not be heard starts over)
+#[tokio::test]
+async fn a_short_loss_starts_the_timers_over() {
+    let server = Leading::new(store(vec![node("n", "ready")], vec![], vec![]));
+    let sup = Supervisor::new("test");
+    let _lost = with_timers(&server, &sup);
+    settle().await;
+    server.clock.advance(Duration::from_secs(299));
+    server.handle.majority_back();
+    settle().await;
+    server.clock.advance(Duration::from_secs(299));
+    settle().await;
+    assert_eq!(server.state().node("n").unwrap().status, "ready");
+}
+
+// req: spec 05 §3 (an expiry from before the loss that is not proposed yet: it is
+// dropped while the majority is lost, and also once it is back)
+#[tokio::test]
+async fn an_expiry_is_not_proposed_without_a_majority() {
+    let server = Leading::new(store(vec![node("n", "ready")], vec![], vec![]));
+    let lost = Arc::new(AtomicBool::new(false));
+    let judged = Arc::clone(&lost);
+    server
+        .handle
+        .judge_majority(move || judged.load(Ordering::SeqCst));
+    server.clock.advance(Duration::from_mins(5));
+    server.handle.with(Leader::tick);
+    let due = |write| server.handle.still_due(write);
+    assert_eq!(due(missed("n")), Some(missed("n")));
+    lost.store(true, Ordering::SeqCst);
+    assert_eq!(due(missed("n")), None);
+    let other = Write::ReconcileSummaries;
+    assert_eq!(due(other.clone()), Some(other));
+    server.handle.majority_back();
+    lost.store(false, Ordering::SeqCst);
+    assert_eq!(due(missed("n")), None, "the timers have not started over");
+    server.handle.with(|l| l.watch_nodes(&server.state()));
+    assert!(!server.handle.read(|l| l.still_due(missed("n")).is_some()));
 }

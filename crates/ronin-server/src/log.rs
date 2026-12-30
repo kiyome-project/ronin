@@ -224,7 +224,7 @@ impl LocalLog {
             let current = self.handle.read(crate::Leader::generation) == generation;
             let writes = commit::writes_of(outbox, &*self.ids);
             for write in writes.into_iter().filter(|_| current) {
-                let Some(write) = self.handle.read(|l| l.still_due(write)) else {
+                let Some(write) = self.handle.still_due(write) else {
                     continue;
                 };
                 self.commit_locked(&mut store, write)

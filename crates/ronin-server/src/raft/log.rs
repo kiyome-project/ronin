@@ -808,6 +808,14 @@ impl Confirmed {
         let ago = Duration::from_millis(m.millis_since_quorum_ack?);
         now.checked_sub(ago).map(Self::At)
     }
+
+    /// Whether the majority it had is lost ([`QUORUM_LOST`]).
+    fn lost(self) -> bool {
+        match self {
+            Self::Alone => false,
+            Self::At(at) => at.elapsed() >= QUORUM_LOST,
+        }
+    }
 }
 
 /// One look of [`RaftLog::majority_lost`], `now`, at when a majority last
@@ -957,8 +965,11 @@ impl RaftLog {
         let halt = watch::Sender::new(None);
         let (confirm, confirmed) = watch::channel(None);
         let (metrics, log_halt) = (raft.metrics(), halt.clone());
-        let told = waiters.clone();
-        let follow = follow_leadership(metrics, last_log, lead, confirm, log_halt, told);
+        let (told, leader) = (waiters.clone(), deps.leader.clone());
+        let judged = confirmed.clone();
+        // Before a majority answers for the first time the timers are new.
+        leader.judge_majority(move || judged.borrow().is_some_and(Confirmed::lost));
+        let follow = follow_leadership(metrics, last_log, lead, confirm, log_halt, told, leader);
         tokio::spawn(follow);
         let log = Arc::new_cyclic(|this| Self {
             raft,
@@ -1250,7 +1261,7 @@ impl RaftLog {
             let current = self.deps.leader.read(Leader::generation) == generation;
             let writes = commit::writes_of(outbox, &*self.deps.ids);
             for write in writes.into_iter().filter(|_| current) {
-                let Some(write) = self.deps.leader.read(|l| l.still_due(write)) else {
+                let Some(write) = self.deps.leader.still_due(write) else {
                     continue;
                 };
                 let droppable = droppable(&write);
@@ -1597,7 +1608,8 @@ async fn next_answer<T: 'static>(asked: &mut JoinSet<T>) -> Option<(task::Id, Op
 /// its term with, so every earlier commit is applied, and `resumed`, the
 /// last entry in its log at the start; at `None` otherwise and once the Raft
 /// stops. It changes only when leadership does. Keeps
-/// `confirm` at what each report says of its majority. A Raft that stops on
+/// `confirm` at what each report says of its majority, and tells `leader` when
+/// one that was lost is back. A Raft that stops on
 /// an error or a panic halts the log with it (raft hardening plan Q1), and
 /// answers `waiters`.
 async fn follow_leadership(
@@ -1607,6 +1619,7 @@ async fn follow_leadership(
     confirm: watch::Sender<Option<Confirmed>>,
     log_halt: watch::Sender<Option<String>>,
     waiters: Waiters,
+    leader: LeaderHandle,
 ) {
     loop {
         let (leading, confirmed) = {
@@ -1617,6 +1630,10 @@ async fn follow_leadership(
             let leading = (m.state == ServerState::Leader && own).then_some(m.current_term);
             (leading, Confirmed::of(&m, Instant::now()))
         };
+        let was_lost = confirm.borrow().is_some_and(Confirmed::lost);
+        if was_lost && confirmed.is_some_and(|c| !c.lost()) {
+            leader.majority_back();
+        }
         // First: a server seen to lead is confirmed.
         confirm.send_replace(confirmed);
         lead.send_if_modified(|l| std::mem::replace(l, leading) != leading);
@@ -2071,9 +2088,55 @@ mod tests {
         let waiters = Waiters::default();
         let mut outcome = waiters.register().1;
         let told = waiters.clone();
-        follow_leadership(metrics, None, lead, confirm, log_halt.clone(), told).await;
+        let leader = lone_leader();
+        follow_leadership(metrics, None, lead, confirm, log_halt.clone(), told, leader).await;
         let halted = log_halt.borrow().clone();
         (*leadership.borrow(), halted, outcome.try_recv().ok())
+    }
+
+    fn lone_leader() -> LeaderHandle {
+        let clock = Arc::new(SystemClock::new());
+        let env = Env::new(
+            clock.clone(),
+            Arc::new(SeededRng::new(1)),
+            Arc::new(RandomIdGen),
+        );
+        LeaderHandle::new(Leader::new(LeaderConfig::default(), &env), clock)
+    }
+
+    // req: spec 05 §3, RFT-002 (a majority that was lost for as long as the
+    // heartbeats are refused starts their timers over when it is back; a shorter
+    // gap and the first answer after an election do not)
+    #[tokio::test]
+    async fn the_leader_is_told_that_its_majority_is_back() {
+        for (before, now, told) in [
+            (Some(2000), Some(0), true),
+            (Some(2000), Some(2000), false),
+            (Some(1000), Some(0), false),
+            (None, Some(0), false),
+            (Some(2000), None, false),
+        ] {
+            let report = |ago| RaftMetrics {
+                millis_since_quorum_ack: ago,
+                ..RaftMetrics::new_initial(1)
+            };
+            let leader = lone_leader();
+            let was = Confirmed::of(&report(before), Instant::now());
+            let confirm = watch::Sender::new(was);
+            // Its sender is gone: one look, then the end.
+            let metrics = watch::channel(report(now)).1;
+            follow_leadership(
+                metrics,
+                None,
+                watch::Sender::new(None),
+                confirm,
+                watch::Sender::new(None),
+                Waiters::default(),
+                leader.clone(),
+            )
+            .await;
+            assert_eq!(leader.deaf(), told, "{before:?} {now:?}");
+        }
     }
 
     // req: RFT-002 (raft hardening Q1: metrics that end without an error are

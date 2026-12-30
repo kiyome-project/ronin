@@ -22,7 +22,9 @@
 //! million). So a task that finds it taken gives its runtime thread away while
 //! it waits ([`blocking`]): Raft needs one to send its heartbeats.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use kiyome_core::{Clock, Sleep, Supervisor};
@@ -33,6 +35,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::applier::{PlanResult, Ticket};
+use crate::commit::Write;
 use crate::eval_writes::EvalWrites;
 use crate::leader::Refused;
 use crate::plan_request::PlanRequest;
@@ -61,6 +64,20 @@ struct Inner {
     leader: Mutex<Leader>,
     clock: Arc<dyn Clock>,
     changed: Notify,
+    /// Whether the majority is lost; unset without a Raft, where none can be.
+    lost: OnceLock<Judge>,
+    /// The majority was lost and is back, and the heartbeat timers have not
+    /// started over yet.
+    back: AtomicBool,
+}
+
+/// Says whether this server leads without its majority.
+struct Judge(Box<dyn Fn() -> bool + Send + Sync>);
+
+impl fmt::Debug for Judge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Judge")
+    }
 }
 
 impl LeaderHandle {
@@ -72,6 +89,8 @@ impl LeaderHandle {
                 leader: Mutex::new(leader),
                 clock,
                 changed: Notify::new(),
+                lost: OnceLock::new(),
+                back: AtomicBool::new(false),
             }),
         }
     }
@@ -94,6 +113,34 @@ impl LeaderHandle {
             return leader;
         }
         blocking(|| leader.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Takes `lost`, which says whether the majority is lost. The first one
+    /// stays.
+    pub fn judge_majority(&self, lost: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.inner.lost.set(Judge(Box::new(lost)));
+    }
+
+    /// The majority was lost and is back: heartbeats were refused meanwhile, so
+    /// the timers start over. Call it before `lost` says so.
+    pub fn majority_back(&self) {
+        self.inner.back.store(true, Ordering::SeqCst);
+        self.inner.changed.notify_waiters();
+    }
+
+    /// Whether the heartbeat timers mean nothing: the majority is lost, or was
+    /// and they have not started over.
+    pub(crate) fn deaf(&self) -> bool {
+        let lost = self.inner.lost.get();
+        self.inner.back.load(Ordering::SeqCst) || lost.is_some_and(|Judge(lost)| lost())
+    }
+
+    /// [`Leader::still_due`]; an expiry is not while the majority is lost.
+    #[must_use]
+    pub fn still_due(&self, write: Write) -> Option<Write> {
+        let leader = self.lock();
+        let expiry = matches!(write, Write::NodesExpired { .. });
+        (!expiry || !self.deaf()).then(|| leader.still_due(write))?
     }
 
     /// Waits up to `timeout` for an evaluation of one of the `schedulers`
@@ -219,6 +266,14 @@ impl LeaderHandle {
             let notified = self.inner.changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
+            if self.inner.back.load(Ordering::SeqCst) {
+                blocking(|| {
+                    self.with(|l| {
+                        l.watch_nodes(&reader.snapshot());
+                        self.inner.back.store(false, Ordering::SeqCst);
+                    });
+                });
+            }
             if self.read(Leader::plans_ready) {
                 self.with(|l| l.apply_plans(&reader.snapshot()));
             }
@@ -233,6 +288,9 @@ impl LeaderHandle {
                 () = sleep => {
                     // To launch large jobs takes long.
                     let notices = blocking(|| self.with(|l| {
+                        if self.deaf() {
+                            l.hold_heartbeats();
+                        }
                         l.tick_with(&reader.snapshot());
                         l.take_notices()
                     }));
