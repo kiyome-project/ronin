@@ -4,3 +4,9 @@
 # A test that hangs fails after 10 minutes. The slowest one takes 36 s in a coverage build
 # (cluster_ops, 2026-12-29).
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# It fails on any warning of Raft. One says that an exchange between two servers took over 300 ms:
+# seen once, on ci's runner beside three other clusters (2026-12-30), so it runs alone.
+[[profile.default.overrides]]
+filter = 'binary_id(ronin::cluster_ops) and test(=a_healthy_cluster_shows_no_warning_of_raft)'
+threads-required = "num-test-threads"
