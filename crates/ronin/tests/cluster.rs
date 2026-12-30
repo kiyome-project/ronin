@@ -19,7 +19,8 @@ use ronin::agent::{Agent, Ports};
 use ronin_gossip::raft_id;
 use ronin_rpc::{decode, encode, pool_config};
 use ronin_server::raft::TypeConfig;
-use ronin_structs::{NodeRegisterRequest, NodeUpdateResponse};
+use ronin_structs::{NodeRegisterRequest, NodeUpdateResponse, NodeUpdateStatusRequest};
+use serde::Serialize;
 use uuid::Uuid;
 
 #[path = "support/cluster.rs"]
@@ -35,7 +36,7 @@ use agents::{
     register_body, request, status, stop_all, three, three_in, uuid_of, voters,
 };
 use pool::rng;
-use recorded::registration;
+use recorded::{SECRET, registration};
 use support::{once_closed, own_ports};
 
 // req: RFT-004 (three servers with -bootstrap-expect=3 form one group)
@@ -401,14 +402,23 @@ async fn a_leader_that_lost_its_majority_answers_as_leaderless() {
     stop_all(vec![back, lead]).await;
 }
 
-/// What the server `at` answers to `req`.
+/// What the server `at` answers to the registration `req`.
 async fn register_node(
     at: &Agent,
     req: &NodeRegisterRequest,
 ) -> Result<NodeUpdateResponse, String> {
+    call(at, "Node.Register", req).await
+}
+
+/// What the server `at` answers to `req`.
+async fn call(
+    at: &Agent,
+    method: &str,
+    req: &impl Serialize,
+) -> Result<NodeUpdateResponse, String> {
     let pool = Pool::new(TokioNet, pool_config(Duration::from_secs(20)));
     let addr = at.rpc_addr().to_string();
-    let answer = pool.call(&addr, "Node.Register", &encode(req)?).await;
+    let answer = pool.call(&addr, method, &encode(req)?).await;
     decode(&answer.map_err(|e| e.to_string())?)
 }
 
@@ -458,4 +468,66 @@ async fn a_node_registers_through_a_follower() {
     let texts = ["No cluster leader", "leadership lost while committing log"];
     assert!(texts.contains(&refused.as_str()), "{refused}");
     last.crash().await;
+}
+
+// req: WIRE-001, WIRE-005 (the leader crashes: a client that heartbeats through
+// a follower is told that there is none, then goes on with the new one; its
+// node is `ready` in every look at a living server, and is not written)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_outlives_its_leader() {
+    let mut req = registration().await;
+    let node = req.node.as_mut().unwrap();
+    node.status = "ready".into();
+    let beat = NodeUpdateStatusRequest {
+        region: "global".into(),
+        node_id: node.id.clone(),
+        auth_token: SECRET.into(),
+        status: "ready".into(),
+        ..NodeUpdateStatusRequest::default()
+    };
+    let path = format!("/v1/node/{}?stale", node.id);
+    let (_dirs, mut agents) = three().await;
+    let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
+    let written = register_node(&agents[leader], &req).await.unwrap().index;
+    for agent in &agents {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while json_at(agent, "/v1/nodes?stale").await == serde_json::json!([]) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the node is everywhere");
+    }
+    let lost = agents.remove(leader);
+    let lost_at = lost.rpc_addr().to_string();
+    let method = "Node.UpdateStatus";
+    let before = call(&agents[0], method, &beat).await.unwrap();
+    assert_eq!((before.index, &before.leader_rpc_addr), (0, &lost_at));
+    lost.crash().await;
+
+    // Three heartbeats at the new leader.
+    let mut after = 0;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while after < 3 {
+            match call(&agents[0], method, &beat).await {
+                Ok(answer) => {
+                    assert_eq!(answer.index, 0);
+                    assert_ne!(answer.leader_rpc_addr, lost_at);
+                    after += 1;
+                }
+                Err(why) => assert_eq!((why.as_str(), after), ("No cluster leader", 0)),
+            }
+            for agent in &agents {
+                let node = json_at(agent, &path).await;
+                let seen = (&node["Status"], &node["ModifyIndex"]);
+                assert_eq!(seen, (&"ready".into(), &written.into()));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("a new leader answers");
+    for agent in agents {
+        agent.crash().await;
+    }
 }

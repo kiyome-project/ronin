@@ -343,7 +343,13 @@ impl PoolForwarder {
         tokio::select! {
             biased;
             answer = self.pool.call(&addr, METHOD_NODE, &request) => {
-                answer.map(Some).map_err(forward_error)
+                answer.map(Some).map_err(|e| match e {
+                    // Only a dial ends so: nothing was sent.
+                    CallError::Io(e) if e.kind() == ErrorKind::ConnectionRefused => {
+                        ERR_NO_LEADER.to_owned()
+                    }
+                    e => forward_error(e),
+                })
             }
             () = self.given_up(leader) => Err(ERR_LEADERSHIP_LOST.to_owned()),
         }
