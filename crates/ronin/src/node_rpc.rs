@@ -140,7 +140,7 @@ impl NodeRpc {
         // Purged meanwhile: no allocations, as recorded; its next call is refused.
         let known = known(&state, &id, &secret).is_ok();
         let allocs = state.allocs_by_node(&id).filter(|_| known);
-        Ok(encode(&NodeClientAllocsResponse {
+        let answer = NodeClientAllocsResponse {
             allocs: Some(
                 allocs
                     .map(|a| (a.id.clone(), a.alloc_modify_index))
@@ -153,7 +153,8 @@ impl NodeRpc {
                 .unwrap_or(i64::MAX),
             migrate_tokens: Some(<_>::default()),
             ..NodeClientAllocsResponse::default()
-        })?)
+        };
+        Ok(encode(&answer)?)
     }
 
     /// That one of the two tokens in `req` that is the secret of its node.
@@ -403,7 +404,7 @@ pub(crate) mod tests {
     use indexmap::IndexMap;
     use kiyome_core::{Env, RandomIdGen, SystemClock, SystemRng};
     use kiyome_testkit::FakeClock;
-    use ronin_http::{AgentInfo, ClusterStatus, RaftServer, SelfOnly, StaticCluster};
+    use ronin_http::{AgentInfo, SelfOnly, StaticCluster};
     use ronin_rpc::METHOD_NODE;
     use ronin_server::commit::{CommitError, writes_of};
     use ronin_server::log::{LocalLog, Log};
@@ -1356,31 +1357,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// A follower that heard from its leader 3 ms ago, and knows none now.
-    #[derive(Debug)]
-    struct Behind;
-
-    impl ClusterStatus for Behind {
-        fn leader(&self) -> String {
-            String::new()
-        }
-
-        fn peers(&self) -> Vec<String> {
-            Vec::new()
-        }
-
-        fn servers(&self) -> Vec<RaftServer> {
-            Vec::new()
-        }
-
-        fn last_contact(&self) -> Duration {
-            Duration::from_millis(3)
-        }
-    }
-
     // req: WIRE-001, WIRE-004 (without `AllowStale` only a leader answers, at the
     // end of the wait too; with it any server, which says whether it knows a
-    // leader and how long ago it heard from it)
+    // leader)
     #[tokio::test]
     async fn a_read_that_is_not_stale_needs_a_leader() {
         let strict = |seen| NodeSpecificRequest {
@@ -1407,14 +1386,13 @@ pub(crate) mod tests {
         let passed_on = rpc.client_allocs(body, Some(Body::new(Vec::new())));
         assert_eq!(passed_on.await.unwrap_err().text, ERR_NO_LEADER);
 
-        let mut behind = rpc.clone();
-        behind.api.cluster = Arc::new(Behind);
+        let mut alone = rpc.clone();
+        alone.api.cluster = Arc::new(StaticCluster::default());
         let want = NodeClientAllocsResponse {
             known_leader: false,
-            last_contact: 3_000_000,
             ..told(8, &["a"])
         };
-        assert_eq!(allocs(&behind, read(1)).await, Ok(want));
+        assert_eq!(allocs(&alone, read(1)).await, Ok(want));
     }
 
     // req: WIRE-001 (thousands of clients wait at a time: a read that waits

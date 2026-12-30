@@ -595,8 +595,9 @@ async fn every_server_tells_a_client_of_its_allocations() {
     let strict = strict.unwrap();
     let allocs = strict.allocs.clone().unwrap();
     assert_eq!(allocs.len(), 1, "{strict:?}");
-    for told in [first, second, third] {
+    for (at, told) in [first, second, third].into_iter().enumerate() {
         let told = told.unwrap();
+        assert_eq!(told.last_contact == 0, at == leader, "{at}: {told:?}");
         assert_eq!((&told.allocs, told.index), (&strict.allocs, strict.index));
         assert!(told.known_leader);
     }

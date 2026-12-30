@@ -1740,13 +1740,13 @@ pub(crate) mod tests {
         let known = follows.wait_for(|m| m.current_leader == Some(NODE));
         known.await.unwrap();
         let running = |want| async move {
-            tokio::time::timeout(WAIT, async {
+            let come = tokio::time::timeout(WAIT, async {
                 while (at_follower(), at_leader()) != want {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
-            })
-            .await
-            .unwrap_or_else(|_| panic!("{:?}, not {want:?}", (at_follower(), at_leader())));
+            });
+            let come = come.await.is_ok();
+            assert!(come, "{:?}, not {want:?}", (at_follower(), at_leader()));
         };
         let request = |allow_stale| {
             let req = NodeSpecificRequest {
@@ -1756,26 +1756,23 @@ pub(crate) mod tests {
             encode(&req).unwrap()
         };
         for (stale, want) in [(false, (1, 1)), (true, (1, 0))] {
-            let (addr, body) = (follows_at.clone(), request(stale));
-            let call = tokio::spawn(async move {
-                let pool = Pool::new(TokioNet, pool_config(WAIT * 2));
-                pool.call(&addr, METHOD_GET_CLIENT_ALLOCS, &body).await
-            });
-            running(want).await;
-            call.abort();
+            let (pool, body) = (Pool::new(TokioNet, pool_config(WAIT * 2)), request(stale));
+            tokio::select! {
+                r = pool.call(follows_at, METHOD_GET_CLIENT_ALLOCS, &body) => panic!("{r:?}"),
+                () = running(want) => {}
+            }
             running((0, 0)).await;
         }
         let room = Arc::new(Semaphore::new(1));
         let mut body = Body::new(request(false));
         body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
-        let methods = methods.clone();
-        let call = tokio::spawn(async move {
-            let method = METHOD_GET_CLIENT_ALLOCS.to_owned();
-            methods.call_charged(method, body, PEER).await
-        });
-        running((1, 1)).await;
-        assert_eq!(room.available_permits(), 0);
-        call.abort();
+        let method = METHOD_GET_CLIENT_ALLOCS.to_owned();
+        let waits = running((1, 1));
+        let free = tokio::select! {
+            _ = methods.call_charged(method, body, PEER) => panic!("it waits"),
+            free = async { waits.await; room.available_permits() } => free,
+        };
+        assert_eq!(free, 0);
         running((0, 0)).await;
         assert_eq!(room.available_permits(), 1);
         for (log, ..) in servers.iter().rev() {
