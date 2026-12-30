@@ -1,0 +1,6 @@
+# cargo-nextest: `./dev test`, `./dev cov` and ci read this file.
+
+[profile.default]
+# A test that hangs fails after 10 minutes. The slowest one takes 36 s in a coverage build
+# (cluster_ops, 2026-12-29).
+slow-timeout = { period = "60s", terminate-after = 10 }
