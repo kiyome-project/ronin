@@ -1505,15 +1505,17 @@ pub(crate) mod tests {
         let log = lone_log(dir.path()).await;
         let ours = log.group().get();
         let methods = node_methods(Some(&log), node_rpc::leading());
-        let to = |leader, group| {
+        let request = |leader, group, body| {
             encode(&NodeRequest {
                 leader,
                 group,
                 method: METHOD_REGISTER.into(),
-                body: registration(),
+                body,
             })
             .unwrap()
         };
+        let to = |leader, group| request(leader, group, registration());
+        let passed = |body| request(NODE, ours, body);
         let call = async |methods: &Methods, method: &str, body: Vec<u8>| {
             let body = Body::new(body);
             let answer = methods.call_charged(method.into(), body, PEER).await;
@@ -1525,6 +1527,12 @@ pub(crate) mod tests {
         }
         let malformed = call(&methods, METHOD_NODE, registration()).await;
         assert_eq!(malformed.unwrap_err(), ERR_BAD_NODE_REQUEST);
+        // The body is bytes in the one and the request itself in the other.
+        let deep = [&b"\x81\xa1x"[..], &[0x91; 200], &[0xc0]].concat();
+        for (method, body) in [(METHOD_NODE, passed(deep.clone())), (METHOD_REGISTER, deep)] {
+            let refused = call(&methods, method, body).await;
+            assert_eq!(refused.unwrap_err(), "nesting deeper than 100 levels");
+        }
         for (method, body) in [
             (METHOD_NODE, to(NODE, ours)),
             (METHOD_NODE, to(NODE, None)),

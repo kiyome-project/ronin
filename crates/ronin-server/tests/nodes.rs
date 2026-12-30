@@ -8,13 +8,14 @@ use ronin_server::commit::{Applied, CommitError, Write, apply};
 use ronin_server::nodes::{
     ERR_KEYS, ERR_NAMES, ERR_NO_JSON, ERR_NO_SECRET, ERR_NODE_ID, ERR_NODE_SIZE, ERR_POOL_ALL,
     ERR_POOL_NAME, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_KEYS, MAX_NAME, MAX_NODES,
-    NodeRefused, check, computed_class, merge,
+    NodeRefused, check, computed_class, decode, merge,
 };
-use ronin_state::StateStore;
+use ronin_server::raft;
+use ronin_state::{StateExt as _, StateStore};
 use ronin_structs::go::{GoTime, Opaque};
 use ronin_structs::{
     ClientHostVolumeConfig, DrainMetadata, DrainStrategy, DriverInfo, Evaluation, Node, NodeDevice,
-    NodeDeviceResource, NodeEvent, NodeResources,
+    NodeDeviceResource, NodeEvent, NodeRegisterRequest, NodeResources,
 };
 
 const ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -302,6 +303,58 @@ fn a_node_over_a_limit_is_refused() {
         }),
         Err(ERR_NO_JSON)
     );
+}
+
+/// A node with `lists` lists inside each other in an attribute of a device.
+fn nested(lists: usize) -> Node {
+    let mut node_resources = devices("gpu", "a", true);
+    let value = (0..lists).fold(Opaque::Nil, |inner, _| Opaque::Array(vec![inner]));
+    let all = node_resources.iter_mut();
+    for device in all.flat_map(|r| r.devices.iter_mut().flatten()) {
+        device.attributes = Some(IndexMap::from([("a".into(), Some(value.clone()))]));
+    }
+    Node {
+        node_resources,
+        ..sent()
+    }
+}
+
+// req: WIRE-001, FSM-2, SNAP-001 (the deepest node that a server takes is
+// read again from its log entry, which holds it one level deeper than the
+// request, and from a snapshot: else the entry would halt every server)
+#[test]
+fn the_deepest_node_is_read_again() {
+    let request = |lists| {
+        let request = NodeRegisterRequest {
+            node: Some(Box::new(nested(lists))),
+            ..NodeRegisterRequest::default()
+        };
+        let request: NodeRegisterRequest = decode(&kiyome_codec::to_vec(&request).unwrap())?;
+        let node = request.node.unwrap();
+        check(&node).map(|()| node).map_err(|e| e.to_string())
+    };
+    // The request, its node, the resources, the devices, one, its attributes.
+    let too_deep = Err("nesting deeper than 100 levels".to_owned());
+    assert_eq!(request(100 - 6 + 1), too_deep);
+    let node = *request(100 - 6).unwrap();
+    let sent = register(node.clone());
+    let entry = raft::encode(&sent, NOW, None).unwrap();
+    let logged = raft::decode(&entry).expect("its entry is read again");
+    assert_eq!(logged, Some(sent));
+
+    let mut store = StateStore::new();
+    write(&mut store, logged.unwrap(), NOW).unwrap();
+    let state = store.snapshot();
+    let mut saved = Vec::new();
+    state.write_raft_snapshot(&mut saved).unwrap();
+    for read in [StateStore::decode_accepted, StateStore::decode_snapshot] {
+        let mut restored = StateStore::new();
+        restored.install(1, read(&saved).unwrap()).unwrap();
+        assert_eq!(restored.snapshot().node(ID), state.node(ID));
+    }
+    // What readers of JSON take, serde_json among them.
+    let json = serde_json::to_string(&[state.node(ID).unwrap()]).unwrap();
+    assert!(serde_json::from_str::<serde_json::Value>(&json).is_ok());
 }
 
 // req: WIRE-001 (plan Q8: a full cluster takes no new node, but its own

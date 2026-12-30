@@ -160,6 +160,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
   | More than 10 000 attributes and metadata together | `node has more than 10000 attributes and metadata` |
   | A node of more than 1 MiB, encoded | `node is larger than 1 MiB` |
   | A request of more than 1 MiB and 64 KiB; it is not decoded | `request is larger than 1 MiB and 64 KiB` |
+  | A request of more than 100 levels of objects and lists inside each other, itself one of them (an attribute of a device may hold any value) | `nesting deeper than 100 levels` |
   | A request that takes more than 16 MiB of memory decoded | `input decodes to more than the budget of 16777216 bytes` |
   | A node that the HTTP API could not show, such as one with a time past the year 9999 | `node has no JSON form` |
   | A new node when there are 100 000 | `cluster has 100000 nodes already` |

@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 use indexmap::IndexMap;
+use ronin_jobspec::limits::MAX_DEPTH;
 use ronin_structs::Node;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -80,12 +81,17 @@ impl From<NodeRefused> for CommitError {
 
 /// A request about a node. The caller has looked at its size ([`MAX_BODY`]).
 ///
+/// It has at most [`MAX_DEPTH`] levels, as a job: a log entry holds the node
+/// deeper than the request does, and one that the codec does not read again
+/// halts every server.
+///
 /// # Errors
-/// Why it is malformed or takes too much memory; the text quotes none of it, as
+/// Why it is malformed, too deep or takes too much memory; the text quotes none of it, as
 /// a request carries the node's secret.
 pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, String> {
     let mut opts = kiyome_codec::Options::default();
     opts.max_bytes = Some(MAX_MEMORY);
+    opts.max_depth = Some(MAX_DEPTH);
     let request = kiyome_codec::from_slice_with(body, opts);
     request.map_err(|e| ronin_state::without_content(e).to_string())
 }
