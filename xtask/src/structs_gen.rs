@@ -23,7 +23,8 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
         "    pub nodes: Option<Bytes>,\n",
         "    pub nodes: Option<crate::numa::NumaNodes>,\n",
     ),
-    // A node's secret and the token of its registration are in no `Debug` text.
+    // A node's secret and the tokens that a client sends for it are in no
+    // `Debug` text.
     (
         "Node",
         "    pub secret_id: String,\n",
@@ -31,6 +32,11 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
     ),
     (
         "NodeRegisterRequest",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
+        "NodeUpdateStatusRequest",
         "    pub auth_token: String,\n",
         "    pub auth_token: crate::secret::Secret,\n",
     ),

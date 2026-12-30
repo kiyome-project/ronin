@@ -6303,7 +6303,7 @@ impl GoZero for NodeUpdateResponse {
 pub struct NodeUpdateStatusRequest {
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `ForceIdentityRenewal`, Go type `bool`.
     #[serde(rename = "ForceIdentityRenewal")]
     pub force_identity_renewal: bool,
