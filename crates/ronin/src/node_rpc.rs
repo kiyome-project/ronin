@@ -197,10 +197,10 @@ impl NodeRpc {
         };
         let state = state.unwrap_or_else(|| reader.snapshot());
         // What a client is told of an old state, it stops.
-        let here = state.index() >= node.min_query_index
-            && known(&state, &node.node_id, &node.secret_id).is_ok();
-        if any_server && here || self.leader().is_ok() {
-            return self.told(Some(&state), node);
+        let here = Some(&*state).filter(|s| known(s, &node.node_id, &node.secret_id).is_ok());
+        let caught_up = here.is_some() && state.index() >= node.min_query_index;
+        if any_server && caught_up || self.leader().is_ok() {
+            return self.told(here, node);
         }
         drop(state);
         match self.ask(node).await {
@@ -1451,6 +1451,15 @@ pub(crate) mod tests {
             clock.advance(Duration::from_mins(6));
             assert_eq!(now(&mut call).await, Some(want));
         }
+
+        // Nor what a node had that is gone by then.
+        let (rpc, kept, clock) = reading();
+        let mut call = pin!(allocs(&rpc, read(20)));
+        kept.has_alloc("a", 6);
+        assert_eq!(now(&mut call).await, None);
+        kept.purge(7);
+        clock.advance(Duration::from_mins(6));
+        assert_eq!(now(&mut call).await, Some(Ok(told(7, &[]))));
     }
 
     // req: WIRE-001, WIRE-004 (without `AllowStale` only a leader answers, at the
