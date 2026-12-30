@@ -652,6 +652,12 @@ impl Leader {
         self.heartbeats.disconnected(node_id, lost_after)
     }
 
+    /// The node was back when its `lost_after` ended (see
+    /// [`Heartbeats::back`]).
+    pub fn node_back(&mut self, node_id: &str) {
+        self.heartbeats.back(node_id);
+    }
+
     /// `write` of the outbox as it is right before it goes out: an expiry is
     /// without the nodes that were heard from since; `None` if that leaves
     /// nothing.

@@ -220,6 +220,14 @@ impl Heartbeats {
         }
     }
 
+    /// The node was back when its `lost_after` ended: it has
+    /// `failover_heartbeat_ttl` to heartbeat, unless it was heard from since.
+    pub fn back(&mut self, node_id: &str) {
+        if self.missed.get(node_id) == Some(&Kind::LostAfter) {
+            self.await_failover(node_id);
+        }
+    }
+
     /// After an election: the disconnected node is down after the longer of
     /// `lost_after` and `failover_heartbeat_ttl` unless it heartbeats first.
     pub fn await_failover_disconnected(&mut self, node_id: &str, lost_after: Duration) {

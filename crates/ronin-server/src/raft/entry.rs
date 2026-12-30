@@ -50,8 +50,9 @@
 //! A server that does not know it halts.
 //!
 //! Kind 40 is a node's registration by its client. A server that does not know
-//! it halts. One without a `seed` makes no evaluations. Kind 12 stays for old
-//! logs and tests: it writes the node as it is.
+//! it halts, and so does a build of 2026-12-29, which needs the field `evals`
+//! that it had. One without a `seed` makes no evaluations. Kind 12 stays for
+//! old logs and tests: it writes the node as it is.
 //!
 //! Kind 41 is what leaders write now when timers of nodes run out, and kind 42 a
 //! status that a client reports. A server that does not know them halts. Kind 5

@@ -774,3 +774,26 @@ fn a_nodes_change_moves_a_waiting_jobs_status() {
     };
     assert_eq!(of(&before), of(&after));
 }
+
+// req: spec 05 §3 (the end of `lost_after` means a node that is disconnected:
+// one that is back stays as it is, and is watched again)
+#[tokio::test]
+async fn the_end_of_lost_after_is_void_for_a_node_that_is_back() {
+    let server = Leading::new(store(vec![node("n", "disconnected")], vec![], vec![]));
+    server.clock.advance(Duration::from_mins(5));
+    server.handle.with(Leader::tick);
+    // An entry of the leader before this one.
+    server.write(status_of("n", SECRET, "ready")).await;
+    let lost = vec![Expired::LostAfter("n".into())];
+    assert_eq!(server.handle.with(Leader::take_outbox).expired, lost);
+    server.write(expired(lost.clone())).await;
+    assert_eq!(server.state().node("n").unwrap().status, "ready");
+    server.clock.advance(Duration::from_mins(5));
+    server.handle.with(Leader::tick);
+    let missed = [Expired::Missed("n".into())];
+    assert_eq!(server.handle.with(Leader::take_outbox).expired, missed);
+
+    // As the logs of old have it.
+    let applied = server.log.write(Write::Expired(lost)).await.unwrap().1;
+    assert_eq!(applied.nodes[0].status, "down");
+}

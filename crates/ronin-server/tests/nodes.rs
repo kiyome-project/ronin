@@ -8,13 +8,13 @@ use ronin_server::commit::{Applied, CommitError, Write, apply};
 use ronin_server::nodes::{
     ERR_KEYS, ERR_NAMES, ERR_NO_JSON, ERR_NO_POOL, ERR_NO_SECRET, ERR_NODE_ID, ERR_NODE_SIZE,
     ERR_POOL_ALL, ERR_POOL_NAME, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_KEYS, MAX_NAME,
-    MAX_NODES, NodeRefused, check, computed_class, decode, merge,
+    MAX_NODES, NodeRefused, SMALL_BODY, check, computed_class, decode, merge,
 };
 use ronin_server::raft;
 use ronin_state::{StateExt as _, StateStore};
 use ronin_structs::go::{GoTime, Opaque};
 use ronin_structs::{
-    ClientHostVolumeConfig, DrainMetadata, DrainStrategy, DriverInfo, Node, NodeDevice,
+    ClientHostVolumeConfig, DrainMetadata, DrainStrategy, DriverInfo, Job, Node, NodeDevice,
     NodeDeviceResource, NodeEvent, NodeRegisterRequest, NodeResources,
 };
 
@@ -485,4 +485,20 @@ fn a_registration_brings_its_pool() {
     write(&mut store, both, NOW).unwrap();
     assert!(store.snapshot().node_pool("gpu").is_some());
     write(&mut store, register(node), NOW).unwrap();
+}
+
+// req: WIRE-001 (a small body decodes to 1 MiB at most, as it waits for no turn;
+// one byte more has the limit of a registration)
+#[test]
+fn a_small_request_decodes_to_little() {
+    // [{}, {}, …]: a job of no field takes over 256 bytes.
+    let jobs = |bytes: usize| {
+        let mut body = vec![0xdc];
+        body.extend(u16::try_from(bytes - 3).unwrap().to_be_bytes());
+        body.resize(bytes, 0x80);
+        decode::<Vec<Job>>(&body).map(|jobs| jobs.len())
+    };
+    let refused = jobs(SMALL_BODY).unwrap_err();
+    assert!(refused.contains("budget of 1048576 bytes"), "{refused}");
+    assert_eq!(jobs(SMALL_BODY + 1), Ok(SMALL_BODY - 2));
 }

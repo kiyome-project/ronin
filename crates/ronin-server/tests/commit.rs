@@ -1318,7 +1318,7 @@ mod outbox_parts {
         let outbox = Outbox {
             cancel: evals("c"),
             failed: evals("f"),
-            expired: (0..1001).map(|i| Expired::Missed(i.to_string())).collect(),
+            expired: (0..501).map(|i| Expired::Missed(i.to_string())).collect(),
             launches: vec![launch("a"), launch("b")],
             ..Default::default()
         };
@@ -1334,7 +1334,7 @@ mod outbox_parts {
             Write::NodesExpired { expired, seed } => (expired.len(), seed),
             other => panic!("{other:?}"),
         };
-        assert_eq!((expired(6).0, expired(7).0), (1000, 1));
+        assert_eq!((expired(6).0, expired(7).0), (500, 1));
         assert_ne!(expired(6).1, expired(7).1, "a seed each");
         let launched: Vec<_> = writes[8..]
             .iter()

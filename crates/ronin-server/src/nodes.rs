@@ -44,6 +44,11 @@ pub const MAX_BODY: usize = MAX_NODE + (64 << 10);
 /// The most memory that a request about a node decodes to, twice at worst. A
 /// node of [`MAX_KEYS`] keys takes a tenth of it.
 const MAX_MEMORY: u64 = 16 << 20;
+/// The most bytes of a small request: it waits for no turn, so that
+/// registrations hold up no heartbeat. A recorded one has under 1100.
+pub const SMALL_BODY: usize = 4 << 10;
+/// The most memory that a small request decodes to.
+const SMALL_MEMORY: u64 = 1 << 20;
 /// The most attributes and metadata of a node, together.
 pub const MAX_KEYS: usize = 10_000;
 /// The most bytes of a node's name, class, datacenter and pool, each: the
@@ -107,7 +112,10 @@ impl From<NodeRefused> for CommitError {
 /// a request carries the node's secret.
 pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, String> {
     let mut opts = kiyome_codec::Options::default();
-    opts.max_bytes = Some(MAX_MEMORY);
+    opts.max_bytes = Some(match body.len() {
+        ..=SMALL_BODY => SMALL_MEMORY,
+        _ => MAX_MEMORY,
+    });
     opts.max_depth = Some(MAX_DEPTH);
     let request = kiyome_codec::from_slice_with(body, opts);
     request.map_err(|e| ronin_state::without_content(e).to_string())

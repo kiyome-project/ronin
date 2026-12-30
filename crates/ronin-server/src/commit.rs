@@ -413,6 +413,9 @@ pub struct Applied {
     pub nodes: Vec<Arc<Node>>,
     /// Nodes written as disconnected, with how long until they are lost.
     pub disconnected: Vec<(String, Duration)>,
+    /// Nodes that were back when their `lost_after` ended: they need a
+    /// heartbeat timer again.
+    pub back: Vec<String>,
     /// Nodes the write deleted (purged, or collected): the leader forgets
     /// them (plan Q77).
     pub removed_nodes: Vec<String>,
@@ -1132,7 +1135,8 @@ fn node_evals(
 
 /// Expired timers: a missed heartbeat as [`missed_heartbeat`] decides, a
 /// passed `lost_after` as down. Nodes the state no longer has are skipped. With
-/// a `seed` the jobs of each node are evaluated, and one that is down stays so.
+/// a `seed` the jobs of each node are evaluated, one that is down stays so, and
+/// a `lost_after` means only a node that is disconnected still.
 fn expire(
     txn: &mut Txn<'_>,
     expired: &[Expired],
@@ -1157,6 +1161,11 @@ fn expire(
             applied.disconnected.retain(|(d, _)| d != id);
             continue;
         };
+        let ends = matches!(e, Expired::LostAfter(_));
+        if seed.is_some() && ends && current.status != NODE_STATUS_DISCONNECTED {
+            applied.back.push(id.clone());
+            continue;
+        }
         let written = node(
             txn,
             Node {
@@ -2005,6 +2014,9 @@ pub fn report(leader: &mut Leader, applied: &Applied, index: u64) {
     for (id, lost_after) in &applied.disconnected {
         leader.node_disconnected(id, *lost_after);
     }
+    for id in &applied.back {
+        leader.node_back(id);
+    }
     for id in &applied.removed_nodes {
         leader.node_removed(id);
     }
@@ -2067,13 +2079,14 @@ fn with_its_jobs(state: &State, mut result: PlanResult) -> PlanResult {
 const EVALS_PER_WRITE: usize = 100;
 
 /// The most expired timers in one write: its apply evaluates the jobs of each
-/// node.
-const EXPIRED_PER_WRITE: usize = 1000;
+/// node, 64 ms for 50 jobs each and 150 ms for twice as many nodes (measured).
+const EXPIRED_PER_WRITE: usize = 500;
 
 /// The writes of `outbox`, in the order of its fields; each expiry gets its
-/// seed and each periodic launch's evaluation its ID from `ids`, and each plan carries its job
-/// once. What grows with the cluster goes in several writes, each complete by
-/// itself: the log may take only the first of them (raft liveness plan Q5).
+/// seed and each periodic launch's evaluation its ID from `ids`, and each plan
+/// carries its job once. What grows with the cluster goes in several writes,
+/// each complete by itself: the log may take only the first of them (raft
+/// liveness plan Q5).
 #[must_use]
 pub fn writes_of(outbox: Outbox, ids: &dyn IdGen) -> Vec<Write> {
     let mut writes = Vec::new();

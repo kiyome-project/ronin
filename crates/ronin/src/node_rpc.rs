@@ -8,6 +8,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use kiyome_rpc::Reply;
 use ronin_gossip::ServerTags;
@@ -18,11 +19,12 @@ use ronin_server::commit::{Applied, Write};
 use ronin_server::log::LogError;
 use ronin_server::node_pools::POOL_DEFAULT;
 use ronin_server::nodes::{
-    ERR_BODY, MAX_BODY, NodeRefused, check, check_pool, check_status, computed_class, decode, full,
-    known, merge,
+    ERR_BODY, MAX_BODY, NodeRefused, SMALL_BODY, check, check_pool, check_status, computed_class,
+    decode, full, known, merge,
 };
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
+use ronin_structs::secret::Secret;
 use ronin_structs::{
     Node, NodeRegisterRequest, NodeServerInfo, NodeUpdateResponse, NodeUpdateStatusRequest,
 };
@@ -33,14 +35,9 @@ use crate::rpc::PoolForwarder;
 /// A registration without a node.
 const ERR_NO_NODE: &str = "the request has no node";
 
-/// How many requests over [`SMALL`] are decoded and checked at once: a hostile
+/// How many requests over [`SMALL_BODY`] are decoded and checked at once: a hostile
 /// registration takes about 50 MiB and 30 ms (measured; provisional).
 static TURNS: Semaphore = Semaphore::const_new(4);
-
-/// The most bytes of a request that waits for no turn, so that registrations
-/// hold up no heartbeat: a recorded one has under 1100. It decodes to 1 MiB at
-/// most.
-const SMALL: usize = 4 << 10;
 
 /// The methods that a client calls for its node.
 #[derive(Debug, Clone)]
@@ -55,6 +52,7 @@ struct Judged {
     /// To write, unless nothing changes.
     write: Option<Write>,
     node_id: String,
+    secret: Secret,
     eligibility: String,
 }
 
@@ -96,16 +94,22 @@ impl NodeRpc {
         let Judged {
             write,
             node_id,
+            secret,
             eligibility,
         } = {
             let _turn = match body.len() {
-                ..=SMALL => None,
+                ..=SMALL_BODY => None,
                 _ => Some(TURNS.acquire().await),
             };
             blocking(|| judge(self, body))?
         };
+        let heard = |before| self.heard(leader, &node_id, &secret, before);
         let (index, applied) = match write {
-            Some(write) => self.api.log.write(write).await.map_err(refused)?,
+            Some(write) => {
+                // Its timer must not run out behind the write.
+                let _ = heard(true);
+                self.api.log.write(write).await.map_err(refused)?
+            }
             None => (0, Applied::default()),
         };
         // It may have changed since the node was judged.
@@ -113,15 +117,11 @@ impl NodeRpc {
         let eligibility = written.map_or(eligibility, |n| n.scheduling_eligibility.clone());
         let evals: Vec<_> = applied.evals.iter().map(|e| e.id.clone()).collect();
         let made = (!evals.is_empty()).then_some(evals);
-        let ttl = leader.with(|l| l.node_heartbeat(&node_id));
+        let ttl = heard(false)?;
         encode(&NodeUpdateResponse {
             eval_create_index: made.as_ref().map_or(0, |_| index),
             eval_i_ds: made,
-            heartbeat_ttl: ttl
-                .ok_or(ERR_NO_LEADER)?
-                .as_nanos()
-                .try_into()
-                .unwrap_or(i64::MAX),
+            heartbeat_ttl: ttl.as_nanos().try_into().unwrap_or(i64::MAX),
             index,
             leader_rpc_addr: self.api.cluster.leader(),
             node_modify_index: index,
@@ -129,6 +129,31 @@ impl NodeRpc {
             scheduling_eligibility: eligibility,
             servers: Some(self.servers()),
             ..NodeUpdateResponse::default()
+        })
+    }
+
+    /// Starts the heartbeat of the node anew and returns its TTL; `before` its
+    /// write, only if it is `ready` or `initializing`. A disconnected node keeps
+    /// the end of its `lost_after`, as the write may fail; once it is ready, that
+    /// end is void.
+    ///
+    /// The state is read under the leader's lock, which each commit reports to:
+    /// a node that is purged, or another one by now, gets no timer.
+    fn heard(
+        &self,
+        leader: &LeaderHandle,
+        id: &str,
+        secret: &Secret,
+        before: bool,
+    ) -> Result<Duration, String> {
+        leader.with(|l| {
+            let why = |NodeRefused(why)| why.to_owned();
+            let state = self.api.log.reader().snapshot();
+            let node = known(&state, id, secret).map_err(why)?;
+            if before {
+                check_status(&node.status).map_err(why)?;
+            }
+            l.node_heartbeat(id).ok_or_else(|| ERR_NO_LEADER.to_owned())
         })
     }
 
@@ -152,6 +177,7 @@ impl NodeRpc {
         let merged = merge(stored, Node::clone(&node)).map_err(why)?;
         Ok(Judged {
             node_id: node.id.clone(),
+            secret: node.secret_id.clone(),
             write: (stored != Some(&merged)).then(|| Write::RegisterNode {
                 node,
                 create_pool: req.create_node_pool,
@@ -174,11 +200,12 @@ impl NodeRpc {
             eligibility: stored.scheduling_eligibility.clone(),
             write: (stored.status != req.status).then(|| Write::NodeStatus {
                 node_id: req.node_id.clone(),
-                secret: req.auth_token,
+                secret: req.auth_token.clone(),
                 status: req.status,
                 seed: self.api.ids.generate().to_string(),
             }),
             node_id: req.node_id,
+            secret: req.auth_token,
         })
     }
 
@@ -233,13 +260,13 @@ pub(crate) mod tests {
     use kiyome_core::{Env, RandomIdGen, SystemClock, SystemRng};
     use ronin_http::{AgentInfo, SelfOnly, StaticCluster};
     use ronin_rpc::METHOD_NODE;
-    use ronin_server::LeaderConfig;
-    use ronin_server::commit::CommitError;
+    use ronin_server::commit::{CommitError, writes_of};
     use ronin_server::log::{LocalLog, Log};
     use ronin_server::nodes::{
         ERR_NO_POOL, ERR_NODE_ID, ERR_PERMISSION, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_NODES,
     };
     use ronin_server::worker::BoxFuture;
+    use ronin_server::{Expired, LeaderConfig};
     use ronin_state::{StateReader, StateStore};
 
     /// The leader's address.
@@ -255,6 +282,10 @@ pub(crate) mod tests {
 
     /// [`leading`], from the state in `store`.
     fn leading_over(store: StateStore) -> NodeRpc {
+        leading_with(store, LeaderConfig::default())
+    }
+
+    fn leading_with(store: StateStore, config: LeaderConfig) -> NodeRpc {
         let clock = Arc::new(SystemClock::new());
         let ids = Arc::new(RandomIdGen);
         let env = Env::new(
@@ -262,7 +293,7 @@ pub(crate) mod tests {
             Arc::new(SystemRng::with_seed(1)),
             ids.clone(),
         );
-        let leader = Leader::new(LeaderConfig::default(), &env);
+        let leader = Leader::new(config, &env);
         let leader = LeaderHandle::new(leader, clock.clone());
         let log = LocalLog::new(store, leader.clone(), clock, ids);
         leader.with(|l| l.establish(&log.reader().snapshot()));
@@ -622,7 +653,7 @@ pub(crate) mod tests {
         register(&rpc, &request()).await.unwrap();
         let _all = TURNS.acquire_many(4).await.unwrap();
         let req = heartbeat("initializing");
-        let limit = std::time::Duration::from_secs(10);
+        let limit = Duration::from_secs(10);
         let answer = tokio::time::timeout(limit, beat(&rpc, &req)).await;
         assert_eq!(answer.unwrap().unwrap().index, 2);
     }
@@ -655,6 +686,119 @@ pub(crate) mod tests {
         rpc.api.log = Arc::new(Raced(rpc.api.log, purge));
         let refused = beat(&rpc, &heartbeat("initializing")).await;
         assert_eq!(refused, Err(ERR_PERMISSION.to_owned()));
+    }
+
+    /// A log that takes long for a client's write: the timers that are due run
+    /// out meanwhile, and their expiries come right behind it. `after` comes
+    /// last, before the client has its answer.
+    #[derive(Debug)]
+    struct Held {
+        log: Arc<dyn Log>,
+        leader: LeaderHandle,
+        after: Option<Write>,
+        fails: bool,
+    }
+
+    impl Log for Held {
+        fn write(&self, write: Write) -> BoxFuture<'_, Result<(u64, Applied), LogError>> {
+            Box::pin(async move {
+                self.leader.with(Leader::tick);
+                if self.fails {
+                    return Err(LogError::NotLeader(String::new()));
+                }
+                let outbox = self.leader.with(Leader::take_outbox);
+                let expiries = writes_of(outbox, &RandomIdGen).into_iter();
+                let expiries: Vec<_> = expiries.filter_map(|w| self.leader.still_due(w)).collect();
+                let answer = self.log.write(write).await;
+                for write in expiries.into_iter().chain(self.after.clone()) {
+                    self.log.write(write).await?;
+                }
+                answer
+            })
+        }
+
+        fn reader(&self) -> StateReader {
+            self.log.reader()
+        }
+    }
+
+    /// The leader of the node of [`request`], which has `status` and whose timer
+    /// is due, over [`Held`].
+    fn held(status: &str, fails: bool, after: Option<Write>) -> NodeRpc {
+        let mut store = StateStore::new();
+        let mut txn = store.next_txn();
+        txn.upsert_node(Node {
+            status: status.into(),
+            node_pool: "default".into(),
+            ..Node::clone(request().node.as_ref().unwrap())
+        });
+        txn.commit();
+        let mut config = LeaderConfig::default();
+        config.heartbeat.failover_ttl = Duration::ZERO;
+        let mut rpc = leading_with(store, config);
+        rpc.api.log = Arc::new(Held {
+            log: rpc.api.log,
+            leader: rpc.api.leader.clone().unwrap(),
+            after,
+            fails,
+        });
+        rpc
+    }
+
+    fn status(rpc: &NodeRpc) -> String {
+        let state = rpc.api.log.reader().snapshot();
+        state.node(ID).unwrap().status.clone()
+    }
+
+    // req: WIRE-001, spec 05 §3 (a node whose timer runs out while what it sent
+    // is written stays as it says: it was heard from)
+    #[tokio::test]
+    async fn a_timer_that_runs_out_during_the_write_is_void() {
+        for before in ["ready", "initializing", "disconnected"] {
+            let rpc = held(before, false, None);
+            let mut changed = request();
+            changed.node.as_mut().unwrap().name = "n2".into();
+            register(&rpc, &changed).await.unwrap();
+            assert_eq!(status(&rpc), "ready", "{before}, registers");
+        }
+        for (before, says) in [("ready", "initializing"), ("disconnected", "ready")] {
+            let rpc = held(before, false, None);
+            beat(&rpc, &heartbeat(says)).await.unwrap();
+            assert_eq!(status(&rpc), says, "{before}, heartbeat");
+        }
+    }
+
+    // req: WIRE-001, spec 05 §3 (a write that fails: a living node has a new
+    // timer, and a disconnected one keeps the end of its `lost_after`)
+    #[tokio::test]
+    async fn a_failed_write_leaves_a_disconnected_node_its_time() {
+        for (before, says, lost) in [
+            ("ready", "initializing", false),
+            ("disconnected", "ready", true),
+            ("down", "ready", false),
+        ] {
+            let rpc = held(before, true, None);
+            let refused = beat(&rpc, &heartbeat(says)).await;
+            assert_eq!(refused, Err(ERR_NO_LEADER.to_owned()));
+            let leader = rpc.api.leader.as_ref().unwrap();
+            let expired = leader.with(Leader::take_outbox).expired;
+            let want = lost.then(|| Expired::LostAfter(ID.into()));
+            assert_eq!(expired, Vec::from_iter(want), "{before}");
+            let timers = leader.read(|l| l.heartbeats().tracked());
+            assert_eq!(timers, usize::from(before == "ready"), "{before}");
+        }
+    }
+
+    // req: WIRE-001, SEC-004 (a node that is purged before its client has the
+    // answer: no timer is left, and the client is told to register again)
+    #[tokio::test]
+    async fn a_purged_node_gets_no_timer() {
+        let purge = Write::NodePurge { node_id: ID.into() };
+        let rpc = held("ready", false, Some(purge));
+        let refused = beat(&rpc, &heartbeat("initializing")).await;
+        assert_eq!(refused, Err(ERR_PERMISSION.to_owned()));
+        let leader = rpc.api.leader.as_ref().unwrap();
+        assert_eq!(leader.read(|l| l.heartbeats().tracked()), 0);
     }
 
     // req: WIRE-001 (only a leader with its majority answers)
