@@ -662,8 +662,8 @@ impl Leader {
 
     /// `write` of the outbox as it is right before it goes out: an expiry is
     /// without the nodes that were heard from since, and a lapse without the
-    /// locks that are held anew; `None` if that leaves nothing. What it returns
-    /// counts as proposed.
+    /// locks that are held anew, or without any if this server does not lead;
+    /// `None` if that leaves nothing. What it returns counts as proposed.
     #[must_use]
     pub fn still_due(&mut self, mut write: Write) -> Option<Write> {
         let left = match &mut write {
@@ -671,6 +671,8 @@ impl Leader {
                 expired.retain(|e| self.heartbeats.waits(e));
                 expired.len()
             }
+            // The next leader gives each lock its time again.
+            Write::LapseLocks(_) if !self.is_leader() => 0,
             Write::LapseLocks(lapses) => {
                 self.locks.propose(lapses);
                 lapses.len()

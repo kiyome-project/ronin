@@ -893,6 +893,17 @@ async fn a_proposed_lapse_is_not_renewed() {
     assert!(server.renews("a"), "taken anew with the same ID");
 }
 
+// req: VAR-001 (a lapse that waits behind another write until its leader lost its
+// lead is not proposed: it would clear a lock that has its time again)
+#[tokio::test]
+async fn a_lapse_is_not_proposed_without_the_lead() {
+    let (server, entry) = lapsed().await;
+    server.handle.with(Leader::revoke);
+    assert_eq!(server.handle.still_due(entry), None);
+    server.handle.with(|l| l.establish(&server.state()));
+    assert!(server.renews("a"));
+}
+
 // req: VAR-001 (a proposed lapse whose leader lost its lead may never commit: a
 // server that leads and still has the lock gives it its time again)
 #[tokio::test]
