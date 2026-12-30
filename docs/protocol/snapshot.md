@@ -40,7 +40,7 @@ One msgpack value (the header; observed as an empty map `0x80`), then records un
 
 Record values follow the msgpack rules in `rpc.md` §3. Every record of the capture round-trips byte-identically (`kiyome-codec` corpus test).
 
-ronin decodes the `state.bin` that a client sends within limits, header and records together: 2^28 decoded msgpack elements (`ronin_state::MAX_RESTORE_ELEMENTS`; the capture takes 4 303), and 256 MiB of memory or 24 times its size, whichever is more (`ronin_state::restore_budget`; the capture is charged 130 180 bytes for its 59 050). They are ronin's own, not Nomad's; the texts are in `http-api.md`, "Limits". What a server or its leader wrote, or a server of the group has accepted, is read without them.
+ronin decodes the `state.bin` that a client sends within limits, header and records together: 2^28 decoded msgpack elements (`ronin_state::MAX_RESTORE_ELEMENTS`; the capture takes 4 303), and 256 MiB of memory or 24 times its size, whichever is more (`ronin_state::restore_budget`; the capture is charged 130 180 bytes for its 59 050); and at most 200 levels of objects and lists inside each other in a record. They are ronin's own, not Nomad's; the texts are in `http-api.md`, "Limits". What a server or its leader wrote, or a server of the group has accepted, is read without them.
 
 Record types observed so far, with the stored type (checked by `cargo xtask schema-check`, `docs/protocol/schema/samples.toml`):
 

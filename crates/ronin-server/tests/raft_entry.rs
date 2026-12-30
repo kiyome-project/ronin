@@ -20,13 +20,13 @@ use ronin_server::{
     AllocHealth, DeploymentUpdate, DeploymentWrites, DrainCompletion, DrainWrites, Expired, GcPlan,
     JobTarget, Launch, Promotion, Target,
 };
-use ronin_state::StateStore;
+use ronin_state::{StateExt as _, StateStore};
 use ronin_structs::autopilot::AutopilotConfig;
-use ronin_structs::go::GoTime;
+use ronin_structs::go::{GoTime, Opaque};
 use ronin_structs::variable::{Items, VariableLock};
 use ronin_structs::{
     Allocation, Deployment, DrainSpec, DrainStrategy, Evaluation, Job, JobSubmission, Namespace,
-    Node, NodePool, SchedulerConfiguration,
+    Node, NodePool, SchedulerConfiguration, Task, TaskGroup,
 };
 
 fn job() -> Job {
@@ -357,6 +357,65 @@ fn every_write() -> Vec<Write> {
             evals: vec![eval("e14")],
         },
     ]
+}
+
+// req: FSM-2, SNAP-001 (the deepest job that a client's archive may hold is
+// read again from an entry and from a snapshot with an allocation of it, which
+// hold it deeper: else it would halt every server)
+#[test]
+fn the_deepest_archived_job_is_read_again() {
+    let archived = |lists| {
+        let config = (0..lists).fold(Opaque::Nil, |inner, _| Opaque::Array(vec![inner]));
+        let task = Task {
+            config: Some(IndexMap::from([(s("c"), config)])),
+            ..Task::default()
+        };
+        let group = TaskGroup {
+            tasks: Some(vec![task]),
+            ..TaskGroup::default()
+        };
+        let job = Job {
+            task_groups: Some(vec![group]),
+            ..job()
+        };
+        let mut store = StateStore::new();
+        let mut txn = store.next_txn();
+        txn.upsert_job(job.clone());
+        txn.commit();
+        let mut saved = Vec::new();
+        store.snapshot().write_snapshot(&mut saved).unwrap();
+        let read = StateStore::decode_snapshot(&saved);
+        read.map(|_| (store, job)).map_err(|e| e.to_string())
+    };
+    // The job, its groups, one, its tasks, one, its config.
+    let too_deep = archived(200 - 6 + 1).map(|_| ()).unwrap_err();
+    let why = ": nesting deeper than 200 levels";
+    assert!(too_deep.ends_with(why), "{too_deep}");
+    let (mut store, job) = archived(200 - 6).unwrap();
+    let alloc = Allocation {
+        job: Some(Arc::new(job.clone())),
+        ..alloc("a1")
+    };
+    let committed = PlanRequest {
+        job: Some(Arc::new(job)),
+        upsert: IndexMap::from([(s("n1"), vec![alloc.clone()])]),
+        ..PlanRequest::default()
+    };
+    let result = PlanResult {
+        committed,
+        ..PlanResult::default()
+    };
+    for write in [Write::Plan, Write::PlanJobOnce] {
+        let write = write(Ticket(1), result.clone());
+        let entry = encode(&write, 7, None).unwrap();
+        assert_eq!(decode(&entry).unwrap(), Some(write));
+    }
+    let mut txn = store.next_txn();
+    txn.upsert_alloc(alloc);
+    txn.commit();
+    let mut saved = Vec::new();
+    store.snapshot().write_raft_snapshot(&mut saved).unwrap();
+    StateStore::decode_accepted(&saved).unwrap();
 }
 
 #[test]

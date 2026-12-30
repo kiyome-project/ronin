@@ -471,6 +471,7 @@ What a request may grow to. A limit whose reason begins with "Nomad's" is that o
 | A request that a follower forwards, and its answer | 16 MiB | 500 `forwarded request exceeds 16 MiB` | the RPC session holds it in memory ("Forwarding") |
 | Memory that a client's archive takes in a restore | 256 MiB, or 24 times the size of its `state.bin` if that is more | 500 `failed to restore from snapshot: snapshot takes more than the limit of <n> bytes in memory` | 1.5 KB of archive took 722 MB. Honest saves take 1.4 to 5.1 times their `state.bin`, and at most 11.4 times when it holds nothing but the densest kind of evaluation that was tried |
 | Elements in its `state.bin` | 2^28 | 500 `… snapshot exceeds 268435456 decoded elements` | the time to decode it |
+| Objects and lists inside each other in a record of its `state.bin` | 200 levels | 500 `… nesting deeper than 200 levels` | the Raft log holds a job deeper than the archive does, and what a server cannot read there stops it |
 | Records in its `state.bin` | one for each 16 bytes | 500 `… snapshot state.bin holds more records than the limit of <n>` | an empty record becomes a whole object |
 | Size of its `state.bin`; of `meta.json` and `SHA256SUMS` | 4 GiB; 1 MiB each | 500 `… is larger than the limit of <n> bytes` | they are held in memory |
 | Free space on the disk that a restore must leave | 512 MiB | 500 `failed to restore from snapshot: not enough disk space in <data_dir>/server/restores: <n> MiB free, 512 MiB must stay free` | the Raft log halts when it cannot be written |

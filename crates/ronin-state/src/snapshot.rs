@@ -75,8 +75,14 @@ const MIN_RESTORE_BYTES: u64 = 256 << 20;
 /// groups with short names that were placed 11.4. A little over twice the last.
 const RESTORE_BYTES_PER_BYTE: u64 = 24;
 
+/// The most levels inside each other in a record that a client sent, fewer than
+/// the codec takes: a log entry holds a job deeper than its record does, and an
+/// entry that is not read again halts every server.
+const MAX_RESTORE_DEPTH: usize = 200;
+
 /// The budget for restoring a `state.bin` of `len` bytes that a client sent, in
-/// decoded elements and in bytes of memory (SNAP-001, ARC-6). The heap that the
+/// decoded elements and in bytes of memory (SNAP-001, ARC-6), with
+/// [`MAX_RESTORE_DEPTH`]. The heap that the
 /// restore takes can be twice the bytes.
 #[must_use]
 pub fn restore_budget(len: usize) -> Budget {
@@ -85,6 +91,7 @@ pub fn restore_budget(len: usize) -> Budget {
     let mut limits = Options::default();
     limits.max_elements = Some(MAX_RESTORE_ELEMENTS);
     limits.max_bytes = Some(bytes.max(MIN_RESTORE_BYTES));
+    limits.max_depth = Some(MAX_RESTORE_DEPTH);
     Budget::with_options(limits)
 }
 
