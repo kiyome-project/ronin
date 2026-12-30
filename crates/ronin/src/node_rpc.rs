@@ -615,6 +615,18 @@ pub(crate) mod tests {
         assert_eq!(index(&rpc), 1);
     }
 
+    // req: WIRE-001 (registrations that take every turn hold up no heartbeat)
+    #[tokio::test]
+    async fn a_heartbeat_waits_for_no_turn() {
+        let rpc = leading();
+        register(&rpc, &request()).await.unwrap();
+        let _all = TURNS.acquire_many(4).await.unwrap();
+        let req = heartbeat("initializing");
+        let limit = std::time::Duration::from_secs(10);
+        let answer = tokio::time::timeout(limit, beat(&rpc, &req)).await;
+        assert_eq!(answer.unwrap().unwrap().index, 2);
+    }
+
     // req: WIRE-001 (a large event in a heartbeat is decoded within the limits
     // of a registration, and kept nowhere)
     #[tokio::test]
