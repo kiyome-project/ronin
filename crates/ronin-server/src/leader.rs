@@ -344,12 +344,6 @@ impl Leader {
         }
     }
 
-    /// Lets no heartbeat timer run out until [`Leader::watch_nodes`] (see
-    /// [`Heartbeats::hold`]).
-    pub fn hold_heartbeats(&mut self) {
-        self.heartbeats.hold();
-    }
-
     /// Stops leading: disables the broker, the tracker and the heartbeats,
     /// which drops everything in them, including the outbox.
     pub fn revoke(&mut self) {

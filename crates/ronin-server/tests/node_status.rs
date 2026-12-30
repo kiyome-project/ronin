@@ -731,6 +731,7 @@ async fn an_expiry_is_not_proposed_without_a_majority() {
     server.handle.with(Leader::tick);
     let due = |write| server.handle.still_due(write);
     assert_eq!(due(missed("n")), Some(missed("n")));
+    assert!(format!("{:?}", server.handle).contains("Judge"));
     lost.store(true, Ordering::SeqCst);
     assert_eq!(due(missed("n")), None);
     let other = Write::ReconcileSummaries;

@@ -146,8 +146,6 @@ pub struct Heartbeats {
     heartbeating: usize,
     /// Nodes whose timer ran out, by its kind, waiting for the writer.
     missed: HashMap<String, Kind>,
-    /// No timer runs out: see [`Heartbeats::hold`].
-    held: bool,
 }
 
 impl Heartbeats {
@@ -163,14 +161,12 @@ impl Heartbeats {
             queue: BTreeSet::new(),
             heartbeating: 0,
             missed: HashMap::new(),
-            held: false,
         }
     }
 
     /// Enables or disables the tracker. Disabling drops every timer.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
-        self.held = false;
         if !enabled {
             self.timers.clear();
             self.queue.clear();
@@ -183,13 +179,6 @@ impl Heartbeats {
     #[must_use]
     pub fn enabled(&self) -> bool {
         self.enabled
-    }
-
-    /// Lets no timer run out from now on: without its majority the leader
-    /// refuses heartbeats, so a missing one means nothing. The tracker starts
-    /// over once the majority is back.
-    pub fn hold(&mut self) {
-        self.held = true;
     }
 
     /// The node heartbeated (or registered). Returns the TTL to send it
@@ -284,9 +273,6 @@ impl Heartbeats {
     pub fn tick(&mut self) -> Vec<Expired> {
         let now = self.clock.monotonic();
         let mut out = Vec::new();
-        if self.held {
-            return out;
-        }
         while let Some((due, node)) = self.queue.pop_first() {
             if due > now {
                 self.queue.insert((due, node));
@@ -322,8 +308,7 @@ impl Heartbeats {
     /// When [`Heartbeats::tick`] next has work, in monotonic clock time.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Duration> {
-        let first = self.queue.first().filter(|_| !self.held);
-        first.map(|(due, _)| *due)
+        self.queue.first().map(|(due, _)| *due)
     }
 
     /// Number of nodes with a running timer.

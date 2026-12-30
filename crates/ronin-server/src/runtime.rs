@@ -128,8 +128,8 @@ impl LeaderHandle {
         self.inner.changed.notify_waiters();
     }
 
-    /// Whether the heartbeat timers mean nothing: the majority is lost, or was
-    /// and they have not started over.
+    /// Whether an expired heartbeat means nothing: the majority is lost, or was
+    /// and the timers have not started over.
     pub(crate) fn deaf(&self) -> bool {
         let lost = self.inner.lost.get();
         self.inner.back.load(Ordering::SeqCst) || lost.is_some_and(|Judge(lost)| lost())
@@ -288,9 +288,6 @@ impl LeaderHandle {
                 () = sleep => {
                     // To launch large jobs takes long.
                     let notices = blocking(|| self.with(|l| {
-                        if self.deaf() {
-                            l.hold_heartbeats();
-                        }
                         l.tick_with(&reader.snapshot());
                         l.take_notices()
                     }));
