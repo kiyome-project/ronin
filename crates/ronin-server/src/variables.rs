@@ -295,6 +295,14 @@ pub struct LockLapse {
     pub modify_index: u64,
 }
 
+impl LockLapse {
+    /// Whether it clears the lock of `v`, which is its variable as it is now.
+    fn clears(&self, v: &Variable) -> bool {
+        self.modify_index == v.modify_index
+            && v.lock.as_ref().is_some_and(|held| held.id == self.id)
+    }
+}
+
 /// How long a lock lives after its acquire or last renew: 2 × `TTL` +
 /// `LockDelay` (observed, plan Q90).
 #[must_use]
@@ -320,6 +328,10 @@ pub struct LockTimers {
     held: BTreeMap<(String, String), Tracked>,
     /// Lapsed locks not yet taken.
     due: Vec<LockLapse>,
+    /// The lapses proposed last: they can commit still, so these locks are
+    /// not held any more. Only one entry of them is under way at a time, and
+    /// once it is applied none matches a lock of the state.
+    proposed: BTreeMap<(String, String), LockLapse>,
 }
 
 impl LockTimers {
@@ -347,12 +359,16 @@ impl LockTimers {
         }
     }
 
-    /// Tracks every lock in `state` from `now` (a new leader).
+    /// Tracks every lock in `state` from `now`, but those whose lapse is
+    /// proposed.
     pub fn reset(&mut self, state: &State, now: Duration) {
         self.held.clear();
         self.due.clear();
         for v in state.variables(None, "") {
-            self.committed(v, now);
+            let key = (v.namespace.clone(), v.path.clone());
+            if !self.proposed.get(&key).is_some_and(|l| l.clears(v)) {
+                self.committed(v, now);
+            }
         }
     }
 
@@ -368,12 +384,15 @@ impl LockTimers {
         }
     }
 
-    /// Whether the lock of `lapse` is held after all, since the timers started
-    /// over.
-    #[must_use]
-    pub fn holds(&self, lapse: &LockLapse) -> bool {
-        let key = (lapse.namespace.clone(), lapse.path.clone());
-        self.held.get(&key).is_some_and(|t| t.id == lapse.id)
+    /// The last look at `lapses` before they are proposed: leaves out the locks
+    /// that are held after all, since the timers started over.
+    pub fn propose(&mut self, lapses: &mut Vec<LockLapse>) {
+        lapses.retain(|l| {
+            let key = (l.namespace.clone(), l.path.clone());
+            self.held.get(&key).is_none_or(|t| t.id != l.id)
+        });
+        let by_path = |l: &LockLapse| ((l.namespace.clone(), l.path.clone()), l.clone());
+        self.proposed = lapses.iter().map(by_path).collect();
     }
 
     /// Moves the locks whose deadline is at or before `now` to the lapsed.
@@ -411,8 +430,7 @@ pub fn lapse(txn: &mut Txn<'_>, lapses: Vec<LockLapse>) {
         let Some(current) = txn.state().variable(&l.namespace, &l.path).cloned() else {
             continue;
         };
-        let held = current.lock.as_ref().is_some_and(|held| held.id == l.id);
-        if held && current.modify_index == l.modify_index {
+        if l.clears(&current) {
             txn.upsert_variable(Variable {
                 lock: None,
                 modify_index: index,

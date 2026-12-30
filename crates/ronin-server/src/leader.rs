@@ -324,7 +324,8 @@ impl Leader {
     /// Starts the timers of what clients keep alive over from the committed
     /// `state`: each node that is not down has the time that an election gives
     /// it, and each lock its whole time. An expiry or a lapse that is not
-    /// proposed yet is no longer due.
+    /// proposed yet is no longer due; a lock whose lapse is proposed stays
+    /// lapsed.
     pub fn restart_timers(&mut self, state: &State) {
         self.locks.reset(state, self.clock.monotonic());
         self.heartbeats.set_enabled(false);
@@ -661,16 +662,17 @@ impl Leader {
 
     /// `write` of the outbox as it is right before it goes out: an expiry is
     /// without the nodes that were heard from since, and a lapse without the
-    /// locks that are held anew; `None` if that leaves nothing.
+    /// locks that are held anew; `None` if that leaves nothing. What it returns
+    /// counts as proposed.
     #[must_use]
-    pub fn still_due(&self, mut write: Write) -> Option<Write> {
+    pub fn still_due(&mut self, mut write: Write) -> Option<Write> {
         let left = match &mut write {
             Write::NodesExpired { expired, .. } => {
                 expired.retain(|e| self.heartbeats.waits(e));
                 expired.len()
             }
             Write::LapseLocks(lapses) => {
-                lapses.retain(|l| !self.locks.holds(l));
+                self.locks.propose(lapses);
                 lapses.len()
             }
             _ => return Some(write),

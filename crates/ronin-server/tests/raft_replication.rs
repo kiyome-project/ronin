@@ -41,6 +41,7 @@ use ronin_server::raft::{
     ArchiveBuf, Entry, Machine, RaftLog, RaftLogConfig, TypeConfig, Waiters, encode,
 };
 use ronin_server::snapshot::RestoreError;
+use ronin_server::variables::new_lock;
 use ronin_server::{Leader, LeaderConfig};
 use ronin_state::{StateReader, StateStore};
 use ronin_structs::autopilot::AutopilotConfig;
@@ -1125,6 +1126,46 @@ async fn a_write_replaced_by_a_new_leader_is_answered() {
     let state = old.log.reader().snapshot();
     assert!(state.eval("other").is_some());
     assert!(state.eval("replaced").is_none());
+}
+
+// req: VAR-001, RFT-002 (a lapse that is proposed when the majority goes commits
+// once it is back: a renewal before that is refused)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lapse_proposed_without_a_majority_is_not_renewed() {
+    let dirs = dirs();
+    let mut servers = group(&dirs, default_policy()).await;
+    let l = leader(&servers, &[0, 1, 2]).await;
+    let (handle, log) = (servers[l].handle.clone(), Arc::clone(&servers[l].log));
+    let state = || log.reader().snapshot();
+    handle.with(|h| h.establish(&state()));
+    let lock = new_lock("a".into(), Duration::from_secs(10), Duration::from_secs(1));
+    let acquire = Write::SetVariable {
+        namespace: "default".into(),
+        path: "l".into(),
+        items: Items::default(),
+        cas: None,
+        op: VarOp::Acquire(lock),
+    };
+    log.write(acquire).await.unwrap();
+    settle(&servers, &[0, 1, 2]).await;
+    for i in [(l + 1) % 3, (l + 2) % 3] {
+        servers[i].stop().await;
+    }
+    let before = servers[l].raft().metrics().borrow().last_log_index;
+    servers[l].clock.advance(Duration::from_secs(21));
+    handle.with(|h| h.tick_with(&state()));
+    let outbox = tokio::spawn(Arc::clone(&log).run_outbox(CancellationToken::new()));
+    proposed(servers[l].raft(), before).await;
+    handle.with(|h| h.restart_timers(&state()));
+    assert!(!handle.with(|h| h.renew_lock("default", "l", "a")));
+    servers[(l + 1) % 3].reopen().await;
+    let cleared = async {
+        while state().variable("default", "l").unwrap().lock.is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, cleared).await.unwrap();
+    assert!(!outbox.is_finished(), "the log halted");
 }
 
 // --- Large entries (raft liveness plan Q5) ---

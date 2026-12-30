@@ -741,7 +741,7 @@ async fn an_expiry_is_not_proposed_without_a_majority() {
     lost.store(false, Ordering::SeqCst);
     assert_eq!(due(missed("n")), None, "the timers have not started over");
     server.handle.with(|l| l.restart_timers(&server.state()));
-    assert!(!server.handle.read(|l| l.still_due(missed("n")).is_some()));
+    assert!(!server.handle.with(|l| l.still_due(missed("n")).is_some()));
 }
 
 // req: spec 05 §3 (the evaluation of a node's change moves the status of a job
@@ -839,22 +839,107 @@ async fn no_lock_lapses_while_the_majority_is_lost() {
     assert!(!after(1).await);
 }
 
+/// A leader whose lock `a` has just lapsed, and the entry that clears it.
+async fn lapsed() -> (Leading, Write) {
+    let server = Leading::new(store(vec![], vec![], vec![]));
+    server.write(acquire("a")).await;
+    server.clock.advance(Duration::from_secs(21));
+    server.handle.with(|l| l.tick_with(&server.state()));
+    let lapses = server.handle.with(Leader::take_outbox).lapses;
+    assert_eq!(lapses.len(), 1);
+    (server, Write::LapseLocks(lapses))
+}
+
+impl Leading {
+    /// The majority is back.
+    fn restart(&self) {
+        self.handle.with(|l| l.restart_timers(&self.state()));
+    }
+
+    fn renews(&self, id: &str) -> bool {
+        self.handle.with(|l| l.renew_lock("default", "l", id))
+    }
+
+    fn holder(&self) -> Option<String> {
+        let state = self.state();
+        let lock = state.variable("default", "l").unwrap().lock.as_ref();
+        lock.map(|l| l.id.clone())
+    }
+}
+
 // req: VAR-001 (a lapse on its way loses the locks that are held anew: their
 // holder may have renewed them since)
 #[tokio::test]
 async fn a_lapse_on_its_way_loses_the_locks_that_are_held() {
-    let server = Leading::new(store(vec![], vec![], vec![]));
+    let (server, entry) = lapsed().await;
+    assert!(!server.renews("a"), "it has lapsed");
+    server.restart();
+    assert!(server.renews("a"));
+    assert_eq!(server.handle.still_due(entry), None);
+}
+
+// req: VAR-001 (a lapse that is proposed when the majority goes can commit when
+// it is back: until then its holder is told that the lock is gone)
+#[tokio::test]
+async fn a_proposed_lapse_is_not_renewed() {
+    let (server, entry) = lapsed().await;
+    assert_eq!(server.handle.still_due(entry.clone()), Some(entry.clone()));
+    server.restart();
+    assert!(!server.renews("a"));
+    server.write(entry).await;
+    assert_eq!(server.holder(), None);
     server.write(acquire("a")).await;
+    server.restart();
+    assert!(server.renews("a"), "taken anew with the same ID");
+}
+
+// req: VAR-001 (a proposed lapse whose leader lost its lead may never commit: a
+// server that leads and still has the lock gives it its time again)
+#[tokio::test]
+async fn a_lapse_that_never_commits_leaves_the_lock_its_timer() {
+    let (server, entry) = lapsed().await;
+    assert!(server.handle.still_due(entry.clone()).is_some());
+    server.handle.with(|l| l.establish(&server.state()));
+    assert!(server.renews("a"));
     server.clock.advance(Duration::from_secs(21));
-    let state = server.state();
-    server.handle.with(|l| l.tick_with(&state));
+    server.handle.with(|l| l.tick_with(&server.state()));
     let lapses = server.handle.with(Leader::take_outbox).lapses;
-    assert_eq!(lapses.len(), 1);
-    let entry = || Write::LapseLocks(lapses.clone());
-    assert_eq!(server.handle.still_due(entry()), Some(entry()));
-    let renew = || server.handle.with(|l| l.renew_lock("default", "l", "a"));
-    assert!(!renew(), "it has lapsed");
-    server.handle.with(|l| l.restart_timers(&state));
-    assert!(renew());
-    assert_eq!(server.handle.still_due(entry()), None);
+    assert_eq!(Write::LapseLocks(lapses), entry);
+}
+
+// req: VAR-001 (a lock that was written or taken anew while the lapse of the
+// one before is proposed has its own time)
+#[tokio::test]
+async fn a_proposed_lapse_is_not_that_of_a_later_lock() {
+    let op = |op| match acquire("a") {
+        Write::SetVariable {
+            namespace,
+            path,
+            items,
+            cas,
+            ..
+        } => Write::SetVariable {
+            namespace,
+            path,
+            items,
+            cas,
+            op,
+        },
+        other => other,
+    };
+    let written = vec![op(VarOp::Set {
+        lock: Some("a".into()),
+    })];
+    let taken = vec![op(VarOp::Release { id: "a".into() }), acquire("b")];
+    for (writes, holder) in [(written, "a"), (taken, "b")] {
+        let (server, entry) = lapsed().await;
+        assert!(server.handle.still_due(entry.clone()).is_some());
+        for write in writes {
+            server.write(write).await;
+        }
+        server.restart();
+        assert!(server.renews(holder), "{holder}");
+        server.write(entry).await;
+        assert_eq!(server.holder().as_deref(), Some(holder));
+    }
 }

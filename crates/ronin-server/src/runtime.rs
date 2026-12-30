@@ -140,7 +140,7 @@ impl LeaderHandle {
     /// lost.
     #[must_use]
     pub fn still_due(&self, write: Write) -> Option<Write> {
-        let leader = self.lock();
+        let mut leader = self.lock();
         let expiry = matches!(write, Write::NodesExpired { .. } | Write::LapseLocks(_));
         (!expiry || !self.deaf()).then(|| leader.still_due(write))?
     }
