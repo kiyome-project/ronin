@@ -305,6 +305,15 @@ fn long_poll(req: &HttpRequest) -> bool {
     req.method == "GET" && has_index(&req.path_and_query)
 }
 
+/// What a client is told when its node's call to the leader ends with `e`.
+fn node_error(e: CallError) -> String {
+    match e {
+        // Only a dial ends so: nothing was sent.
+        CallError::Io(e) if e.kind() == ErrorKind::ConnectionRefused => ERR_NO_LEADER.to_owned(),
+        e => forward_error(e),
+    }
+}
+
 /// Forwards requests to the leader of this server's Raft over the RPC
 /// session (WIRE-004).
 #[derive(Debug)]
@@ -343,13 +352,7 @@ impl PoolForwarder {
         tokio::select! {
             biased;
             answer = self.pool.call(&addr, METHOD_NODE, &request) => {
-                answer.map(Some).map_err(|e| match e {
-                    // Only a dial ends so: nothing was sent.
-                    CallError::Io(e) if e.kind() == ErrorKind::ConnectionRefused => {
-                        ERR_NO_LEADER.to_owned()
-                    }
-                    e => forward_error(e),
-                })
+                answer.map(Some).map_err(node_error)
             }
             () = self.given_up(leader) => Err(ERR_LEADERSHIP_LOST.to_owned()),
         }
@@ -1126,6 +1129,18 @@ pub(crate) mod tests {
         for (_, _, served) in servers {
             served.await.unwrap();
         }
+    }
+
+    // req: WIRE-001, WIRE-004 (a leader that refuses the dial got nothing; after
+    // any other failure the client sees what it was)
+    #[test]
+    fn a_refused_dial_is_no_leader() {
+        let refused = CallError::Io(ErrorKind::ConnectionRefused.into());
+        assert_eq!(node_error(refused), ERR_NO_LEADER);
+        for other in [ErrorKind::BrokenPipe, ErrorKind::ConnectionReset] {
+            assert_eq!(node_error(CallError::Io(other.into())), other.to_string());
+        }
+        assert_eq!(node_error(CallError::Remote("no".into())), "no");
     }
 
     // req: WIRE-004 (without a leader to send it to, a request is the 500 `No
