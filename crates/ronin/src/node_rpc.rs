@@ -3,7 +3,8 @@
 //! ([`METHOD_NODE`](ronin_rpc::METHOD_NODE)).
 //!
 //! A request carries the node's secret, so no error quotes one. The texts are
-//! provisional: no recording shows a registration that is refused.
+//! provisional, but for [`ERR_PERMISSION`]: no recording shows a registration
+//! that is refused.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -12,16 +13,19 @@ use kiyome_rpc::Reply;
 use ronin_gossip::ServerTags;
 use ronin_http::Api;
 use ronin_http::job_routes::ERR_NO_LEADER;
-use ronin_rpc::{METHOD_REGISTER, encode, unknown_method};
-use ronin_server::commit::Write;
+use ronin_rpc::{METHOD_REGISTER, METHOD_UPDATE_STATUS, encode, unknown_method};
+use ronin_server::commit::{Applied, Write};
 use ronin_server::log::LogError;
 use ronin_server::node_pools::POOL_DEFAULT;
 use ronin_server::nodes::{
-    ERR_BODY, MAX_BODY, NodeRefused, check, check_pool, computed_class, decode, full, merge,
+    ERR_BODY, MAX_BODY, NodeRefused, check, check_pool, check_status, computed_class, decode, full,
+    known, merge,
 };
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
-use ronin_structs::{Node, NodeRegisterRequest, NodeServerInfo, NodeUpdateResponse};
+use ronin_structs::{
+    Node, NodeRegisterRequest, NodeServerInfo, NodeUpdateResponse, NodeUpdateStatusRequest,
+};
 use tokio::sync::Semaphore;
 
 use crate::rpc::PoolForwarder;
@@ -29,9 +33,14 @@ use crate::rpc::PoolForwarder;
 /// A registration without a node.
 const ERR_NO_NODE: &str = "the request has no node";
 
-/// How many registrations are decoded and checked at once: a hostile one takes
-/// about 50 MiB and 30 ms (measured; provisional).
+/// How many requests over [`SMALL`] are decoded and checked at once: a hostile
+/// registration takes about 50 MiB and 30 ms (measured; provisional).
 static TURNS: Semaphore = Semaphore::const_new(4);
+
+/// The most bytes of a request that waits for no turn, so that registrations
+/// hold up no heartbeat: a recorded one has under 1100. It decodes to 1 MiB at
+/// most.
+const SMALL: usize = 4 << 10;
 
 /// The methods that a client calls for its node.
 #[derive(Debug, Clone)]
@@ -41,8 +50,8 @@ pub(crate) struct NodeRpc {
     pub(crate) forwarder: Option<Arc<PoolForwarder>>,
 }
 
-/// What a registration comes to on the state that the leader has.
-struct Registration {
+/// What a request comes to on the state that the leader has.
+struct Judged {
     /// To write, unless nothing changes.
     write: Option<Write>,
     node_id: String,
@@ -63,7 +72,8 @@ impl NodeRpc {
             return Ok(answer);
         }
         match method {
-            METHOD_REGISTER => Ok(self.register(body).await?),
+            METHOD_REGISTER => Ok(self.answer(body, Self::judged).await?),
+            METHOD_UPDATE_STATUS => Ok(self.answer(body, Self::judged_status).await?),
             _ => Err(unknown_method(method)),
         }
     }
@@ -75,30 +85,38 @@ impl NodeRpc {
         leads.ok_or_else(|| ERR_NO_LEADER.to_owned())
     }
 
-    /// `Node.Register`: writes the node, unless nothing changes, and starts its
-    /// heartbeat.
-    async fn register(&self, body: &[u8]) -> Result<Vec<u8>, String> {
+    /// Writes what `judge` makes of `body`, unless nothing changes, and starts
+    /// the node's heartbeat anew.
+    async fn answer(
+        &self,
+        body: &[u8],
+        judge: impl FnOnce(&Self, &[u8]) -> Result<Judged, String>,
+    ) -> Result<Vec<u8>, String> {
         let leader = self.leader()?;
-        let Registration {
+        let Judged {
             write,
             node_id,
             eligibility,
         } = {
-            let _turn = TURNS.acquire().await;
-            blocking(|| self.judged(body))?
+            let _turn = match body.len() {
+                ..=SMALL => None,
+                _ => Some(TURNS.acquire().await),
+            };
+            blocking(|| judge(self, body))?
         };
-        let (index, eligibility) = match write {
-            Some(write) => {
-                let (index, applied) = self.api.log.write(write).await.map_err(refused)?;
-                // It may have changed since the node was judged.
-                let written = applied.nodes.first();
-                let now = written.map_or(eligibility, |n| n.scheduling_eligibility.clone());
-                (index, now)
-            }
-            None => (0, eligibility),
+        let (index, applied) = match write {
+            Some(write) => self.api.log.write(write).await.map_err(refused)?,
+            None => (0, Applied::default()),
         };
+        // It may have changed since the node was judged.
+        let written = applied.nodes.first();
+        let eligibility = written.map_or(eligibility, |n| n.scheduling_eligibility.clone());
+        let evals: Vec<_> = applied.evals.iter().map(|e| e.id.clone()).collect();
+        let made = (!evals.is_empty()).then_some(evals);
         let ttl = leader.with(|l| l.node_heartbeat(&node_id));
         encode(&NodeUpdateResponse {
+            eval_create_index: made.as_ref().map_or(0, |_| index),
+            eval_i_ds: made,
             heartbeat_ttl: ttl
                 .ok_or(ERR_NO_LEADER)?
                 .as_nanos()
@@ -115,7 +133,7 @@ impl NodeRpc {
     }
 
     /// Checks a registration against the limits and the state.
-    fn judged(&self, body: &[u8]) -> Result<Registration, String> {
+    fn judged(&self, body: &[u8]) -> Result<Judged, String> {
         let req: NodeRegisterRequest = decode(body)?;
         self.in_region(&req.region)?;
         let mut node = req.node.ok_or(ERR_NO_NODE)?;
@@ -132,7 +150,7 @@ impl NodeRpc {
         }
         check_pool(&state, &node.node_pool, req.create_node_pool).map_err(why)?;
         let merged = merge(stored, Node::clone(&node)).map_err(why)?;
-        Ok(Registration {
+        Ok(Judged {
             node_id: node.id.clone(),
             write: (stored != Some(&merged)).then(|| Write::RegisterNode {
                 node,
@@ -140,6 +158,27 @@ impl NodeRpc {
                 seed: Some(self.api.ids.generate().to_string()),
             }),
             eligibility: merged.scheduling_eligibility,
+        })
+    }
+
+    /// Checks a heartbeat, `Node.UpdateStatus`, against the state. The request's
+    /// `NodeEvent` is not looked at, nor its `UpdatedAt`, the client's time.
+    fn judged_status(&self, body: &[u8]) -> Result<Judged, String> {
+        let req: NodeUpdateStatusRequest = decode(body)?;
+        self.in_region(&req.region)?;
+        let why = |NodeRefused(why)| why.to_owned();
+        let state = self.api.log.reader().snapshot();
+        let stored = known(&state, &req.node_id, &req.auth_token).map_err(why)?;
+        check_status(&req.status).map_err(why)?;
+        Ok(Judged {
+            eligibility: stored.scheduling_eligibility.clone(),
+            write: (stored.status != req.status).then(|| Write::NodeStatus {
+                node_id: req.node_id.clone(),
+                secret: req.auth_token,
+                status: req.status,
+                seed: self.api.ids.generate().to_string(),
+            }),
+            node_id: req.node_id,
         })
     }
 
@@ -195,9 +234,11 @@ pub(crate) mod tests {
     use ronin_http::{AgentInfo, SelfOnly, StaticCluster};
     use ronin_rpc::METHOD_NODE;
     use ronin_server::LeaderConfig;
-    use ronin_server::commit::{Applied, CommitError};
+    use ronin_server::commit::CommitError;
     use ronin_server::log::{LocalLog, Log};
-    use ronin_server::nodes::{ERR_NO_POOL, ERR_NODE_ID, ERR_SECRET, ERR_TOO_MANY, MAX_NODES};
+    use ronin_server::nodes::{
+        ERR_NO_POOL, ERR_NODE_ID, ERR_PERMISSION, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_NODES,
+    };
     use ronin_server::worker::BoxFuture;
     use ronin_state::{StateReader, StateStore};
 
@@ -266,8 +307,34 @@ pub(crate) mod tests {
         rpc: &NodeRpc,
         req: &NodeRegisterRequest,
     ) -> Result<NodeUpdateResponse, String> {
+        call(rpc, METHOD_REGISTER, req).await
+    }
+
+    /// A heartbeat of the node of [`request`].
+    fn heartbeat(status: &str) -> NodeUpdateStatusRequest {
+        NodeUpdateStatusRequest {
+            region: "global".into(),
+            node_id: ID.into(),
+            auth_token: SECRET.into(),
+            status: status.into(),
+            ..NodeUpdateStatusRequest::default()
+        }
+    }
+
+    async fn beat(
+        rpc: &NodeRpc,
+        req: &NodeUpdateStatusRequest,
+    ) -> Result<NodeUpdateResponse, String> {
+        call(rpc, METHOD_UPDATE_STATUS, req).await
+    }
+
+    async fn call(
+        rpc: &NodeRpc,
+        method: &str,
+        req: &impl serde::Serialize,
+    ) -> Result<NodeUpdateResponse, String> {
         let body = encode(req).unwrap();
-        let answer = rpc.call(METHOD_REGISTER, &body, false).await;
+        let answer = rpc.call(method, &body, false).await;
         let answer = answer.map_err(|e| e.text)?;
         Ok(ronin_rpc::decode(&answer).unwrap())
     }
@@ -349,18 +416,14 @@ pub(crate) mod tests {
         assert_eq!(register(&rpc, &req).await.unwrap().index, 0);
     }
 
-    /// A log where somebody makes the node ineligible right before each write.
+    /// A log where somebody writes the second right before each write.
     #[derive(Debug)]
-    struct Raced(Arc<dyn Log>);
+    struct Raced(Arc<dyn Log>, Write);
 
     impl Log for Raced {
         fn write(&self, write: Write) -> BoxFuture<'_, Result<(u64, Applied), LogError>> {
             Box::pin(async move {
-                let first = Write::Eligibility {
-                    node_id: ID.into(),
-                    eligibility: "ineligible".into(),
-                };
-                self.0.write(first).await?;
+                self.0.write(self.1.clone()).await?;
                 self.0.write(write).await
             })
         }
@@ -376,7 +439,11 @@ pub(crate) mod tests {
     async fn the_answer_has_the_written_eligibility() {
         let mut rpc = leading();
         register(&rpc, &request()).await.unwrap();
-        rpc.api.log = Arc::new(Raced(rpc.api.log));
+        let ineligible = Write::Eligibility {
+            node_id: ID.into(),
+            eligibility: "ineligible".into(),
+        };
+        rpc.api.log = Arc::new(Raced(rpc.api.log, ineligible));
         let mut req = request();
         req.node.as_mut().unwrap().name = "n2".into();
         let answer = register(&rpc, &req).await.unwrap();
@@ -446,6 +513,138 @@ pub(crate) mod tests {
         assert_eq!(index(&rpc), 1);
     }
 
+    // req: WIRE-001 (a heartbeat with another status writes it and names the
+    // evaluations; one with the same status writes nothing, as recorded, and
+    // renews the timer)
+    #[tokio::test]
+    async fn a_heartbeat_writes_only_a_change() {
+        let rpc = leading();
+        let mut req = request();
+        req.node.as_mut().unwrap().status = "initializing".into();
+        let registered = register(&rpc, &req).await.unwrap();
+        let system = ronin_structs::Job {
+            id: "sys".into(),
+            namespace: "default".into(),
+            r#type: "system".into(),
+            ..ronin_structs::Job::default()
+        };
+        let system = Write::Register {
+            job: Box::new(system),
+            eval_id: None,
+            submission: ronin_server::commit::Submission::Carried,
+        };
+        rpc.api.log.write(system).await.unwrap();
+
+        let ready = beat(&rpc, &heartbeat("ready")).await.unwrap();
+        let state = rpc.api.log.reader().snapshot();
+        assert_eq!(state.node(ID).unwrap().status, "ready");
+        let made: Vec<_> = state.evals().map(|e| e.id.clone()).collect();
+        assert_eq!(made.len(), 1);
+        let want = NodeUpdateResponse {
+            heartbeat_ttl: ready.heartbeat_ttl,
+            index: 3,
+            node_modify_index: 3,
+            eval_create_index: 3,
+            eval_i_ds: Some(made),
+            ..registered
+        };
+        assert_eq!(ready, want);
+
+        let leader = rpc.api.leader.as_ref().unwrap();
+        leader.with(|l| l.node_removed(ID));
+        let same = beat(&rpc, &heartbeat("ready")).await.unwrap();
+        assert!((10_000_000_000..=20_000_000_000).contains(&same.heartbeat_ttl));
+        let want = NodeUpdateResponse {
+            heartbeat_ttl: same.heartbeat_ttl,
+            index: 0,
+            node_modify_index: 0,
+            eval_create_index: 0,
+            eval_i_ds: None,
+            ..want
+        };
+        assert_eq!((same, index(&rpc)), (want, 3));
+        assert_eq!(leader.read(|l| l.heartbeats().tracked()), 1);
+
+        // One that the leader gave up comes back.
+        for (n, away) in ["down", "disconnected"].into_iter().enumerate() {
+            let node = Node::clone(rpc.api.log.reader().snapshot().node(ID).unwrap());
+            let node = Node {
+                status: away.into(),
+                ..node
+            };
+            let away = Write::UpsertNode(Box::new(node));
+            rpc.api.log.write(away).await.unwrap();
+            let back = beat(&rpc, &heartbeat("ready")).await.unwrap();
+            assert_eq!(back.index, 5 + 2 * u64::try_from(n).unwrap());
+        }
+    }
+
+    // req: WIRE-001, SEC-004 (plan Q6: an unknown node, another secret and none
+    // get the same answer, as recorded after a purge; no answer has the secret,
+    // and nothing is written)
+    #[tokio::test]
+    async fn a_refused_heartbeat_writes_nothing() {
+        let rpc = leading();
+        register(&rpc, &request()).await.unwrap();
+        let with = |change: fn(&mut NodeUpdateStatusRequest)| {
+            let mut req = heartbeat("initializing");
+            change(&mut req);
+            req
+        };
+        for (req, want) in [
+            (with(|r| r.auth_token = "other".into()), ERR_PERMISSION),
+            (with(|r| r.auth_token = "".into()), ERR_PERMISSION),
+            (with(|r| r.node_id = SECRET.into()), ERR_PERMISSION),
+            (
+                with(|r| (r.status, r.auth_token) = ("down".into(), "x".into())),
+                ERR_PERMISSION,
+            ),
+            (with(|r| r.status = "down".into()), ERR_STATUS),
+            (with(|r| r.status = SECRET.into()), ERR_STATUS),
+            (
+                with(|r| r.region = "eu".into()),
+                "region \"eu\" is not served here",
+            ),
+        ] {
+            assert_eq!(beat(&rpc, &req).await, Err(want.to_owned()));
+        }
+        let odd = IndexMap::from([("UpdatedAt", SECRET)]);
+        let refused = call(&rpc, METHOD_UPDATE_STATUS, &odd).await.unwrap_err();
+        assert!(!refused.contains("5ec2e700"), "{refused}");
+        assert_eq!(format!("{:?}", heartbeat("ready").auth_token), "<secret>");
+        assert_eq!(index(&rpc), 1);
+    }
+
+    // req: WIRE-001 (a large event in a heartbeat is decoded within the limits
+    // of a registration, and kept nowhere)
+    #[tokio::test]
+    async fn a_heartbeats_event_is_not_kept() {
+        let rpc = leading();
+        register(&rpc, &request()).await.unwrap();
+        let details = (0..1000).map(|i| (i.to_string(), "v".repeat(100)));
+        let mut req = heartbeat("initializing");
+        req.node_event = Some(Box::new(ronin_structs::NodeEvent {
+            details: Some(details.collect()),
+            ..ronin_structs::NodeEvent::default()
+        }));
+        assert_eq!(beat(&rpc, &req).await.unwrap().index, 2);
+        let state = rpc.api.log.reader().snapshot();
+        let events = state.node(ID).unwrap().events.as_ref();
+        assert_eq!(events.unwrap().len(), 1, "only its registration");
+    }
+
+    // req: WIRE-001, SEC-004 (a node that is purged while its heartbeat is
+    // written: the client is told to register again)
+    #[tokio::test]
+    async fn a_node_purged_meanwhile_is_refused() {
+        let mut rpc = leading();
+        register(&rpc, &request()).await.unwrap();
+        let purge = Write::NodePurge { node_id: ID.into() };
+        rpc.api.log = Arc::new(Raced(rpc.api.log, purge));
+        let refused = beat(&rpc, &heartbeat("initializing")).await;
+        assert_eq!(refused, Err(ERR_PERMISSION.to_owned()));
+    }
+
     // req: WIRE-001 (only a leader with its majority answers)
     #[tokio::test]
     async fn a_registration_needs_a_leader() {
@@ -459,6 +658,7 @@ pub(crate) mod tests {
             ..lost
         };
         assert_eq!(register(&lost, &request()).await, refused);
+        assert_eq!(beat(&lost, &heartbeat("ready")).await, refused);
         let deposed = leading();
         deposed.api.leader.as_ref().unwrap().with(Leader::revoke);
         assert_eq!(register(&deposed, &request()).await, refused);

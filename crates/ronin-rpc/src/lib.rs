@@ -3,10 +3,11 @@
 //!
 //! ronin routes [`RAFT_BYTE`], its own, and [`SESSION_BYTE`], the observed
 //! multiplexed session, whose streams each start with [`STREAM_BYTE`]. It
-//! serves what a Go client calls ([`METHOD_PING`], [`METHOD_REGISTER`]) and
-//! ronin-internal methods ([`METHOD_HTTP`], [`METHOD_NODE`], [`METHOD_ELECT`],
-//! [`METHOD_ARCHIVE`], [`METHOD_STAGE`], [`METHOD_RESTORE`], [`METHOD_INDEX`],
-//! [`METHOD_BOOTSTRAP`]; WIRE-004, ADR-0017); every other byte is refused.
+//! serves what a Go client calls ([`METHOD_PING`], [`METHOD_REGISTER`],
+//! [`METHOD_UPDATE_STATUS`]) and ronin-internal methods ([`METHOD_HTTP`],
+//! [`METHOD_NODE`], [`METHOD_ELECT`], [`METHOD_ARCHIVE`], [`METHOD_STAGE`],
+//! [`METHOD_RESTORE`], [`METHOD_INDEX`], [`METHOD_BOOTSTRAP`]; WIRE-004,
+//! ADR-0017); every other byte is refused.
 
 use std::collections::HashMap;
 use std::io;
@@ -45,6 +46,9 @@ pub const METHOD_PING: &str = "Status.Ping";
 /// Registers a client's node: `NodeRegisterRequest` → `NodeUpdateResponse`
 /// (`rpc.md` §4).
 pub const METHOD_REGISTER: &str = "Node.Register";
+
+/// A client heartbeats, with the status of its node.
+pub const METHOD_UPDATE_STATUS: &str = "Node.UpdateStatus";
 
 /// Passes what a client called for its node on to the leader: [`NodeRequest`]
 /// → the answer of its method (ronin-internal).

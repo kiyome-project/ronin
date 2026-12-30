@@ -25,8 +25,8 @@ use ronin_rpc::{
     ArchiveId, ArchivePart, ArchiveRequest, BootstrapRequest, ERR_TOO_LARGE, ElectRequest,
     GROUP_LEN, HttpRequest, HttpResponse, IndexRequest, MAX_VALUE, METHOD_ARCHIVE,
     METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_HTTP, METHOD_INDEX, METHOD_NODE, METHOD_PING,
-    METHOD_REGISTER, METHOD_RESTORE, METHOD_STAGE, NodeRequest, RestoreRequest, StageRequest,
-    decode, encode, forward_error, pool_config, unknown_method,
+    METHOD_REGISTER, METHOD_RESTORE, METHOD_STAGE, METHOD_UPDATE_STATUS, NodeRequest,
+    RestoreRequest, StageRequest, decode, encode, forward_error, pool_config, unknown_method,
 };
 use ronin_server::log::LogError;
 use ronin_server::raft::{RaftLog, StageError};
@@ -71,9 +71,9 @@ const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 /// The RPC session's methods (WIRE-004): [`METHOD_PING`], which a client calls
 /// before anything else, so without a leader too; [`METHOD_HTTP`], answered by this
 /// server's routes once they are built, [`METHOD_ELECT`], which starts an
-/// election on this server's Raft `log`, [`METHOD_REGISTER`], which a client
-/// calls for its node, and [`METHOD_NODE`], with which a follower passes it on,
-/// [`METHOD_ARCHIVE`] and
+/// election on this server's Raft `log`, [`METHOD_REGISTER`] and
+/// [`METHOD_UPDATE_STATUS`], which a client calls for its node, and
+/// [`METHOD_NODE`], with which a follower passes it on, [`METHOD_ARCHIVE`] and
 /// [`METHOD_STAGE`], with which servers hand each other the archives of
 /// restores, [`METHOD_RESTORE`] and [`METHOD_INDEX`], what a follower needs of
 /// its leader for a restore and a save (raft restore plan Q6, Q8), and
@@ -177,7 +177,7 @@ impl Router for Methods {
                 };
                 self.charged(answer?, read)
             }
-            METHOD_REGISTER => self.node(method, body, None).await,
+            METHOD_REGISTER | METHOD_UPDATE_STATUS => self.node(method, body, None).await,
             METHOD_NODE => {
                 let req: Result<NodeRequest, _> = decode(&body);
                 let req = req.map_err(|_| ERR_BAD_NODE_REQUEST)?;

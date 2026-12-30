@@ -11,7 +11,9 @@ use kiyome_rpc::{Pool, TokioNet};
 use ronin::agent::{Agent, Ports};
 use ronin_cli::AgentArgs;
 use ronin_rpc::{RAFT_BYTE, SESSION_BYTE, STREAM_BYTE, decode, encode, pool_config};
-use ronin_structs::{DriverInfo, NodeRegisterRequest, NodeServerInfo, NodeUpdateResponse};
+use ronin_structs::{
+    DriverInfo, NodeRegisterRequest, NodeServerInfo, NodeUpdateResponse, NodeUpdateStatusRequest,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -186,6 +188,37 @@ async fn a_recorded_client_registers_its_node() {
     let seen = String::from_utf8(seen).unwrap();
     assert!(seen.contains(&id) && !seen.contains("5ec2e700"), "{seen}");
     drop(stream);
+    agent.stop().await.unwrap();
+}
+
+// req: WIRE-001, SEC-004 (a client's heartbeats: `ready` after its registration
+// is written at once, a further one not, and without its secret it is refused)
+#[tokio::test]
+async fn a_heartbeat_makes_a_node_ready() {
+    let agent = start(Ports::ephemeral()).await.unwrap();
+    let client = Client::new(agent.rpc_addr());
+    let req = registration().await;
+    let id = req.node.as_ref().unwrap().id.clone();
+    let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    let mut beat = NodeUpdateStatusRequest {
+        region: "global".into(),
+        node_id: id.clone(),
+        auth_token: SECRET.into(),
+        status: "ready".into(),
+        ..NodeUpdateStatusRequest::default()
+    };
+    let method = "Node.UpdateStatus";
+    let ready: NodeUpdateResponse = client.call(method, &beat).await.unwrap();
+    let same: NodeUpdateResponse = client.call(method, &beat).await.unwrap();
+    assert_eq!((same.index, same.node_modify_index), (0, 0));
+    let node = json_at(&agent, &format!("/v1/node/{id}")).await;
+    assert_eq!(
+        (&node["Status"], &node["ModifyIndex"]),
+        (&json!("ready"), &json!(ready.index))
+    );
+    beat.auth_token = "5ec2e700-0000-4000-8000-00000000dead".into();
+    let refused: Result<NodeUpdateResponse, _> = client.call(method, &beat).await;
+    assert_eq!(refused, Err("Permission denied".to_owned()));
     agent.stop().await.unwrap();
 }
 
