@@ -1411,6 +1411,11 @@ pub(crate) mod tests {
         assert_eq!(now(&mut call).await, None);
         clock.advance(Duration::from_mins(6));
         assert_eq!(now(&mut call).await, Some(Ok(told(10, &["a"]))));
+        // The same for the client's next read, which has seen all there is.
+        let mut call = pin!(allocs(&rpc, read(10)));
+        assert_eq!(now(&mut call).await, None);
+        kept.at(11, |txn| txn.upsert_alloc(alloc("x", &other, 11)));
+        assert_eq!(now(&mut call).await, None);
     }
 
     // req: WIRE-001 (a server behind what the client has seen tells it nothing:
