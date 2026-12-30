@@ -189,9 +189,10 @@ impl NodeRpc {
                     return Ok(state);
                 }
                 let modified = state.allocs_by_node(id).map(|a| a.modify_index);
-                let now = modified.fold((state.restored_at(), 0, 0), |(at, count, last), m| {
-                    (at, count + 1, last.max(m))
-                });
+                let now = modified
+                    .fold((state.restored_at(), 0_usize, 0), |(at, count, last), m| {
+                        (at, count + 1, last.max(m))
+                    });
                 // Keys share buckets, so the key's index may be that of another:
                 // hence the look at the table's, and at what was there before.
                 let changed = state.key_index(&of_node) > seen && allocs_index(&state) > seen;
@@ -792,7 +793,8 @@ pub(crate) mod tests {
         assert_eq!(index(&rpc), 1);
     }
 
-    // req: WIRE-001 (registrations that take every turn hold up no heartbeat)
+    // req: WIRE-001 (registrations that take every turn hold up no heartbeat, but
+    // the next large request)
     #[tokio::test]
     async fn a_heartbeat_waits_for_no_turn() {
         let rpc = leading();
@@ -802,6 +804,8 @@ pub(crate) mod tests {
         let limit = Duration::from_secs(10);
         let answer = tokio::time::timeout(limit, beat(&rpc, &req)).await;
         assert_eq!(answer.unwrap().unwrap().index, 2);
+        let mut large = pin!(turn(SMALL_BODY + 1));
+        assert!(now(&mut large).await.is_none(), "a large one waits");
     }
 
     // req: WIRE-001 (a large event in a heartbeat is decoded within the limits
@@ -1058,7 +1062,9 @@ pub(crate) mod tests {
         req: NodeSpecificRequest,
     ) -> Result<NodeClientAllocsResponse, String> {
         let body = Body::new(encode(&req).unwrap());
-        let answer = rpc.client_allocs(body, None).await;
+        // Not for ever, if one waits that should not.
+        let answer = tokio::time::timeout(Duration::from_secs(10), rpc.client_allocs(body, None));
+        let answer = answer.await.unwrap();
         Ok(ronin_rpc::decode(&answer.map_err(|e| e.text)?).unwrap())
     }
 
@@ -1142,6 +1148,18 @@ pub(crate) mod tests {
             txn.delete_alloc("a").unwrap();
         });
         assert_eq!(allocs(&rpc, read(13)).await, Ok(told(14, &[])));
+
+        // Not what other nodes had meanwhile, but that one of two went, and not
+        // the one that changed last.
+        kept.at(15, |txn| txn.upsert_alloc(alloc("a", ID, 15)));
+        kept.at(16, |txn| txn.upsert_alloc(alloc("b", ID, 16)));
+        kept.at(17, |txn| txn.upsert_alloc(alloc("x", "other", 17)));
+        let mut call = pin!(allocs(&rpc, read(16)));
+        assert_eq!(now(&mut call).await, None);
+        kept.at(18, |txn| {
+            txn.delete_alloc("a").unwrap();
+        });
+        assert_eq!(now(&mut call).await, Some(Ok(told(18, &["b"]))));
     }
 
     // req: WIRE-001 (plan Q9: a read waits for `MaxQueryTime`, 5 minutes for 0
@@ -1320,20 +1338,20 @@ pub(crate) mod tests {
         assert_eq!(now(&mut call).await, Some(Ok(told(20, &["a"]))));
 
         // Still behind when its time is over: a follower has no answer, and a
-        // leader that never had that index has its own.
-        for leads in [false, true] {
+        // leader that never had that index has its own. One that is not behind has.
+        let refused = Err(ERR_NO_LEADER.to_owned());
+        for (leads, seen, want) in [
+            (false, 20, refused),
+            (true, 20, Ok(told(5, &[]))),
+            (false, 5, Ok(told(5, &[]))),
+        ] {
             let (rpc, _, clock) = reading();
             if !leads {
                 rpc.api.leader.as_ref().unwrap().with(Leader::revoke);
             }
-            let mut call = pin!(allocs(&rpc, read(20)));
+            let mut call = pin!(allocs(&rpc, read(seen)));
             assert_eq!(now(&mut call).await, None);
             clock.advance(Duration::from_mins(6));
-            let want = if leads {
-                Ok(told(5, &[]))
-            } else {
-                Err(ERR_NO_LEADER.to_owned())
-            };
             assert_eq!(now(&mut call).await, Some(want));
         }
     }
@@ -1369,7 +1387,7 @@ pub(crate) mod tests {
             allow_stale: false,
             ..read(seen)
         };
-        let none = Err(ERR_NO_LEADER.to_owned());
+        let refused = Err(ERR_NO_LEADER.to_owned());
         let (rpc, kept, _) = reading();
         let mut call = pin!(allocs(&rpc, strict(1)));
         assert_eq!(now(&mut call).await, None);

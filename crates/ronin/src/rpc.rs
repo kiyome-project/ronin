@@ -1684,7 +1684,8 @@ pub(crate) mod tests {
                     ..node_rpc::read(0)
                 };
                 let body = Body::new(encode(&req).unwrap());
-                follower.client_allocs(body, None).await.unwrap()
+                let answer = follower.client_allocs(body, None);
+                tokio::time::timeout(WAIT, answer).await.unwrap().unwrap()
             }
         };
         assert_eq!(read(true).await, encode(&"done").unwrap());
