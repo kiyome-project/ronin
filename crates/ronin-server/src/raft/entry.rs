@@ -34,6 +34,7 @@
 //! | 17 | `AutopilotConfig` | 35 | `DeleteEvals` |
 //! | 18 | `LapseLocks` | 36 | `Stability` |
 //! | 38 | `PlanJobOnce` | 40 | `RegisterNode` |
+//! | 41 | `NodesExpired` | 42 | `NodeStatus` |
 //!
 //! Kind 38 is the `Plan` that leaders write now, with its job once (raft
 //! liveness plan Q5). A server that does not know it halts. Kind 1 has every
@@ -49,7 +50,12 @@
 //! A server that does not know it halts.
 //!
 //! Kind 40 is a node's registration by its client. A server that does not know
-//! it halts. Kind 12 stays for old logs and tests: it writes the node as it is.
+//! it halts. One without a `seed` makes no evaluations. Kind 12 stays for old
+//! logs and tests: it writes the node as it is.
+//!
+//! Kind 41 is what leaders write now when timers of nodes run out, and kind 42 a
+//! status that a client reports. A server that does not know them halts. Kind 5
+//! applies as it always did: the nodes change, no job is evaluated.
 
 use kiyome_raft::openraft::{Entry as RaftEntry, EntryPayload};
 pub use ronin_rpc::ArchiveId;
@@ -191,6 +197,8 @@ kinds! {
     Stability = 36,
     PlanJobOnce = 38,
     RegisterNode = 40,
+    NodesExpired = 41,
+    NodeStatus = 42,
 }
 
 /// `write` as an entry the leader proposes at `now`.

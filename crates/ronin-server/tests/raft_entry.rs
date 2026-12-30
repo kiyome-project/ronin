@@ -354,9 +354,47 @@ fn every_write() -> Vec<Write> {
                 ..draining_node(false)
             }),
             create_pool: true,
-            evals: vec![eval("e14")],
+            seed: Some(s("seed")),
+        },
+        Write::NodesExpired {
+            expired: vec![Expired::Missed(s("n1")), Expired::LostAfter(s("n2"))],
+            seed: s("seed"),
+        },
+        Write::NodeStatus {
+            node_id: s("n1"),
+            secret: "made up".into(),
+            status: s("ready"),
+            seed: s("seed"),
         },
     ]
+}
+
+// req: FSM-1 (an entry of kind 40 from before its seed is still read, and has
+// none)
+#[test]
+fn a_registration_without_a_seed_is_read() {
+    #[derive(serde::Serialize)]
+    struct Before {
+        node: Node,
+        create_pool: bool,
+        evals: Vec<Evaluation>,
+    }
+    let node = draining_node(false);
+    let before = Before {
+        node: node.clone(),
+        create_pool: true,
+        evals: vec![],
+    };
+    let mut entry = encode(&Write::ReconcileSummaries, 7, None).unwrap();
+    entry.kind = 40;
+    let named = IndexMap::from([("RegisterNode", before)]);
+    entry.payload = kiyome_codec::to_vec(&named).unwrap();
+    let want = Write::RegisterNode {
+        node: Box::new(node),
+        create_pool: true,
+        seed: None,
+    };
+    assert_eq!(decode(&entry).unwrap(), Some(want));
 }
 
 // req: FSM-2, SNAP-001 (the deepest job that a client's archive may hold is
@@ -472,7 +510,7 @@ fn every_write_round_trips() {
 fn kind_table_is_pinned() {
     // req: FSM-1
     let kinds: Vec<u8> = every_write().iter().map(Write::kind).collect();
-    assert_eq!(kinds, (1..=36).chain([38, 40]).collect::<Vec<u8>>());
+    assert_eq!(kinds, (1..=36).chain([38, 40, 41, 42]).collect::<Vec<u8>>());
     // req: RFT-002 (the group entry's kind is no write's)
     assert!(!kinds.contains(&GROUP_KIND));
     // req: SNAP-001 (raft restore Q2: neither is the restore entry's)

@@ -8,24 +8,34 @@
 //! where the state decides. The texts and limits are provisional: no recording
 //! shows a registration that is refused.
 //!
+//! What a change of a node means for the jobs is here too ([`evals_for_node`],
+//! and [`OpenEvals`] for those that an entry makes while it is applied).
+//!
 //! [`Write::RegisterNode`]: crate::commit::Write::RegisterNode
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
+use kiyome_core::IdGen;
 use ronin_jobspec::limits::MAX_DEPTH;
+use ronin_scheduler::alloc::CLIENT_TERMINAL;
+use ronin_scheduler::filters::{in_datacenters, in_pool};
+use ronin_scheduler::steps::Steps;
 use ronin_state::State;
-use ronin_structs::Node;
+use ronin_structs::secret::Secret;
+use ronin_structs::{Evaluation, Job, Node};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::commit::CommitError;
-use crate::leader::{NODE_ELIGIBLE, NODE_INITIALIZING, NODE_READY};
+use crate::leader::{EVAL_PENDING, NODE_ELIGIBLE, NODE_INITIALIZING, NODE_READY};
 use crate::node_pools::{POOL_ALL, POOL_DEFAULT, valid_name};
 use crate::raft::hex;
+use crate::summary::is_parent;
 
 /// The most bytes of a node, encoded.
 pub const MAX_NODE: usize = 1 << 20;
@@ -71,6 +81,10 @@ pub const ERR_NO_POOL: &str = "the node's pool does not exist, and the node may 
 /// No read could show the node.
 pub const ERR_NO_JSON: &str = "node has no JSON form";
 
+/// An unknown node, or another secret than the node's (recorded for a node that
+/// was purged).
+pub const ERR_PERMISSION: &str = "Permission denied";
+
 /// Why a node cannot register. No text quotes what the client sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -115,8 +129,8 @@ pub fn check(node: &Node) -> Result<(), NodeRefused> {
         ERR_NODE_ID
     } else if node.secret_id.is_empty() {
         ERR_NO_SECRET
-    } else if node.status != NODE_INITIALIZING && node.status != NODE_READY {
-        ERR_STATUS
+    } else if let Err(NodeRefused(why)) = check_status(&node.status) {
+        why
     } else if names.iter().any(|name| name.len() > MAX_NAME) {
         ERR_NAMES
     } else if !valid_name(&node.node_pool) {
@@ -133,6 +147,28 @@ pub fn check(node: &Node) -> Result<(), NodeRefused> {
         return Ok(());
     };
     Err(NodeRefused(refused))
+}
+
+/// Refuses a status that a client may not give its node.
+///
+/// # Errors
+/// [`ERR_STATUS`].
+pub fn check_status(status: &str) -> Result<(), NodeRefused> {
+    if status == NODE_INITIALIZING || status == NODE_READY {
+        Ok(())
+    } else {
+        Err(NodeRefused(ERR_STATUS))
+    }
+}
+
+/// The node `id` in `state`, for a caller with its `secret`.
+///
+/// # Errors
+/// [`ERR_PERMISSION`], the same for an unknown node, no secret and a wrong one.
+pub fn known<'a>(state: &'a State, id: &str, secret: &Secret) -> Result<&'a Node, NodeRefused> {
+    let node = state.node(id).map(AsRef::as_ref);
+    let node = node.filter(|n| !secret.is_empty() && n.secret_id == *secret);
+    node.ok_or(NodeRefused(ERR_PERMISSION))
 }
 
 /// Refuses one more node where there are `count`.
@@ -303,4 +339,153 @@ pub fn computed_class(node: &Node) -> String {
         node.host_volumes,
     ]);
     format!("v1:{}", hex(&Sha256::digest(seen.to_string()).into()))
+}
+
+/// The trigger of the evaluations that a node's change asks for (recorded).
+pub const TRIGGER_NODE_UPDATE: &str = "node-update";
+
+/// The jobs with an allocation on the node `node_id` that has not ended, each
+/// once, in the order of the allocations. A job that is gone is none of them:
+/// its allocations stop anyway, as with the drainer.
+fn jobs_on<'a>(state: &'a State, node_id: &str) -> Vec<&'a Arc<Job>> {
+    let live = state
+        .allocs_by_node(node_id)
+        .filter(|a| !CLIENT_TERMINAL.contains(&a.client_status.as_str()));
+    let jobs: IndexMap<_, _> = live.map(|a| ((&a.namespace, &a.job_id), ())).collect();
+    let jobs = jobs.into_keys();
+    jobs.filter_map(|(ns, id)| state.job(ns, id)).collect()
+}
+
+/// The evaluation `id` of `job` for the change of node `node_id` at `index`.
+fn node_eval(id: String, job: &Job, node_id: &str, index: u64) -> Evaluation {
+    Evaluation {
+        id,
+        namespace: job.namespace.clone(),
+        job_id: job.id.clone(),
+        priority: job.priority,
+        r#type: job.r#type.clone(),
+        triggered_by: TRIGGER_NODE_UPDATE.to_owned(),
+        job_modify_index: job.job_modify_index,
+        node_id: node_id.to_owned(),
+        node_modify_index: index,
+        status: EVAL_PENDING.to_owned(),
+        ..Evaluation::default()
+    }
+}
+
+/// A `node-update` evaluation with an ID from `ids` for each job with an
+/// allocation on the node `node_id` that has not ended, after the node changed
+/// at `index` (recorded, jobs HTTP API plan Q74, Q77).
+#[must_use]
+pub fn evals_for_node(
+    state: &State,
+    node_id: &str,
+    index: u64,
+    ids: &dyn IdGen,
+) -> Vec<Evaluation> {
+    let jobs = jobs_on(state, node_id).into_iter();
+    jobs.map(|job| node_eval(ids.generate().to_string(), job, node_id, index))
+        .collect()
+}
+
+/// The most steps of matching datacenters in one entry, about 0.1 s. Once they
+/// are spent every other job counts as matching: an evaluation too many does no
+/// harm.
+const MATCH_STEPS: u64 = 1_000_000;
+
+/// The most `pending` evaluations of one job, node and trigger `node-update`.
+/// The broker runs one evaluation of a job at a time, so one of two has not
+/// started and will see a further change. One alone may be running, on a state
+/// from before it.
+const MAX_OPEN: usize = 2;
+
+/// The `pending` evaluations with trigger `node-update`, by job and then node.
+/// Those of a job are counted once an entry: an entry may bring down many nodes
+/// that run the same job.
+#[derive(Debug, Default)]
+pub(crate) struct OpenEvals(HashMap<(String, String), HashMap<String, usize>>);
+
+impl OpenEvals {
+    /// Counts one more for `job` and the node `node_id`; false when there are
+    /// [`MAX_OPEN`] already.
+    fn room(&mut self, state: &State, job: &Job, node_id: &str) -> bool {
+        let key = (job.namespace.clone(), job.id.clone());
+        let nodes = self.0.entry(key).or_insert_with(|| {
+            let mut nodes = HashMap::new();
+            for e in state.evals_by_job(&job.namespace, &job.id) {
+                if e.status == EVAL_PENDING && e.triggered_by == TRIGGER_NODE_UPDATE {
+                    *nodes.entry(e.node_id.clone()).or_default() += 1;
+                }
+            }
+            nodes
+        });
+        let open = nodes.entry(node_id.to_owned()).or_default();
+        let room = *open < MAX_OPEN;
+        *open += usize::from(room);
+        room
+    }
+
+    /// The evaluations that the entry at `index`, which made `node` of `before`,
+    /// asks for, as every server makes them: from `state`, with IDs from the
+    /// entry's `seed`.
+    ///
+    /// The node is `ready` now, or has another class: the jobs that it runs, and
+    /// if it is eligible each system and sysbatch job that takes it. It is not
+    /// there any more (`down`, `disconnected`): the jobs that it runs.
+    pub(crate) fn of_change(
+        &mut self,
+        state: &State,
+        before: Option<&Node>,
+        node: &Node,
+        seed: &str,
+        index: u64,
+    ) -> Vec<Evaluation> {
+        let same = before.is_some_and(|before| {
+            before.status == node.status && before.computed_class == node.computed_class
+        });
+        if same || node.status == NODE_INITIALIZING {
+            return Vec::new();
+        }
+        let mut jobs = jobs_on(state, &node.id);
+        if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {
+            let mut steps = Steps::default();
+            steps.limit(MATCH_STEPS);
+            jobs.extend(state.jobs().filter(|job| {
+                matches!(job.r#type.as_str(), "system" | "sysbatch")
+                    && !job.stop
+                    && !is_parent(job)
+                    && in_pool(job, node)
+                    && takes(job, &node.datacenter, &mut steps)
+            }));
+        }
+        let mut evals = Vec::new();
+        let jobs: IndexMap<_, _> = jobs
+            .into_iter()
+            .map(|job| ((&job.namespace, &job.id), job))
+            .collect();
+        for job in jobs.into_values() {
+            if self.room(state, job, &node.id) {
+                let id = eval_id(seed, &node.id, job);
+                evals.push(node_eval(id, job, &node.id, index));
+            }
+        }
+        evals
+    }
+}
+
+/// Whether the datacenters of `job` have `datacenter`; true once the `steps`
+/// are spent.
+fn takes(job: &Job, datacenter: &str, steps: &mut Steps) -> bool {
+    let patterns = job.datacenters.as_deref().unwrap_or_default();
+    steps.spent() || in_datacenters(patterns, datacenter, steps) || steps.spent()
+}
+
+/// The ID of the evaluation of `job` for the node `node_id` in the entry with
+/// `seed`: a UUID that is the same on every server.
+fn eval_id(seed: &str, node_id: &str, job: &Job) -> String {
+    let named = json!([seed, node_id, job.namespace, job.id]);
+    let hash: [u8; 32] = Sha256::digest(named.to_string()).into();
+    let mut id = [0; 16];
+    id.copy_from_slice(&hash[..16]);
+    uuid::Builder::from_random_bytes(id).into_uuid().to_string()
 }

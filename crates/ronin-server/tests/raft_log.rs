@@ -113,6 +113,34 @@ async fn a_single_server_commits_and_answers() {
     assert_eq!(looped.await.unwrap(), Ok(()));
 }
 
+// req: spec 05 §3 (a node that is heard from before its expiry is proposed
+// stays as it is; the other one of the batch goes down)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_expiry_leaves_out_who_was_heard_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = single(dir.path()).await;
+    for id in ["heard", "silent"] {
+        let node = Node {
+            id: id.into(),
+            status: "ready".into(),
+            ..Node::default()
+        };
+        s.log.write(Write::UpsertNode(node.into())).await.unwrap();
+    }
+    let state = s.log.reader().snapshot();
+    s.handle.with(|l| l.establish(&state));
+    s.clock.advance(Duration::from_mins(5));
+    s.handle.with(Leader::tick);
+    s.handle.with(|l| l.node_heartbeat("heard"));
+    tokio::spawn(Arc::clone(&s.log).run_outbox(CancellationToken::new()));
+    let status = |id| {
+        let state = s.log.reader().snapshot();
+        state.node(id).unwrap().status.clone()
+    };
+    until("the silent node is down", || status("silent") == "down").await;
+    assert_eq!(status("heard"), "ready");
+}
+
 // req: RFT-002 (raft liveness Q4: the only voter is its own majority, and
 // does not count as one without a leader. The paused time does not age an
 // answer of a majority, so this does not tell `Confirmed::Alone` from a fresh

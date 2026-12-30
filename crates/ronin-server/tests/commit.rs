@@ -495,12 +495,12 @@ fn writes_of_keeps_the_outbox_order() {
             Write::Plan(..) => "old plan",
             Write::PlanJobOnce(..) => "plan",
             Write::Evals(..) => "evals",
-            Write::Expired(_) => "expired",
+            Write::Expired(_) | Write::NodesExpired { .. } => "expired",
             Write::Drain(_) => "drain",
             Write::Launches(_) => "launches",
             Write::Gc(_) => "gc",
             Write::Deployments(_) => "deployments",
-            Write::UpsertNode(_) | Write::RegisterNode { .. } => "node",
+            Write::UpsertNode(_) | Write::RegisterNode { .. } | Write::NodeStatus { .. } => "node",
             Write::Register { .. }
             | Write::Deregister { .. }
             | Write::Evaluate { .. }
@@ -1289,17 +1289,18 @@ mod outbox_parts {
         };
         let writes = writes_of(outbox, &ids);
         assert_eq!(writes.len(), 5);
-        match &writes[2] {
-            Write::Launches(l) => assert_eq!(
-                l[0].1,
-                kiyome_core::IdGen::generate(&SeqIdGen::default()).to_string()
-            ),
+        let ids = SeqIdGen::default();
+        let id = || kiyome_core::IdGen::generate(&ids).to_string();
+        match (&writes[0], &writes[2]) {
+            (Write::NodesExpired { seed, .. }, Write::Launches(l)) => {
+                assert_eq!((seed, &l[0].1), (&id(), &id()));
+            }
             other => panic!("{other:?}"),
         }
     }
 
-    // req: STS-4 (raft liveness Q5: many launches, cancelled or failed
-    // evaluations go in several writes, in their order)
+    // req: STS-4 (raft liveness Q5: many launches, expired timers, cancelled or
+    // failed evaluations go in several writes, in their order)
     #[test]
     fn writes_of_splits_what_grows_with_the_cluster() {
         let evals = |of: &str| -> Vec<_> {
@@ -1317,6 +1318,7 @@ mod outbox_parts {
         let outbox = Outbox {
             cancel: evals("c"),
             failed: evals("f"),
+            expired: (0..1001).map(|i| Expired::Missed(i.to_string())).collect(),
             launches: vec![launch("a"), launch("b")],
             ..Default::default()
         };
@@ -1328,7 +1330,13 @@ mod outbox_parts {
         };
         assert_eq!([of(0), of(1), of(2)].concat(), cancel);
         assert_eq!([of(3), of(4), of(5)].concat(), failed);
-        let launched: Vec<_> = writes[6..]
+        let expired = |i: usize| match &writes[i] {
+            Write::NodesExpired { expired, seed } => (expired.len(), seed),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((expired(6).0, expired(7).0), (1000, 1));
+        assert_ne!(expired(6).1, expired(7).1, "a seed each");
+        let launched: Vec<_> = writes[8..]
             .iter()
             .map(|w| match w {
                 Write::Launches(l) if l.len() == 1 => (l[0].0.child.id.as_str(), &l[0].1),

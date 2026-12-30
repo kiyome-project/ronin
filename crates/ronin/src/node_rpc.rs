@@ -137,7 +137,7 @@ impl NodeRpc {
             write: (stored != Some(&merged)).then(|| Write::RegisterNode {
                 node,
                 create_pool: req.create_node_pool,
-                evals: Vec::new(),
+                seed: Some(self.api.ids.generate().to_string()),
             }),
             eligibility: merged.scheduling_eligibility,
         })

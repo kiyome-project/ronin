@@ -573,9 +573,11 @@ fn expected(write: &Write) -> (Option<&'static str>, Option<&'static str>, bool)
         | Write::Failed(_)
         | Write::Evaluations(_)
         | Write::ScalingEval { .. } => (Some("EvaluationUpdated"), None, false),
-        Write::Expired(_) | Write::UpsertNode(_) | Write::RegisterNode { .. } => {
-            (Some("NodeRegistration"), None, false)
-        }
+        Write::Expired(_)
+        | Write::NodesExpired { .. }
+        | Write::UpsertNode(_)
+        | Write::RegisterNode { .. }
+        | Write::NodeStatus { .. } => (Some("NodeRegistration"), None, false),
         Write::Drain(_) => (
             Some("AllocationUpdateDesiredStatus"),
             Some("NodeDrain"),
@@ -641,7 +643,17 @@ fn every_write() -> Vec<Write> {
         Write::RegisterNode {
             node: Box::new(node()),
             create_pool: false,
-            evals: vec![],
+            seed: None,
+        },
+        Write::NodesExpired {
+            expired: vec![Expired::Missed(s())],
+            seed: s(),
+        },
+        Write::NodeStatus {
+            node_id: s(),
+            secret: "".into(),
+            status: s(),
+            seed: s(),
         },
         Write::Deregister {
             namespace: s(),
@@ -758,7 +770,7 @@ fn every_write() -> Vec<Write> {
 fn every_write_has_a_tag() {
     let writes = every_write();
     let variants: HashSet<_> = writes.iter().map(std::mem::discriminant).collect();
-    assert_eq!(variants.len(), 38, "one write per variant");
+    assert_eq!(variants.len(), 40, "one write per variant");
     for write in &writes {
         let (kind, node, split) = expected(write);
         let jobs_only = matches!(write, Write::Gc(_));

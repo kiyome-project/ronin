@@ -1250,6 +1250,9 @@ impl RaftLog {
             let current = self.deps.leader.read(Leader::generation) == generation;
             let writes = commit::writes_of(outbox, &*self.deps.ids);
             for write in writes.into_iter().filter(|_| current) {
+                let Some(write) = self.deps.leader.read(|l| l.still_due(write)) else {
+                    continue;
+                };
                 let droppable = droppable(&write);
                 match self.write(write).await {
                     Ok(_) => {

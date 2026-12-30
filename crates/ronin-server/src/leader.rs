@@ -96,6 +96,7 @@ use ronin_structs::variable::Variable;
 use ronin_structs::{Evaluation, Job, Node};
 
 use crate::applier::{PlanQueue, PlanResult, Ticket, apply};
+use crate::commit::Write;
 use crate::deployments::{DeploymentError, DeploymentUpdate, DeploymentWatcher, DeploymentWrites};
 use crate::drainer::{DrainWrites, Drainer};
 use crate::eval_writes::EvalWrites;
@@ -641,6 +642,20 @@ impl Leader {
     /// timer started (see [`Heartbeats::disconnected`]).
     pub fn node_disconnected(&mut self, node_id: &str, lost_after: Duration) -> bool {
         self.heartbeats.disconnected(node_id, lost_after)
+    }
+
+    /// `write` of the outbox as it is right before it goes out: an expiry is
+    /// without the nodes that were heard from since; `None` if that leaves
+    /// nothing.
+    #[must_use]
+    pub fn still_due(&self, mut write: Write) -> Option<Write> {
+        if let Write::NodesExpired { expired, .. } = &mut write {
+            expired.retain(|e| self.heartbeats.waits(e));
+            if expired.is_empty() {
+                return None;
+            }
+        }
+        Some(write)
     }
 
     /// The node was deregistered: it is no longer watched.

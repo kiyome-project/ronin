@@ -1,0 +1,639 @@
+//! A node's status changes: what the entry writes, which jobs it evaluates, and
+//! a heartbeat that races an expiry (WIRE-001, spec 05 §3; node registration
+//! plan, Task 7).
+
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // test-only
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use indexmap::IndexMap;
+use kiyome_core::Env;
+use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
+use ronin_server::commit::{Applied, CommitError, Write, apply};
+use ronin_server::log::{LocalLog, Log};
+use ronin_server::nodes::{ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_node};
+use ronin_server::scheduler::SchedulerProcessor;
+use ronin_server::{Expired, Leader, LeaderConfig, LeaderHandle, Processor};
+use ronin_state::{Snapshot, StateStore};
+use ronin_structs::{
+    Allocation, DisconnectStrategy, DriverInfo, Evaluation, Job, Node, NodeCpuResources,
+    NodeDiskResources, NodeMemoryResources, NodeResources, ParameterizedJobConfig, PeriodicConfig,
+    Resources, Task, TaskGroup,
+};
+use tokio_util::sync::CancellationToken;
+
+const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
+/// 1.5 s after 1970 began.
+const NOW: i64 = 1_500_000_000;
+/// How long a test waits for what is about to happen.
+const WAIT: Duration = Duration::from_secs(10);
+
+fn node(id: &str, status: &str) -> Node {
+    let driver = DriverInfo {
+        detected: true,
+        healthy: true,
+        ..DriverInfo::default()
+    };
+    Node {
+        id: id.into(),
+        secret_id: SECRET.into(),
+        status: status.into(),
+        scheduling_eligibility: "eligible".into(),
+        node_pool: "default".into(),
+        datacenter: "dc1".into(),
+        computed_class: "v1:a".into(),
+        drivers: Some(IndexMap::from([("docker".into(), Some(driver))])),
+        node_resources: Some(Box::new(NodeResources {
+            cpu: NodeCpuResources {
+                cpu_shares: 1000,
+                ..NodeCpuResources::default()
+            },
+            memory: NodeMemoryResources { memory_mb: 4096 },
+            disk: NodeDiskResources { disk_mb: 10_000 },
+            ..NodeResources::default()
+        })),
+        ..Node::default()
+    }
+}
+
+/// A job with one group, whose allocations outlast a disconnect for
+/// `lost_after` seconds.
+fn job(id: &str, kind: &str, lost_after: i64) -> Job {
+    Job {
+        id: id.into(),
+        namespace: "default".into(),
+        r#type: kind.into(),
+        priority: 70,
+        job_modify_index: 3,
+        datacenters: Some(vec!["dc*".into()]),
+        task_groups: Some(vec![TaskGroup {
+            name: "g".into(),
+            count: 1,
+            disconnect: Some(Box::new(DisconnectStrategy {
+                lost_after: lost_after * 1_000_000_000,
+                ..DisconnectStrategy::default()
+            })),
+            tasks: Some(vec![Task {
+                name: "t".into(),
+                driver: "docker".into(),
+                resources: Some(Box::new(Resources {
+                    cpu: 10,
+                    memory_mb: 10,
+                    ..Resources::default()
+                })),
+                ..Task::default()
+            }]),
+            ..TaskGroup::default()
+        }]),
+        ..Job::default()
+    }
+}
+
+fn alloc(id: &str, job: &str, node: &str, client: &str) -> Allocation {
+    Allocation {
+        id: id.into(),
+        namespace: "default".into(),
+        job_id: job.into(),
+        node_id: node.into(),
+        task_group: "g".into(),
+        name: format!("{job}.g[0]"),
+        desired_status: "run".into(),
+        client_status: client.into(),
+        ..Allocation::default()
+    }
+}
+
+/// The state with these, at index 1.
+fn store(nodes: Vec<Node>, jobs: Vec<Job>, allocs: Vec<Allocation>) -> StateStore {
+    let mut store = StateStore::new();
+    let mut txn = store.next_txn();
+    for n in nodes {
+        txn.upsert_node(n);
+    }
+    for j in jobs {
+        txn.upsert_job(j);
+    }
+    for a in allocs {
+        txn.upsert_alloc(a);
+    }
+    txn.commit();
+    store
+}
+
+fn write(store: &mut StateStore, write: Write) -> Result<Applied, CommitError> {
+    let mut txn = store.next_txn();
+    let applied = apply(&mut txn, write, NOW)?;
+    txn.commit();
+    Ok(applied)
+}
+
+fn status_of(node: &str, secret: &str, status: &str) -> Write {
+    Write::NodeStatus {
+        node_id: node.into(),
+        secret: secret.into(),
+        status: status.into(),
+        seed: "seed".into(),
+    }
+}
+
+fn expired(expired: Vec<Expired>) -> Write {
+    Write::NodesExpired {
+        expired,
+        seed: "another seed".into(),
+    }
+}
+
+fn missed(node: &str) -> Write {
+    expired(vec![Expired::Missed(node.into())])
+}
+
+/// The jobs that `applied` evaluates.
+fn evaluated(applied: &Applied) -> Vec<&str> {
+    applied.evals.iter().map(|e| e.job_id.as_str()).collect()
+}
+
+/// The jobs that a change of node `n` can be about: one that runs on it, one
+/// whose allocation there has ended, one that is gone, and system jobs that
+/// take the node or do not.
+fn jobs() -> (Vec<Job>, Vec<Allocation>) {
+    let system = |id: &str| job(id, "system", 0);
+    let jobs = vec![
+        job("runs", "service", 0),
+        job("ended", "service", 0),
+        job("elsewhere", "service", 0),
+        system("sys"),
+        job("sysbatch", "sysbatch", 0),
+        Job {
+            stop: true,
+            ..system("stopped")
+        },
+        Job {
+            datacenters: Some(vec!["eu*".into()]),
+            ..system("other-dc")
+        },
+        Job {
+            node_pool: "gpu".into(),
+            ..system("other-pool")
+        },
+        Job {
+            periodic: Some(Box::new(PeriodicConfig::default())),
+            ..job("periodic", "sysbatch", 0)
+        },
+        Job {
+            parameterized_job: Some(Box::new(ParameterizedJobConfig::default())),
+            ..job("parameterized", "sysbatch", 0)
+        },
+    ];
+    let allocs = vec![
+        alloc("a1", "runs", "n", "running"),
+        alloc("a2", "runs", "n", "unknown"),
+        alloc("a3", "ended", "n", "complete"),
+        alloc("a4", "gone", "n", "running"),
+        alloc("a5", "sys", "n", "pending"),
+        alloc("a6", "elsewhere", "m", "running"),
+    ];
+    (jobs, allocs)
+}
+
+// req: WIRE-001 (a status changes nothing else of the node, at the entry's
+// time; the same one again writes no new time)
+#[test]
+fn a_status_changes_only_the_status() {
+    let mut stored = node("n", "initializing");
+    stored.scheduling_eligibility = "ineligible".into();
+    stored.last_drain = Some(Box::default());
+    stored.status_updated_at = 7;
+    let mut store = store(vec![stored.clone()], vec![], vec![]);
+    for (status, at) in [("initializing", 7), ("ready", 1)] {
+        let applied = write(&mut store, status_of("n", SECRET, status)).unwrap();
+        let want = Node {
+            status: status.into(),
+            status_updated_at: at,
+            modify_index: store.snapshot().index(),
+            create_index: stored.create_index,
+            ..stored.clone()
+        };
+        assert_eq!(*applied.nodes[0], want);
+        assert_eq!(*store.snapshot().node("n").unwrap(), applied.nodes[0]);
+    }
+}
+
+// req: SEC-004 (plan Q6: the entry looks at the secret once more: the node may
+// be another one by then, or gone; a node without a secret is nobody's)
+#[test]
+fn a_status_needs_the_nodes_secret() {
+    let open = Node {
+        secret_id: "".into(),
+        ..node("open", "ready")
+    };
+    let mut store = store(vec![node("n", "ready"), open], vec![], vec![]);
+    for (id, secret) in [
+        ("n", "5ec2e700-0000-4000-8000-00000000dead"),
+        ("n", ""),
+        ("open", ""),
+        ("gone", SECRET),
+        ("gone", ""),
+    ] {
+        let refused = write(&mut store, status_of(id, secret, "initializing"));
+        assert_eq!(refused, Err(CommitError::Refused(ERR_PERMISSION)), "{id}");
+    }
+    assert_eq!(store.snapshot().index(), 1);
+}
+
+// req: spec 05 §3 (a node that is ready again: the jobs that it runs and each
+// system and sysbatch job that takes it, once; an ineligible one: only the jobs
+// that it runs)
+#[test]
+fn a_ready_node_evaluates_its_jobs_and_the_system_jobs() {
+    let (jobs, allocs) = jobs();
+    for (before, eligibility, want) in [
+        ("initializing", "eligible", vec!["runs", "sys", "sysbatch"]),
+        ("down", "eligible", vec!["runs", "sys", "sysbatch"]),
+        ("disconnected", "ineligible", vec!["runs", "sys"]),
+        ("ready", "eligible", vec![]),
+    ] {
+        let node = Node {
+            scheduling_eligibility: eligibility.into(),
+            ..node("n", before)
+        };
+        let mut store = store(vec![node], jobs.clone(), allocs.clone());
+        let applied = write(&mut store, status_of("n", SECRET, "ready")).unwrap();
+        assert_eq!(evaluated(&applied), want, "{before}, {eligibility}");
+        let again = write(&mut store, status_of("n", SECRET, "initializing")).unwrap();
+        assert_eq!(evaluated(&again), [""; 0], "it takes no work");
+    }
+}
+
+// req: spec 05 §3 (a registration evaluates as a status does: when the node is
+// new, ready again, or of another class; one from before the seed never)
+#[test]
+fn a_registration_evaluates_when_the_node_can_do_more() {
+    let (jobs, _) = jobs();
+    let mut store = store(vec![], jobs, vec![]);
+    let register = |class: &str, seed: Option<&str>| Write::RegisterNode {
+        node: Box::new(Node {
+            computed_class: class.into(),
+            ..node("n", "ready")
+        }),
+        create_pool: false,
+        seed: seed.map(Into::into),
+    };
+    let all = vec!["sys", "sysbatch"];
+    for (class, seed, want) in [
+        ("v1:a", Some("1"), all.clone()),
+        ("v1:a", Some("2"), vec![]),
+        ("v1:b", Some("3"), all),
+        ("v1:c", None, vec![]),
+    ] {
+        let applied = write(&mut store, register(class, seed)).unwrap();
+        assert_eq!(evaluated(&applied), want, "{class} {seed:?}");
+    }
+}
+
+// req: spec 05 §3, STS-4 (a node that is lost: each job that runs on it gets
+// one evaluation in the same entry, with the entry's index and time)
+#[test]
+fn a_down_node_evaluates_its_jobs() {
+    let (jobs, allocs) = jobs();
+    let mut store = store(vec![node("n", "ready"), node("m", "ready")], jobs, allocs);
+    let expiry = vec![
+        Expired::Missed("n".into()),
+        Expired::Missed("gone".into()),
+        Expired::Missed("m".into()),
+    ];
+    let applied = write(&mut store, expired(expiry)).unwrap();
+    assert_eq!(evaluated(&applied), ["runs", "sys", "elsewhere"]);
+    let state = store.snapshot();
+    let first = state.eval(&applied.evals[0].id).unwrap();
+    let want = Evaluation {
+        id: first.id.clone(),
+        namespace: "default".into(),
+        job_id: "runs".into(),
+        r#type: "service".into(),
+        priority: 70,
+        job_modify_index: 3,
+        triggered_by: "node-update".into(),
+        status: "pending".into(),
+        node_id: "n".into(),
+        node_modify_index: 2,
+        create_index: 2,
+        modify_index: 2,
+        create_time: NOW,
+        modify_time: NOW,
+        ..Evaluation::default()
+    };
+    assert_eq!(**first, want);
+    assert!(uuid::Uuid::try_parse(&first.id).is_ok_and(|id| id.get_version_num() == 4));
+    assert_eq!(state.node("n").unwrap().status, "down");
+}
+
+// req: spec 05 §3 (`disconnect.lost_after`: disconnected first, then down, an
+// evaluation each; a node that is down stays so; the entry of old logs
+// evaluates nothing)
+#[test]
+fn a_node_disconnects_before_it_is_down() {
+    let jobs = vec![job("keeps", "service", 60)];
+    let allocs = vec![alloc("a", "keeps", "n", "running")];
+    let mut store = store(vec![node("n", "ready")], jobs, allocs);
+    let first = write(&mut store, missed("n")).unwrap();
+    let secs = Duration::from_secs(60);
+    assert_eq!(first.disconnected, [("n".to_owned(), secs)]);
+    assert_eq!(evaluated(&first), ["keeps"]);
+    // It is still disconnected: nothing new to evaluate.
+    assert_eq!(evaluated(&write(&mut store, missed("n")).unwrap()), [""; 0]);
+    let lost = || vec![Expired::LostAfter("n".into())];
+    let second = write(&mut store, expired(lost())).unwrap();
+    assert_eq!(evaluated(&second), ["keeps"]);
+    let down = store.snapshot().node("n").unwrap().clone();
+    assert_eq!(down.status, "down");
+    for expiry in [missed("n"), expired(lost())] {
+        assert_eq!(write(&mut store, expiry).unwrap(), Applied::default());
+        assert_eq!(*store.snapshot().node("n").unwrap(), down);
+    }
+
+    let old = Write::Expired(vec![Expired::Missed("n".into())]);
+    let old = write(&mut store, old).unwrap();
+    assert_eq!((old.nodes.len(), old.evals.len()), (1, 0));
+}
+
+// req: STS-4 (every server makes the same evaluations of an entry; another
+// entry makes others)
+#[test]
+fn every_server_makes_the_same_evaluations() {
+    let ids = |seed: &str| {
+        let (jobs, allocs) = jobs();
+        let mut store = store(vec![node("n", "ready"), node("m", "ready")], jobs, allocs);
+        let both = ["n", "m"].map(|n| Expired::Missed(n.into()));
+        let entry = Write::NodesExpired {
+            expired: both.into(),
+            seed: seed.into(),
+        };
+        let applied = write(&mut store, entry).unwrap();
+        applied
+            .evals
+            .iter()
+            .map(|e| e.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let (one, other) = (ids("1"), ids("2"));
+    assert_eq!(one, ids("1"));
+    let mut all = [one, other].concat();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 6, "each its own");
+}
+
+// req: spec 05 §3 (plan, Review Focus: a node that flaps leaves two open
+// evaluations for each job and node at most; those that end, of another node or
+// for another reason leave room)
+#[test]
+fn a_flapping_node_leaves_two_open_evaluations() {
+    let jobs = vec![job("runs", "service", 0), job("sys", "system", 0)];
+    let allocs = ["n", "m"].map(|n| alloc(n, "runs", n, "running"));
+    let nodes = vec![node("n", "ready"), node("m", "ready")];
+    let mut store = store(nodes, jobs, allocs.into());
+    let mut txn = store.next_txn();
+    let eval = Evaluation {
+        namespace: "default".into(),
+        job_id: "runs".into(),
+        node_id: "n".into(),
+        status: "pending".into(),
+        ..Evaluation::default()
+    };
+    for (id, trigger, status) in [
+        ("1", "job-register", "pending"),
+        ("2", TRIGGER_NODE_UPDATE, "complete"),
+        ("3", TRIGGER_NODE_UPDATE, "blocked"),
+    ] {
+        txn.upsert_eval(Evaluation {
+            id: id.into(),
+            triggered_by: trigger.into(),
+            status: status.into(),
+            ..eval.clone()
+        });
+    }
+    txn.commit();
+    for i in 0..10 {
+        write(&mut store, missed("n")).unwrap();
+        let mut ready = status_of("n", SECRET, "ready");
+        if let Write::NodeStatus { seed, .. } = &mut ready {
+            *seed = i.to_string();
+        }
+        write(&mut store, ready).unwrap();
+    }
+    write(&mut store, missed("m")).unwrap();
+    let state = store.snapshot();
+    let open = |job: &str, node: &str| {
+        let all = state.evals_by_job("default", job);
+        all.filter(|e| e.triggered_by == TRIGGER_NODE_UPDATE)
+            .filter(|e| e.status == "pending" && e.node_id == node)
+            .count()
+    };
+    assert_eq!((open("runs", "n"), open("sys", "n")), (2, 2));
+    assert_eq!((open("runs", "m"), open("sys", "m")), (1, 0));
+}
+
+// req: spec 05 §3 (a job whose datacenters cost more than an
+// entry may take counts as matching, and so do those after it)
+#[test]
+fn a_costly_datacenter_counts_as_matching() {
+    let other = |id: &str, pattern: String| Job {
+        datacenters: Some(vec![pattern]),
+        ..job(id, "system", 0)
+    };
+    let jobs = vec![
+        other("a", "eu".into()),
+        other("b", "x".repeat(17 << 20)),
+        other("c", "eu".into()),
+    ];
+    let mut store = store(vec![node("n", "down")], jobs, vec![]);
+    let applied = write(&mut store, status_of("n", SECRET, "ready")).unwrap();
+    assert_eq!(evaluated(&applied), ["b", "c"]);
+}
+
+// req: API-002 (the evaluations of an HTTP write, with IDs from its server)
+#[test]
+fn a_write_over_http_evaluates_the_jobs_on_the_node() {
+    let (jobs, allocs) = jobs();
+    let store = store(vec![node("n", "ready")], jobs, allocs);
+    let evals = evals_for_node(&store.snapshot(), "n", 9, &SeqIdGen::default());
+    let seen = evals
+        .iter()
+        .map(|e| (e.job_id.as_str(), e.node_modify_index));
+    assert_eq!(seen.collect::<Vec<_>>(), [("runs", 9), ("sys", 9)]);
+    assert_ne!(evals[0].id, evals[1].id);
+}
+
+/// A leading server over `store`, whose outbox nobody writes yet.
+struct Leading {
+    log: Arc<LocalLog>,
+    handle: LeaderHandle,
+    clock: Arc<FakeClock>,
+    processor: SchedulerProcessor,
+    stop: CancellationToken,
+}
+
+impl Leading {
+    fn new(store: StateStore) -> Self {
+        let clock = Arc::new(FakeClock::default());
+        let ids = Arc::new(SeqIdGen::default());
+        let rng = Arc::new(SeededRng::new(1));
+        let env = Env::new(clock.clone(), rng.clone(), ids.clone());
+        let leader = Leader::new(LeaderConfig::default(), &env);
+        let handle = LeaderHandle::new(leader, clock.clone());
+        let log = LocalLog::new(store, handle.clone(), clock.clone(), ids.clone());
+        handle.with(|l| l.establish(&log.reader().snapshot()));
+        let sink = Arc::new(handle.clone());
+        let reader = log.reader();
+        let region = "global".into();
+        let processor = SchedulerProcessor::new(sink, reader, ids, clock.clone(), rng, region);
+        Self {
+            log: Arc::new(log),
+            handle,
+            clock,
+            processor,
+            stop: CancellationToken::new(),
+        }
+    }
+
+    /// Writes the outbox from now on, and applies the plans.
+    fn run(&self) {
+        let outbox = Arc::clone(&self.log).run_outbox(self.stop.clone());
+        tokio::spawn(outbox);
+        let (handle, log) = (self.handle.clone(), Arc::clone(&self.log));
+        tokio::spawn(async move {
+            loop {
+                if handle.read(Leader::plans_ready) {
+                    handle.with(|l| l.apply_plans(&log.reader().snapshot()));
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+    }
+
+    fn state(&self) -> Snapshot {
+        self.log.reader().snapshot()
+    }
+
+    /// The next evaluation is delivered and sees the state as it is now; `then`
+    /// happens before it goes on to its end.
+    async fn work(&self, then: impl AsyncFnOnce()) {
+        let delivery = self.handle.dequeue(&["service"], Duration::ZERO).await;
+        let delivery = delivery.unwrap();
+        let (id, token) = (delivery.eval.id.clone(), delivery.token.clone());
+        let seen = self.state();
+        then().await;
+        let done = self.processor.process(delivery, seen);
+        tokio::time::timeout(WAIT, done).await.unwrap().unwrap();
+        self.handle.with(|l| l.ack(&id, &token)).unwrap();
+    }
+
+    fn open(&self) -> usize {
+        let state = self.state();
+        state.evals().filter(|e| e.status == "pending").count()
+    }
+
+    async fn write(&self, write: Write) {
+        self.log.write(write).await.unwrap();
+    }
+}
+
+// req: spec 05 §3 (a node that goes down while the evaluation of its `ready`
+// runs: that one saw the node ready, so a second one replaces the allocation)
+#[tokio::test]
+async fn a_change_during_a_run_is_not_lost() {
+    let jobs = vec![job("web", "service", 0)];
+    let allocs = vec![alloc("a", "web", "n", "running")];
+    let nodes = vec![node("n", "initializing"), node("m", "ready")];
+    let server = Leading::new(store(nodes, jobs, allocs));
+    server.run();
+    server.write(status_of("n", SECRET, "ready")).await;
+    server.work(async || server.write(missed("n")).await).await;
+    while server.open() > 0 {
+        server.work(async || ()).await;
+    }
+    let state = server.state();
+    let live = state
+        .allocs_by_job("default", "web")
+        .filter(|a| a.desired_status == "run")
+        .map(|a| a.node_id.as_str());
+    assert_eq!(live.collect::<Vec<_>>(), ["m"]);
+}
+
+// req: spec 05 §3 (an ineligible node that comes back from `disconnected`: of
+// its `unknown` allocation and the one that replaced it, one is stopped)
+#[tokio::test]
+async fn an_ineligible_node_takes_its_allocations_back() {
+    let web = job("web", "service", 60);
+    let original = alloc("a", "web", "n", "unknown");
+    let replacement = Allocation {
+        previous_allocation: "a".into(),
+        ..alloc("b", "web", "m", "running")
+    };
+    let away = Node {
+        scheduling_eligibility: "ineligible".into(),
+        ..node("n", "disconnected")
+    };
+    let nodes = vec![away, node("m", "ready")];
+    let server = Leading::new(store(nodes, vec![web], vec![original, replacement]));
+    server.run();
+    server.write(status_of("n", SECRET, "ready")).await;
+    assert_eq!(server.open(), 1);
+    server.work(async || ()).await;
+    let state = server.state();
+    let wanted = ["a", "b"].map(|id| state.alloc(id).unwrap().desired_status.clone());
+    assert_eq!(
+        wanted.iter().filter(|s| *s == "run").count(),
+        1,
+        "{wanted:?}"
+    );
+}
+
+// req: spec 05 §3 (a node that is heard from after its timer ran out, before the
+// expiry is written, stays as it is; so for both timers. Another one of the same
+// batch goes down)
+#[tokio::test]
+async fn a_heartbeat_overtakes_the_expiry_in_the_outbox() {
+    let nodes = ["heard", "silent"].map(|n| node(n, "ready"));
+    let away = ["back", "away"].map(|n| node(n, "disconnected"));
+    let server = Leading::new(store([nodes, away].concat(), vec![], vec![]));
+    server.clock.advance(Duration::from_mins(5));
+    server.handle.with(Leader::tick);
+    for id in ["heard", "back"] {
+        assert!(server.handle.with(|l| l.node_heartbeat(id)).is_some());
+    }
+    server.run();
+    let down = async {
+        while server.state().node("silent").unwrap().status != "down" {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(WAIT, down).await.unwrap();
+    let state = server.state();
+    let status = |id| state.node(id).unwrap().status.as_str();
+    assert_eq!((status("heard"), status("back")), ("ready", "disconnected"));
+    assert_eq!(status("away"), "down");
+}
+
+// req: spec 05 §3 (the leader looks once more right before an expiry is
+// written: the batch may have waited for writes before it)
+#[tokio::test]
+async fn an_expiry_on_its_way_loses_the_nodes_that_heartbeat() {
+    let nodes = ["heard", "silent"].map(|n| node(n, "ready"));
+    let server = Leading::new(store(nodes.into(), vec![], vec![]));
+    server.clock.advance(Duration::from_mins(5));
+    server.handle.with(Leader::tick);
+    let outbox = server.handle.with(Leader::take_outbox);
+    let entry = || expired(outbox.expired.clone());
+    let due = |write| server.handle.read(|l| l.still_due(write));
+    assert_eq!(due(entry()), Some(entry()));
+    server.handle.with(|l| l.node_heartbeat("heard"));
+    assert_eq!(due(entry()), Some(missed("silent")));
+    server.handle.with(|l| l.node_heartbeat("silent"));
+    assert_eq!(due(entry()), None);
+    assert_eq!(
+        due(Write::ReconcileSummaries),
+        Some(Write::ReconcileSummaries)
+    );
+}

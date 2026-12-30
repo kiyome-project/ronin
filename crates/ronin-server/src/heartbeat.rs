@@ -23,12 +23,12 @@
 //!
 //! [`Heartbeats`] only keeps the timers. It is synchronous and does no I/O;
 //! the [`Leader`](crate::Leader) owns it and reports what expired. Each
-//! expiry is reported once; the writer retries a failed write. A node that
-//! missed its heartbeat waits for the writer's decision: only then does
-//! [`Heartbeats::disconnected`] start its `lost_after`, and a heartbeat,
-//! a `down` or a deregistration in between cancels that.
+//! expiry is reported once, and waits for its write: a heartbeat, a `down` or a
+//! deregistration in between cancels it ([`Heartbeats::waits`], which the writer
+//! asks right before it writes). Only a written `disconnected` starts the node's
+//! `lost_after` ([`Heartbeats::disconnected`]).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -126,7 +126,7 @@ pub fn missed_heartbeat(state: &State, node_id: &str) -> MissedHeartbeat {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Heartbeat,
     LostAfter,
@@ -144,8 +144,8 @@ pub struct Heartbeats {
     queue: BTreeSet<(Duration, String)>,
     /// Nodes with a heartbeat timer (not a `lost_after` one).
     heartbeating: usize,
-    /// Nodes that missed their heartbeat, waiting for the writer.
-    missed: HashSet<String>,
+    /// Nodes whose timer ran out, by its kind, waiting for the writer.
+    missed: HashMap<String, Kind>,
 }
 
 impl Heartbeats {
@@ -160,7 +160,7 @@ impl Heartbeats {
             timers: HashMap::new(),
             queue: BTreeSet::new(),
             heartbeating: 0,
-            missed: HashSet::new(),
+            missed: HashMap::new(),
         }
     }
 
@@ -212,7 +212,7 @@ impl Heartbeats {
     /// whether the timer started: not if the node heartbeated, went down or
     /// was deregistered since it missed.
     pub fn disconnected(&mut self, node_id: &str, lost_after: Duration) -> bool {
-        if self.enabled && self.missed.remove(node_id) {
+        if self.enabled && self.missed.get(node_id) == Some(&Kind::Heartbeat) {
             self.arm(node_id, lost_after, Kind::LostAfter);
             true
         } else {
@@ -281,14 +281,28 @@ impl Heartbeats {
             match self.timers.remove(&node) {
                 Some((_, Kind::Heartbeat)) => {
                     self.heartbeating = self.heartbeating.saturating_sub(1);
-                    self.missed.insert(node.clone());
+                    self.missed.insert(node.clone(), Kind::Heartbeat);
                     out.push(Expired::Missed(node));
                 }
-                Some((_, Kind::LostAfter)) => out.push(Expired::LostAfter(node)),
+                Some((_, Kind::LostAfter)) => {
+                    self.missed.insert(node.clone(), Kind::LostAfter);
+                    out.push(Expired::LostAfter(node));
+                }
                 None => {}
             }
         }
         out
+    }
+
+    /// Whether `expired` still waits for its write: nothing was heard from the
+    /// node since.
+    #[must_use]
+    pub fn waits(&self, expired: &Expired) -> bool {
+        let (node, kind) = match expired {
+            Expired::Missed(node) => (node, Kind::Heartbeat),
+            Expired::LostAfter(node) => (node, Kind::LostAfter),
+        };
+        self.missed.get(node) == Some(&kind)
     }
 
     /// When [`Heartbeats::tick`] next has work, in monotonic clock time.

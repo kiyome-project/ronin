@@ -23,6 +23,7 @@ use ronin_jobspec::validate::multierror_texts;
 use ronin_scheduler::diff::same_job;
 use ronin_state::{State, Txn};
 use ronin_structs::go::{Bytes, GoTime};
+use ronin_structs::secret::Secret;
 use ronin_structs::{
     AllocDeploymentStatus, Allocation, Deployment, DrainMetadata, DrainSpec, DrainStrategy,
     Evaluation, Job, JobSubmission, Namespace, Node, NodeEvent, NodePool, SchedulerConfiguration,
@@ -44,7 +45,7 @@ use crate::heartbeat::{Expired, MissedHeartbeat, missed_heartbeat};
 use crate::leader::{EVAL_COMPLETE, EVAL_PENDING, NODE_ELIGIBLE, Outbox};
 use crate::namespaces;
 use crate::node_pools;
-use crate::nodes;
+use crate::nodes::{self, OpenEvals};
 use crate::periodic::Launch;
 use crate::summary::{
     JOB_DEAD, JOB_PENDING, is_parent, reconcile, refresh, refresh_summary,
@@ -105,7 +106,8 @@ pub enum Write {
     Cancel(Vec<Arc<Evaluation>>),
     /// Evaluations that reached the delivery limit: written as failed.
     Failed(Vec<Arc<Evaluation>>),
-    /// Expired node timers: the nodes go down or disconnect.
+    /// Expired node timers: the nodes go down or disconnect, without
+    /// evaluations: in old logs, now [`Write::NodesExpired`].
     Expired(Vec<Expired>),
     /// Drain migrations and completed drains.
     Drain(DrainWrites),
@@ -360,8 +362,29 @@ pub enum Write {
         node: Box<Node>,
         /// Whether the node's pool is created if it is missing by then.
         create_pool: bool,
-        /// Evaluations that the leader made for it; none yet.
-        evals: Vec<Evaluation>,
+        /// For the IDs of its evaluations ([`nodes::OpenEvals::of_change`]);
+        /// without one it makes none.
+        #[serde(default)]
+        seed: Option<String>,
+    },
+    /// Expired node timers: the nodes go down or disconnect, and the jobs that
+    /// they run are evaluated.
+    NodesExpired {
+        /// The timers.
+        expired: Vec<Expired>,
+        /// For the IDs of the evaluations.
+        seed: String,
+    },
+    /// A client's status of its node, which changes nothing else of it.
+    NodeStatus {
+        /// The node.
+        node_id: String,
+        /// Its secret, as the client sent it.
+        secret: Secret,
+        /// The status.
+        status: String,
+        /// For the IDs of the evaluations.
+        seed: String,
     },
 }
 
@@ -526,7 +549,23 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             let ended = end(txn, &evals, EVAL_FAILED, now, |_| {});
             applied.evals.extend(ended);
         }
-        Write::Expired(expired) => expire(txn, &expired, now, &mut applied),
+        Write::Expired(expired) => expire(txn, &expired, None, now, &mut applied),
+        Write::NodesExpired { expired, seed } => {
+            expire(txn, &expired, Some(&seed), now, &mut applied);
+        }
+        Write::NodeStatus {
+            node_id,
+            secret,
+            status,
+            seed,
+        } => {
+            let before = nodes::known(txn.state(), &node_id, &secret)?.clone();
+            let after = with_status(before.clone(), &status, now);
+            let node = node(txn, after);
+            let open = &mut OpenEvals::default();
+            node_evals(txn, open, Some(&before), &node, &seed, now, &mut applied);
+            applied.nodes.push(node);
+        }
         Write::Drain(drain) => drains(txn, drain, now, &mut applied, &mut allocs_written),
         Write::Launches(launches) => {
             for (launch, eval_id) in launches {
@@ -554,13 +593,23 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         Write::RegisterNode {
             node,
             create_pool,
-            evals,
+            seed,
         } => {
+            let before = txn.state().node(&node.id).cloned();
             let node = register_node(txn, *node, create_pool, now)?;
-            applied.nodes.push(node);
-            for e in evals {
-                applied.evals.push(eval(txn, e));
+            if let Some(seed) = seed {
+                let open = &mut OpenEvals::default();
+                node_evals(
+                    txn,
+                    open,
+                    before.as_deref(),
+                    &node,
+                    &seed,
+                    now,
+                    &mut applied,
+                );
             }
+            applied.nodes.push(node);
         }
         Write::Register {
             job,
@@ -1045,9 +1094,50 @@ fn register_node(
     Ok(node(txn, n))
 }
 
+/// `node` with `status` from `now` on, unless it has it already.
+fn with_status(node: Node, status: &str, now: i64) -> Node {
+    if node.status == status {
+        return node;
+    }
+    Node {
+        status: status.to_owned(),
+        status_updated_at: now.div_euclid(NANOS),
+        ..node
+    }
+}
+
+/// Writes the evaluations that the change of a node from `before` to `after`
+/// asks for ([`OpenEvals::of_change`]).
+fn node_evals(
+    txn: &mut Txn<'_>,
+    open: &mut OpenEvals,
+    before: Option<&Node>,
+    after: &Node,
+    seed: &str,
+    now: i64,
+    applied: &mut Applied,
+) {
+    for e in open.of_change(txn.state(), before, after, seed, txn.index()) {
+        let e = Evaluation {
+            create_time: now,
+            modify_time: now,
+            ..e
+        };
+        applied.evals.push(eval(txn, e));
+    }
+}
+
 /// Expired timers: a missed heartbeat as [`missed_heartbeat`] decides, a
-/// passed `lost_after` as down. Nodes the state no longer has are skipped.
-fn expire(txn: &mut Txn<'_>, expired: &[Expired], now: i64, applied: &mut Applied) {
+/// passed `lost_after` as down. Nodes the state no longer has are skipped. With
+/// a `seed` the jobs of each node are evaluated, and one that is down stays so.
+fn expire(
+    txn: &mut Txn<'_>,
+    expired: &[Expired],
+    seed: Option<&str>,
+    now: i64,
+    applied: &mut Applied,
+) {
+    let mut open = OpenEvals::default();
     for e in expired {
         let (id, status) = match e {
             Expired::Missed(id) => match missed_heartbeat(txn.state(), id) {
@@ -1059,18 +1149,24 @@ fn expire(txn: &mut Txn<'_>, expired: &[Expired], now: i64, applied: &mut Applie
             },
             Expired::LostAfter(id) => (id, NODE_STATUS_DOWN),
         };
-        let Some(current) = txn.state().node(id).map(|n| n.as_ref().clone()) else {
+        let current = txn.state().node(id).cloned();
+        let current = current.filter(|n| seed.is_none() || n.status != NODE_STATUS_DOWN);
+        let Some(current) = current else {
             applied.disconnected.retain(|(d, _)| d != id);
             continue;
         };
-        applied.nodes.push(node(
+        let written = node(
             txn,
             Node {
                 status: status.to_owned(),
                 status_updated_at: now.div_euclid(NANOS),
-                ..current
+                ..current.as_ref().clone()
             },
-        ));
+        );
+        applied.nodes.push(written.clone());
+        if let Some(seed) = seed {
+            node_evals(txn, &mut open, Some(&current), &written, seed, now, applied);
+        }
     }
 }
 
@@ -1968,8 +2064,12 @@ fn with_its_jobs(state: &State, mut result: PlanResult) -> PlanResult {
 /// among 1000 classes encodes to 146 kB, and an entry has at most 16 MiB.
 const EVALS_PER_WRITE: usize = 100;
 
-/// The writes of `outbox`, in the order of its fields; each periodic
-/// launch's evaluation gets an ID from `ids`, and each plan carries its job
+/// The most expired timers in one write: its apply evaluates the jobs of each
+/// node.
+const EXPIRED_PER_WRITE: usize = 1000;
+
+/// The writes of `outbox`, in the order of its fields; each expiry gets its
+/// seed and each periodic launch's evaluation its ID from `ids`, and each plan carries its job
 /// once. What grows with the cluster goes in several writes, each complete by
 /// itself: the log may take only the first of them (raft liveness plan Q5).
 #[must_use]
@@ -1979,9 +2079,11 @@ pub fn writes_of(outbox: Outbox, ids: &dyn IdGen) -> Vec<Write> {
     writes.extend(cancel.map(|c| Write::Cancel(c.to_vec())));
     let failed = outbox.failed.chunks(EVALS_PER_WRITE);
     writes.extend(failed.map(|c| Write::Failed(c.to_vec())));
-    if !outbox.expired.is_empty() {
-        writes.push(Write::Expired(outbox.expired));
-    }
+    let expired = outbox.expired.chunks(EXPIRED_PER_WRITE);
+    writes.extend(expired.map(|c| Write::NodesExpired {
+        expired: c.to_vec(),
+        seed: ids.generate().to_string(),
+    }));
     if !outbox.drain.is_empty() {
         writes.push(Write::Drain(outbox.drain));
     }

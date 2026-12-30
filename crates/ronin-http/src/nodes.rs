@@ -12,9 +12,10 @@ use axum::response::Response;
 use indexmap::IndexMap;
 use ronin_server::commit::{CommitError, Write};
 use ronin_server::log::LogError;
+use ronin_server::nodes::evals_for_node;
 use ronin_state::Table;
 use ronin_structs::{Allocation, Node, NodeListStub};
-use ronin_structs::{DrainSpec, Evaluation, NodeEligibilityUpdateResponse, NodeUpdateResponse};
+use ronin_structs::{DrainSpec, NodeEligibilityUpdateResponse, NodeUpdateResponse};
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -171,8 +172,6 @@ pub async fn allocations(
 pub const ERR_NODE_ID_LENGTH: &str = "node lookup failed: index error: UUID must be 36 characters";
 /// 500: a drain or purge of an unknown node (recorded, plan Q78).
 pub const ERR_NODE_NOT_FOUND: &str = "node not found";
-/// The trigger of the evaluations a node write asks for (recorded).
-pub const TRIGGER_NODE_UPDATE: &str = "node-update";
 
 /// The length of a UUID as an ID spells it.
 const UUID_LEN: usize = 36;
@@ -225,48 +224,15 @@ async fn evaluate_jobs_on(
     node_id: &str,
     index: u64,
 ) -> Result<(u64, Option<Vec<String>>), ApiError> {
-    let mut jobs: IndexMap<(String, String), Arc<Evaluation>> = IndexMap::new();
-    for a in state
-        .allocs_by_node(node_id)
-        .filter(|a| !CLIENT_TERMINAL.contains(&a.client_status.as_str()))
-    {
-        let key = (a.namespace.clone(), a.job_id.clone());
-        // A job that is gone gets none: its allocations stop anyway (as the
-        // drainer does).
-        let Some(job) = state.job(&a.namespace, &a.job_id) else {
-            continue;
-        };
-        if jobs.contains_key(&key) {
-            continue;
-        }
-        jobs.insert(
-            key,
-            Arc::new(Evaluation {
-                id: api.ids.generate().to_string(),
-                namespace: a.namespace.clone(),
-                job_id: a.job_id.clone(),
-                priority: job.priority,
-                r#type: job.r#type.clone(),
-                triggered_by: TRIGGER_NODE_UPDATE.to_owned(),
-                job_modify_index: job.job_modify_index,
-                node_id: node_id.to_owned(),
-                node_modify_index: index,
-                status: ronin_server::leader::EVAL_PENDING.to_owned(),
-                ..Default::default()
-            }),
-        );
-    }
-    if jobs.is_empty() {
+    let evals = evals_for_node(state, node_id, index, &*api.ids);
+    if evals.is_empty() {
         return Ok((index + 1, None));
     }
-    let evals: Vec<Arc<Evaluation>> = jobs.into_values().collect();
     let ids = evals.iter().map(|e| e.id.clone()).collect();
+    let evals = evals.into_iter().map(Arc::new).collect();
     let written = write_node(api, Write::Evaluations(evals)).await?;
     Ok((written, Some(ids)))
 }
-
-/// The client statuses of an allocation that has stopped.
-const CLIENT_TERMINAL: [&str; 3] = ["complete", "failed", "lost"];
 
 /// The body of a node drain request (public API docs).
 #[derive(Debug, Clone, Default, Deserialize)]

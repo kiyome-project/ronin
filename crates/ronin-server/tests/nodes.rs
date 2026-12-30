@@ -14,7 +14,7 @@ use ronin_server::raft;
 use ronin_state::{StateExt as _, StateStore};
 use ronin_structs::go::{GoTime, Opaque};
 use ronin_structs::{
-    ClientHostVolumeConfig, DrainMetadata, DrainStrategy, DriverInfo, Evaluation, Node, NodeDevice,
+    ClientHostVolumeConfig, DrainMetadata, DrainStrategy, DriverInfo, Node, NodeDevice,
     NodeDeviceResource, NodeEvent, NodeRegisterRequest, NodeResources,
 };
 
@@ -392,7 +392,7 @@ fn register(node: Node) -> Write {
     Write::RegisterNode {
         node: Box::new(node),
         create_pool: false,
-        evals: Vec::new(),
+        seed: None,
     }
 }
 
@@ -466,17 +466,13 @@ fn the_second_secret_is_refused_at_the_apply() {
 }
 
 // req: WIRE-001 (a pool that the node names is created with it if it may, else
-// the entry is refused; the entry's evaluations are written with it)
+// the entry is refused)
 #[test]
-fn a_registration_brings_its_pool_and_evaluations() {
+fn a_registration_brings_its_pool() {
     let mut store = StateStore::new();
     let node = Node {
         node_pool: "gpu".into(),
         ..sent()
-    };
-    let eval = Evaluation {
-        id: "e1".into(),
-        ..Evaluation::default()
     };
     let missing = write(&mut store, register(node.clone()), NOW).unwrap_err();
     assert_eq!(missing, CommitError::Refused(ERR_NO_POOL));
@@ -484,11 +480,9 @@ fn a_registration_brings_its_pool_and_evaluations() {
     let both = Write::RegisterNode {
         node: Box::new(node.clone()),
         create_pool: true,
-        evals: vec![eval],
+        seed: None,
     };
-    let applied = write(&mut store, both, NOW).unwrap();
+    write(&mut store, both, NOW).unwrap();
     assert!(store.snapshot().node_pool("gpu").is_some());
-    assert_eq!(store.snapshot().eval("e1").unwrap().create_index, 1);
-    assert_eq!(applied.evals.len(), 1);
     write(&mut store, register(node), NOW).unwrap();
 }
