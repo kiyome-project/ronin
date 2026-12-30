@@ -15,11 +15,13 @@ ISOLATED=(--pull never --network "$NET" --dns-search .)
 # shellcheck source=fixtures/cli/egress-probe-step.sh
 . "$ROOT/fixtures/cli/egress-probe-step.sh"
 
+CONTAINERS=(codec-server codec-server-2 codec-server-3 codec-proxy codec-client codec-control codec-jq)
+
 cleanup() {
-  podman rm -f codec-server codec-proxy codec-client codec-control >/dev/null 2>&1 || true
+  podman rm -f "${CONTAINERS[@]}" >/dev/null 2>&1 || true
   podman network rm -f "$NET" >/dev/null 2>&1 || true
   local name
-  for name in codec-server codec-proxy codec-client codec-control; do
+  for name in "${CONTAINERS[@]}"; do
     ! podman container exists "$name" || echo "WARNING: $name is still there after the clean-up" >&2
   done
 }
@@ -59,12 +61,22 @@ isolated_up() {
   start_agent codec-server --ip 10.89.77.10 \
     -v "$HERE:/capture:ro,Z" -v "$dir:/out:Z" --entrypoint nomad "$NOMAD_IMAGE" \
     agent -config /capture/server.hcl -encrypt "$(head -c 32 /dev/urandom | base64)"
+  proxy_up "$dir" "$mode"
+  client_up /capture/client.hcl "$@"
+}
+
+proxy_up() { # out dir, proxy mode or nothing
   podman run -d --name codec-proxy "${ISOLATED[@]}" --ip 10.89.77.20 \
-    -v ronin-target:/cache/target -v "$dir:/out:Z" --entrypoint /cache/target/spike-codec/debug/proxy "$DEV_IMAGE" \
-    0.0.0.0:4647 10.89.77.10:4647 /out/conns ${mode:+"$mode"} >/dev/null
+    -v ronin-target:/cache/target -v "$1:/out:Z" --entrypoint /cache/target/spike-codec/debug/proxy "$DEV_IMAGE" \
+    0.0.0.0:4647 10.89.77.10:4647 /out/conns ${2:+"$2"} >/dev/null
+}
+
+client_up() { # configuration file in the container, client flags...
+  local config=$1
+  shift
   start_agent codec-client --ip 10.89.77.30 --privileged \
     -v "$HERE:/capture:ro,Z" -v "$ROOT/devenv/reference/entrypoint.sh:/entrypoint.sh:ro,Z" \
-    --entrypoint /entrypoint.sh "$NOMAD_IMAGE" agent -config /capture/client.hcl "$@"
+    --entrypoint /entrypoint.sh "$NOMAD_IMAGE" agent -config "$config" "$@"
 }
 
 nomad() { podman exec codec-server nomad "$@"; }

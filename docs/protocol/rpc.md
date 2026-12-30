@@ -8,6 +8,7 @@ Status: draft from the Phase 0 codec spike (ADR-0013). Covers the framing and ms
 |---|---|---|
 | Recording of a Nomad 2.0.7 client↔server connection through a TCP proxy (`spikes/codec-msgpack/capture/capture.sh`), stored in `fixtures/wire/rpc/nomad-2.0.7/conns/` | observed | All framing facts below; the msgpack corpus |
 | Recordings of a 2.0.7 client and server with and without the signed node identity (`devenv/scripts/client-interop.sh`), `fixtures/wire/rpc/nomad-2.0.7/null-identity.json` | observed | §4, a client without a signed node identity |
+| Recordings of a 2.0.7 client whose servers are ronin (the same script, runs `ronin` and `ronin-3`), `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json` | observed | §4, a client with ronin as its server |
 | `github.com/hashicorp/yamux` `spec.md` | MPL-2.0 | yamux header layout, cross-checked against the capture |
 | Nomad 2.0.7 binary build info (`go version -m`) | observed | yamux v0.1.2, go-msgpack/v2 v2.1.5, net-rpc-msgpackrpc/v2 v2.0.1 |
 
@@ -179,6 +180,20 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - **A leader without its majority** refuses heartbeats once no majority has answered it for 2 s, so for as long no node goes `down` or `disconnected` because of a missing one. When the majority is back, each node has the time that a new leader gives it: 5 minutes, and a disconnected one at least its `lost_after`. An entry that was proposed in those first 2 s cannot be called back: it takes effect when the majority is back (provisional). The times start over after every such gap: with a majority that is lost for 2 s or longer more often than every 5 minutes, a dead node never goes `down`, and its allocations are not replaced.
 - **A heartbeat that comes late.** One that arrives before the missed one is written keeps the node as it is. After it, the node is `down` or `disconnected` until its next heartbeat, which makes it `ready`. A node whose time runs out while its registration or its new status is being written stays as it says; if that write fails, a `disconnected` one keeps the end of its `lost_after`.
 
+**ronin** serves `Node.GetClientAllocs`, with which a client learns of its allocations (node registration plan Q9, Task 8). It is a blocking read.
+
+- **The answer** is as recorded: `Allocs` maps the ID of each allocation of the node, also of one that has ended, to its `AllocModifyIndex`; `MigrateTokens` is empty. `KnownLeader` and `LastContact` are those of the server that answers.
+- **`Index`** is that of the whole table of allocations, also for a node without any, and 1 if none was ever written, as recorded. After a restore it is the restore's at least. It never goes below the client's `MinQueryIndex`, unless the state itself is older.
+- **When it answers.** At once without `MinQueryIndex`. Else once the node's own allocations changed after that index: one came, went or changed, its client status too. A purge of the node and a restore end it as well. Another node's allocations and a new status of the node do not. Without news it ends after `MaxQueryTime`, 5 minutes for 0 and less and 10 minutes at most, plus up to a sixteenth, with the same answer (the limits and the sixteenth are the HTTP API's; provisional here).
+- **Which server.** With `AllowStale` the server asked answers. Without it the leader does, through a follower if need be (§1). The recorded client sends its first read without it and the others with it. A follower that does not know the node, or knows it with another secret, asks the leader before it refuses (provisional).
+- **A server that is behind.** A client stops what an answer lacks. So a server whose state is older than `MinQueryIndex` waits for it, and answers `No cluster leader` if it is still behind at the end (provisional).
+- **Who it is.** `SecretID` or `AuthToken` must be the node's secret; the recorded client sends both. An unknown node, another secret and an empty one are all `Permission denied`, as recorded for a heartbeat. A purge ends an open call without an error and without allocations, as recorded; the next call is refused.
+- **Without a leader** a read that needs one gets `No cluster leader`. One that waits at the leader through a follower ends with `leadership lost while committing log` once the follower has not followed that leader for 5 s (provisional: the text is that of a write).
+- **What bounds waiting calls** (provisional). A call that waits holds neither its request nor a state, about 9 KB of memory without its stream, and it ends when its caller goes away. One write wakes only the nodes it is for, and those few whose key shares a bucket with theirs.
+  - *Streams:* 256 for each session. One more ends the session, and with it all its calls.
+  - *Sessions:* the 1024 connections, 256 from each address ("Connections" in §1). So strangers can keep 262 144 calls waiting on a server, one address 65 536. There is no limit of its own for waiting calls, or for each node.
+  - *Bodies:* a request has at most 1 MiB and 64 KiB; all that are being read share 256 MiB, and the answers that are not sent yet share another 256 MiB.
+
 **Evaluations when a node changes** (`spec/05-server.md` §3). They have the trigger `node-update`, `NodeID` and `NodeModifyIndex`, as recorded for writes over HTTP. Which jobs get one is provisional where the table says so:
 
 | The node | Jobs that get an evaluation |
@@ -214,6 +229,17 @@ Nomad 2.0.7 signs an identity for each node (`SignedIdentity` in the answers of 
 In these runs, of 6 to 8 minutes each with one server and ACLs off, a client that got no node identity stayed `ready`, and its allocations ran until its node was purged. The server did sign: the proxy took the node's identity out, and the identities of the tasks came through.
 
 **Not tested:** the renewal of an identity, which is valid for 24 h; ACLs on; several servers; an empty string instead of nil; a server that cannot sign the identities of tasks either.
+
+### A client with ronin as its server
+
+`devenv/scripts/client-interop.sh ronin ronin-3` runs a 2.0.7 client against ronin: once with one server behind the recording proxy, once with three. ACLs and TLS are off. It fails if one of the checks below does. The facts are in `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`.
+
+- **It gets and stays `ready`**, for 5 minutes with one server. Without allocations it makes about 4 calls a minute, all heartbeats but for the one read that waits. It registers twice, the second time some seconds after the first, as with a 2.0.7 server.
+- **Stopped, it is `down`** 13 to 22 s later in the runs made; the limit is 30 s, the longest TTL and the grace. Started again it is `ready` with the same ID.
+- **A drain outlives a restart** of the client, a drain that is still under way too. A client that is `down` loses its allocations, and then the drain is complete.
+- **Another leader.** With three servers the node stays `ready` when the leader is killed, and when the next one is stopped in order. The client takes the servers from the answers to its heartbeats. Its log has one error for both, `rpc error: EOF` for the read that waited at the killed server.
+- **It runs nothing yet.** ronin does not serve `Alloc.GetAllocs`, `Node.UpdateAlloc`, `Alloc.SignIdentities`, `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`: the answer is `unknown method <name>`. So the client is told of an allocation and cannot fetch it, and the allocation stays `pending`.
+- **A client with an allocation it cannot fetch does not rest.** It asks for its allocations again with its old `MinQueryIndex`, which is answered at once, calls `Alloc.GetAllocs` again, and sends a heartbeat each time: about 370 rounds of three calls a minute, up to 72 calls in one second, with pauses in between. One such client cost a debug build of ronin 1.7 % of a core instead of 0.9 %. Many of them can overload the servers, so register no jobs for such clients until ronin serves `Alloc.GetAllocs`.
 
 ## 5. Open items (Phase 1)
 

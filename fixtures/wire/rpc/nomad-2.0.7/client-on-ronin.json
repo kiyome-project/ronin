@@ -1,0 +1,292 @@
+{
+  "reference": "Nomad 2.0.7 client, ronin as the server, ACLs off, no TLS",
+  "recorded_by": "devenv/scripts/client-interop.sh ronin ronin-3",
+  "one_server": {
+    "marks": {
+      "ready": 0,
+      "job": 121,
+      "stop": 302,
+      "down": 315,
+      "again": 318,
+      "drain": 340,
+      "restart": 351,
+      "back": 353,
+      "end": 373
+    },
+    "node_status": [
+      {
+        "status": "ready eligible",
+        "from": -1,
+        "to": 314,
+        "samples": 151
+      },
+      {
+        "status": "down eligible",
+        "from": 315,
+        "to": 317,
+        "samples": 3
+      },
+      {
+        "status": "ready eligible",
+        "from": 318,
+        "to": 338,
+        "samples": 11
+      },
+      {
+        "status": "ready ineligible draining",
+        "from": 340,
+        "to": 371,
+        "samples": 15
+      }
+    ],
+    "connections": 3,
+    "calls": {
+      "again": [
+        {
+          "method": "Alloc.GetAllocs",
+          "error": "unknown method Alloc.GetAllocs",
+          "count": 50
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "error": "",
+          "count": 51
+        },
+        {
+          "method": "Node.Register",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "error": "",
+          "count": 50
+        },
+        {
+          "method": "Status.Ping",
+          "error": "",
+          "count": 1
+        }
+      ],
+      "back": [
+        {
+          "method": "Alloc.GetAllocs",
+          "error": "unknown method Alloc.GetAllocs",
+          "count": 45
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "error": "",
+          "count": 45
+        },
+        {
+          "method": "Node.Register",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "error": "",
+          "count": 45
+        },
+        {
+          "method": "Status.Ping",
+          "error": "",
+          "count": 1
+        }
+      ],
+      "drain": [
+        {
+          "method": "Alloc.GetAllocs",
+          "error": "unknown method Alloc.GetAllocs",
+          "count": 4
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "error": "",
+          "count": 3
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "error": "",
+          "count": 4
+        }
+      ],
+      "job": [
+        {
+          "method": "Alloc.GetAllocs",
+          "error": "unknown method Alloc.GetAllocs",
+          "count": 1108
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "error": "",
+          "count": 1107
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "error": "",
+          "count": 1116
+        },
+        {
+          "method": "Status.Ping",
+          "error": "",
+          "count": 1
+        }
+      ],
+      "ready": [
+        {
+          "method": "Node.Register",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "error": "",
+          "count": 9
+        }
+      ],
+      "start": [
+        {
+          "method": "Node.GetClientAllocs",
+          "error": "",
+          "count": 2
+        },
+        {
+          "method": "Node.Register",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "error": "",
+          "count": 1
+        },
+        {
+          "method": "Status.Ping",
+          "error": "",
+          "count": 1
+        }
+      ]
+    },
+    "calls_per_minute": {
+      "ready": {
+        "Node.Register": 0,
+        "Node.UpdateStatus": 4
+      },
+      "job": {
+        "Alloc.GetAllocs": 367,
+        "Node.GetClientAllocs": 367,
+        "Node.UpdateStatus": 370,
+        "Status.Ping": 0
+      }
+    },
+    "most_calls_in_a_second": 72,
+    "server_cpu_percent": {
+      "ready": 0.9,
+      "job": 1.7
+    },
+    "allocations": [
+      {
+        "job": "pending",
+        "client_status": "pending",
+        "desired_status": "run"
+      }
+    ],
+    "drain_after_restart": {
+      "SchedulingEligibility": "ineligible",
+      "Drain": true,
+      "last_status": "draining"
+    },
+    "client_warnings": {
+      "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"": {
+        "again": 1,
+        "back": 1,
+        "start": 1
+      },
+      "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: unknown method Alloc.GetAllocs\" rpc=Alloc.GetAllocs server=10.89.77.20:4647": {
+        "again": 50,
+        "back": 45,
+        "drain": 4,
+        "job": 1108
+      },
+      "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: unknown method Alloc.GetAllocs\" rpc=Alloc.GetAllocs server=10.89.77.20:4647": {
+        "again": 50,
+        "back": 45,
+        "drain": 4,
+        "job": 1108
+      },
+      "[ERROR] client: error querying updated allocations: error=\"rpc error: unknown method Alloc.GetAllocs\"": {
+        "again": 50,
+        "back": 45,
+        "drain": 4,
+        "job": 1108
+      },
+      "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins": {
+        "down": 1,
+        "restart": 1,
+        "start": 1
+      },
+      "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"": {
+        "down": 1,
+        "restart": 1,
+        "start": 1
+      },
+      "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"": {
+        "down": 1,
+        "restart": 1,
+        "start": 1
+      },
+      "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://<itself>/v1/agent/self\\\": dial tcp <itself>: connect: connection refused\"": {
+        "down": 1,
+        "restart": 1,
+        "start": 1
+      }
+    }
+  },
+  "three_servers": {
+    "marks": {
+      "ready": 0,
+      "kill": 31,
+      "elected": 33,
+      "stop": 110,
+      "reelected": 114,
+      "client-stop": 175,
+      "end": 195
+    },
+    "node_status": [
+      {
+        "status": "ready eligible",
+        "from": 0,
+        "to": 194,
+        "samples": 95
+      },
+      {
+        "status": "down eligible",
+        "from": 195,
+        "to": 195,
+        "samples": 1
+      }
+    ],
+    "client_warnings": {
+      "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"": {
+        "ready": 1
+      },
+      "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: EOF\" rpc=Node.GetClientAllocs server=10.89.77.11:4647": {
+        "kill": 1
+      },
+      "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins": {
+        "start": 1
+      },
+      "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"": {
+        "start": 1
+      },
+      "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"": {
+        "start": 1
+      },
+      "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://<itself>/v1/agent/self\\\": dial tcp <itself>: connect: connection refused\"": {
+        "start": 1
+      }
+    }
+  }
+}

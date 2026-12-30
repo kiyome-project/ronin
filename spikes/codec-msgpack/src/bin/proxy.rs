@@ -2,7 +2,9 @@
 //! connection N is written to OUTDIR/N.c2s and OUTDIR/N.s2c (raw bytes, as
 //! passed on). MODE `calls` also writes each RPC with its time to
 //! OUTDIR/calls.jsonl; `null-identity` does so and sets `SignedIdentity` to
-//! nil in what the client gets (`tap.rs`), the log keeping the original.
+//! nil in what the client gets (`tap.rs`), the log keeping the original;
+//! `as=ADDR` does as `calls` and names ADDR, of UPSTREAM's length, to the
+//! client where a server names UPSTREAM, so that the client stays here.
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,11 +24,13 @@ struct Calls {
     conn: usize,
     dir: &'static str,
     log: Arc<Mutex<std::fs::File>>,
+    /// What the client gets in place of what.
+    named: Option<(String, String)>,
 }
 
 impl Calls {
     fn pass(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-        let (out, rpcs) = self.tap.push(bytes).map_err(|e| {
+        let (mut out, rpcs) = self.tap.push(bytes).map_err(|e| {
             eprintln!("proxy: conn {} {}: {e}", self.conn, self.dir);
             std::io::Error::other(e)
         })?;
@@ -40,6 +44,15 @@ impl Calls {
                 "header": to_json(&r.header), "body": to_json(&r.body), "nulled": r.nulled,
             });
             writeln!(self.log.lock().expect("log"), "{line}")?;
+        }
+        if let Some((from, to)) = &self.named {
+            // shortcut: an address cut in two by a read is passed on as it is,
+            // until a run shows calls that go past the proxy.
+            for at in 0..out.len().saturating_sub(from.len() - 1) {
+                if out[at..].starts_with(from.as_bytes()) {
+                    out[at..at + to.len()].copy_from_slice(to.as_bytes());
+                }
+            }
         }
         Ok(out)
     }
@@ -98,9 +111,17 @@ async fn main() -> std::io::Result<()> {
     args.truncate(3);
     let [listen, upstream, out] =
         <[String; 3]>::try_from(args).expect("proxy LISTEN UPSTREAM OUTDIR [MODE]");
+    let mut named = None;
     let null_identity = match mode.as_deref() {
         None | Some("calls") => false,
         Some("null-identity") => true,
+        Some(m)
+            if m.strip_prefix("as=")
+                .is_some_and(|a| a.len() == upstream.len()) =>
+        {
+            named = Some((upstream.clone(), m["as=".len()..].to_string()));
+            false
+        }
         Some(m) => panic!("no mode {m}"),
     };
     tokio::fs::create_dir_all(&out).await?;
@@ -123,6 +144,7 @@ async fn main() -> std::io::Result<()> {
                 conn: id,
                 dir: name,
                 log,
+                named: named.clone().filter(|_| name == "s2c"),
             })
         };
         let (up, down) = (

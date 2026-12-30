@@ -5,9 +5,9 @@
 //! multiplexed session, whose streams each start with [`STREAM_BYTE`]. It
 //! serves what a Go client calls ([`METHOD_PING`], [`METHOD_REGISTER`],
 //! [`METHOD_UPDATE_STATUS`], [`METHOD_GET_CLIENT_ALLOCS`]) and ronin-internal
-//! methods ([`METHOD_HTTP`], [`METHOD_NODE`], [`METHOD_ELECT`], [`METHOD_ARCHIVE`], [`METHOD_STAGE`],
-//! [`METHOD_RESTORE`], [`METHOD_INDEX`], [`METHOD_BOOTSTRAP`]; WIRE-004,
-//! ADR-0017); every other byte is refused.
+//! methods ([`METHOD_HTTP`], [`METHOD_NODE`], [`METHOD_ELECT`],
+//! [`METHOD_ARCHIVE`], [`METHOD_STAGE`], [`METHOD_RESTORE`], [`METHOD_INDEX`],
+//! [`METHOD_BOOTSTRAP`]; WIRE-004, ADR-0017); every other byte is refused.
 
 use std::collections::HashMap;
 use std::io;
