@@ -368,6 +368,14 @@ impl LockTimers {
         }
     }
 
+    /// Whether the lock of `lapse` is held after all, since the timers started
+    /// over.
+    #[must_use]
+    pub fn holds(&self, lapse: &LockLapse) -> bool {
+        let key = (lapse.namespace.clone(), lapse.path.clone());
+        self.held.get(&key).is_some_and(|t| t.id == lapse.id)
+    }
+
     /// Moves the locks whose deadline is at or before `now` to the lapsed.
     pub fn tick(&mut self, now: Duration) {
         let (lapsed, held): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.held)

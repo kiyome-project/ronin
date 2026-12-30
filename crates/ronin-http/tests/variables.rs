@@ -760,6 +760,24 @@ async fn a_lapsed_lock_is_not_renewed() {
     assert_eq!(text(r).await, "variable doesn't hold a lock");
 }
 
+// req: VAR-001 (a majority that was lost is back, and the timers have not
+// started over: a holder is not told that its lock is gone, but to try again)
+#[tokio::test]
+async fn a_renew_right_after_a_lost_majority_is_not_a_lost_lock() {
+    let (api, _log, clock) = common::leading_api();
+    let acquire = br#"{"Items": {"x": "1"}, "Lock": {"TTL": "10s", "LockDelay": "1s"}}"#;
+    let r = common::send_raw(api.clone(), "PUT", "/v1/var/l?lock-acquire", acquire).await;
+    let id = common::json_of(r).await["Lock"]["ID"].clone();
+    let renew = format!(r#"{{"Lock": {{"ID": {id}}}}}"#);
+    let leader = api.leader.clone().unwrap();
+    clock.advance(Duration::from_secs(21));
+    leader.with(|l| l.tick_with(&api.reader().snapshot()));
+    leader.majority_back();
+    let r = common::send_raw(api, "PUT", "/v1/var/l?lock-renew", renew.as_bytes()).await;
+    assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(text(r).await, "No cluster leader");
+}
+
 // req: VAR-001, BQ-1 (a blocking read of one variable waits until that
 // variable changes, not until any variable does; final review of H14)
 #[tokio::test]

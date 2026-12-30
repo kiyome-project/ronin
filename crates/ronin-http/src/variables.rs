@@ -26,6 +26,7 @@ use kiyome_http::gojson::{
     self, Node, check_scalar, fold_eq, parse_uint, unmarshal, value_unmarshal,
 };
 use ronin_jobspec::validate::multierror_texts;
+use ronin_server::LeaderHandle;
 use ronin_server::commit::{CommitError, VarConflict, VarOp, Write};
 use ronin_server::log::LogError;
 use ronin_server::variables::{
@@ -620,6 +621,11 @@ fn renew(api: &Api, namespace: &str, path: &str, id: &str) -> Result<Response, R
                 ERR_LOCKED.to_owned(),
                 None,
             ))));
+        }
+        // A lock that lapsed while its holder was refused is not gone: the
+        // timers are about to start over.
+        if api.leader.as_ref().is_some_and(LeaderHandle::deaf) {
+            return Err(write_failed(api, &LogError::NotLeader(String::new())));
         }
         // A lock the leader found due is gone.
         if leader.is_some_and(|l| !l.renew_lock(namespace, path, id)) {

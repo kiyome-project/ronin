@@ -66,8 +66,8 @@ struct Inner {
     changed: Notify,
     /// Whether the majority is lost; unset without a Raft, where none can be.
     lost: OnceLock<Judge>,
-    /// The majority was lost and is back, and the heartbeat timers have not
-    /// started over yet.
+    /// The majority was lost and is back, and the timers of nodes and locks
+    /// have not started over yet.
     back: AtomicBool,
 }
 
@@ -121,25 +121,27 @@ impl LeaderHandle {
         let _ = self.inner.lost.set(Judge(Box::new(lost)));
     }
 
-    /// The majority was lost and is back: heartbeats were refused meanwhile, so
-    /// the timers start over. Call it before `lost` says so.
+    /// The majority was lost and is back: heartbeats and renewals were refused
+    /// meanwhile, so the timers start over. Call it before `lost` says so.
     pub fn majority_back(&self) {
         self.inner.back.store(true, Ordering::SeqCst);
         self.inner.changed.notify_waiters();
     }
 
-    /// Whether an expired heartbeat means nothing: the majority is lost, or was
-    /// and the timers have not started over.
-    pub(crate) fn deaf(&self) -> bool {
+    /// Whether a timer of a node or a lock that ran out means nothing: the
+    /// majority is lost, or was and the timers have not started over.
+    #[must_use]
+    pub fn deaf(&self) -> bool {
         let lost = self.inner.lost.get();
         self.inner.back.load(Ordering::SeqCst) || lost.is_some_and(|Judge(lost)| lost())
     }
 
-    /// [`Leader::still_due`]; an expiry is not while the majority is lost.
+    /// [`Leader::still_due`]; an expiry or a lapse is not while the majority is
+    /// lost.
     #[must_use]
     pub fn still_due(&self, write: Write) -> Option<Write> {
         let leader = self.lock();
-        let expiry = matches!(write, Write::NodesExpired { .. });
+        let expiry = matches!(write, Write::NodesExpired { .. } | Write::LapseLocks(_));
         (!expiry || !self.deaf()).then(|| leader.still_due(write))?
     }
 
@@ -269,7 +271,7 @@ impl LeaderHandle {
             if self.inner.back.load(Ordering::SeqCst) {
                 blocking(|| {
                     self.with(|l| {
-                        l.watch_nodes(&reader.snapshot());
+                        l.restart_timers(&reader.snapshot());
                         self.inner.back.store(false, Ordering::SeqCst);
                     });
                 });

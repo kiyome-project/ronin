@@ -304,7 +304,7 @@ impl Leader {
         self.deployments.set_enabled(true);
         self.established_at = state.index();
         self.generation += 1;
-        self.watch_nodes(state);
+        self.restart_timers(state);
         let mut evals: Vec<&Arc<Evaluation>> = state
             .evals()
             .filter(|e| e.status == EVAL_PENDING || e.status == EVAL_BLOCKED)
@@ -318,14 +318,15 @@ impl Leader {
             self.periodic.upsert(Arc::clone(job));
         }
         self.deployments.update(state);
-        self.locks.reset(state, self.clock.monotonic());
         self.follow_scheduler_config(state);
     }
 
-    /// Starts the heartbeat timers over from the committed `state`: each node
-    /// that is not down has the time that an election gives it. An expiry that
-    /// is not proposed yet is no longer due.
-    pub fn watch_nodes(&mut self, state: &State) {
+    /// Starts the timers of what clients keep alive over from the committed
+    /// `state`: each node that is not down has the time that an election gives
+    /// it, and each lock its whole time. An expiry or a lapse that is not
+    /// proposed yet is no longer due.
+    pub fn restart_timers(&mut self, state: &State) {
+        self.locks.reset(state, self.clock.monotonic());
         self.heartbeats.set_enabled(false);
         self.heartbeats.set_enabled(true);
         for node in state.nodes() {
@@ -659,17 +660,22 @@ impl Leader {
     }
 
     /// `write` of the outbox as it is right before it goes out: an expiry is
-    /// without the nodes that were heard from since; `None` if that leaves
-    /// nothing.
+    /// without the nodes that were heard from since, and a lapse without the
+    /// locks that are held anew; `None` if that leaves nothing.
     #[must_use]
     pub fn still_due(&self, mut write: Write) -> Option<Write> {
-        if let Write::NodesExpired { expired, .. } = &mut write {
-            expired.retain(|e| self.heartbeats.waits(e));
-            if expired.is_empty() {
-                return None;
+        let left = match &mut write {
+            Write::NodesExpired { expired, .. } => {
+                expired.retain(|e| self.heartbeats.waits(e));
+                expired.len()
             }
-        }
-        Some(write)
+            Write::LapseLocks(lapses) => {
+                lapses.retain(|l| !self.locks.holds(l));
+                lapses.len()
+            }
+            _ => return Some(write),
+        };
+        (left > 0).then_some(write)
     }
 
     /// The node was deregistered: it is no longer watched.

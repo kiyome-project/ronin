@@ -11,12 +11,13 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use kiyome_core::{Env, Supervisor};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
-use ronin_server::commit::{Applied, CommitError, Write, apply};
+use ronin_server::commit::{Applied, CommitError, VarOp, Write, apply};
 use ronin_server::log::{LocalLog, Log};
 use ronin_server::nodes::{ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_node};
 use ronin_server::scheduler::SchedulerProcessor;
 use ronin_server::{Expired, Leader, LeaderConfig, LeaderHandle, Processor};
 use ronin_state::{Snapshot, StateStore};
+use ronin_structs::variable::VariableLock;
 use ronin_structs::{
     Allocation, DisconnectStrategy, DriverInfo, Evaluation, Job, Node, NodeCpuResources,
     NodeDiskResources, NodeMemoryResources, NodeResources, ParameterizedJobConfig, PeriodicConfig,
@@ -739,7 +740,7 @@ async fn an_expiry_is_not_proposed_without_a_majority() {
     server.handle.majority_back();
     lost.store(false, Ordering::SeqCst);
     assert_eq!(due(missed("n")), None, "the timers have not started over");
-    server.handle.with(|l| l.watch_nodes(&server.state()));
+    server.handle.with(|l| l.restart_timers(&server.state()));
     assert!(!server.handle.read(|l| l.still_due(missed("n")).is_some()));
 }
 
@@ -796,4 +797,64 @@ async fn the_end_of_lost_after_is_void_for_a_node_that_is_back() {
     // As the logs of old have it.
     let applied = server.log.write(Write::Expired(lost)).await.unwrap().1;
     assert_eq!(applied.nodes[0].status, "down");
+}
+
+/// Takes the lock `id` of the variable `l`, which lapses after 21 s.
+fn acquire(id: &str) -> Write {
+    Write::SetVariable {
+        namespace: "default".into(),
+        path: "l".into(),
+        items: std::collections::BTreeMap::new().into(),
+        cas: None,
+        op: VarOp::Acquire(VariableLock {
+            id: id.into(),
+            ttl: Duration::from_secs(10),
+            lock_delay: Duration::from_secs(1),
+        }),
+    }
+}
+
+// req: VAR-001 (a leader without its majority refuses renewals: no lock lapses
+// meanwhile, and after it each has its whole time again)
+#[tokio::test]
+async fn no_lock_lapses_while_the_majority_is_lost() {
+    let server = Leading::new(store(vec![], vec![], vec![]));
+    let sup = Supervisor::new("test");
+    let lost = with_timers(&server, &sup);
+    settle().await;
+    server.write(acquire("a")).await;
+    let after = async |secs| {
+        server.clock.advance(Duration::from_secs(secs));
+        settle().await;
+        let state = server.state();
+        state.variable("default", "l").unwrap().lock.is_some()
+    };
+    assert!(after(20).await);
+    lost.store(true, Ordering::SeqCst);
+    assert!(after(3600).await);
+    server.handle.majority_back();
+    lost.store(false, Ordering::SeqCst);
+    assert!(after(0).await);
+    assert!(after(20).await);
+    assert!(!after(1).await);
+}
+
+// req: VAR-001 (a lapse on its way loses the locks that are held anew: their
+// holder may have renewed them since)
+#[tokio::test]
+async fn a_lapse_on_its_way_loses_the_locks_that_are_held() {
+    let server = Leading::new(store(vec![], vec![], vec![]));
+    server.write(acquire("a")).await;
+    server.clock.advance(Duration::from_secs(21));
+    let state = server.state();
+    server.handle.with(|l| l.tick_with(&state));
+    let lapses = server.handle.with(Leader::take_outbox).lapses;
+    assert_eq!(lapses.len(), 1);
+    let entry = || Write::LapseLocks(lapses.clone());
+    assert_eq!(server.handle.still_due(entry()), Some(entry()));
+    let renew = || server.handle.with(|l| l.renew_lock("default", "l", "a"));
+    assert!(!renew(), "it has lapsed");
+    server.handle.with(|l| l.restart_timers(&state));
+    assert!(renew());
+    assert_eq!(server.handle.still_due(entry()), None);
 }
