@@ -1566,16 +1566,11 @@ pub(crate) mod tests {
             let raft = raft.raft();
             let nobody = BasicNode::new("127.0.0.1:1");
             raft.add_learner(NODE + 1, nobody, false).await.unwrap();
-            let voters = [NODE, NODE + 1];
-            raft.change_membership(voters, false).await
+            let (raft, voters) = (raft.clone(), [NODE, NODE + 1]);
+            tokio::spawn(async move { raft.change_membership(voters, false).await });
         };
-        let answer = tokio::time::timeout(WAIT, async {
-            tokio::select! {
-                answer = call => answer,
-                changed = lose => panic!("without a majority: {changed:?}"),
-            }
-        });
-        let answer = answer.await.expect("answered");
+        let both = async { tokio::join!(call, lose) };
+        let (answer, ()) = tokio::time::timeout(WAIT, both).await.expect("answered");
         assert_eq!(answer.unwrap_err().text, ERR_LEADERSHIP_LOST);
         raft.shutdown().await;
     }
