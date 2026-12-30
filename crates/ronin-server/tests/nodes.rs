@@ -6,9 +6,9 @@
 use indexmap::IndexMap;
 use ronin_server::commit::{Applied, CommitError, Write, apply};
 use ronin_server::nodes::{
-    ERR_KEYS, ERR_NAMES, ERR_NO_JSON, ERR_NO_SECRET, ERR_NODE_ID, ERR_NODE_SIZE, ERR_POOL_ALL,
-    ERR_POOL_NAME, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_KEYS, MAX_NAME, MAX_NODES,
-    NodeRefused, check, computed_class, decode, merge,
+    ERR_KEYS, ERR_NAMES, ERR_NO_JSON, ERR_NO_POOL, ERR_NO_SECRET, ERR_NODE_ID, ERR_NODE_SIZE,
+    ERR_POOL_ALL, ERR_POOL_NAME, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_KEYS, MAX_NAME,
+    MAX_NODES, NodeRefused, check, computed_class, decode, merge,
 };
 use ronin_server::raft;
 use ronin_state::{StateExt as _, StateStore};
@@ -391,6 +391,7 @@ fn write(store: &mut StateStore, write: Write, now: i64) -> Result<Applied, Comm
 fn register(node: Node) -> Write {
     Write::RegisterNode {
         node: Box::new(node),
+        create_pool: false,
         evals: Vec::new(),
     }
 }
@@ -464,8 +465,8 @@ fn the_second_secret_is_refused_at_the_apply() {
     assert_eq!(*store.snapshot().node(ID).unwrap(), before);
 }
 
-// req: WIRE-001 (a pool that the node names is created with it, and the
-// entry's evaluations are written with it)
+// req: WIRE-001 (a pool that the node names is created with it if it may, else
+// the entry is refused; the entry's evaluations are written with it)
 #[test]
 fn a_registration_brings_its_pool_and_evaluations() {
     let mut store = StateStore::new();
@@ -477,12 +478,17 @@ fn a_registration_brings_its_pool_and_evaluations() {
         id: "e1".into(),
         ..Evaluation::default()
     };
+    let missing = write(&mut store, register(node.clone()), NOW).unwrap_err();
+    assert_eq!(missing, CommitError::Refused(ERR_NO_POOL));
+    assert!(store.snapshot().node(ID).is_none());
     let both = Write::RegisterNode {
-        node: Box::new(node),
+        node: Box::new(node.clone()),
+        create_pool: true,
         evals: vec![eval],
     };
     let applied = write(&mut store, both, NOW).unwrap();
     assert!(store.snapshot().node_pool("gpu").is_some());
     assert_eq!(store.snapshot().eval("e1").unwrap().create_index, 1);
     assert_eq!(applied.evals.len(), 1);
+    write(&mut store, register(node), NOW).unwrap();
 }

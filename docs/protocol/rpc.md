@@ -145,7 +145,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - **`ComputedClass`** is `v1:` and a SHA-256 over the datacenter, pool, class, attributes, metadata, drivers, devices and host volumes, without keys under `unique.`. The reference's own number is unknown; only servers compare it.
 - **A repeat.** A registration that changes nothing writes nothing: it renews the heartbeat, and its answer has 0 as `Index` and `NodeModifyIndex` (provisional: so the recorded heartbeats without a change answer). A node that is `down` or `disconnected` is always written.
 - **Who it is.** The first registration sets the node's `SecretID`. A later one with another is `node secret ID does not match`. The `AuthToken` is not looked at.
-- **The pool.** A node that names none is in `default`. One whose pool does not exist needs `CreateNodePool`, else the error is `the node's pool does not exist, and the node may not create it`. The name follows the rule for pools; `all` is refused.
+- **The pool.** A node that names none is in `default`. One whose pool does not exist needs `CreateNodePool`, else the error is `the node's pool does not exist, and the node may not create it`; so also when the pool goes while the registration is written. The name follows the rule for pools; `all` is refused.
 - **Refused**, with these errors, and nothing is written:
 
   | What | Error |

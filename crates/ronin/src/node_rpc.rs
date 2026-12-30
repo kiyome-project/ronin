@@ -17,7 +17,7 @@ use ronin_server::commit::Write;
 use ronin_server::log::LogError;
 use ronin_server::node_pools::POOL_DEFAULT;
 use ronin_server::nodes::{
-    ERR_BODY, MAX_BODY, NodeRefused, check, computed_class, decode, full, merge,
+    ERR_BODY, MAX_BODY, NodeRefused, check, check_pool, computed_class, decode, full, merge,
 };
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
@@ -28,8 +28,6 @@ use crate::rpc::PoolForwarder;
 
 /// A registration without a node.
 const ERR_NO_NODE: &str = "the request has no node";
-/// The node's pool is missing, and it does not ask for it.
-const ERR_NO_POOL: &str = "the node's pool does not exist, and the node may not create it";
 
 /// How many registrations are decoded and checked at once: a hostile one takes
 /// about 50 MiB and 30 ms (measured; provisional).
@@ -126,15 +124,13 @@ impl NodeRpc {
         if stored.is_none() {
             full(state.node_count()).map_err(why)?;
         }
-        let pool = &node.node_pool;
-        if !req.create_node_pool && pool != POOL_DEFAULT && state.node_pool(pool).is_none() {
-            return Err(ERR_NO_POOL.to_owned());
-        }
+        check_pool(&state, &node.node_pool, req.create_node_pool).map_err(why)?;
         let merged = merge(stored, Node::clone(&node)).map_err(why)?;
         Ok(Registration {
             node_id: node.id.clone(),
             write: (stored != Some(&merged)).then(|| Write::RegisterNode {
                 node,
+                create_pool: req.create_node_pool,
                 evals: Vec::new(),
             }),
             eligibility: merged.scheduling_eligibility,
@@ -195,7 +191,7 @@ pub(crate) mod tests {
     use ronin_server::LeaderConfig;
     use ronin_server::commit::CommitError;
     use ronin_server::log::{LocalLog, Log as _};
-    use ronin_server::nodes::{ERR_NODE_ID, ERR_SECRET};
+    use ronin_server::nodes::{ERR_NO_POOL, ERR_NODE_ID, ERR_SECRET};
     use ronin_state::StateStore;
 
     /// The leader's address.

@@ -358,6 +358,8 @@ pub enum Write {
     RegisterNode {
         /// What the client sent, with the class that the leader computed.
         node: Box<Node>,
+        /// Whether the node's pool is created if it is missing by then.
+        create_pool: bool,
         /// Evaluations that the leader made for it; none yet.
         evals: Vec<Evaluation>,
     },
@@ -549,8 +551,13 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             ensure_pool(txn, &n.node_pool);
             applied.nodes.push(node(txn, *n));
         }
-        Write::RegisterNode { node, evals } => {
-            applied.nodes.push(register_node(txn, *node, now)?);
+        Write::RegisterNode {
+            node,
+            create_pool,
+            evals,
+        } => {
+            let node = register_node(txn, *node, create_pool, now)?;
+            applied.nodes.push(node);
             for e in evals {
                 applied.evals.push(eval(txn, e));
             }
@@ -1009,11 +1016,17 @@ const SUBSYSTEM_CLUSTER: &str = "Cluster";
 const NODE_REGISTERED: &str = "Node registered";
 
 /// Writes what the client `sent`, merged with what the state has by now.
-fn register_node(txn: &mut Txn<'_>, sent: Node, now: i64) -> Result<Arc<Node>, CommitError> {
+fn register_node(
+    txn: &mut Txn<'_>,
+    sent: Node,
+    create_pool: bool,
+    now: i64,
+) -> Result<Arc<Node>, CommitError> {
     let stored = txn.state().node(&sent.id).cloned();
     if stored.is_none() {
         nodes::full(txn.state().node_count())?;
     }
+    nodes::check_pool(txn.state(), &sent.node_pool, create_pool)?;
     let mut n = nodes::merge(stored.as_deref(), sent)?;
     if stored.is_none() {
         // Without an index, in whole seconds, as recorded.

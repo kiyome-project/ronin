@@ -15,6 +15,7 @@ use std::io;
 
 use indexmap::IndexMap;
 use ronin_jobspec::limits::MAX_DEPTH;
+use ronin_state::State;
 use ronin_structs::Node;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -23,7 +24,7 @@ use uuid::Uuid;
 
 use crate::commit::CommitError;
 use crate::leader::{NODE_ELIGIBLE, NODE_INITIALIZING, NODE_READY};
-use crate::node_pools::{POOL_ALL, valid_name};
+use crate::node_pools::{POOL_ALL, POOL_DEFAULT, valid_name};
 use crate::raft::hex;
 
 /// The most bytes of a node, encoded.
@@ -65,6 +66,8 @@ pub const ERR_TOO_MANY: &str = "cluster has 100000 nodes already";
 pub const ERR_POOL_NAME: &str = "node pool name must match regex ^[a-zA-Z0-9-_]{1,128}$";
 /// Every node is in `all` already.
 pub const ERR_POOL_ALL: &str = "node pool \"all\" cannot be a node's own";
+/// A pool that does not exist, from a node that may not create it.
+pub const ERR_NO_POOL: &str = "the node's pool does not exist, and the node may not create it";
 /// No read could show the node.
 pub const ERR_NO_JSON: &str = "node has no JSON form";
 
@@ -141,6 +144,18 @@ pub fn full(count: usize) -> Result<(), NodeRefused> {
         Ok(())
     } else {
         Err(NodeRefused(ERR_TOO_MANY))
+    }
+}
+
+/// Refuses `pool` if `state` lacks it and the node may not `create` it.
+///
+/// # Errors
+/// [`ERR_NO_POOL`].
+pub fn check_pool(state: &State, pool: &str, create: bool) -> Result<(), NodeRefused> {
+    if create || pool == POOL_DEFAULT || state.node_pool(pool).is_some() {
+        Ok(())
+    } else {
+        Err(NodeRefused(ERR_NO_POOL))
     }
 }
 

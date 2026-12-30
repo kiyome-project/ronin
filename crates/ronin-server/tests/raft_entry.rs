@@ -353,6 +353,7 @@ fn every_write() -> Vec<Write> {
                 secret_id: "made up".into(),
                 ..draining_node(false)
             }),
+            create_pool: true,
             evals: vec![eval("e14")],
         },
     ]

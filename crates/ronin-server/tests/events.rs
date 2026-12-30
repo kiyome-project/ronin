@@ -640,6 +640,7 @@ fn every_write() -> Vec<Write> {
         Write::UpsertNode(Box::new(node())),
         Write::RegisterNode {
             node: Box::new(node()),
+            create_pool: false,
             evals: vec![],
         },
         Write::Deregister {
