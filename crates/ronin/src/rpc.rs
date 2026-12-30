@@ -1732,7 +1732,7 @@ pub(crate) mod tests {
             let served = serve_rpc(listener, &log, methods.clone(), stop.clone());
             servers.push((log, addr, served, methods, calls));
         }
-        let (leader, _, _, _, at_leader) = servers.first().unwrap();
+        let (leader, leads_at, _, _, at_leader) = servers.first().unwrap();
         let (follower, follows_at, _, methods, at_follower) = servers.last().unwrap();
         let learner = BasicNode::new(follows_at);
         leader.raft().add_learner(2, learner, true).await.unwrap();
@@ -1755,10 +1755,14 @@ pub(crate) mod tests {
             };
             encode(&req).unwrap()
         };
-        for (stale, want) in [(false, (1, 1)), (true, (1, 0))] {
+        for (asked, stale, want) in [
+            (follows_at, false, (1, 1)),
+            (follows_at, true, (1, 0)),
+            (leads_at, false, (0, 1)),
+        ] {
             let (pool, body) = (Pool::new(TokioNet, pool_config(WAIT * 2)), request(stale));
             tokio::select! {
-                r = pool.call(follows_at, METHOD_GET_CLIENT_ALLOCS, &body) => panic!("{r:?}"),
+                r = pool.call(asked, METHOD_GET_CLIENT_ALLOCS, &body) => panic!("{r:?}"),
                 () = running(want) => {}
             }
             running((0, 0)).await;
