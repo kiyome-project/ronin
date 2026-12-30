@@ -19,8 +19,12 @@ use ronin::agent::{Agent, Ports};
 use ronin_gossip::raft_id;
 use ronin_rpc::{decode, encode, pool_config};
 use ronin_server::raft::TypeConfig;
-use ronin_structs::{NodeRegisterRequest, NodeUpdateResponse, NodeUpdateStatusRequest};
+use ronin_structs::{
+    DriverInfo, NodeClientAllocsResponse, NodeRegisterRequest, NodeSpecificRequest,
+    NodeUpdateResponse, NodeUpdateStatusRequest,
+};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 #[path = "support/cluster.rs"]
@@ -411,11 +415,11 @@ async fn register_node(
 }
 
 /// What the server `at` answers to `req`.
-async fn call(
+async fn call<Rep: DeserializeOwned>(
     at: &Agent,
     method: &str,
     req: &impl Serialize,
-) -> Result<NodeUpdateResponse, String> {
+) -> Result<Rep, String> {
     let pool = Pool::new(TokioNet, pool_config(Duration::from_secs(20)));
     let addr = at.rpc_addr().to_string();
     let answer = pool.call(&addr, method, &encode(req)?).await;
@@ -501,7 +505,7 @@ async fn a_node_outlives_its_leader() {
     let lost = agents.remove(leader);
     let lost_at = lost.rpc_addr().to_string();
     let method = "Node.UpdateStatus";
-    let before = call(&agents[0], method, &beat).await.unwrap();
+    let before: NodeUpdateResponse = call(&agents[0], method, &beat).await.unwrap();
     assert_eq!((before.index, &before.leader_rpc_addr), (0, &lost_at));
     lost.crash().await;
 
@@ -509,7 +513,7 @@ async fn a_node_outlives_its_leader() {
     let mut after = 0;
     tokio::time::timeout(Duration::from_secs(30), async {
         while after < 3 {
-            match call(&agents[0], method, &beat).await {
+            match call::<NodeUpdateResponse>(&agents[0], method, &beat).await {
                 Ok(answer) => {
                     assert_eq!(answer.index, 0);
                     assert_ne!(answer.leader_rpc_addr, lost_at);
@@ -527,6 +531,112 @@ async fn a_node_outlives_its_leader() {
     })
     .await
     .expect("a new leader answers");
+    for agent in agents {
+        agent.crash().await;
+    }
+}
+
+// req: WIRE-001, WIRE-004 (every server tells a client that allows it of a new
+// allocation from its own state; what may not be stale comes from the leader,
+// also through a follower. When the leader crashes, a read that waits at a
+// follower goes on)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_server_tells_a_client_of_its_allocations() {
+    let mut req = registration().await;
+    let client = req.node.as_mut().unwrap();
+    client.status = "ready".into();
+    let driver = DriverInfo {
+        detected: true,
+        healthy: true,
+        ..DriverInfo::default()
+    };
+    client.drivers = Some(
+        [("raw_exec".to_owned(), Some(driver))]
+            .into_iter()
+            .collect(),
+    );
+    let read = |seen, allow_stale| NodeSpecificRequest {
+        region: "global".into(),
+        node_id: req.node.as_ref().unwrap().id.clone(),
+        secret_id: SECRET.into(),
+        min_query_index: seen,
+        allow_stale,
+        ..NodeSpecificRequest::default()
+    };
+    let told = async |at: &Agent, req: NodeSpecificRequest| {
+        call::<NodeClientAllocsResponse>(at, "Node.GetClientAllocs", &req).await
+    };
+    let (_dirs, mut agents) = three().await;
+    let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
+    let through = follower(leader);
+    register_node(&agents[through], &req).await.unwrap();
+    // It may not have the node yet: then the leader is asked.
+    let none = told(&agents[through], read(0, true)).await.unwrap();
+    assert_eq!(none.allocs, Some(<_>::default()));
+
+    let job = serde_json::json!({"Job": {
+        "ID": "j", "Name": "j", "Type": "service", "Datacenters": ["dc1"],
+        "TaskGroups": [{"Name": "g", "Tasks": [{
+            "Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/true"},
+            "Resources": {"CPU": 1, "MemoryMB": 10},
+        }]}],
+    }});
+    let job = job.to_string();
+    let ((), strict, first, second, third) = tokio::join!(
+        async {
+            let r = request(agents[leader].http_addr, "PUT", "/v1/jobs", &job).await;
+            assert_eq!(status(&r), 200, "{r}");
+        },
+        told(&agents[through], read(none.index, false)),
+        told(&agents[0], read(none.index, true)),
+        told(&agents[1], read(none.index, true)),
+        told(&agents[2], read(none.index, true)),
+    );
+    let strict = strict.unwrap();
+    let allocs = strict.allocs.clone().unwrap();
+    assert_eq!(allocs.len(), 1, "{strict:?}");
+    for told in [first, second, third] {
+        let told = told.unwrap();
+        assert_eq!((&told.allocs, told.index), (&strict.allocs, strict.index));
+        assert!(told.known_leader);
+    }
+
+    let lost = agents.remove(leader);
+    let mut waits = Box::pin(told(&agents[0], read(strict.index, true)));
+    let crashed = async {
+        lost.crash().await;
+        // It answers again once there is a new leader.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                match told(&agents[0], read(0, false)).await {
+                    Ok(answer) => break assert_eq!(answer.allocs, strict.allocs),
+                    Err(why) => assert_eq!(why, "No cluster leader"),
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("a new leader answers");
+    };
+    tokio::select! {
+        told = &mut waits => panic!("{told:?}"),
+        () = crashed => {}
+    }
+    // The leader that is there now purges the node.
+    let path = format!("/v1/node/{}/purge", req.node.as_ref().unwrap().id);
+    let r = request(agents[1].http_addr, "PUT", &path, "").await;
+    assert_eq!(status(&r), 200, "{r}");
+    let told = waits.await.unwrap();
+    assert_eq!(told.allocs, Some(<_>::default()));
+    // Else the last server waits for the commit of the purge's evaluation.
+    let pending = "/v1/evaluations?filter=Status%3D%3D%22pending%22";
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while json_at(&agents[1], pending).await != serde_json::json!([]) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the evaluation ran");
     for agent in agents {
         agent.crash().await;
     }

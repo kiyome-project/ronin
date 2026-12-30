@@ -70,6 +70,15 @@ pub fn parse_wait(s: &str) -> Option<Duration> {
     ronin_structs::duration::parse_go(s)
 }
 
+/// How long a read waits that may wait for `wait`: at most [`MAX_WAIT`], and a
+/// jitter below a sixteenth of it.
+#[must_use]
+pub fn jittered(api: &Api, wait: Duration) -> Duration {
+    let wait = wait.min(MAX_WAIT);
+    let bound = u64::try_from(wait.as_nanos() / 16).unwrap_or(u64::MAX);
+    wait + Duration::from_nanos(below(&*api.rng, bound).unwrap_or(0))
+}
+
 /// The client's index, 0 when there is none.
 fn parse_index(index: Option<&str>) -> Result<u64, ApiError> {
     match index {
@@ -179,8 +188,7 @@ async fn block(
     let wait = match q.wait.as_deref() {
         None => DEFAULT_WAIT,
         Some(w) => parse_wait(w).ok_or_else(|| ApiError::BadRequest(ERR_BAD_WAIT.to_owned()))?,
-    }
-    .min(MAX_WAIT);
+    };
     let reader = api.reader();
     if seen == 0 {
         return answer(api, l, read).await;
@@ -190,9 +198,7 @@ async fn block(
     if let Some(answer) = answer_after(state, api, l, tables, seen, (own, read)).await {
         return answer;
     }
-    let bound = u64::try_from(wait.as_nanos() / 16).unwrap_or(u64::MAX);
-    let jitter = Duration::from_nanos(below(&*api.rng, bound).unwrap_or(0));
-    let mut deadline = api.clock.sleep(wait + jitter);
+    let mut deadline = api.clock.sleep(jittered(api, wait));
     let mut set = WatchSet::new();
     for t in tables {
         set.table(*t);

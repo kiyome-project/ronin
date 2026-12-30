@@ -12,7 +12,8 @@ use ronin::agent::{Agent, Ports};
 use ronin_cli::AgentArgs;
 use ronin_rpc::{RAFT_BYTE, SESSION_BYTE, STREAM_BYTE, decode, encode, pool_config};
 use ronin_structs::{
-    DriverInfo, NodeRegisterRequest, NodeServerInfo, NodeUpdateResponse, NodeUpdateStatusRequest,
+    DriverInfo, NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
+    NodeUpdateResponse, NodeUpdateStatusRequest,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -336,6 +337,220 @@ async fn a_refused_node_does_no_harm() {
         assert_eq!(register(&req).await, Err(want.to_owned()));
     }
     assert_eq!(register(&with_meta(large(1 << 19))).await, Ok(2));
+    agent.stop().await.unwrap();
+}
+
+/// The body after `method` in what was recorded in `direction`, whose last bytes
+/// are the empty `NextToken` in an answer and the `SecretID` in a request.
+fn body_of(direction: &str, method: &str, end: &[u8]) -> Vec<u8> {
+    let recorded = recorded(direction);
+    let after = |what: &[u8]| {
+        let at = recorded.windows(what.len()).position(|w| w == what);
+        at.unwrap() + what.len()
+    };
+    let rest = &recorded[after(method.as_bytes())..];
+    let end = rest.windows(end.len()).position(|w| w == end).unwrap() + end.len();
+    rest[..end].to_vec()
+}
+
+// req: WIRE-001 (the first read of the allocations of a recorded client's node
+// gets the recorded answer, byte for byte; the next one, as it was recorded,
+// waits)
+#[tokio::test]
+async fn a_recorded_read_gets_the_recorded_answer() {
+    let method = "Node.GetClientAllocs";
+    let agent = start(Ports::ephemeral()).await.unwrap();
+    let client = Client::new(agent.rpc_addr());
+    let req = registration().await;
+    let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    let mut read = body_of("c2s", method, b"\xa8SecretID\xda\0\x24");
+    read.extend(SECRET.as_bytes());
+    let mut read: NodeSpecificRequest = decode(&read).unwrap();
+    assert_eq!((read.allow_stale, read.min_query_index), (false, 0));
+    assert_eq!(read.node_id, req.node.as_ref().unwrap().id);
+    let addr = agent.rpc_addr().to_string();
+    let body = encode(&read).unwrap();
+    let answer = client.pool.call(&addr, method, &body);
+    let want = body_of("s2c", method, b"\xa9NextToken\xa0");
+    assert_eq!(answer.await.unwrap(), want);
+
+    (read.allow_stale, read.min_query_index) = (true, 1);
+    let waits = client.call::<_, Value>(method, &read);
+    let waits = tokio::time::timeout(Duration::from_millis(200), waits).await;
+    assert!(waits.is_err(), "{waits:?}");
+    agent.stop().await.unwrap();
+}
+
+// req: SEC-004 (a node's secret, right or wrong, is in no answer of the HTTP API
+// but the snapshot, in no event and in nothing that the agent prints)
+#[test]
+fn a_nodes_secret_is_shown_nowhere() {
+    if let Some(shown) = stderr_of("a_nodes_secret_is_shown_nowhere") {
+        assert!(!shown.contains("5ec2e700"), "{shown}");
+        return;
+    }
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(show_everything());
+}
+
+#[allow(clippy::too_many_lines)] // a list
+async fn show_everything() {
+    let agent = start(Ports::ephemeral()).await.unwrap();
+    let client = Client::new(agent.rpc_addr());
+    let mut req = registration().await;
+    let node = req.node.as_mut().unwrap();
+    node.status = "ready".into();
+    let driver = DriverInfo {
+        detected: true,
+        healthy: true,
+        ..DriverInfo::default()
+    };
+    node.drivers = Some(
+        [("raw_exec".to_owned(), Some(driver))]
+            .into_iter()
+            .collect(),
+    );
+    let id = node.id.clone();
+    let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    let job = json!({"Job": {
+        "ID": "j", "Name": "j", "Type": "service", "Datacenters": ["dc1"],
+        "TaskGroups": [{"Name": "g", "Tasks": [{
+            "Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/true"},
+            "Resources": {"CPU": 1, "MemoryMB": 10},
+        }]}],
+    }});
+    http(&agent, "PUT", "/v1/jobs", &job.to_string()).await;
+    let mut read = NodeSpecificRequest {
+        region: "global".into(),
+        node_id: id.clone(),
+        secret_id: SECRET.into(),
+        ..NodeSpecificRequest::default()
+    };
+    // Its first allocation, told as soon as it is there.
+    let method = "Node.GetClientAllocs";
+    let first: NodeClientAllocsResponse = client.call(method, &read).await.unwrap();
+    read.min_query_index = first.index;
+    let told: Value = client.call(method, &read).await.unwrap();
+    let alloc = told["Allocs"].as_object().unwrap().keys().next();
+    let alloc = alloc.expect("an allocation").clone();
+    let evals = json_at(&agent, "/v1/evaluations").await;
+    let eval = evals[0]["ID"].as_str().unwrap();
+
+    // Refused, each quoted by no answer.
+    let wrong = "5ec2e700-0000-4000-8000-00000000dead";
+    read.secret_id = wrong.into();
+    let mut beat = heartbeat(&id);
+    beat.auth_token = wrong.into();
+    let mut other = req.clone();
+    other.node.as_mut().unwrap().secret_id = wrong.into();
+    let odd = json!({"NodeID": 5, "SecretID": SECRET, "Status": [SECRET], "Node": SECRET});
+    for why in [
+        client.call::<_, Value>(method, &read).await,
+        client.call(method, &odd).await,
+        client.call("Node.UpdateStatus", &beat).await,
+        client.call("Node.UpdateStatus", &odd).await,
+        client.call("Node.Register", &other).await,
+        client.call("Node.Register", &odd).await,
+    ] {
+        let why = why.unwrap_err();
+        assert!(!why.contains("5ec2e700"), "{why}");
+    }
+
+    // `json_at` looks for the secret.
+    let mut paths = Vec::from(
+        [
+            "nodes?resources=true&os=true",
+            "allocations?resources=true&task_states=true",
+            "evaluations",
+            "deployments",
+            "node/pools",
+            "node/pool/default/nodes",
+            "agent/self",
+            "agent/members",
+            "agent/servers",
+            "agent/health",
+            "agent/schedulers",
+            "agent/schedulers/config",
+            "metrics",
+            "metrics?format=prometheus",
+            "operator/raft/configuration",
+            "operator/autopilot/health",
+            "client/stats",
+            "client/metadata",
+            "agent/monitor",
+            "agent/pprof/profile",
+        ]
+        .map(str::to_owned),
+    );
+    paths.extend([
+        format!("node/{id}"),
+        format!("node/{id}/allocations"),
+        format!("allocation/{alloc}"),
+        format!("evaluation/{eval}"),
+        format!("evaluation/{eval}/allocations"),
+        format!("client/stats?node_id={id}"),
+        format!("client/metadata?node_id={id}"),
+        format!("client/allocation/{alloc}/stats"),
+        format!("client/fs/ls/{alloc}"),
+        format!("client/fs/logs/{alloc}?task=t&type=stdout"),
+        "job/j/allocations?all=true".into(),
+        "job/j/evaluations".into(),
+    ]);
+    for path in paths {
+        let answer = http(&agent, "GET", &format!("/v1/{path}"), "").await;
+        assert!(!answer.contains("5ec2e700"), "{path}: {answer}");
+        let missing = answer.starts_with("HTTP/1.1 404 ");
+        let unserved =
+            path.contains("client/") || path.contains("monitor") || path.contains("pprof");
+        assert_eq!(missing, unserved, "{path}: {answer}");
+    }
+    for (method, path, body) in [
+        (
+            "PUT",
+            "/v1/search",
+            json!({"Prefix": id, "Context": "nodes"}),
+        ),
+        (
+            "PUT",
+            "/v1/search",
+            json!({"Prefix": SECRET, "Context": "all"}),
+        ),
+        (
+            "PUT",
+            "/v1/search/fuzzy",
+            json!({"Text": "5ec2e700", "Context": "all"}),
+        ),
+        (
+            "PUT",
+            &format!("/v1/node/{id}/eligibility"),
+            json!({"Eligibility": "ineligible"}),
+        ),
+        (
+            "PUT",
+            &format!("/v1/node/{id}/drain"),
+            json!({"DrainSpec": {"Deadline": 1}}),
+        ),
+        ("PUT", &format!("/v1/node/{id}/evaluate"), json!({})),
+        ("PUT", &format!("/v1/node/{id}/purge"), json!({})),
+    ] {
+        let answer = http(&agent, method, path, &body.to_string()).await;
+        assert!(!answer.contains("5ec2e700"), "{path}: {answer}");
+    }
+
+    // Every event so far, up to the purge.
+    let mut stream = TcpStream::connect(agent.http_addr).await.unwrap();
+    let get = "GET /v1/event/stream?topic=*&index=1 HTTP/1.1\r\nHost: x\r\n\r\n";
+    stream.write_all(get.as_bytes()).await.unwrap();
+    let mut seen = Vec::new();
+    let all = async {
+        while !String::from_utf8_lossy(&seen).contains("NodeDeregistration") {
+            assert_ne!(stream.read_buf(&mut seen).await.unwrap(), 0);
+        }
+    };
+    tokio::time::timeout(WAIT, all).await.expect("the purge");
+    let seen = String::from_utf8_lossy(&seen);
+    assert!(seen.contains(&id) && !seen.contains("5ec2e700"), "{seen}");
+    drop(stream);
     agent.stop().await.unwrap();
 }
 

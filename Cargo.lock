@@ -2285,6 +2285,7 @@ dependencies = [
  "kiyome-core",
  "kiyome-raft",
  "kiyome-rpc",
+ "kiyome-testkit",
  "predicates",
  "ronin-cli",
  "ronin-fsm",
