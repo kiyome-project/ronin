@@ -14,7 +14,8 @@
 #   compose <args>            podman compose with devenv/compose.yaml
 #   <any command...>          run that command in the container
 # Env: NETWORK=<podman network> joins it; IP=<addr> (needs NETWORK=) sets a static address;
-#      DNS_SEARCH=<domain> sets --dns-search (default "." with NETWORK=, so no host search domain leaks);
+#      DNS_SEARCH=<domain> sets --dns-search (default ".": the host's search domains stay out).
+#      Podman adds a domain to those of the host, it does not replace them, but on an --internal network;
 #      MEMORY=<size> limits the container's memory, without swap.
 set -eu
 
@@ -187,14 +188,13 @@ run_in_container() {
         if [ -n "${IP:-}" ]; then
             set -- --ip "$IP" "$@"
         fi
-        # Isolated test networks must not inherit the host's DNS search domains.
-        set -- --dns-search "${DNS_SEARCH:-.}" "$@"
-    elif [ -n "${DNS_SEARCH:-}" ]; then
-        set -- --dns-search "$DNS_SEARCH" "$@"
     elif [ -n "${IP:-}" ]; then
         echo "dev: IP= needs NETWORK=" >&2
         exit 2
     fi
+    # Podman copies the host's search domains otherwise: with a wildcard in one of them, a name that must
+    # not exist is answered by a real host. It refuses the flag without a network.
+    [ "${NETWORK:-}" = none ] || set -- --dns-search "${DNS_SEARCH:-.}" "$@"
     exec "$PODMAN" run --rm --init --interactive "$@"
 }
 
@@ -233,8 +233,9 @@ case $cmd in
         ;;
     fuzz)
         [ $# -gt 0 ] || die "usage: ./dev fuzz <target> [args]"
+        # cargo-fuzz is a musl build and would take that target, which the nightly does not have.
         # shellcheck disable=SC2016 # expanded inside the container
-        run_in_container sh -c 'exec cargo "+$KIYOME_NIGHTLY" fuzz run "$@"' fuzz "$@"
+        run_in_container sh -c 'exec cargo "+$KIYOME_NIGHTLY" fuzz run --target "$(uname -m)-unknown-linux-gnu" "$@"' fuzz "$@"
         ;;
     compose) exec "$PODMAN" compose --file "$COMPOSE_FILE" "$@" ;;
     *) run_in_container "$cmd" "$@" ;;
