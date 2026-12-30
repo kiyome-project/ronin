@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::task::{Context, Waker};
 
 use ronin_state::{SnapshotError, StateExt, StateStore, Table, Watch, WatchKey, WatchSet};
-use ronin_structs::{Job, Node, SnapshotIndexEntry};
+use ronin_structs::{Allocation, Job, Node, SnapshotIndexEntry};
 
 fn ready(w: &mut Watch) -> bool {
     Pin::new(w)
@@ -48,6 +48,33 @@ fn job(id: &str) -> Job {
         id: id.into(),
         ..Default::default()
     }
+}
+
+// req: SNAP-001 (node registration plan Q1: the decoded allocations of one job
+// hold it once, also when the job itself is gone)
+#[test]
+fn decoded_records_share_a_job() {
+    let mut store = StateStore::new();
+    let mut txn = store.next_txn();
+    for id in ["a", "b"] {
+        txn.upsert_node(node(id));
+        // On different nodes, for different evaluations.
+        txn.upsert_alloc(Allocation {
+            id: id.into(),
+            node_id: id.into(),
+            eval_id: id.into(),
+            job: Some(job("gone").into()),
+            ..Default::default()
+        });
+    }
+    let saved = txn.commit();
+    assert_eq!(saved.node_count(), 2);
+    let mut bin = Vec::new();
+    saved.write_snapshot(&mut bin).unwrap();
+    let state = StateStore::new().restore(9, &bin).unwrap();
+    let held = |id: &str| state.alloc(id).unwrap().job.clone().unwrap();
+    assert_eq!(*held("a"), job("gone"));
+    assert!(std::sync::Arc::ptr_eq(&held("a"), &held("b")));
 }
 
 // req: SNAP-001
