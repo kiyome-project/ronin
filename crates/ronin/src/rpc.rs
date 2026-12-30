@@ -1909,16 +1909,18 @@ pub(crate) mod tests {
         follower.kept.register(15);
         let mut open = pin!(follower.read(15, true));
         let mut strict = pin!(follower.read(15, false));
-        assert!(waits(&mut open).await && waits(&mut strict).await);
+        assert!(waits(&mut open).await);
+        assert!(waits(&mut strict).await);
         leader.kept.purge(16);
+        let refused = Err("Permission denied".to_owned());
+        assert_eq!(follower.read(7, false).await, refused, "it did not wait");
         follower.clock.advance(Duration::from_mins(6));
         assert_eq!(strict.await, Ok((15, Vec::new())), "only the leader knows");
         follower.kept.purge(16);
         assert_eq!(open.await, Ok((15, Vec::new())));
         for stale in [false, true] {
             for seen in [0, 15] {
-                let refused = follower.read(seen, stale).await;
-                assert_eq!(refused, Err("Permission denied".to_owned()));
+                assert_eq!(follower.read(seen, stale).await, refused);
             }
         }
         for server in [follower, leader] {
