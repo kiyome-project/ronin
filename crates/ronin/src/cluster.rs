@@ -827,7 +827,7 @@ impl ClusterControl for RaftControl {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used)] // test-only
 
     use super::*;
@@ -838,7 +838,7 @@ mod tests {
     use ronin_server::raft::log::STILL_TAKING;
 
     /// The cluster of [`lone_log`]'s log, with no gossip; it is `self`.
-    fn lone_cluster(log: &Arc<RaftLog>) -> RaftCluster {
+    pub(crate) fn lone_cluster(log: &Arc<RaftLog>) -> RaftCluster {
         let gossip = Arc::new(crate::agent::PoolMembership(Weak::new()));
         let since = kiyome_core::Clock::now(&kiyome_core::SystemClock::new());
         RaftCluster::new(
@@ -899,6 +899,14 @@ mod tests {
             let asked = tokio::time::timeout(STAGE_WAIT, asked.accept()).await;
             asked.expect("the server is asked").unwrap();
         }
+        // One that cannot be reached failed: nothing says it is at it.
+        let mut closed = Reconcile {
+            add: vec![(6, BasicNode::new("127.0.0.1:1"))],
+            ..Reconcile::default()
+        };
+        stage(&log, &mut closed, NODE, &mut r).await;
+        assert_eq!(closed.add, []);
+        assert!(r.failed.contains(&(6, STAGING)), "{:?}", r.failed);
         // This server holds them.
         let mut own = plan.clone();
         stage(&log, &mut own, 2, &mut Reported::default()).await;

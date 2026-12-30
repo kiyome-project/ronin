@@ -19,13 +19,15 @@ use ronin::agent::{Agent, Ports};
 use ronin_gossip::raft_id;
 use ronin_rpc::{decode, encode, pool_config};
 use ronin_server::raft::TypeConfig;
-use ronin_structs::{Node, NodeRegisterRequest, NodeUpdateResponse};
+use ronin_structs::{NodeRegisterRequest, NodeUpdateResponse};
 use uuid::Uuid;
 
 #[path = "support/cluster.rs"]
 mod agents;
 #[path = "support/pool.rs"]
 mod pool;
+#[path = "support/recorded.rs"]
+mod recorded;
 mod support;
 
 use agents::{
@@ -33,6 +35,7 @@ use agents::{
     register_body, request, status, stop_all, three, three_in, uuid_of, voters,
 };
 use pool::rng;
+use recorded::registration;
 use support::{once_closed, own_ports};
 
 // req: RFT-004 (three servers with -bootstrap-expect=3 form one group)
@@ -398,32 +401,30 @@ async fn a_leader_that_lost_its_majority_answers_as_leaderless() {
     stop_all(vec![back, lead]).await;
 }
 
-/// What the server `at` answers to the registration of a node, whose ID ends
-/// with `n`.
-async fn register_node(at: &Agent, n: u8) -> Result<NodeUpdateResponse, String> {
-    let req = NodeRegisterRequest {
-        node: Some(Box::new(Node {
-            id: format!("00000000-0000-4000-8000-0000000000{n:02}"),
-            secret_id: "made up".into(),
-            status: "ready".into(),
-            ..Node::default()
-        })),
-        ..NodeRegisterRequest::default()
-    };
+/// What the server `at` answers to `req`.
+async fn register_node(
+    at: &Agent,
+    req: &NodeRegisterRequest,
+) -> Result<NodeUpdateResponse, String> {
     let pool = Pool::new(TokioNet, pool_config(Duration::from_secs(20)));
     let addr = at.rpc_addr().to_string();
-    let answer = pool.call(&addr, "Node.Register", &encode(&req)?).await;
+    let answer = pool.call(&addr, "Node.Register", &encode(req)?).await;
     decode(&answer.map_err(|e| e.to_string())?)
 }
 
 // req: WIRE-001, WIRE-004 (a client registers its node with any server: a
 // follower passes it on, and every server has the node; without a majority it
-// is told so)
+// is told so. The recorded node, whole, is the same after its way through the
+// log: registered again, it writes nothing)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_node_registers_through_a_follower() {
+    let mut req = registration().await;
+    let node = format!("/v1/node/{}", req.node.as_ref().unwrap().id);
     let (_dirs, mut agents) = three().await;
     let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
-    let through = register_node(&agents[follower(leader)], 1).await.unwrap();
+    let through = register_node(&agents[follower(leader)], &req)
+        .await
+        .unwrap();
     let leads_at = agents[leader].rpc_addr().to_string();
     assert_eq!((through.index > 0, through.num_nodes), (true, 1));
     assert!(through.heartbeat_ttl > 0);
@@ -434,10 +435,9 @@ async fn a_node_registers_through_a_follower() {
     want.sort();
     let servers = servers.into_iter().map(|s| s.rpc_advertise_addr);
     assert_eq!(servers.collect::<Vec<_>>(), want);
-    let again = register_node(&agents[leader], 1).await.unwrap();
+    let again = register_node(&agents[leader], &req).await.unwrap();
     assert_eq!((again.index, again.num_nodes), (0, 1));
     for agent in &agents {
-        let node = "/v1/node/00000000-0000-4000-8000-000000000001";
         tokio::time::timeout(Duration::from_secs(10), async {
             while json_at(agent, "/v1/nodes?stale").await == serde_json::json!([]) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -453,7 +453,8 @@ async fn a_node_registers_through_a_follower() {
     for agent in agents {
         agent.crash().await;
     }
-    let refused = register_node(&last, 2).await.unwrap_err();
+    req.node.as_mut().unwrap().name = "n2".into();
+    let refused = register_node(&last, &req).await.unwrap_err();
     let texts = ["No cluster leader", "leadership lost while committing log"];
     assert!(texts.contains(&refused.as_str()), "{refused}");
     last.crash().await;

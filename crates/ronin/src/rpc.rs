@@ -460,13 +460,14 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::agent::{NODE, lone_log, test_log};
+    use crate::cluster::tests::lone_cluster as raft_cluster;
     use crate::node_rpc::tests as node_rpc;
     use kiyome_core::{RandomIdGen, SystemClock};
     use kiyome_raft::openraft::raft::AppendEntriesRequest;
     use kiyome_raft::openraft::{BasicNode, Vote};
     use kiyome_rpc::{PoolConfig, serve_session};
     use ronin_http::forward::LEADER_WAIT;
-    use ronin_http::{AgentInfo, Api, ClusterStatus};
+    use ronin_http::{AgentInfo, Api};
     use ronin_rpc::{SESSION_BYTE, STREAM_BYTE, session_config};
     use ronin_server::log::Log;
     use ronin_server::raft::{RpcLimits, serve_rpc, serve_rpc_with};
@@ -1394,6 +1395,22 @@ pub(crate) mod tests {
         }
     }
 
+    // req: WIRE-004, SNAP-001 (what the leader says to a restore and of its
+    // state comes back)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_leaders_index_comes_back() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (asks, _asked) = unbounded_channel();
+        let leader = Fake(Some(|_| Ok(encode(&7_u64)?)), asks);
+        tokio::spawn(fake(listener, leader));
+        let forwarder = followed(&dirs, addr).await;
+        assert_eq!(forwarder.restore(ARCHIVE).await, Ok(7));
+        assert_eq!(forwarder.index().await, Ok(7));
+        forwarder.log.shutdown().await;
+    }
+
     // req: WIRE-004, SNAP-001 (raft restore Q7, Q8: a restore that was sent may
     // be applied, whatever became of its connection, and is not sent twice; one
     // that never was is not)
@@ -1523,53 +1540,53 @@ pub(crate) mod tests {
         log.shutdown().await;
     }
 
-    /// A cluster whose leader lost its majority after it took a write.
-    #[derive(Debug)]
-    struct Lost;
-
-    impl ClusterStatus for Lost {
-        fn leader(&self) -> String {
-            "127.0.0.1:1".into()
-        }
-        fn peers(&self) -> Vec<String> {
-            Vec::new()
-        }
-        fn servers(&self) -> Vec<ronin_http::RaftServer> {
-            Vec::new()
-        }
-        fn majority_lost(&self) -> BoxFuture<'_, ()> {
-            Box::pin(tokio::time::sleep(Duration::from_millis(50)))
-        }
+    // req: WIRE-001, RFT-002 (a registration that waits in the log is answered
+    // once this leader has lost its majority)
+    #[tokio::test]
+    async fn a_registration_does_not_wait_for_a_majority_that_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let raft = lone_log(dir.path()).await;
+        let log = Arc::new(Gated::default());
+        let mut nodes = node_rpc::leading();
+        nodes.api.log = Arc::clone(&log) as Arc<dyn Log>;
+        nodes.api.cluster = Arc::new(raft_cluster(&raft));
+        let methods = node_methods(None, nodes);
+        let call = methods.call(METHOD_REGISTER.into(), registration(), PEER);
+        let lose = async {
+            log.started.notified().await;
+            // A second voter that nobody runs: the change never commits.
+            let raft = raft.raft();
+            let nobody = BasicNode::new("127.0.0.1:1");
+            raft.add_learner(NODE + 1, nobody, false).await.unwrap();
+            let voters = [NODE, NODE + 1];
+            raft.change_membership(voters, false).await
+        };
+        let answer = tokio::time::timeout(WAIT, async {
+            tokio::select! {
+                answer = call => answer,
+                changed = lose => panic!("without a majority: {changed:?}"),
+            }
+        });
+        let answer = answer.await.expect("answered");
+        assert_eq!(answer.unwrap_err().text, ERR_LEADERSHIP_LOST);
+        raft.shutdown().await;
     }
 
     // req: WIRE-001 (cancel-safety: a registration runs to its end when its
-    // caller goes away, and keeps the charge of its request until then; without
-    // a majority it is answered)
+    // caller goes away, and keeps the charge of its request until then)
     #[tokio::test]
     async fn a_registration_outlives_its_caller() {
         let log = Arc::new(Gated::default());
-        let gated = |cluster: Option<Lost>| {
-            let mut nodes = node_rpc::leading();
-            nodes.api.log = Arc::clone(&log) as Arc<dyn Log>;
-            if let Some(cluster) = cluster {
-                nodes.api.cluster = Arc::new(cluster);
-            }
-            node_methods(None, nodes)
-        };
-        assert!(Lost.peers().is_empty(), "nothing asks for them");
-        assert!(Lost.servers().is_empty(), "nor for these");
-        let lost = gated(Some(Lost));
-        let register = METHOD_REGISTER.to_owned();
-        let answer = lost.call(register.clone(), registration(), PEER);
-        let answer = tokio::time::timeout(WAIT, answer).await.expect("answered");
-        assert_eq!(answer.unwrap_err().text, ERR_LEADERSHIP_LOST);
-        log.started.notified().await;
-
+        let mut nodes = node_rpc::leading();
+        nodes.api.log = Arc::clone(&log) as Arc<dyn Log>;
+        let methods = node_methods(None, nodes);
         let reads = Arc::new(Semaphore::new(1));
         let mut body = Body::new(registration());
         body.hold(Arc::clone(&reads).try_acquire_owned().unwrap());
-        let methods = gated(None);
-        let call = tokio::spawn(async move { methods.call_charged(register, body, PEER).await });
+        let call = tokio::spawn(async move {
+            let method = METHOD_REGISTER.to_owned();
+            methods.call_charged(method, body, PEER).await
+        });
         let started = tokio::time::timeout(WAIT, log.started.notified()).await;
         started.expect("the write started");
         call.abort();
