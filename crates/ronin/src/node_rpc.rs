@@ -87,9 +87,15 @@ impl NodeRpc {
             let _turn = TURNS.acquire().await;
             blocking(|| self.judged(body))?
         };
-        let index = match write {
-            Some(write) => self.api.log.write(write).await.map_err(refused)?.0,
-            None => 0,
+        let (index, eligibility) = match write {
+            Some(write) => {
+                let (index, applied) = self.api.log.write(write).await.map_err(refused)?;
+                // It may have changed since the node was judged.
+                let written = applied.nodes.first();
+                let now = written.map_or(eligibility, |n| n.scheduling_eligibility.clone());
+                (index, now)
+            }
+            None => (0, eligibility),
         };
         let ttl = leader.with(|l| l.node_heartbeat(&node_id));
         encode(&NodeUpdateResponse {
@@ -189,10 +195,11 @@ pub(crate) mod tests {
     use ronin_http::{AgentInfo, SelfOnly, StaticCluster};
     use ronin_rpc::METHOD_NODE;
     use ronin_server::LeaderConfig;
-    use ronin_server::commit::CommitError;
-    use ronin_server::log::{LocalLog, Log as _};
-    use ronin_server::nodes::{ERR_NO_POOL, ERR_NODE_ID, ERR_SECRET};
-    use ronin_state::StateStore;
+    use ronin_server::commit::{Applied, CommitError};
+    use ronin_server::log::{LocalLog, Log};
+    use ronin_server::nodes::{ERR_NO_POOL, ERR_NODE_ID, ERR_SECRET, ERR_TOO_MANY, MAX_NODES};
+    use ronin_server::worker::BoxFuture;
+    use ronin_state::{StateReader, StateStore};
 
     /// The leader's address.
     const LEADER: &str = "127.0.0.1:4647";
@@ -202,6 +209,11 @@ pub(crate) mod tests {
 
     /// What the leader serves, over a log of its own.
     pub(crate) fn leading() -> NodeRpc {
+        leading_over(StateStore::new())
+    }
+
+    /// [`leading`], from the state in `store`.
+    fn leading_over(store: StateStore) -> NodeRpc {
         let clock = Arc::new(SystemClock::new());
         let ids = Arc::new(RandomIdGen);
         let env = Env::new(
@@ -211,7 +223,7 @@ pub(crate) mod tests {
         );
         let leader = Leader::new(LeaderConfig::default(), &env);
         let leader = LeaderHandle::new(leader, clock.clone());
-        let log = LocalLog::new(StateStore::new(), leader.clone(), clock, ids);
+        let log = LocalLog::new(store, leader.clone(), clock, ids);
         leader.with(|l| l.establish(&log.reader().snapshot()));
         let agent = AgentInfo {
             advertise_addr: "127.0.0.9".into(),
@@ -335,6 +347,58 @@ pub(crate) mod tests {
         register(&rpc, &req).await.unwrap();
         req.create_node_pool = false;
         assert_eq!(register(&rpc, &req).await.unwrap().index, 0);
+    }
+
+    /// A log where somebody makes the node ineligible right before each write.
+    #[derive(Debug)]
+    struct Raced(Arc<dyn Log>);
+
+    impl Log for Raced {
+        fn write(&self, write: Write) -> BoxFuture<'_, Result<(u64, Applied), LogError>> {
+            Box::pin(async move {
+                let first = Write::Eligibility {
+                    node_id: ID.into(),
+                    eligibility: "ineligible".into(),
+                };
+                self.0.write(first).await?;
+                self.0.write(write).await
+            })
+        }
+
+        fn reader(&self) -> StateReader {
+            self.0.reader()
+        }
+    }
+
+    // req: WIRE-001 (the answer has the eligibility that was written, not the
+    // one from before)
+    #[tokio::test]
+    async fn the_answer_has_the_written_eligibility() {
+        let mut rpc = leading();
+        register(&rpc, &request()).await.unwrap();
+        rpc.api.log = Arc::new(Raced(rpc.api.log));
+        let mut req = request();
+        req.node.as_mut().unwrap().name = "n2".into();
+        let answer = register(&rpc, &req).await.unwrap();
+        assert_eq!((answer.index, answer.num_nodes), (3, 1));
+        assert_eq!(answer.scheduling_eligibility, "ineligible");
+    }
+
+    // req: WIRE-001 (plan Q8: a full cluster refuses a new node before it is in
+    // the log; the apply, which refuses it too, does not run here)
+    #[test]
+    fn a_new_node_is_refused_before_the_log_when_the_cluster_is_full() {
+        let mut store = StateStore::new();
+        let mut txn = store.next_txn();
+        for i in 0..MAX_NODES {
+            txn.upsert_node(Node {
+                id: i.to_string(),
+                ..Node::default()
+            });
+        }
+        txn.commit();
+        let judged = leading_over(store).judged(&encode(&request()).unwrap());
+        assert_eq!(judged.map(|_| ()), Err(ERR_TOO_MANY.to_owned()));
     }
 
     // req: WIRE-001, SEC-004 (what is refused writes nothing, and no text has
