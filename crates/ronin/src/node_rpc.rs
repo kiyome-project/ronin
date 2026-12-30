@@ -131,7 +131,6 @@ impl NodeRpc {
         if stale || seen > 0 {
             known_here = secret(&self.api.reader().snapshot(), &req);
         }
-        let asked = known_here.is_none();
         let node = if let Some(secret) = known_here {
             question(&secret)
         } else {
@@ -155,16 +154,14 @@ impl NodeRpc {
         let wait = u64::try_from(req.max_query_time).ok().filter(|n| *n > 0);
         let wait = wait.map_or(DEFAULT_WAIT, Duration::from_nanos);
         drop((req, body));
-        Ok(self.allocs_after(&node, asked, stale, wait).await?)
+        Ok(self.allocs_after(&node, stale, wait).await?)
     }
 
     /// The answer to the question `node` once there is news for its client, or
-    /// after `wait` and its jitter. `asked`: the leader has just said that it
-    /// knows the node, which is not here yet. `any_server`: the answer may be stale.
+    /// after `wait` and its jitter. `any_server`: the answer may be stale.
     async fn allocs_after(
         &self,
         node: &NodeSpecificRequest,
-        mut asked: bool,
         any_server: bool,
         wait: Duration,
     ) -> Result<Vec<u8>, String> {
@@ -179,7 +176,7 @@ impl NodeRpc {
             let index = state.index();
             match look(&state, node, &mut before) {
                 Look::News => break Some(state),
-                Look::Gone if !asked => {
+                Look::Gone => {
                     drop(state);
                     // It may have been registered again.
                     match self.ask(node).await {
@@ -187,9 +184,9 @@ impl NodeRpc {
                         known => drop(known?),
                     }
                 }
-                Look::Gone | Look::Nothing => drop(state),
+                Look::Nothing => drop(state),
             }
-            (asked, waited) = (false, true);
+            waited = true;
             tokio::select! {
                 () = reader.watch(&set, index) => {}
                 () = &mut deadline => break None,

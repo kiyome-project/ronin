@@ -1898,18 +1898,25 @@ pub(crate) mod tests {
         follower.clock.advance(Duration::from_mins(6));
         assert_eq!(open.await, Ok((8, vec!["a".to_owned()])));
 
-        // Purged on both: the open one ends, the next is refused.
+        // The leader cannot say: that is no purge.
         follower.kept.register(13);
         let mut open = pin!(follower.read(13, true));
-        let mut strict = pin!(follower.read(13, false));
-        assert!(waits(&mut open).await && waits(&mut strict).await);
-        leader.kept.purge(14);
-        follower.clock.advance(Duration::from_mins(6));
-        assert_eq!(strict.await, Ok((13, Vec::new())), "only the leader knows");
+        assert!(waits(&mut open).await);
         follower.kept.purge(14);
-        assert_eq!(open.await, Ok((13, Vec::new())));
+        assert_eq!(open.await, Err("No cluster leader".to_owned()));
+
+        // Purged on both: the open one ends, the next is refused.
+        follower.kept.register(15);
+        let mut open = pin!(follower.read(15, true));
+        let mut strict = pin!(follower.read(15, false));
+        assert!(waits(&mut open).await && waits(&mut strict).await);
+        leader.kept.purge(16);
+        follower.clock.advance(Duration::from_mins(6));
+        assert_eq!(strict.await, Ok((15, Vec::new())), "only the leader knows");
+        follower.kept.purge(16);
+        assert_eq!(open.await, Ok((15, Vec::new())));
         for stale in [false, true] {
-            for seen in [0, 13] {
+            for seen in [0, 15] {
                 let refused = follower.read(seen, stale).await;
                 assert_eq!(refused, Err("Permission denied".to_owned()));
             }
