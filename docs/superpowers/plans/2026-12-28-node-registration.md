@@ -66,7 +66,7 @@ The Global Constraints of `2026-12-23-raft-safety.md` and the additions in `2026
 
 - A drained or ineligible node whose client restarts must stay drained or ineligible. (Task 6)
 - A client that sends the same registration every few seconds, or two with one node ID and different secrets, must not fill the log or take over the node. (Task 6)
-- A node that flaps between `down` and `ready` must not create an evaluation for each job each time without end: one open evaluation for a job and node is enough. (Task 7)
+- A node that flaps between `down` and `ready` must not create an evaluation for each job each time without end: at most two are open for a job and node. One would not do, since it may be running already on a state from before the change. (Task 7)
 - A leader that changes while clients heartbeat must not mark living nodes `down`. (Task 7)
 - A client whose connection dies during a blocking read of 300 s must not hold a stream or a place until the end. (Task 8)
 
@@ -180,7 +180,7 @@ The review found loops without a count or with one too low: the allocations read
 
 **Interfaces:** Produces `pub fn evals_for_node(state: &State, node_id: &str, ids: &dyn IdGen) -> Vec<Evaluation>`, used by HTTP, the RPC handlers and the expiry; `Write::NodeStatus { node_id, status, updated_at, evals }`; `Write::Expired` gains its evaluations.
 
-- [ ] **Step 1: Failing tests.** A heartbeat with the status that the node has writes nothing and answers a TTL. `initializing` to `ready` writes the status and evaluations for the system jobs of its pool and datacenter. A node that misses its heartbeats goes `down`, and in the same entry each job with an allocation on it gets one evaluation, which replaces the allocations elsewhere. With `disconnect.lost_after` it is `disconnected` first. Flapping ten times leaves at most one open evaluation for each job and node.
+- [ ] **Step 1: Failing tests.** A heartbeat with the status that the node has writes nothing and answers a TTL. `initializing` to `ready` writes the status and evaluations for the system jobs of its pool and datacenter. A node that misses its heartbeats goes `down`, and in the same entry each job with an allocation on it gets one evaluation, which replaces the allocations elsewhere. With `disconnect.lost_after` it is `disconnected` first. Flapping ten times leaves at most two open evaluations for each job and node.
 - [ ] **Step 2: Failing cluster test.** Three servers, a client that heartbeats through a follower; the leader stops; the node is `ready` throughout.
 - [ ] **Step 3:** Implement. An evaluation that the entry would double is left out at the apply, from the state alone.
 - [ ] **Step 4:** Documents, five cluster runs, gates, commit.
