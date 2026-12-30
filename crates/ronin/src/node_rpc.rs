@@ -1387,7 +1387,7 @@ pub(crate) mod tests {
             allow_stale: false,
             ..read(seen)
         };
-        let refused = Err(ERR_NO_LEADER.to_owned());
+        let none = Err(ERR_NO_LEADER.to_owned());
         let (rpc, kept, _) = reading();
         let mut call = pin!(allocs(&rpc, strict(1)));
         assert_eq!(now(&mut call).await, None);
