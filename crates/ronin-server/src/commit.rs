@@ -45,10 +45,10 @@ use crate::heartbeat::{Expired, MissedHeartbeat, missed_heartbeat};
 use crate::leader::{EVAL_COMPLETE, EVAL_PENDING, NODE_ELIGIBLE, Outbox};
 use crate::namespaces;
 use crate::node_pools;
-use crate::nodes::{self, OpenEvals};
+use crate::nodes;
 use crate::periodic::Launch;
 use crate::summary::{
-    JOB_DEAD, JOB_PENDING, is_parent, reconcile, refresh, refresh_summary,
+    JOB_DEAD, JOB_PENDING, is_parent, job_status, reconcile, refresh, refresh_summary,
     status_after_eval_delete, write_status,
 };
 use crate::variables;
@@ -362,7 +362,7 @@ pub enum Write {
         node: Box<Node>,
         /// Whether the node's pool is created if it is missing by then.
         create_pool: bool,
-        /// For the IDs of its evaluations ([`nodes::OpenEvals::of_change`]);
+        /// For the IDs of its evaluations ([`nodes::evals_of_change`]);
         /// without one it makes none.
         #[serde(default)]
         seed: Option<String>,
@@ -506,6 +506,10 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
     let before = txn.state().clone();
     let mut applied = Applied::default();
     let mut allocs_written: Vec<(String, String)> = Vec::new();
+    let of_nodes = matches!(
+        write,
+        Write::NodesExpired { .. } | Write::NodeStatus { .. } | Write::RegisterNode { .. }
+    );
     match write {
         Write::Plan(ticket, result) => {
             plan(txn, result, now, &mut applied, &mut allocs_written);
@@ -562,8 +566,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             let before = nodes::known(txn.state(), &node_id, &secret)?.clone();
             let after = with_status(before.clone(), &status, now);
             let node = node(txn, after);
-            let open = &mut OpenEvals::default();
-            node_evals(txn, open, Some(&before), &node, &seed, now, &mut applied);
+            node_evals(txn, Some(&before), &node, &seed, now, &mut applied);
             applied.nodes.push(node);
         }
         Write::Drain(drain) => drains(txn, drain, now, &mut applied, &mut allocs_written),
@@ -598,16 +601,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             let before = txn.state().node(&node.id).cloned();
             let node = register_node(txn, *node, create_pool, now)?;
             if let Some(seed) = seed {
-                let open = &mut OpenEvals::default();
-                node_evals(
-                    txn,
-                    open,
-                    before.as_deref(),
-                    &node,
-                    &seed,
-                    now,
-                    &mut applied,
-                );
+                node_evals(txn, before.as_deref(), &node, &seed, now, &mut applied);
             }
             applied.nodes.push(node);
         }
@@ -777,18 +771,21 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         }
     }
     debug_assert_eq!(txn.index(), index);
-    refresh_touched(txn, &before, allocs_written, &mut applied);
+    refresh_touched(txn, &before, allocs_written, of_nodes, &mut applied);
     Ok(applied)
 }
 
 /// Refreshes every job whose allocations or evaluations changed, its
 /// summary and status (plan Q29, Q119), then their parents, whose Children
 /// count the refreshed statuses; `before` is the state before the write,
-/// for the parents of removed jobs.
+/// for the parents of removed jobs. Of a change `of_nodes` only the jobs whose
+/// status it changes, or that have no summary: a new evaluation changes nothing
+/// else in one, and to find that out takes all evaluations of the job.
 fn refresh_touched(
     txn: &mut Txn<'_>,
     before: &State,
     allocs_written: Vec<(String, String)>,
+    of_nodes: bool,
     applied: &mut Applied,
 ) {
     let mut touched: Vec<(String, String)> = applied
@@ -805,6 +802,13 @@ fn refresh_touched(
         .collect();
     touched.sort();
     touched.dedup();
+    touched.retain(|(namespace, id)| {
+        let state = txn.state();
+        let same = |job: &Arc<Job>| job.status == job_status(state, job);
+        !of_nodes
+            || state.job_summary(namespace, id).is_none()
+            || !state.job(namespace, id).is_some_and(same)
+    });
     refresh_all(txn, &touched, applied);
     let mut parents: Vec<(String, String)> = touched
         .iter()
@@ -1107,17 +1111,16 @@ fn with_status(node: Node, status: &str, now: i64) -> Node {
 }
 
 /// Writes the evaluations that the change of a node from `before` to `after`
-/// asks for ([`OpenEvals::of_change`]).
+/// asks for ([`nodes::evals_of_change`]).
 fn node_evals(
     txn: &mut Txn<'_>,
-    open: &mut OpenEvals,
     before: Option<&Node>,
     after: &Node,
     seed: &str,
     now: i64,
     applied: &mut Applied,
 ) {
-    for e in open.of_change(txn.state(), before, after, seed, txn.index()) {
+    for e in nodes::evals_of_change(txn.state(), before, after, seed, txn.index()) {
         let e = Evaluation {
             create_time: now,
             modify_time: now,
@@ -1137,7 +1140,6 @@ fn expire(
     now: i64,
     applied: &mut Applied,
 ) {
-    let mut open = OpenEvals::default();
     for e in expired {
         let (id, status) = match e {
             Expired::Missed(id) => match missed_heartbeat(txn.state(), id) {
@@ -1165,7 +1167,7 @@ fn expire(
         );
         applied.nodes.push(written.clone());
         if let Some(seed) = seed {
-            node_evals(txn, &mut open, Some(&current), &written, seed, now, applied);
+            node_evals(txn, Some(&current), &written, seed, now, applied);
         }
     }
 }

@@ -162,17 +162,14 @@ fn status_of(state: &State, job: &Job, ran: bool) -> &'static str {
     if is_parent(job) {
         return JOB_RUNNING;
     }
-    let allocs: Vec<_> = state.allocs_by_job(&job.namespace, &job.id).collect();
+    let mut allocs = state.allocs_by_job(&job.namespace, &job.id).peekable();
+    let had_allocs = allocs.peek().is_some();
     let deploying = || {
         state
             .deployments_by_job(&job.namespace, &job.id)
             .any(|d| !DEPLOYMENT_TERMINAL.contains(&d.status.as_str()))
     };
-    if allocs
-        .iter()
-        .any(|a| !CLIENT_TERMINAL.contains(&a.client_status.as_str()))
-        || deploying()
-    {
+    if allocs.any(|a| !CLIENT_TERMINAL.contains(&a.client_status.as_str())) || deploying() {
         return JOB_RUNNING;
     }
     let waiting = state
@@ -182,7 +179,7 @@ fn status_of(state: &State, job: &Job, ran: bool) -> &'static str {
     // any deployment of it: ronin's reading of `backlog` `fd-dead`,
     // provisional, plan Q137) stays dead; one that never ran is pending.
     let ran = ran
-        || !allocs.is_empty()
+        || had_allocs
         || job.status == JOB_RUNNING
         || job.status == JOB_DEAD
         || state

@@ -302,6 +302,27 @@ fn jobs_by_namespace_prefix_and_versions() {
 
 // req: STS-2
 #[test]
+fn evals_by_node() {
+    let eval = |id: &str, node: &str| Evaluation {
+        id: id.into(),
+        node_id: node.into(),
+        ..Default::default()
+    };
+    let mut store = StateStore::new();
+    let mut txn = store.txn(1).unwrap();
+    for (id, node) in [("e1", "n"), ("e2", "n"), ("e3", "n"), ("e4", "")] {
+        txn.upsert_eval(eval(id, node));
+    }
+    txn.upsert_eval(eval("e2", "m"));
+    assert!(txn.delete_eval("e3").is_some());
+    let s = txn.commit();
+    assert_eq!(ids(s.evals_by_node("n")), ["e1"]);
+    assert_eq!(ids(s.evals_by_node("m")), ["e2"]);
+    assert_eq!(s.evals_by_node("").count(), 0);
+}
+
+// req: STS-2
+#[test]
 fn evals_and_deployments_by_job() {
     let mut store = StateStore::new();
     let eval = |id: &str, job: &str| Evaluation {

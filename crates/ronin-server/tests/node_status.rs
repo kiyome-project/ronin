@@ -741,3 +741,35 @@ async fn an_expiry_is_not_proposed_without_a_majority() {
     server.handle.with(|l| l.watch_nodes(&server.state()));
     assert!(!server.handle.read(|l| l.still_due(missed("n")).is_some()));
 }
+
+// req: spec 05 §3 (the evaluation of a node's change moves the status of a job
+// that waited for nothing; a job that has its status and summary is not written)
+#[test]
+fn a_nodes_change_moves_a_waiting_jobs_status() {
+    let jobs = vec![
+        Job {
+            status: "dead".into(),
+            ..job("ended", "system", 0)
+        },
+        Job {
+            status: "running".into(),
+            ..job("runs", "system", 0)
+        },
+    ];
+    let allocs = vec![alloc("a", "runs", "n", "running")];
+    let mut store = store(vec![node("n", "down")], jobs, allocs);
+    write(&mut store, Write::ReconcileSummaries).unwrap();
+    let before = store.snapshot();
+    let applied = write(&mut store, status_of("n", SECRET, "ready")).unwrap();
+    assert_eq!(evaluated(&applied), ["runs", "ended"]);
+    let moved = applied.jobs.iter().map(|j| (&*j.id, &*j.status));
+    assert_eq!(moved.collect::<Vec<_>>(), [("ended", "pending")]);
+    let after = store.snapshot();
+    let of = |s: &Snapshot| {
+        (
+            s.job("default", "runs").cloned(),
+            s.job_summary("default", "runs").cloned(),
+        )
+    };
+    assert_eq!(of(&before), of(&after));
+}

@@ -659,11 +659,7 @@ impl Txn<'_> {
             WatchKey::EvalsByJob(eval.namespace.clone(), eval.job_id.clone()),
         ];
         if let Some(old) = self.data().evals.insert(eval.id.clone(), Arc::clone(eval)) {
-            unfile(
-                &mut self.data().evals_by_job,
-                ns_key(&old.namespace, &old.job_id),
-                &old.id,
-            );
+            self.unfile_eval(&old);
             keys.push(WatchKey::EvalsByJob(
                 old.namespace.clone(),
                 old.job_id.clone(),
@@ -674,7 +670,17 @@ impl Txn<'_> {
             ns_key(&eval.namespace, &eval.job_id),
             &eval.id,
         );
+        if !eval.node_id.is_empty() {
+            let by_node = &mut self.data().evals_by_node;
+            file(by_node, eval.node_id.clone(), &eval.id);
+        }
         self.touch(Table::Evals, &keys);
+    }
+
+    fn unfile_eval(&mut self, e: &Evaluation) {
+        let s = self.data();
+        unfile(&mut s.evals_by_job, ns_key(&e.namespace, &e.job_id), &e.id);
+        unfile(&mut s.evals_by_node, e.node_id.clone(), &e.id);
     }
 
     /// Removes an evaluation and returns it.
@@ -697,11 +703,7 @@ impl Txn<'_> {
     /// /v1/evaluations`); jobs HTTP API plan Q128).
     pub fn delete_eval_unindexed(&mut self, id: &str) -> Option<Arc<Evaluation>> {
         let old = self.data().evals.remove(id)?;
-        unfile(
-            &mut self.data().evals_by_job,
-            ns_key(&old.namespace, &old.job_id),
-            &old.id,
-        );
+        self.unfile_eval(&old);
         self.journal.record(Object::Eval(Arc::clone(&old)), true);
         Some(old)
     }

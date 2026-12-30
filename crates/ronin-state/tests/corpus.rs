@@ -92,6 +92,8 @@ fn recorded_snapshot_restores_with_consistent_indexes() {
             s.evals_by_job(&e.namespace, &e.job_id)
                 .any(|x| x.id == e.id)
         );
+        let named = s.evals_by_node(&e.node_id).any(|x| x.id == e.id);
+        assert_eq!(named, !e.node_id.is_empty());
     }
     for d in s.deployments() {
         assert!(

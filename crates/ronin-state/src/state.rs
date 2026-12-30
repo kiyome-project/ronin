@@ -60,6 +60,8 @@ pub struct Data {
 
     pub(crate) evals: OrdMap<String, Arc<Evaluation>>,
     pub(crate) evals_by_job: Index<NsKey>,
+    /// Those that name a node.
+    pub(crate) evals_by_node: Index<String>,
 
     pub(crate) allocs: OrdMap<String, Arc<Allocation>>,
     pub(crate) allocs_by_node: Index<String>,
@@ -297,6 +299,11 @@ impl Data {
         job_id: &str,
     ) -> impl Iterator<Item = &Arc<Evaluation>> {
         lookup(&self.evals_by_job, ns_key(namespace, job_id), &self.evals)
+    }
+
+    /// Evaluations that name the node `node_id`, by eval id.
+    pub fn evals_by_node(&self, node_id: &str) -> impl Iterator<Item = &Arc<Evaluation>> {
+        lookup(&self.evals_by_node, node_id.to_owned(), &self.evals)
     }
 
     // --- allocations ---

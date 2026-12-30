@@ -400,6 +400,7 @@ pub(crate) fn write<W: Write>(state: &State, out: &mut W) -> Result<(), Snapshot
         nodes_by_pool: _,
         jobs_by_parent: _,
         evals_by_job: _,
+        evals_by_node: _,
         allocs_by_node: _,
         allocs_by_job: _,
         allocs_by_eval: _,

@@ -9,7 +9,7 @@
 //! shows a registration that is refused.
 //!
 //! What a change of a node means for the jobs is here too ([`evals_for_node`],
-//! and [`OpenEvals`] for those that an entry makes while it is applied).
+//! and [`evals_of_change`] for those that an entry makes while it is applied).
 //!
 //! [`Write::RegisterNode`]: crate::commit::Write::RegisterNode
 
@@ -399,78 +399,59 @@ const MATCH_STEPS: u64 = 1_000_000;
 /// from before it.
 const MAX_OPEN: usize = 2;
 
-/// The `pending` evaluations with trigger `node-update`, by job and then node.
-/// Those of a job are counted once an entry: an entry may bring down many nodes
-/// that run the same job.
-#[derive(Debug, Default)]
-pub(crate) struct OpenEvals(HashMap<(String, String), HashMap<String, usize>>);
-
-impl OpenEvals {
-    /// Counts one more for `job` and the node `node_id`; false when there are
-    /// [`MAX_OPEN`] already.
-    fn room(&mut self, state: &State, job: &Job, node_id: &str) -> bool {
-        let key = (job.namespace.clone(), job.id.clone());
-        let nodes = self.0.entry(key).or_insert_with(|| {
-            let mut nodes = HashMap::new();
-            for e in state.evals_by_job(&job.namespace, &job.id) {
-                if e.status == EVAL_PENDING && e.triggered_by == TRIGGER_NODE_UPDATE {
-                    *nodes.entry(e.node_id.clone()).or_default() += 1;
-                }
-            }
-            nodes
-        });
-        let open = nodes.entry(node_id.to_owned()).or_default();
-        let room = *open < MAX_OPEN;
-        *open += usize::from(room);
-        room
+/// The evaluations that the entry at `index`, which made `node` of `before`,
+/// asks for, as every server makes them: from `state`, with IDs from the
+/// entry's `seed`.
+///
+/// The node is `ready` now, or has another class: the jobs that it runs, and
+/// if it is eligible each system and sysbatch job that takes it. It is not
+/// there any more (`down`, `disconnected`): the jobs that it runs.
+pub(crate) fn evals_of_change(
+    state: &State,
+    before: Option<&Node>,
+    node: &Node,
+    seed: &str,
+    index: u64,
+) -> Vec<Evaluation> {
+    let same = before.is_some_and(|before| {
+        before.status == node.status && before.computed_class == node.computed_class
+    });
+    if same || node.status == NODE_INITIALIZING {
+        return Vec::new();
     }
-
-    /// The evaluations that the entry at `index`, which made `node` of `before`,
-    /// asks for, as every server makes them: from `state`, with IDs from the
-    /// entry's `seed`.
-    ///
-    /// The node is `ready` now, or has another class: the jobs that it runs, and
-    /// if it is eligible each system and sysbatch job that takes it. It is not
-    /// there any more (`down`, `disconnected`): the jobs that it runs.
-    pub(crate) fn of_change(
-        &mut self,
-        state: &State,
-        before: Option<&Node>,
-        node: &Node,
-        seed: &str,
-        index: u64,
-    ) -> Vec<Evaluation> {
-        let same = before.is_some_and(|before| {
-            before.status == node.status && before.computed_class == node.computed_class
-        });
-        if same || node.status == NODE_INITIALIZING {
-            return Vec::new();
-        }
-        let mut jobs = jobs_on(state, &node.id);
-        if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {
-            let mut steps = Steps::default();
-            steps.limit(MATCH_STEPS);
-            jobs.extend(state.jobs().filter(|job| {
-                matches!(job.r#type.as_str(), "system" | "sysbatch")
-                    && !job.stop
-                    && !is_parent(job)
-                    && in_pool(job, node)
-                    && takes(job, &node.datacenter, &mut steps)
-            }));
-        }
-        let mut evals = Vec::new();
-        let jobs: IndexMap<_, _> = jobs
-            .into_iter()
-            .map(|job| ((&job.namespace, &job.id), job))
-            .collect();
-        for job in jobs.into_values() {
-            if self.room(state, job, &node.id) {
-                let id = eval_id(seed, &node.id, job);
-                evals.push(node_eval(id, job, &node.id, index));
-            }
-        }
-        evals
+    let mut jobs = jobs_on(state, &node.id);
+    if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {
+        let mut steps = Steps::default();
+        steps.limit(MATCH_STEPS);
+        jobs.extend(state.jobs().filter(|job| {
+            matches!(job.r#type.as_str(), "system" | "sysbatch")
+                && !job.stop
+                && !is_parent(job)
+                && in_pool(job, node)
+                && takes(job, &node.datacenter, &mut steps)
+        }));
     }
+    let mut open: HashMap<_, usize> = HashMap::new();
+    for e in state.evals_by_node(&node.id) {
+        if e.status == EVAL_PENDING && e.triggered_by == TRIGGER_NODE_UPDATE {
+            *open.entry((&e.namespace, &e.job_id)).or_default() += 1;
+        }
+    }
+    let mut evals = Vec::new();
+    let jobs: IndexMap<_, _> = jobs
+        .into_iter()
+        .map(|job| ((&job.namespace, &job.id), job))
+        .collect();
+    for job in jobs.into_values() {
+        if open
+            .get(&(&job.namespace, &job.id))
+            .is_none_or(|n| *n < MAX_OPEN)
+        {
+            let id = eval_id(seed, &node.id, job);
+            evals.push(node_eval(id, job, &node.id, index));
+        }
+    }
+    evals
 }
 
 /// Whether the datacenters of `job` have `datacenter`; true once the `steps`
