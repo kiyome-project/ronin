@@ -1870,6 +1870,9 @@ pub(crate) mod tests {
             server.kept.has_alloc("a", 8);
         }
         // Purged and registered again, which the follower has not seen yet.
+        leader.kept.purge(9);
+        leader.kept.register(10);
+        leader.kept.has_alloc("b", 11);
         let mut open = pin!(follower.read(8, true));
         assert!(waits(&mut open).await);
         follower.kept.purge(9);
@@ -1883,27 +1886,22 @@ pub(crate) mod tests {
                 auth_token: token.into(),
                 ..node_rpc::read(0)
             };
-            assert_eq!(follower.ask(&req).await.unwrap().0, 8, "the leader's");
+            assert_eq!(follower.ask(&req).await.unwrap().0, 11, "the leader's");
         }
         follower.kept.register(10);
         follower.kept.has_alloc("b", 11);
         let both = vec!["a".to_owned(), "b".to_owned()];
         assert_eq!(open.await, Ok((11, both.clone())));
-        assert_eq!(late.await, Ok((11, both)));
+        assert_eq!(late.await, Ok((11, both.clone())));
 
         // It never comes here: the leader's answer.
-        let mut open = pin!(follower.read(8, true));
+        leader.kept.purge(12);
+        leader.kept.register(13);
+        let mut open = pin!(follower.read(11, true));
         follower.kept.purge(12);
         assert!(waits(&mut open).await);
         follower.clock.advance(Duration::from_mins(6));
-        assert_eq!(open.await, Ok((8, vec!["a".to_owned()])));
-
-        // The leader cannot say: that is no purge.
-        follower.kept.register(13);
-        let mut open = pin!(follower.read(13, true));
-        assert!(waits(&mut open).await);
-        follower.kept.purge(14);
-        assert_eq!(open.await, Err("No cluster leader".to_owned()));
+        assert_eq!(open.await, Ok((11, both)));
 
         // Purged on both: the open one ends, the next is refused.
         follower.kept.register(15);
@@ -1923,6 +1921,72 @@ pub(crate) mod tests {
                 assert_eq!(follower.read(seen, stale).await, refused);
             }
         }
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
+    // req: WIRE-001, WIRE-004 (a follower that started from its snapshot has a
+    // higher index than its leader's allocations: the answer has that one, or the
+    // client would ask again at once, without end)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_strict_read_at_a_restarted_follower_makes_no_loop() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        for server in [leader, follower] {
+            server.kept.has_alloc("a", 8);
+        }
+        follower.kept.restart(100);
+        leader.kept.at(100, |_| {});
+        let answer = follower.read(8, false).await;
+        assert_eq!(answer, Ok((100, vec!["a".to_owned()])));
+        assert!(waits(&mut pin!(follower.read(100, false))).await);
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
+    // req: WIRE-001, WIRE-004 (what the follower has applied before its leader,
+    // the leader's answer would lack)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_leader_behind_its_follower_has_no_answer() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        for server in [leader, follower] {
+            server.kept.has_alloc("a", 8);
+        }
+        let behind = Err(ERR_NO_LEADER.to_owned());
+        follower.kept.restart(100);
+        assert_eq!(follower.read(8, false).await, behind);
+        leader.kept.at(100, |_| {});
+        follower.kept.has_alloc("b", 101);
+        assert_eq!(follower.read(100, false).await, behind);
+        leader.kept.has_alloc("b", 101);
+        let both = vec!["a".to_owned(), "b".to_owned()];
+        assert_eq!(follower.read(100, false).await, Ok((101, both)));
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
+    // req: WIRE-001, WIRE-004 (a purge that the leader has not applied yet: no
+    // purge for the client, but nothing changes here that a read could wait for)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_purge_before_the_leaders_ends_a_followers_read() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        for server in [leader, follower] {
+            server.kept.has_alloc("a", 8);
+        }
+        let mut open = pin!(follower.read(8, true));
+        assert!(waits(&mut open).await);
+        follower.kept.purge(9);
+        let behind = Err(ERR_NO_LEADER.to_owned());
+        assert_eq!(open.await, behind, "it does not wait on");
+        assert_eq!(follower.read(8, true).await, behind);
+        leader.kept.purge(9);
+        let refused = follower.read(8, true).await;
+        assert_eq!(refused, Err("Permission denied".to_owned()));
         for server in [follower, leader] {
             server.log.shutdown().await;
         }

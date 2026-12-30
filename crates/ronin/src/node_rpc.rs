@@ -138,7 +138,7 @@ impl NodeRpc {
             let mut there = None;
             for token in [Some(&req.secret_id), auth].into_iter().flatten() {
                 let node = question(token);
-                match self.ask(&node).await {
+                match self.ask(&node, 0).await {
                     Ok(answer) if seen == 0 => return Ok(answer),
                     Ok(_) => {
                         there = Some(node);
@@ -179,7 +179,7 @@ impl NodeRpc {
                 Look::Gone => {
                     drop(state);
                     // It may have been registered again.
-                    match self.ask(node).await {
+                    match self.ask(node, index).await {
                         Err(e) if e == ERR_PERMISSION => return self.told(None, node),
                         known => drop(known?),
                     }
@@ -199,15 +199,22 @@ impl NodeRpc {
         if any_server && caught_up || self.leader().is_ok() {
             return self.told(here, node);
         }
+        let from = allocs_index(&state);
         drop(state);
-        match self.ask(node).await {
+        match self.ask(node, from).await {
             Err(e) if e == ERR_PERMISSION && waited => self.told(None, node),
             answer => answer,
         }
     }
 
-    /// What the leader answers to the question `node`, at once.
-    async fn ask(&self, node: &NodeSpecificRequest) -> Result<Vec<u8>, String> {
+    /// What the leader answers to the question `node`, at once. `here` is the
+    /// index of what this server goes by: a leader's answer from before that would
+    /// send the client round in a loop, so it is none.
+    async fn ask(&self, node: &NodeSpecificRequest, here: u64) -> Result<Vec<u8>, String> {
+        let node = &NodeSpecificRequest {
+            min_query_index: node.min_query_index.max(here),
+            ..node.clone()
+        };
         if let Some(forwarder) = &self.forwarder {
             let body = encode(node)?;
             let answer = forwarder.node(METHOD_GET_CLIENT_ALLOCS, &body);
@@ -218,8 +225,8 @@ impl NodeRpc {
         self.as_leader(node)
     }
 
-    /// [`Self::ask`] on the leader. One whose state is behind what the client has
-    /// seen has no answer.
+    /// [`Self::ask`] on the leader. One whose state is behind the question's index
+    /// has no answer.
     fn as_leader(&self, node: &NodeSpecificRequest) -> Result<Vec<u8>, String> {
         self.leader()?;
         let state = self.api.reader().snapshot();
@@ -1083,7 +1090,7 @@ pub(crate) mod tests {
     pub(crate) struct Kept(std::sync::Mutex<StateStore>);
 
     impl Kept {
-        fn at(&self, index: u64, change: impl FnOnce(&mut Txn<'_>)) {
+        pub(crate) fn at(&self, index: u64, change: impl FnOnce(&mut Txn<'_>)) {
             let mut store = self.0.lock().unwrap();
             let mut txn = store.txn(index).unwrap();
             change(&mut txn);
@@ -1093,6 +1100,14 @@ pub(crate) mod tests {
         /// The node has the allocation `id`, written at `index`.
         pub(crate) fn has_alloc(&self, id: &str, index: u64) {
             self.at(index, |txn| txn.upsert_alloc(alloc(id, ID, index)));
+        }
+
+        /// The server starts again from its snapshot, taken at `index`.
+        pub(crate) fn restart(&self, index: u64) {
+            let mut store = self.0.lock().unwrap();
+            let mut bin = Vec::new();
+            ronin_state::StateExt::write_snapshot(&*store.reader().snapshot(), &mut bin).unwrap();
+            store.restore(index, &bin).unwrap();
         }
 
         /// The node goes.
