@@ -83,6 +83,58 @@ that no recording settles stay provisional (spec 02, CR-1; scheduler plan Q1).
 
   Source: `full-cluster.json`.
 
+### When an allocation ends or its node is away
+
+Recorded with `devenv/scripts/alloc-interop.sh`, twice (`fixtures/wire/rpc/nomad-2.0.7/allocs.json`; what the clients send is in `rpc.md` §4, "Allocations that go wrong"). The names are those of the jobs there.
+
+**`DesiredStatus` and `DesiredDescription`** of an allocation that is not wanted any more. All of ronin's texts are its own (to change in M3):
+
+| Reason | Reference | ronin's text | Seen in |
+|---|---|---|---|
+| failed, and rescheduled | `stop`, without a description, when the replacement is placed | it stays `run` | `again-*`, `reverted-late` |
+| failed, not rescheduled | stays `run` | the same | `exits`, `no-command` |
+| its node is `down`; or `disconnected` and the job has no `disconnect`; or its `lost_after` is over | `alloc is lost since its node is down`, `ClientStatus` `lost` | `node down or gone` | `down-plain`, `back-plain`, `back-short`, `late-*` |
+| its node is `disconnected`, within `lost_after` | stays `run`; `ClientStatus` `unknown`, and as `ClientDescription` `alloc is unknown since its node is disconnected` | `unknown`, the `ClientDescription` stays | `back-*` |
+| the node is back and the original is kept: the replacement | `alloc not needed due to disconnected client reconnect` | `the other allocation of a reconnect stays` | `back-original`, `back-longest`, `cut-original`, `back-best` the second time |
+| the node is back and the replacement is kept: the original | `alloc not needed due to job update` | `the other allocation of a reconnect stays` | `back-replacement`, `back-best` the first time |
+| another version, also a reverted one | `alloc is being updated due to job update` | `replaced by a new job version` | `reverted*` |
+| the job is stopped | `alloc not needed due to job update` | `job stopped` | `stopped`, `waits` |
+| its node is drained | `alloc is being migrated` | `migrated off a draining node` | `migrating` |
+
+- **Links.** The replacement has `PreviousAllocation`; the one that it replaces gets `NextAllocation` in the same write, for each reason but a stop. ronin sets no `NextAllocation` (to change in M3).
+- **`FollowupEvalID`** names the evaluation that waits: `alloc-reschedule`, or `max-disconnect-timeout` for an `unknown` allocation that is not to be replaced before. It stays when that evaluation is done, and is emptied when the client reports the allocation as `running` again.
+- **`RescheduleTracker`** of the replacement has one event, and `LastReschedule` `ok`, after a failure and after a disconnect; there is none for one that takes the place of a `lost` allocation, a migrated or an updated one. No allocation that was rescheduled had a tracker itself, so whether the events add up was not recorded. ronin writes a tracker after a failure only, not for the replacement of an `unknown` allocation (to change in M3).
+- **`AllocStates`** gets `unknown` when the node is disconnected and `running` with an evaluation after the return. It is empty again once the allocation has the `DesiredStatus` `stop`. ronin writes none (to change in M3).
+
+**Evaluations** by their trigger:
+
+| Trigger | Made by | What it does |
+|---|---|---|
+| `alloc-failure` | the write of a `Node.UpdateAlloc` in which an allocation has `failed` that may be rescheduled; none if it may not | for the `batch` job it makes the `alloc-reschedule`; for the services, whose deployment still ran, nothing. A service without a running deployment was not recorded |
+| `deployment-watcher` | the deployment watcher: with a change of health, and with a deployment that fails, a reverted one too. None with one that succeeds, which ends with the plan of the evaluation that the change of health made, or is cancelled | for the failed services it is this one that makes the `alloc-reschedule`, after `DesiredTransition.Reschedule` was set |
+| `alloc-reschedule`, `created for delayed rescheduling` | the evaluation before it (`PreviousEval`), which names it as `NextEval`; `pending` with `WaitUntil` | places the replacement, and stops an original that has failed |
+| `node-update` | the node goes `down` or `disconnected`; it becomes `initializing` or `ready` after `disconnected`: for each job with an allocation there that has not ended | `lost` and replaced, or `unknown`; after the return it stops the one that is not kept |
+| `max-disconnect-timeout`, `created for delayed disconnect timeout` | the `node-update` for each `unknown` allocation; `WaitUntil` is `lost_after` later | makes the allocation `lost`, and places a replacement if there is none |
+| `reconnect` | the write of a `Node.UpdateAlloc` in which an `unknown` allocation is not `unknown` any more | writes that the original is back |
+| `max-plan-attempts`, status `blocked`, `created due to placement conflicts` | a `reconnect` that ended as `failed`, `maximum attempts reached (5)` | tries the same again, or ends as `canceled`: see below |
+| `node-drain` | the drainer, after it has set `DesiredTransition.Migrate` | stops the allocation and places the other one at once |
+
+- **A replacement of an `unknown` allocation is a reschedule:** it is placed after the delay of the group's `reschedule` block (5 s here), counted from the evaluation, not at once. ronin places it at once (to change in M3).
+- **None while a deployment runs.** Two jobs whose deployment still ran when the node went; their allocations became `unknown`, and no replacement was planned. In both the only evaluation that waits is `max-disconnect-timeout`.
+  - `back-early` differs from `back-best` in two things: the deployment runs, and the allocation has no health yet.
+  - `back-healthy` has the group of `back-best`, whose allocation is `healthy`, and a second group that keeps the deployment running. Neither group got a replacement, so the missing health is not what it takes. Whether a replacement comes once the deployment has ended was not recorded.
+  - ronin does not look at the deployment (to change in M3).
+- **`replace = false`** (`back-alone`, `late-alone`): no replacement while it is `unknown`. When `lost_after` is over it is `lost` and replaced all the same.
+- **Each allocation has its own `lost_after`:** `back-short` is `lost` after 10 s, while the node stays `disconnected` for the others. ronin waits until the node is `down`, that is for the longest (to change in M3).
+- **Which one is kept** is decided by the `node-update` for `initializing`, before the client has said anything about its allocations. `keep_original` and `longest_running` kept the original, `keep_replacement` the replacement. `best_score` kept the replacement the first time and the original the second; why was not recorded.
+- **What the return cancels.** If the client reports the `unknown` allocation as `running`, the same write
+  sets the evaluation that its `FollowupEvalID` names to `canceled`, `allocs reconnected`, also one that
+  was `complete`. A `max-disconnect-timeout` beside an `alloc-reschedule` is not named there, and was
+  still `pending` when the run ended, also after its job was stopped; its time, 1 h later, never came.
+- **What varies.** `reconnect` ends as `complete`, or as `failed` with a `max-plan-attempts` after it; why was not recorded. Where the original stayed it failed in 7 of 13 cases, where the replacement stayed in none of 3. (In two earlier passes, which are not in the file: 10 of 11, and none of 3.) Of the 7 `max-plan-attempts` 1 was `complete` and 6 `canceled`, `canceled after more recent eval was processed` (earlier: 6 and 4). In the end the allocations were the same.
+- **ronin's triggers:** the evaluation that waits for a reschedule has `alloc-failure`, without a description; there is no `alloc-reschedule`, `max-disconnect-timeout`, `reconnect` or `max-plan-attempts` (to change in M3).
+- **Not recorded:** `batch` jobs on a node that is away, `system` jobs, canaries, `max_client_disconnect`, `stop_on_client_after`, and an allocation that a drain cannot place elsewhere.
+
 ### Constraint operands
 
 Each step of `constraints.json` places one allocation on the single node that satisfies its
@@ -155,7 +207,7 @@ is empty: no scenario needs a deviation, and none is pending Q1.
 | `system-mixed` | 1 | 5 | nodes exact | at parity |
 | `equal-nodes` | 1 | 200 | χ², α = 0.01 | at parity, p = 0.76 (provisional: 200 runs) |
 | `spread-algorithm` | 1 | 200 | χ², α = 0.01 | at parity, p = 0.62 (provisional: 200 runs) |
-| `reschedule` | – | – | – | open: needs a capture sequence for failed allocations |
+| `reschedule` | – | – | – | open: not in the corpus, recorded elsewhere (above) |
 
 In all, 11 scenarios with 23 steps are at parity. What SCH-004 does not have yet:
 
@@ -168,7 +220,7 @@ In all, 11 scenarios with 23 steps are at parity. What SCH-004 does not have yet
   has one plausible node set, and the random ones are judged as distributions. A scenario whose
   nodes depend on finer score differences needs a protocol doc for scores; until then its node
   difference is a `Q1:` deviation.
-- **`reschedule`.** It needs a capture sequence for failed allocations: fail one, then record the
-  evaluation that replaces it.
+- **`reschedule`.** The corpus has no failed allocation. How one is rescheduled is recorded elsewhere
+  ("When an allocation ends or its node is away").
 - **Not covered:** preemption, devices, host volumes, CSI and `spread` blocks. These are
   candidates for the next corpus round.
