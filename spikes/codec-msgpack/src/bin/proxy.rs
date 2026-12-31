@@ -1,10 +1,13 @@
 //! Recording TCP proxy: `proxy LISTEN UPSTREAM OUTDIR [MODE]`. Each accepted
 //! connection N is written to OUTDIR/N.c2s and OUTDIR/N.s2c (raw bytes, as
-//! passed on). MODE `calls` also writes each RPC with its time to
-//! OUTDIR/calls.jsonl; `null-identity` does so and sets `SignedIdentity` to
-//! nil in what the client gets (`tap.rs`), the log keeping the original;
-//! `as=ADDR` does as `calls` and names ADDR, of UPSTREAM's length, to the
-//! client where a server names UPSTREAM, so that the client stays here.
+//! passed on). A MODE also writes each RPC with its time to OUTDIR/calls.jsonl,
+//! and each piece of a stream that is not msgpack RPC to OUTDIR/streams.jsonl,
+//! in base64; both as the sender wrote them. `calls` changes nothing;
+//! `null-identity`, `fail=METHOD:TEXT` and `as=FROM=TO[,FROM=TO...]` change what
+//! the client gets (`tap.rs`). With `as`, addresses of equal length, a server
+//! can name its own address and the client still stays here.
+//! In an OUTDIR with recordings it goes on with the next number and appends to
+//! the logs, so a restart writes over nothing.
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,50 +15,79 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use spike_codec_msgpack::msgpack::Value;
-use spike_codec_msgpack::rpc::Dir;
-use spike_codec_msgpack::tap::Tap;
+use spike_codec_msgpack::tap::{Mode, Tap};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-/// The RPCs of one direction of one connection, on their way to the log.
+/// calls.jsonl and streams.jsonl.
+type Logs = Arc<Mutex<[std::fs::File; 2]>>;
+
+/// One direction of one connection, on its way to the logs.
 struct Calls {
     tap: Tap,
     conn: usize,
     dir: &'static str,
-    log: Arc<Mutex<std::fs::File>>,
-    /// What the client gets in place of what.
-    named: Option<(String, String)>,
+    logs: Logs,
 }
 
 impl Calls {
     fn pass(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-        let (mut out, rpcs) = self.tap.push(bytes).map_err(|e| {
-            eprintln!("proxy: conn {} {}: {e}", self.conn, self.dir);
-            std::io::Error::other(e)
-        })?;
-        for r in rpcs {
-            let ms = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("after 1970")
-                .as_millis() as u64;
+        let passed = self.tap.push(bytes);
+        let ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis() as u64;
+        let mut logs = self.logs.lock().expect("logs");
+        // Each line in one write, so that a killed proxy leaves none cut.
+        for r in passed.rpcs {
             let line = json!({
                 "ms": ms, "conn": self.conn, "dir": self.dir, "stream": r.stream,
-                "header": to_json(&r.header), "body": to_json(&r.body), "nulled": r.nulled,
+                "header": to_json(&r.header), "body": to_json(&r.body),
+                "nulled": r.nulled, "failed": r.failed,
             });
-            writeln!(self.log.lock().expect("log"), "{line}")?;
+            logs[0].write_all(format!("{line}\n").as_bytes())?;
         }
-        if let Some((from, to)) = &self.named {
-            // shortcut: an address cut in two by a read is passed on as it is,
-            // until a run shows calls that go past the proxy.
-            for at in 0..out.len().saturating_sub(from.len() - 1) {
-                if out[at..].starts_with(from.as_bytes()) {
-                    out[at..at + to.len()].copy_from_slice(to.as_bytes());
-                }
+        for p in passed.pieces {
+            let mut line =
+                json!({"ms": ms, "conn": self.conn, "dir": self.dir, "stream": p.stream});
+            match p.bytes {
+                Ok(bytes) => line["bytes"] = json!(base64(&bytes)),
+                Err(e) => line["error"] = json!(format!("the rest is not read: {e}")),
             }
+            logs[1].write_all(format!("{line}\n").as_bytes())?;
         }
-        Ok(out)
+        Ok(passed.bytes)
     }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = u32::from_be_bytes([0, c[0], *c.get(1).unwrap_or(&0), *c.get(2).unwrap_or(&0)]);
+        for i in 0..4 {
+            let digit = DIGITS[(n >> (18 - 6 * i)) as usize & 63];
+            out.push(if i > c.len() { '=' } else { digit.into() });
+        }
+    }
+    out
+}
+
+/// The number after the last connection recorded in `out`.
+fn next_conn(out: &str) -> std::io::Result<usize> {
+    let mut next = 0;
+    for entry in std::fs::read_dir(out)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "c2s" || e == "s2c")
+            && let Some(id) = path
+                .file_stem()
+                .and_then(|s| s.to_str()?.parse::<usize>().ok())
+        {
+            next = next.max(id + 1);
+        }
+    }
+    Ok(next)
 }
 
 fn to_json(v: &Value) -> serde_json::Value {
@@ -111,56 +143,50 @@ async fn main() -> std::io::Result<()> {
     args.truncate(3);
     let [listen, upstream, out] =
         <[String; 3]>::try_from(args).expect("proxy LISTEN UPSTREAM OUTDIR [MODE]");
-    let mut named = None;
-    let null_identity = match mode.as_deref() {
-        None | Some("calls") => false,
-        Some("null-identity") => true,
-        Some(m)
-            if m.strip_prefix("as=")
-                .is_some_and(|a| a.len() == upstream.len()) =>
-        {
-            named = Some((upstream.clone(), m["as=".len()..].to_string()));
-            false
+    let mode = mode.as_deref().map(Mode::parse);
+    std::fs::create_dir_all(&out)?;
+    let logs = match mode {
+        Some(_) => {
+            let log = |name| {
+                std::fs::File::options()
+                    .append(true)
+                    .create(true)
+                    .open(format!("{out}/{name}.jsonl"))
+            };
+            Some(Arc::new(Mutex::new([log("calls")?, log("streams")?])))
         }
-        Some(m) => panic!("no mode {m}"),
-    };
-    tokio::fs::create_dir_all(&out).await?;
-    let calls = match mode {
-        Some(_) => Some(Arc::new(Mutex::new(std::fs::File::create(format!(
-            "{out}/calls.jsonl"
-        ))?))),
         None => None,
     };
     let listener = TcpListener::bind(&listen).await?;
-    let next = Arc::new(AtomicUsize::new(0));
+    let next = Arc::new(AtomicUsize::new(next_conn(&out)?));
     eprintln!("proxy: {listen} -> {upstream}, recording to {out}");
     loop {
         let (client, peer) = listener.accept().await?;
         let id = next.fetch_add(1, Ordering::SeqCst);
         let (upstream, out) = (upstream.clone(), out.clone());
-        let tap = |dir, name| {
-            calls.clone().map(|log| Calls {
-                tap: Tap::new(dir, null_identity),
-                conn: id,
-                dir: name,
-                log,
-                named: named.clone().filter(|_| name == "s2c"),
-            })
-        };
-        let (up, down) = (
-            tap(Dir::ClientToServer, "c2s"),
-            tap(Dir::ServerToClient, "s2c"),
-        );
+        let (mut up, mut down) = (None, None);
+        if let (Some(mode), Some(logs)) = (&mode, &logs) {
+            let [c2s, s2c] = Tap::pair(mode);
+            let calls = |tap, dir| {
+                Some(Calls {
+                    tap,
+                    conn: id,
+                    dir,
+                    logs: logs.clone(),
+                })
+            };
+            (up, down) = (calls(c2s, "c2s"), calls(s2c, "s2c"));
+        }
         tokio::spawn(async move {
             let server = match TcpStream::connect(&upstream).await {
                 Ok(s) => s,
                 Err(e) => return eprintln!("proxy: conn {id} from {peer}: {e}"),
             };
             eprintln!("proxy: conn {id} from {peer}");
-            let c2s = File::create(format!("{out}/{id:03}.c2s"))
+            let c2s = File::create_new(format!("{out}/{id:03}.c2s"))
                 .await
                 .expect("c2s");
-            let s2c = File::create(format!("{out}/{id:03}.s2c"))
+            let s2c = File::create_new(format!("{out}/{id:03}.s2c"))
                 .await
                 .expect("s2c");
             let (cr, cw) = client.into_split();
@@ -169,5 +195,37 @@ async fn main() -> std::io::Result<()> {
             let b = tokio::spawn(pump(sr, cw, s2c, down));
             let _ = tokio::join!(a, b);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_pads_the_last_piece() {
+        for (bytes, text) in [
+            ("", ""),
+            ("a", "YQ=="),
+            ("ab", "YWI="),
+            ("abca", "YWJjYQ=="),
+        ] {
+            assert_eq!(base64(bytes.as_bytes()), text);
+        }
+        assert_eq!(base64(&[0xff, 0xef, 0xbe]), "/+++");
+    }
+
+    #[test]
+    fn a_new_start_takes_the_next_number() {
+        let out = std::env::temp_dir().join(format!("proxy-{}", std::process::id()));
+        std::fs::create_dir(&out).unwrap();
+        let next = || next_conn(out.to_str().unwrap()).unwrap();
+        assert_eq!(next(), 0);
+        // One side alone: the proxy was killed between the two files.
+        for name in ["000.c2s", "000.s2c", "1002.c2s", "calls.jsonl"] {
+            std::fs::write(out.join(name), "").unwrap();
+        }
+        assert_eq!(next(), 1003);
+        std::fs::remove_dir_all(&out).unwrap();
     }
 }
