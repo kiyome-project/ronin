@@ -10,6 +10,7 @@ Status: draft from the Phase 0 codec spike (ADR-0013). Covers the framing and ms
 | Recordings of a 2.0.7 client and server with and without the signed node identity (`devenv/scripts/client-interop.sh`), `fixtures/wire/rpc/nomad-2.0.7/null-identity.json` | observed | §4, a client without a signed node identity |
 | Recordings of a 2.0.7 client whose servers are ronin (the same script, runs `ronin` and `ronin-3`), `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json` | observed | §4, a client with ronin as its server |
 | The same right and wrong calls of made-up nodes to a 2.0.7 server, twice, and to ronin (`devenv/scripts/rpc-errors.sh`), `fixtures/wire/rpc/nomad-2.0.7/rpc-errors.json` | observed | §4, what a server refuses |
+| Recordings of three 2.0.7 servers that stop, are killed and return, with a 2.0.7 client and made-up nodes (`devenv/scripts/servers-interop.sh`), `fixtures/wire/rpc/nomad-2.0.7/three-servers.json` | observed | §4, three servers |
 | `github.com/hashicorp/yamux` `spec.md` | MPL-2.0 | yamux header layout, cross-checked against the capture |
 | Nomad 2.0.7 binary build info (`go version -m`) | observed | yamux v0.1.2, go-msgpack/v2 v2.1.5, net-rpc-msgpackrpc/v2 v2.0.1 |
 
@@ -170,7 +171,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
   | A node that the HTTP API could not show, such as one with a time past the year 9999 | `node has no JSON form` |
   | A new node when there are 100 000 | `cluster has 100000 nodes already` |
 
-- **Without a leader** the error is `No cluster leader`; a leader that loses its majority while it writes answers `leadership lost while committing log`, and the write may still commit.
+- **Without a leader** the error is `No cluster leader`, at once; the reference first waits 5 s for a leader ("Three servers"; to change in M3). A leader that loses its majority while it writes answers `leadership lost while committing log`, and the write may still commit.
 - **Who may call it.** Until mTLS and ACLs, every host that reaches the RPC port can register nodes, and so get allocations with what is in them. Let only trusted networks reach it.
 
 **ronin** serves `Node.UpdateStatus`, a client's heartbeat (node registration plan, Task 7). `Permission denied` is as recorded; its other refusals are provisional.
@@ -179,7 +180,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - **What is written** is `Status`, `StatusUpdatedAt` by the leader's clock, and `ModifyIndex`. The request's `NodeEvent` and `UpdatedAt`, nil and 0 in every recording, are not looked at. The node gets no event: none was recorded for `initializing` to `ready`. The reference adds one when a heartbeat is missed and when a heartbeat makes a node that was `down` `ready` ("Allocations that go wrong"); ronin adds none (to change in M3).
 - **Who it is.** `AuthToken` must be the node's `SecretID`. An unknown node, another secret and an empty one are all `Permission denied`, as recorded (below). It is looked at again when the write is applied.
 - **Refused**, and nothing is written: another region, and a `Status` other than `initializing` or `ready`, with the errors of `Node.Register`. The limits of size, depth and memory are those of `Node.Register` too.
-- **Without a leader** the error is `No cluster leader`, as with `Node.Register`; the client tries again. A new leader gives each living node 5 minutes for its next heartbeat (provisional).
+- **Without a leader** the error is `No cluster leader`, as with `Node.Register`; the client tries again. A new leader gives each living node 5 minutes for its next heartbeat, as recorded ("Three servers").
 - **A leader without its majority** refuses heartbeats once no majority has answered it for 2 s, so for as long no node goes `down` or `disconnected` because of a missing one. When the majority is back, each node has the time that a new leader gives it: 5 minutes, and a disconnected one at least its `lost_after`. An entry that was proposed in those first 2 s cannot be called back: it takes effect when the majority is back (provisional). The times start over after every such gap: with a majority that is lost for 2 s or longer more often than every 5 minutes, a dead node never goes `down`, and its allocations are not replaced.
 - **A heartbeat that comes late.** One that arrives before the missed one is written keeps the node as it is. After it, the node is `down` or `disconnected` until its next heartbeat, which makes it `ready`. A node whose time runs out while its registration or its new status is being written stays as it says; if that write fails, a `disconnected` one keeps the end of its `lost_after`.
 
@@ -193,10 +194,10 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
   - If the leader refuses, the call is refused, or ends as with a purge if it has waited already.
   - If the leader knows the node, the call waits until this server has it too, and at the end of the time it gets the leader's answer. One without `MinQueryIndex` gets that at once.
 - **The question to the leader** is a `Ronin.Node` (§1) with `Node.GetClientAllocs`, the node's ID, one of the two tokens as `SecretID`, and `MinQueryIndex`. In a `Ronin.Node` this method never waits: the answer is what the leader has. A follower asks from its own index if that is higher than the client's (that of its allocations, or of its state if it lacks the node), so that no answer is older than what made it ask (provisional).
-- **A server that is behind.** A client stops what an answer lacks. So a server whose state is older than `MinQueryIndex` waits for it, and a follower that is still behind at the end asks the leader. A leader that is behind that index itself answers a follower `No cluster leader`, and a client that asked it directly gets what it has once the time is over. That is as recorded but for the `Index` (below).
+- **A server that is behind.** A client stops what an answer lacks. So a server whose state is older than `MinQueryIndex` waits for it, and a follower that is still behind at the end asks the leader. A leader that is behind that index itself answers a follower `No cluster leader`, and a client that asked it directly gets what it has once the time is over. A leader alone does as recorded, but for the `Index` (below). A follower of the reference gives no error there: it answers with what it has ("Three servers"; to change in M3).
   - After a cluster was built anew without a restore, a client that kept a high index and asks through a follower waits its full time and then gets `No cluster leader`, until the new index passes its own (provisional).
 - **Who it is.** `SecretID` or `AuthToken` must be the node's secret; the recorded client sends both. An unknown node, another secret and an empty one are all `Permission denied`, as recorded (below). A purge ends an open call without an error and without allocations, as recorded; the next call is refused.
-- **Without a leader** a read that needs one gets `No cluster leader`. A follower's question to a leader that goes away ends the call: with `leadership lost while committing log` once the follower has not followed that leader for 5 s, or, if the connection breaks first, with the text for that, such as `stream closed before the reply` (provisional: the texts are those of a write).
+- **Without a leader** a read that needs one gets `No cluster leader`, at once and not after 5 s as at the reference ("Three servers"; to change in M3). A follower's question to a leader that goes away ends the call: with `leadership lost while committing log` once the follower has not followed that leader for 5 s, or, if the connection breaks first, with the text for that, such as `stream closed before the reply` (provisional: the texts are those of a write).
 - **What bounds waiting calls** (provisional). A call that waits holds neither its request nor a state, about 10 KB of memory without its stream, and it ends when its caller goes away. One write wakes only the nodes it is for, and those few whose key shares a bucket with theirs.
   - *At the leader* nothing waits for a follower, so waiting calls take no stream between servers, and hold up no other call and no long poll at the follower. The questions share the session of the writes.
   - *Streams:* 256 for each session of a client. One more ends the session, and with it all its calls.
@@ -297,7 +298,7 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 
 - **No secret** of a node was in an answer on the RPC port, in one of the HTTP API that the script asked for, or in the log of either server.
 - **Not recorded:**
-  - the same calls without a leader and at a follower; a region that exists but is not the server's;
+  - a region that exists but is not the server's;
   - where the reference's limits are, if it has any above the sizes tried;
   - `Node.Register` with the pool `all`, with an ID in upper case, with a request that takes more than its budget of memory decoded, with a node that has no JSON form, and with 100 000 nodes there already;
   - `Node.GetClientAllocs` with only one of `SecretID` and `AuthToken` right.
@@ -363,6 +364,66 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 - The new allocation had the data of the old one when its task started, and it started after the old one was `complete`.
 - ronin always sends an empty map (to change in M3).
 
+### Three servers
+
+`devenv/scripts/servers-interop.sh` ran three 2.0.7 servers and a 2.0.7 client, in nine runs, each made twice. ACLs and TLS off. The client reaches each server through a proxy of that server, and is told of one of them. In each run a made-up node sends a heartbeat to each server about twice a second, and the HTTP API of each server is asked for its members, Raft peers, leader and nodes as often. The facts are in `fixtures/wire/rpc/nomad-2.0.7/three-servers.json`, by run; `differs_the_second_time` there names each value in which the two times differ. "Stopped" is SIGTERM, "killed" is SIGKILL, with the default configuration for leaving.
+
+A limit of the setup: the proxy of a server that is gone still takes a connection, and closes it when it cannot reach the server. So how a client meets a refused or a silent address was not recorded.
+
+**The list `Servers`** in the answers to `Node.Register` and `Node.UpdateStatus`:
+
+- It has the servers that are `alive` in the members, in changing order, always with the versions 0. It was the `alive` members, as all servers that ran showed them within 1.5 s of it, in each of the 11 652 answers for which they showed the same; and in the 112 among them where the Raft peers were others, not those.
+- **A server that went** is named until the members show it as `failed`, 35 s to 44 s after it was stopped or killed (50 s for the second of two). A stopped one is `failed` too, not `left`. As a Raft peer it is gone in the same second or up to 10 s later. While it is named, clients are sent to a server that is not there.
+- **A server that is back** is in the list as soon as it is `alive`, within about a second of its start.
+
+**The leader goes** (`stop-leader`, `kill-leader`), and the client's server is another one:
+
+- Another server leads after 2 to 3 s. The client notices nothing: its open `Node.GetClientAllocs` (with `AllowStale`) goes on waiting at its server, and no heartbeat of it fails because of the election. No heartbeat of the client fell into the time without a leader.
+- A heartbeat of the made-up node that came to a follower in that time was not passed on to the new leader. It got an error after about 10 s, though there was a leader after 2 to 3 s: `rpc error: failed to get conn: ` and a text about the connection to the old leader. The next one was taken.
+
+**The client's server goes**, as a follower (`stop-own`, `kill-own`) or as the leader (`stop-own-leader`, `kill-own-leader`):
+
+- The open read gets no answer; its connection ends. Within about a second the client asks again at another server of the list, with `AllowStale` and its old `MinQueryIndex`. That one waits.
+- No heartbeat fails. The next one goes to the server that has the read, and is taken.
+
+**In all of these runs,** stopped or killed:
+
+- The nodes stay `ready` in every look, the allocation `running`, and the node gets no event. The client does not register again.
+- **`HeartbeatTTL`** is 10 s to 20 s in every answer, before an election and after it. The first heartbeat after an election is like any other: nothing is written (`Index` 0).
+- **A new leader waits 5 minutes** (`grace`): a node that had gone silent just before the leader was stopped was `down` 5 minutes after the election, though the TTL that it had been told was 10 s to 20 s. With the same leader it was `down` after about half a minute.
+- A client also changes its server for heartbeats without any failure: it did so in 8 of the 12 runs in which one server went, while that server was away or after it was back. The read stays where it is. In two of them it turned to the server that was back and that it had talked to before: its log has one failed try there (`stream closed`; it is not on the wire), and the next try 1 s to 2 s later was taken.
+
+**Without a leader** (`no-leader`): the leader and the third server are killed, and are back after 60 s. The client's server is left, a follower. The calls of the made-up node there:
+
+| Call | `AllowStale` false | `AllowStale` true |
+|---|---|---|
+| `Node.Register`, `Node.UpdateStatus`, `Node.UpdateAlloc` | `No cluster leader` after 5 s | the same |
+| `Node.GetClientAllocs` without `MinQueryIndex`, `Alloc.GetAllocs` | `No cluster leader` after 5 s | the answer at once, from the server's own state |
+| `Node.GetClientAllocs` with the current `MinQueryIndex` or one 1 000 000 above it, `MaxQueryTime` 10 s | `No cluster leader` after 5 s, not after `MaxQueryTime` | after `MaxQueryTime` and up to a sixteenth more, without an error, the server's own state with its own `Index` |
+
+- The 5 s have up to a sixteenth more. A stale answer has `KnownLeader` false, and a `LastContact` of about the time since the leader went, in nanoseconds.
+- **The client's** open read, which allows a stale answer, goes on waiting. Its heartbeats get `No cluster leader`. In between it tries the other servers of the list, which are not there, and comes back to its own: its log has 5 and 6 failed tries in the 60 s.
+- **When the two are back** there is a leader within about a second. A heartbeat of the made-up node that was waiting its 5 s at that moment was taken, about a second after it was sent (both times). The client's next heartbeat was taken too, 10 s and 23 s after the election, once at a server that had been away and once at its own. No node went `down` meanwhile, and the client did not register again.
+
+**A follower with a leader** (`follower`) answers each of these calls without an error, with `Servers` and `HeartbeatTTL` as a leader does. A read with `AllowStale` is answered from the follower's own state, with a `LastContact` that is not 0; one without it has a `LastContact` of 0 and what the leader has.
+
+- **An index above its state** (`wait-ahead`): the answer after `MaxQueryTime` and up to a sixteenth more, without an error, with what is there and its lower `Index`. So also when the leader itself does not have that index.
+- **A follower that is behind** was made by pausing it while the leader wrote: four tries, all with the same result. It was asked while it stood still, and answered once it went on. Asked without `MinQueryIndex` and with `AllowStale`, it answered at once with an `Index` below that of the write. Asked with `MinQueryIndex` of the write, it never answered with the old `Index`: the answer came at the end of `MaxQueryTime` with the `Index` of the write, with `AllowStale` and without.
+
+**ronin beside it** (read from its source; it was not run here):
+
+| What | ronin | |
+|---|---|---|
+| `Servers` | the `alive` members of the region | as recorded |
+| 5 minutes after an election, `HeartbeatTTL` as always | the same | as recorded |
+| `No cluster leader` for the calls that need a leader | the same text, but at once: it does not wait 5 s for one | to change in M3 |
+| a call that was with the leader when it went | `leadership lost while committing log` 5 s after the follower lost it, or the text of the broken connection | deviation kept (texts) |
+| a stale read without a leader, `MinQueryIndex` 0 or not above the state | the server's own state, `KnownLeader` false | as recorded |
+| a read with an index above the state, at a follower | asks the leader at the end; the error is `No cluster leader` if that one is behind the index too, or if there is none | to change in M3: at the end the reference answers with what it has. That ronin asks the leader first is a deviation kept |
+| a read without `AllowStale` and with `MinQueryIndex` at a follower | waits at the follower and then asks the leader; the answer is the leader's | as recorded in what the client sees |
+
+**Not recorded:** a leader that is left alone without its majority; a server that leaves in order (`left`) or is removed; a call by a client to a server that does not answer; more than one client; how long a client stays with a server.
+
 ### A client without a signed node identity
 
 Nomad 2.0.7 signs an identity for each node (`SignedIdentity` in the answers of `Node.Register` and `Node.UpdateStatus`: an RS256 JWT, valid for 24 h). `devenv/scripts/client-interop.sh` ran a 2.0.7 client against a 2.0.7 server twice, once with that field set to nil on the way to the client and once unchanged, as the control. ACLs were off. The facts are in `fixtures/wire/rpc/nomad-2.0.7/null-identity.json`; what follows is read from them, from the client's log and from a first, shorter run with nil.
@@ -381,7 +442,7 @@ Nomad 2.0.7 signs an identity for each node (`SignedIdentity` in the answers of 
 
 In these runs, of 6 to 8 minutes each with one server and ACLs off, a client that got no node identity stayed `ready`, and its allocations ran until its node was purged. The server did sign: the proxy took the node's identity out, and the identities of the tasks came through.
 
-**Not tested:** the renewal of an identity, which is valid for 24 h; ACLs on; several servers; an empty string instead of nil; a server that cannot sign the identities of tasks either.
+**Not tested:** the renewal of an identity, which is valid for 24 h; ACLs on; several servers without an identity; an empty string instead of nil; a server that cannot sign the identities of tasks either.
 
 ### A client with ronin as its server
 
