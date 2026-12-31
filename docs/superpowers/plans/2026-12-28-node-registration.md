@@ -2,13 +2,18 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** planned 2026-12-28. Task 1 done 2026-12-28: a client stays `ready` without a signed identity (`rpc.md` §4), so signing is no task of this plan. First milestone of Phase 2. It follows the request limits (`2026-12-26-request-limits.md`).
+**Status:** complete 2026-12-31 (planned 2026-12-28): Phase 2, M1. It follows the request limits (`2026-12-26-request-limits.md`). A client stays `ready` without a signed identity (Task 1, `rpc.md` §4), so signing was no task of this plan. Where a task was built otherwise than its text says, "As built" below it tells how.
+
+**Measured at the end** (2026-12-31, commit af27c59, release build, on mains power):
+- *A job of 2 MB with `Count` 20* takes a server from 20 MB to 572 MB at most. After a restart it has at most 199 MB, started from its own snapshot 191 MB, and after a client's restore 87 MB. The aim was a rise of less than 1 GiB.
+- *The slowest evaluation* of the inputs that were looked for takes 39.5 s, and the bound of steps ends it. The aim was 60 s.
+- *The real client:* `client-interop.sh ronin ronin-3 null-identity` exits 0.
 
 **Goal:** A Go client of Nomad 2.0.7 registers with a ronin server, is `ready`, stays so, goes `down` when it stops, and keeps its drain across a restart, without a way for one job or one node to take the server down.
 
-**Architecture:** First what must hold before the scheduler can place anything: allocations share their job, the event buffer is bounded in bytes, and the work of one evaluation is bounded. Then the RPC session speaks Nomad's framing, and three node methods are served by the leader; a follower passes them on. Each node change is one log entry that carries its evaluations.
+**Architecture:** First what must hold before the scheduler can place anything: allocations share their job, the event buffer is bounded in bytes, and the work of one evaluation is bounded. Then the RPC session speaks Nomad's framing, and three node methods are served by the leader; a follower passes them on. Each node change is one log entry with a seed, from which every server makes the same evaluations while it applies the entry.
 
-**Tech Stack:** kiyome-rpc v0.17.0 (`StreamByte::Required`, `PoolConfig::stream_byte`; no release needed), the generated types in `ronin-structs`, openraft through kiyome-raft.
+**Tech Stack:** kiyome-crates v0.18.0 (planned with v0.17.0, whose kiyome-rpc has `StreamByte::Required` and `PoolConfig::stream_byte` already; v0.18.0 changes no Rust API and was taken between Tasks 6 and 7 for its `dev` script, which gives a container none of the host's DNS search domains), the generated types in `ronin-structs`, openraft through kiyome-raft.
 
 **Spec:** `docs/spec/11-roadmap.md` (Phase 2), `04-compatibility.md` (WIRE-001, WIRE-004, WIRE-007), `05-server.md` §3, `06-client.md` (CLT-002, CLT-004), `10-security-ops.md`; `docs/protocol/rpc.md` §1 to §4; `fixtures/wire/rpc/nomad-2.0.7`.
 
@@ -60,7 +65,7 @@ The Global Constraints of `2026-12-23-raft-safety.md` and the additions in `2026
 - **Q6. Who may call.** `Node.UpdateStatus` and `Node.GetClientAllocs` need the node's secret, as `SecretID` or `AuthToken`, compared in constant time. An unknown node and a wrong secret give the same answer, `Permission denied`, as recorded for a purged node whose client sends its secret (Task 1). The client then registers again, first with the secret as `AuthToken`, which the reference refuses, later with an empty one. `Node.Register` is judged by the `SecretID` of the node that it carries, not by the token, so a purged node may come back at the first try.
 - **Q7. `ComputedClass`** is `v1:` and a hash that ronin computes over datacenter, pool, class, attributes, metadata, drivers, devices and host volumes, without what is under `unique.`. The reference's own number is unknown; only servers compare it. The leader computes it before the write, and the entry carries it.
 - **Q8. Limits.** A node is at most 1 MiB encoded, with at most 10 000 attributes and metadata together. At most 100 000 nodes are held. A `Node.Register` over a limit is an error to the client, never a halt.
-- **Q9. Blocking reads.** `Node.GetClientAllocs` waits at most 300 s (as recorded) plus a sixteenth. Its waits count in no turn of plans or filters.
+- **Q9. Blocking reads.** `Node.GetClientAllocs` waits as long as `MaxQueryTime` says, 5 minutes if it says nothing (the recorded client asks for that) and 10 minutes at most, plus up to a sixteenth: the limits of the HTTP API. Its waits count in no turn of plans or filters.
 
 ## Review Focus
 
@@ -114,9 +119,9 @@ A client cannot restore the save of the job of small objects, before this task o
 
 **Interfaces:** Produces `pub const BUFFER_BYTES: usize = 16 << 20;` and `EventBroker::new(capacity: usize, bytes: usize)`.
 
-- [ ] **Step 1: Failing tests.** With a bound of 1000 bytes: frames that together pass it push out the oldest; a single frame over it stays until the next one comes; `start` and `get` give the same frames by sequence number as before; a subscriber behind goes on at the oldest frame.
-- [ ] **Step 2:** Implement (Q2). The size is counted while encoding into a writer that only counts, outside the lock.
-- [ ] **Step 3:** Row in "Limits"; gates; commit.
+- [x] **Step 1: Failing tests.** With a bound of 1000 bytes: frames that together pass it push out the oldest; a single frame over it stays until the next one comes; `start` and `get` give the same frames by sequence number as before; a subscriber behind goes on at the oldest frame.
+- [x] **Step 2:** Implement (Q2). The size is counted while encoding into a writer that only counts, outside the lock.
+- [x] **Step 3:** Row in "Limits"; gates; commit.
 
 **As built.** An allocation loses its job when its frame is built (`frames`), not only when it is encoded: a frame would else keep an old version of a large job that its size does not count. A frame that has no JSON, such as one with a time past the year 9999, is kept and counts as a full buffer: it pushes out those before it and leaves with the next one.
 
@@ -157,9 +162,11 @@ The review found loops without a count or with one too low: the allocations read
 
 **Interfaces:** Produces `pub const STREAM_BYTE: u8 = 0x01;` in `ronin-rpc`, used by `pool_config` and the session; `Status.Ping` in `Methods::call_charged`; a client helper in `node_rpc.rs` that later tasks call: `async fn call<Req, Rep>(&self, method: &str, req: &Req) -> Result<Rep, String>`.
 
-- [ ] **Step 1: Failing tests.** The recorded bytes of the first stream of `000.c2s` (preamble, yamux, `0x01`, `Status.Ping`) get an answer that decodes as the recorded one does; a stream without the byte is closed without an answer; a dev agent listens on its RPC port on 127.0.0.1, and `MSG_NO_RPC` is gone; two ronin servers forward and elect as before.
-- [ ] **Step 2:** Implement (Q4). A dev agent serves the session, but takes no Raft connection.
-- [ ] **Step 3:** `rpc.md` §1 "Upgrades" and `cli.md`; five cluster runs; gates; commit.
+- [x] **Step 1: Failing tests.** The recorded bytes of the first stream of `000.c2s` (preamble, yamux, `0x01`, `Status.Ping`) get an answer that decodes as the recorded one does; a stream without the byte is closed without an answer; a dev agent listens on its RPC port on 127.0.0.1, and `MSG_NO_RPC` is gone; two ronin servers forward and elect as before.
+- [x] **Step 2:** Implement (Q4). A dev agent serves the session, but takes no Raft connection.
+- [x] **Step 3:** `rpc.md` §1 "Upgrades" and `cli.md`; five cluster runs; gates; commit.
+
+**As built.** A stream without the byte is closed, and the server says so once for each peer IP. Servers from before this and after it elect and replicate together, but forward nothing to each other, so a group is restarted as a whole. The RPC port of a dev agent has the IP of its HTTP API.
 
 ## Task 6: `Node.Register`
 
@@ -169,10 +176,12 @@ The review found loops without a count or with one too low: the allocations read
 - Consumes `NodeRegisterRequest`, `NodeUpdateResponse`, `NodeServerInfo` from `ronin-structs`.
 - Produces `pub fn merge(stored: Option<&Node>, sent: Node) -> Result<Node, NodeRefused>`, `pub fn computed_class(node: &Node) -> String`, and a new log entry `Write::RegisterNode { node, evals }`; `Write::UpsertNode` stays readable for old logs. `evals` stays empty here; Task 7 fills it.
 
-- [ ] **Step 1: Failing tests** for `merge` and `computed_class`: each field of Q5 kept; a wrong secret refused; the class stays the same when only a `unique.` attribute, the status or the order of a map changes, and differs for another driver or datacenter.
-- [ ] **Step 2: Failing tests over RPC:** the recorded registration is answered with `HeartbeatTTL` in 10 s to 20 s, the servers and the index; `GET /v1/node/:id` shows the node with `SecretID` empty, and so do the Node events; a drained node that registers again is still drained and ineligible; a follower passes the call on; without a leader the error is `No cluster leader`; Q8's limits are refused, and the server goes on.
-- [ ] **Step 3:** An unchanged registration of a node that is not `down` writes nothing and only renews the heartbeat.
-- [ ] **Step 4:** Implement, documents, five cluster runs, gates, commit.
+- [x] **Step 1: Failing tests** for `merge` and `computed_class`: each field of Q5 kept; a wrong secret refused; the class stays the same when only a `unique.` attribute, the status or the order of a map changes, and differs for another driver or datacenter.
+- [x] **Step 2: Failing tests over RPC:** the recorded registration is answered with `HeartbeatTTL` in 10 s to 20 s, the servers and the index; `GET /v1/node/:id` shows the node with `SecretID` empty, and so do the Node events; a drained node that registers again is still drained and ineligible; a follower passes the call on; without a leader the error is `No cluster leader`; Q8's limits are refused, and the server goes on.
+- [x] **Step 3:** An unchanged registration of a node that is not `down` writes nothing and only renews the heartbeat.
+- [x] **Step 4:** Implement, documents, five cluster runs, gates, commit.
+
+**As built.** The entry carries no evaluations: `Write::RegisterNode` got a `seed` in Task 7 and lost `evals`. It also says whether the node may create its pool. `merge` runs twice, before the write and at the apply. A follower passes the call on as `Ronin.Node`, one method for all node methods. A node may be 100 levels deep, as a job; a deeper one is refused, since a log entry that nobody can read again halts every server. The tests of `merge`, `computed_class` and the calls were written with the code, not before it; those of the secret came first.
 
 ## Task 7: `Node.UpdateStatus`, heartbeats and their evaluations
 
@@ -180,19 +189,33 @@ The review found loops without a count or with one too low: the allocations read
 
 **Interfaces:** Produces `pub fn evals_for_node(state: &State, node_id: &str, ids: &dyn IdGen) -> Vec<Evaluation>`, used by HTTP, the RPC handlers and the expiry; `Write::NodeStatus { node_id, status, updated_at, evals }`; `Write::Expired` gains its evaluations.
 
-- [ ] **Step 1: Failing tests.** A heartbeat with the status that the node has writes nothing and answers a TTL. `initializing` to `ready` writes the status and evaluations for the system jobs of its pool and datacenter. A node that misses its heartbeats goes `down`, and in the same entry each job with an allocation on it gets one evaluation, which replaces the allocations elsewhere. With `disconnect.lost_after` it is `disconnected` first. Flapping ten times leaves at most two open evaluations for each job and node.
-- [ ] **Step 2: Failing cluster test.** Three servers, a client that heartbeats through a follower; the leader stops; the node is `ready` throughout.
-- [ ] **Step 3:** Implement. An evaluation that the entry would double is left out at the apply, from the state alone.
-- [ ] **Step 4:** Documents, five cluster runs, gates, commit.
+- [x] **Step 1: Failing tests.** A heartbeat with the status that the node has writes nothing and answers a TTL. `initializing` to `ready` writes the status and evaluations for the system jobs of its pool and datacenter. A node that misses its heartbeats goes `down`, and in the same entry each job with an allocation on it gets one evaluation, which replaces the allocations elsewhere. With `disconnect.lost_after` it is `disconnected` first. Flapping ten times leaves at most two open evaluations for each job and node.
+- [x] **Step 2: Failing cluster test.** Three servers, a client that heartbeats through a follower; the leader stops; the node is `ready` throughout.
+- [x] **Step 3:** Implement. An evaluation that the entry would double is left out at the apply, from the state alone.
+- [x] **Step 4:** Documents, five cluster runs, gates, commit.
+
+**As built.**
+- *A seed instead of evaluations.* The entries are `Write::NodeStatus { node_id, secret, status, seed }` and `Write::NodesExpired { expired, seed }`, at most 1000 nodes each. The evaluations are made at the apply from the state and the seed: the state can change between the leader's look and the apply, and the evaluations of many nodes would not fit in an entry. `Write::Expired` stays as it was, for old logs.
+- *Two open evaluations* for a job and node, not one ("Review Focus").
+- *A leader that has lost its majority* marks no node `down` and lets no lock of a variable lapse. When it has it back, all times start over.
+- *Matching datacenters* at the apply has a limit in bytes of its own, not in the scheduler's steps, whose weights are tuned: the same entry must mean the same in every build.
+- *A gap:* a node that is made eligible again gets no evaluation for the system jobs that it could take (`rpc.md` §4). The reference is recorded in M2, and it is built in M3.
+- Only some of the tests were seen failing before the code; the others were written after it.
 
 ## Task 8: `Node.GetClientAllocs`, and a real client
 
 **Files:** Modify `crates/ronin/src/node_rpc.rs`, `devenv/scripts/client-interop.sh`, `docs/protocol/rpc.md`, `README.md`. Create `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`.
 
-- [ ] **Step 1: Failing tests.** The answer has `Allocs` as allocation ID to `AllocModifyIndex` and an empty `MigrateTokens`, as recorded; a blocking call returns when an allocation of this node is written, and not for another node's; it ends at Q9's time with the same index; a caller that goes away frees its stream at once; a wrong secret and an unknown node give the same error; a stale read is answered by a follower.
-- [ ] **Step 2:** Implement.
-- [ ] **Step 3: The real client.** `client-interop.sh` with ronin as the server and the 2.0.7 client, in the isolation of Task 1: `ready` within 30 s and for 5 minutes; stopped, it is `down` after TTL and grace; started again, `ready`; drained and restarted, still drained; with three ronin servers and the leader stopped, it stays `ready`. The script exits non-zero if one of them fails.
-- [ ] **Step 4:** `README.md`: Go clients can register, run nothing yet, and belong on test networks only. Gates, commit.
+- [x] **Step 1: Failing tests.** The answer has `Allocs` as allocation ID to `AllocModifyIndex` and an empty `MigrateTokens`, as recorded; a blocking call returns when an allocation of this node is written, and not for another node's; it ends at Q9's time with the same index; a caller that goes away frees its stream at once; a wrong secret and an unknown node give the same error; a stale read is answered by a follower.
+- [x] **Step 2:** Implement.
+- [x] **Step 3: The real client.** `client-interop.sh` with ronin as the server and the 2.0.7 client, in the isolation of Task 1: `ready` within 30 s and for 5 minutes; stopped, it is `down` after TTL and grace; started again, `ready`; drained and restarted, still drained; with three ronin servers and the leader stopped, it stays `ready`. The script exits non-zero if one of them fails.
+- [x] **Step 4:** `README.md`: Go clients can register, run nothing yet, and belong on test networks only. Gates, commit.
+
+**As built.**
+- *A follower waits on its own state,* also for a read that may not be stale, and never at the leader. It asks the leader only what is answered at once: for the answer to such a read, and about a node that it lacks. It asks from its own index if that is higher than the client's. So waiting reads take no stream between servers and hold no request.
+- *A leader that is behind that index* has no answer: the client gets `No cluster leader` and asks again.
+- *A client with an allocation* asks again without a pause, 140 to 370 rounds a minute, because it cannot fetch it before M3.
+- There is no limit of its own for the waiting reads of a node; that is for M3.
 
 ## Done when
 
