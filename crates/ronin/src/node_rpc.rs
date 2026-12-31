@@ -2120,13 +2120,38 @@ pub(crate) mod tests {
         assert_eq!(now(&mut pin!(fetched(&rpc, small))).await, None);
         drop(all);
 
+        // One that is woken for nothing goes on in its turn.
+        let mut large = fetch(&["a"], 10);
+        large.filter = "x".repeat(SMALL_BODY);
+        let bucket = WatchKey::Alloc("a".into()).bucket();
+        let mut names = (0..).map(|n: u32| n.to_string());
+        let near = names.find(|n| WatchKey::Alloc(n.clone()).bucket() == bucket);
+        {
+            let (rpc, kept, _) = fetching();
+            let left = usize::try_from(LARGE_WAITS_MAX).unwrap() - 1;
+            let mut call = pin!(fetched(&rpc, large));
+            assert_eq!(now(&mut call).await, None);
+            assert_eq!(LARGE_WAITS.available_permits(), left);
+            kept.has_alloc(&near.unwrap(), 11);
+            assert_eq!(now(&mut call).await, None);
+            assert_eq!(LARGE_WAITS.available_permits(), left);
+            kept.has_alloc("a", 12);
+            assert_eq!(now(&mut call).await, Some(whole(12, &["a"])));
+        }
+
         // The leader is not asked with all of them whether it knows the node.
         let question = Question {
             what: What::These(Arc::new(["a".to_owned()].into())),
             secret: SECRET.into(),
             seen: 10,
         };
-        assert!(matches!(question.who().what, What::These(ids) if ids.is_empty()));
+        let asked = AllocsGetRequest {
+            region: String::new(),
+            allow_stale: false,
+            ..fetch(&[], 10)
+        };
+        let asked = (METHOD_GET_ALLOCS, encode(&asked).unwrap());
+        assert_eq!(question.who().request(), Ok(asked));
 
         let room = Arc::new(Semaphore::new(1));
         let mut body = Body::new(encode(&fetch(&ids, 10)).unwrap());
