@@ -122,6 +122,8 @@ jobs:
       - name: Traceability report
         run: cargo xtask trace
       - uses: actions/upload-artifact@v7.0.2
+        # Also after a failed gate, to see what it missed.
+        if: ${{ !cancelled() }}
         with:
           name: coverage-and-trace
           path: |
