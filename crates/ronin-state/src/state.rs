@@ -5,11 +5,13 @@ use std::sync::Arc;
 
 use imbl::{OrdMap, OrdSet};
 use ronin_structs::autopilot::AutopilotConfig;
+use ronin_structs::secret::Secret;
 use ronin_structs::variable::Variable;
 use ronin_structs::{
     Allocation, Deployment, Evaluation, Job, JobSubmission, JobSummary, Namespace, Node, NodePool,
     SchedulerConfiguration,
 };
+use sha2::{Digest as _, Sha256};
 
 use crate::State;
 use crate::snapshot::{self, SnapshotError};
@@ -49,6 +51,8 @@ pub struct Data {
 
     pub(crate) nodes: OrdMap<String, Arc<Node>>,
     pub(crate) nodes_by_pool: Index<String>,
+    /// By [`digest`].
+    pub(crate) nodes_by_secret: Index<[u8; 32]>,
 
     pub(crate) jobs: OrdMap<NsKey, Arc<Job>>,
     /// Child job IDs by (namespace, parent ID).
@@ -115,6 +119,12 @@ fn lookup<'a, G: Ord + Clone, V: Clone>(
     members(index, group).filter_map(|id| table.get(id))
 }
 
+/// What a secret is filed under. A search takes longer the more of a key is
+/// right, which must not tell a caller how near its secret is.
+pub(crate) fn digest(secret: &Secret) -> [u8; 32] {
+    Sha256::digest(secret.as_bytes()).into()
+}
+
 fn ns_key(namespace: &str, id: &str) -> NsKey {
     (namespace.to_owned(), id.to_owned())
 }
@@ -175,6 +185,11 @@ impl Data {
     /// Nodes in the node pool `pool`, by id.
     pub fn nodes_by_pool(&self, pool: &str) -> impl Iterator<Item = &Arc<Node>> {
         lookup(&self.nodes_by_pool, pool.to_owned(), &self.nodes)
+    }
+
+    /// Nodes with this secret, by id: one, unless clients share it.
+    pub fn nodes_by_secret(&self, secret: &Secret) -> impl Iterator<Item = &Arc<Node>> {
+        lookup(&self.nodes_by_secret, digest(secret), &self.nodes)
     }
 
     // --- jobs ---

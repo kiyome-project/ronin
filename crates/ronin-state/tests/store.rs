@@ -240,6 +240,39 @@ fn nodes_by_pool_and_prefix() {
     assert_eq!(s.table_index(Table::Nodes), 2);
 }
 
+// req: STS-2, WIRE-001 (a node is found by its secret, also after a restore;
+// clients may share one)
+#[test]
+fn nodes_by_secret() {
+    let mut store = StateStore::new();
+    let node = |id: &str, secret: &str| Node {
+        id: id.into(),
+        secret_id: secret.into(),
+        ..Default::default()
+    };
+    let mut txn = store.txn(1).unwrap();
+    for n in [
+        node("a", "x"),
+        node("b", "y"),
+        node("c", "x"),
+        node("b", "z"),
+    ] {
+        txn.upsert_node(n);
+    }
+    let s = txn.commit();
+    let mut bin = Vec::new();
+    ronin_state::StateExt::write_snapshot(&*s, &mut bin).unwrap();
+    let restored = StateStore::new().restore(5, &bin).unwrap();
+    for s in [&s, &restored] {
+        for (secret, want) in [("x", vec!["a", "c"]), ("y", vec![]), ("z", vec!["b"])] {
+            assert_eq!(ids(s.nodes_by_secret(&secret.into())), want, "{secret}");
+        }
+    }
+    let mut txn = store.txn(2).unwrap();
+    txn.delete_node("a").unwrap();
+    assert_eq!(ids(txn.commit().nodes_by_secret(&"x".into())), ["c"]);
+}
+
 // req: STS-2
 #[test]
 fn jobs_by_namespace_prefix_and_versions() {

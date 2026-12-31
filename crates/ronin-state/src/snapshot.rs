@@ -398,6 +398,7 @@ pub(crate) fn write<W: Write>(state: &State, out: &mut W) -> Result<(), Snapshot
         autopilot_config: _,
         // Built from the objects by a restore.
         nodes_by_pool: _,
+        nodes_by_secret: _,
         jobs_by_parent: _,
         evals_by_job: _,
         evals_by_node: _,

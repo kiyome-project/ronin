@@ -14,7 +14,7 @@ use ronin_structs::autopilot::AutopilotConfig;
 use ronin_structs::variable::Variable;
 
 use crate::snapshot::{MIN_RECORD_BYTES, RaftPart, Record, Records, SnapshotError, restore_budget};
-use crate::state::{Data, Index, NsKey, identical};
+use crate::state::{Data, Index, NsKey, digest, identical};
 use crate::table::Table;
 use crate::watch::WatchKey;
 use crate::{Error, Snapshot, State, StateReader};
@@ -475,6 +475,8 @@ impl Txn<'_> {
                 old.node_pool.clone(),
                 &old.id,
             );
+            let secret = digest(&old.secret_id);
+            unfile(&mut self.data().nodes_by_secret, secret, &old.id);
             keys.push(WatchKey::NodesByPool(old.node_pool.clone()));
         }
         file(
@@ -482,6 +484,8 @@ impl Txn<'_> {
             node.node_pool.clone(),
             &node.id,
         );
+        let secret = digest(&node.secret_id);
+        file(&mut self.data().nodes_by_secret, secret, &node.id);
         self.touch(Table::Nodes, &keys);
     }
 
@@ -493,6 +497,8 @@ impl Txn<'_> {
             old.node_pool.clone(),
             &old.id,
         );
+        let secret = digest(&old.secret_id);
+        unfile(&mut self.data().nodes_by_secret, secret, &old.id);
         self.touch(
             Table::Nodes,
             &[
