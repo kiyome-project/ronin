@@ -18,12 +18,13 @@
 #   cases      no client: made-up nodes ask for, wait for and update allocations
 #              of their own (`Alloc.GetAllocs`, `Alloc.SignIdentities`,
 #              `Node.UpdateAlloc`), and register with a wrong token
+#   lists      the same for lists of two allocations, and a job that is stopped
 #   away       the client's proxy is paused for 200 s, so that its identity with
 #              a TTL of 60 s runs out; it has two jobs, one with `disconnect`
 #   devenv/scripts/identity-interop.sh [<run>[-2]] ... | facts
-# Without a name it makes each run twice, in about 50 minutes; `-2` is the
+# Without a name it makes each run twice, in about 55 minutes; `-2` is the
 # second time. Raw output in target/identity-interop/<run>/, with tokens; an
-# older one is kept beside it. Once all fourteen are there it writes
+# older one is kept beside it. Once all sixteen are there it writes
 # fixtures/wire/rpc/nomad-2.0.7/identity.json; `facts` does only that.
 set -euo pipefail
 
@@ -55,7 +56,7 @@ with_client() { # flags
   # It registers a second time soon after the first.
   wait_for "the second registration" answers 2 0 '.header.ServiceMethod == "Node.Register"'
 }
-running() { holds job/on-client-1/allocations '.[0].ClientStatus == "running"'; }
+running() { holds "job/$1/allocations" '.[0].ClientStatus == "running"'; } # job
 # answers <number> <since> <jq filter>: so many answers to the client since then.
 answers() {
   # shellcheck disable=SC2016 # jq expands these
@@ -185,7 +186,7 @@ run_rotate() {
   up
   with_client
   job_on client-1 ".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 60}')"
-  wait_for "the client's job" running
+  wait_for "the client's job" running on-client-1
   calls first null
   made_up .
   know first first register
@@ -203,7 +204,7 @@ run_sign() {
   job_on client-1 ".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 60, longer: 120, plain: null}')
     | .Job.TaskGroups[0].Tasks += [.Job.TaskGroups[0].Tasks[0] | .Name = \"u\" | .Identities = $(identities '{extra: 60}')]"
   # So that the made-up node's allocation is the last that was written.
-  wait_for "the client's job" running
+  wait_for "the client's job" running on-client-1
   calls first null
   made_up ".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 3600, plain: null}')"
   know first first register
@@ -229,7 +230,7 @@ run_index() {
   pool 60
   with_client
   job_on client-1 ".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 120}')"
-  wait_for "the client's job" running
+  wait_for "the client's job" running on-client-1
   # A change that keeps the allocation, so that its indexes differ.
   job_on client-1 ".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 120}') | .Job.Priority = 60"
 
@@ -249,7 +250,7 @@ run_index() {
 
   state placed
   job_on node-1 "$extra | .Job.ID = \"second\" | .Job.Name = \"second\""
-  wait_for "a second allocation" second
+  wait_for "a second allocation" placed second b
   state second
   calls write "$ON"
   state updated
@@ -261,12 +262,6 @@ run_index() {
   state changed
   wait_for "the client's third signing" signed 3 0
 }
-second() {
-  local got
-  # shellcheck disable=SC2016 # jq expands $on
-  got=$(api job/second/allocations | caller jq -c --argjson on "$ON" '.[0].ID // empty | $on + {b: .}')
-  [ -n "$got" ] && ON=$got
-}
 changed() { holds "allocation/$(known a)" ".AllocModifyIndex > $(known known) and .Job.Priority == 60"; }
 
 # place <name> <node> [jq filter that changes the job]: a job of that name with
@@ -275,10 +270,10 @@ place() {
   job_on "$2" ".Job.ID = \"$1\" | .Job.Name = \"$1\" | .Job.TaskGroups[0].ReschedulePolicy = {Attempts: 0, Unlimited: false} | ${3:-.}"
   wait_for "an allocation of $1" placed "$1"
 }
-placed() {
+placed() { # job, and its name in ON if that is another
   local got
   # shellcheck disable=SC2016 # jq expands these
-  got=$(api "job/$1/allocations" | caller jq -c --argjson on "$ON" --arg name "$1" '.[0].ID // empty | $on + {($name): .}')
+  got=$(api "job/$1/allocations" | caller jq -c --argjson on "$ON" --arg name "${2:-$1}" '.[0].ID // empty | $on + {($name): .}')
   [ -n "$got" ] && ON=$got
 }
 with_priority() { holds "allocation/$(known "$1")" ".Job.Priority == $2"; } # name in ON, priority
@@ -398,6 +393,38 @@ run_cases() {
   kill "$KEEP" && KEEP=''
 }
 
+# The waits that `cases` leaves open.
+run_lists() {
+  local waiting extra name
+  up
+  extra=".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 3600}')"
+  calls nodes null
+  ON='{}'
+  know first nodes register
+  keep_on beats
+  wait_for "node-1 ready" node_is node-1 ready
+  for name in a c d; do place "$name" node-1 "$extra"; done
+  indexes before-lists
+
+  at lists
+  LIMIT=90 calls lists "$ON" &
+  waiting=$!
+  sleep 5
+  at "a, by its client"
+  status lists.a a running
+  sleep 5
+  at "c, by its client"
+  status lists.c c running
+  sleep 5
+  at "d, its job stopped"
+  api job/d -X DELETE >/dev/null
+  wait "$waiting"
+  indexes lists
+  # So that no wait seems to end with the end.
+  sleep 3
+  kill "$KEEP" && KEEP=''
+}
+
 run_away() {
   local extra
   up
@@ -408,8 +435,8 @@ run_away() {
   place plain client-1 "$extra | .Job.NodePool = \"ttl-60-s\""
   place kept client-1 "$extra | .Job.NodePool = \"ttl-60-s\" | .Job.Type = \"service\"
     | .Job.TaskGroups[0] |= (del(.ReschedulePolicy) | .Disconnect = {LostAfter: 3600000000000, Replace: false})"
-  wait_for "plain running" ran plain
-  wait_for "kept running" ran kept
+  wait_for "plain running" running plain
+  wait_for "kept running" running kept
   wait_for "a renewal of each" signed 4 0
   wait_for "a renewal of the node's" renewed 2 0
   at gone
@@ -424,7 +451,6 @@ run_away() {
   wait_for "150 s with it" since back 150
   away after
 }
-ran() { holds "job/$1/allocations" '.[0].ClientStatus == "running"'; }
 since() { [ $(($(caller date +%s%3N) - $(marked "$1"))) -ge $(($2 * 1000)) ]; } # mark, seconds
 # away <name>: the client's node and the allocations of its jobs, as the HTTP API has them.
 away() {
@@ -467,8 +493,8 @@ facts() {
         --slurpfile before "$dir/$name.node-before.json" --slurpfile after "$dir/$name.node-after.json" \
         "{name: \$name, text: \$text, code: \$code[0], keys: \$keys[0], before: \$before[0], after: \$after[0]}"
     done >"$dir/rotations.jsonl"
-    # The allocations after each stage of the run `cases`.
-    for name in quiet waiting creating; do
+    # The allocations after each stage of the runs `cases` and `lists`.
+    for name in quiet waiting creating before-lists lists; do
       [ -f "$dir/$name.allocations.jsonl" ] || continue
       jq -sc --arg name "$name" "{(\$name): .}" "$dir/$name.allocations.jsonl"
     done | jq -s add >"$dir/stages.json"
@@ -482,6 +508,6 @@ facts() {
 }
 
 OUT=target/identity-interop
-RUNS=(route short-ttl rotate sign index cases away)
+RUNS=(route short-ttl rotate sign index cases lists away)
 make_runs "$@"
 make_fixture identity.json "Nomad 2.0.7 server and client, ACLs off, no TLS; made-up nodes"

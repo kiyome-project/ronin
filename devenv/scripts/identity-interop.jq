@@ -80,7 +80,7 @@ def client_signings($ttl): signings as $s | ([$rpcs[] | select(.method == "Alloc
     # Of the time between two questions; another number of times each pass.
     gaps: ($s | map(.ms) | . as $ms | [range(1; length) | ($ms[.] - $ms[. - 1]) / 1000] | if all(.[]; . >= $ttl / 2 and . <= $ttl / 2 + $ttl / 20 + 2)
       then "from half of the shortest TTL to a tenth of that and 2 s more" else {smallest: min, largest: max} end)};
-# The run `cases`: an allocation by its name in $on, and an index by all that it
+# The runs `cases` and `lists`: an allocation by its name in $on, and an index by all that it
 # is the same as in the allocations of $stage. Each is written once at most in a
 # stage, so its ModifyIndex names the write.
 def alloc: . as $id | [$on | to_entries[] | select(.value == $id) | .key][0] // "unknown";
@@ -93,7 +93,8 @@ def stage($name; $before): $stages[0][$name] as $after | $stages[0][$before] as 
       MinQueryIndex: ($b.MinQueryIndex | if . == null then "none" else . as $min | index_of($before)
         | if . == "another" then $min + 1 | index_of($before) | if . == "another" then . else map("\(.), less 1") end else . end end),
       MaxQueryTime_s: (($b.MaxQueryTime // 0) / 1e9),
-      when: (if .error then .error elif .ms < 1000 then "at once" elif .ms >= $b.MaxQueryTime / 1e6 then "after MaxQueryTime and up to a sixteenth more"
+      when: ((($b.MaxQueryTime // 0) / 1e6) as $max | if .error then .error elif .ms < 1000 then "at once"
+        elif .ms >= $max then (if .ms <= $max * 1.0625 + 1000 then "after MaxQueryTime and up to a sixteenth more" else "after \(.ms) ms" end)
         # A mark is made shortly before its write.
         else "with the write to \($at | to_entries | map(select(.value < $end + 2000)) | max_by(.value).key)" end)}
       + (if .error then {} else .answer | {Index: (.Index | index_of($after))}
@@ -176,6 +177,7 @@ def made_up(f): [$made_up[] | select(f)] | map({key: .name, value: one}) | from_
         AllocModifyIndex: (if .allocation.AllocModifyIndex == $all[0].allocation.AllocModifyIndex then "the first" else "another" end)}
         + (.allocation | {ClientStatus, ClientDescription, DesiredStatus}) + {job, summary, evaluations}))}) | from_entries),
     registrations: ([$made_up[] | select(.step == "tokens")] | map({key: .name, value: (.error // "taken")}) | from_entries)})
+  elif $run == "lists" then (if any($kept[]; .error) then error("a heartbeat failed") else stage("lists"; "before-lists") end)
   elif $run == "away" then ($rpcs | map(select(.ms > $at.back) | . + {done: (.answered // infinite)})) as $after
     | ($after | map(select(.method == "Node.Register"))[0]) as $registration | {
     # At each look: the node, and the allocations of its jobs, the oldest first.

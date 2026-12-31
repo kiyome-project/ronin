@@ -221,6 +221,13 @@ elif $step == "waiting" or $step == "creating" then
     fetch("fetch-changed-later"; min | .AllocIDs = [$on.d]),
     sign("sign-own"; ["extra"]; min),
     sign("sign-unknown"; ["extra"]; min | .Identities[0].AllocID = id(98))] | together
+elif $step == "lists" then
+  # The same for two allocations in one request, and for one that the server changes.
+  def min: .MinQueryIndex = $on.highest | .MaxQueryTime = 60000000000;
+  [fetch("fetch-two"; min | .AllocIDs = [$on.d, $on.c]),
+    fetch("fetch-own-and-unknown"; min | .AllocIDs += [id(98)]),
+    fetch("fetch-stopped"; min | .AllocIDs = [$on.d]),
+    sign("sign-stopped"; ["extra"]; min | .Identities[0].AllocID = $on.d)] | together
 elif $step == "tokens" then
   register("register-token-wrong"; a; .Node.Status = "ready" | .AuthToken = wrong),
   register("register-token-altered"; a; .Node.Status = "ready" | .AuthToken = ($on.first | altered))
