@@ -11,7 +11,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use kiyome_core::{Env, Supervisor};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
-use ronin_server::commit::{Applied, CommitError, VarOp, Write, apply};
+use ronin_server::commit::{Applied, ClientUpdate, CommitError, Submission, VarOp, Write, apply};
 use ronin_server::log::{LocalLog, Log};
 use ronin_server::nodes::{ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_node, is_secret};
 use ronin_server::scheduler::SchedulerProcessor;
@@ -21,7 +21,7 @@ use ronin_structs::variable::VariableLock;
 use ronin_structs::{
     Allocation, DisconnectStrategy, DriverInfo, Evaluation, Job, Node, NodeCpuResources,
     NodeDiskResources, NodeMemoryResources, NodeResources, ParameterizedJobConfig, PeriodicConfig,
-    Resources, Task, TaskGroup,
+    ReschedulePolicy, Resources, Task, TaskGroup,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -565,7 +565,10 @@ impl Leading {
     /// The next evaluation is delivered and sees the state as it is now; `then`
     /// happens before it goes on to its end.
     async fn work(&self, then: impl AsyncFnOnce()) {
-        let delivery = self.handle.dequeue(&["service"], Duration::ZERO).await;
+        let delivery = self
+            .handle
+            .dequeue(&["service", "batch"], Duration::ZERO)
+            .await;
         let delivery = delivery.unwrap();
         let (id, token) = (delivery.eval.id.clone(), delivery.token.clone());
         let seen = self.state();
@@ -841,6 +844,135 @@ async fn the_end_of_lost_after_is_void_for_a_node_that_is_back() {
     // As the logs of old have it.
     let applied = server.log.write(Write::Expired(lost)).await.unwrap().1;
     assert_eq!(applied.nodes[0].status, "down");
+}
+
+/// The registration of [`job`] `id` whose task takes `cpu` of a node's 1000. Its
+/// allocations that fail are replaced once, at once.
+fn registered(id: &str, kind: &str, cpu: i64) -> Write {
+    let mut job = job(id, kind, 0);
+    let group = &mut job.task_groups.as_mut().unwrap()[0];
+    group.reschedule_policy = Some(Box::new(ReschedulePolicy {
+        attempts: 1,
+        interval: 3_600_000_000_000,
+        ..ReschedulePolicy::default()
+    }));
+    let task = &mut group.tasks.as_mut().unwrap()[0];
+    task.resources.as_mut().unwrap().cpu = cpu;
+    Write::Register {
+        job: Box::new(job),
+        eval_id: Some(format!("eval-{id}")),
+        submission: Submission::Carried,
+    }
+}
+
+impl Leading {
+    /// The client of node `n` reports that the allocation of `job` has `status`.
+    async fn reports(&self, job: &str, status: &str) {
+        let state = self.state();
+        let alloc = state.allocs().find(|a| a.job_id == job).unwrap();
+        let update = ClientUpdate {
+            id: alloc.id.clone(),
+            client_status: status.into(),
+            ..ClientUpdate::default()
+        };
+        self.write(Write::ClientUpdates {
+            node_id: "n".into(),
+            updates: vec![update],
+            seed: "seed".into(),
+        })
+        .await;
+    }
+
+    /// The jobs with an allocation, one for each, sorted.
+    fn placed(&self) -> Vec<String> {
+        let state = self.state();
+        let mut jobs: Vec<_> = state.allocs().map(|a| a.job_id.clone()).collect();
+        jobs.sort();
+        jobs
+    }
+
+    /// Whether no evaluation is there to run.
+    async fn is_idle(&self) -> bool {
+        settle().await;
+        let next = self.handle.dequeue(&["service", "batch"], Duration::ZERO);
+        next.await.is_none()
+    }
+}
+
+// req: SCH-001 (an allocation that ends on its client, or is stopped, makes room
+// for a job that waits; of two that wait the one that finds none waits on, and its
+// evaluation frees no room itself, so that it does not run again and again)
+#[tokio::test]
+async fn a_waiting_job_takes_the_room_that_is_freed() {
+    let server = Leading::new(store(vec![node("n", "ready")], vec![], vec![]));
+    server.run();
+    for id in ["first", "second", "third"] {
+        server.write(registered(id, "service", 800)).await;
+        server.work(async || ()).await;
+    }
+    assert_eq!(server.placed(), ["first"], "no room for the others");
+    assert!(server.is_idle().await);
+
+    server.reports("first", "running").await;
+    assert!(server.is_idle().await, "it still has its room");
+    server.reports("first", "complete").await;
+    for _ in 0..2 {
+        server.work(async || ()).await;
+    }
+    // The first runs no more: nobody asked for its replacement.
+    let placed = server.placed();
+    assert_eq!(placed.len(), 2, "one of those that waited: {placed:?}");
+    let index = server.state().index();
+    assert!(server.is_idle().await, "the other one waits on");
+    assert_eq!(server.state().index(), index, "and writes nothing");
+
+    // A stop that no client reports frees room too.
+    let winner = placed.iter().find(|job| *job != "first").unwrap();
+    server
+        .write(Write::Deregister {
+            namespace: "default".into(),
+            job_id: winner.clone(),
+            purge: false,
+            eval_id: "stop".into(),
+        })
+        .await;
+    for _ in 0..2 {
+        server.work(async || ()).await;
+    }
+    assert_eq!(server.placed(), ["first", "second", "third"]);
+    assert!(server.is_idle().await);
+}
+
+// req: SCH-001 (as recorded: a batch allocation that fails and may be rescheduled
+// is evaluated with the write of the report, and replaced; its replacement is not)
+#[tokio::test]
+async fn a_failed_allocation_is_replaced() {
+    let server = Leading::new(store(vec![node("n", "ready")], vec![], vec![]));
+    server.run();
+    server.write(registered("job", "batch", 100)).await;
+    server.work(async || ()).await;
+    server.reports("job", "failed").await;
+    server.work(async || ()).await;
+    let state = server.state();
+    let new = state.allocs().find(|a| !a.previous_allocation.is_empty());
+    let new = new.unwrap();
+    let old = state.alloc(&new.previous_allocation).unwrap();
+    assert_eq!(old.client_status, "failed");
+    assert_eq!(state.allocs().count(), 2);
+    let update = ClientUpdate {
+        id: new.id.clone(),
+        client_status: "failed".into(),
+        ..ClientUpdate::default()
+    };
+    server
+        .write(Write::ClientUpdates {
+            node_id: "n".into(),
+            updates: vec![update],
+            seed: "another seed".into(),
+        })
+        .await;
+    assert!(server.is_idle().await);
+    assert_eq!(server.state().allocs().count(), 2);
 }
 
 /// Takes the lock `id` of the variable `l`, which lapses after 21 s.
