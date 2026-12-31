@@ -22,14 +22,14 @@
 | | Ends with | Needs |
 |---|---|---|
 | **M1** (this plan) | a Go client stays `ready` on a ronin server | - |
-| **M2** recordings | errors, failover, failed tasks, streams of logs/fs/exec, TLS, renewal of identities are recorded | can run beside M1 |
+| **M2** recordings (`2026-12-31-client-recordings.md`) | errors, failover, failed tasks, streams of logs/fs/exec, renewal of identities are recorded | - |
 | **M3** allocations run on Go clients | lifecycle suite; the 8 `compat-api` scenarios that wait for a client | M1; entries over 16 MiB split, `state.bin` and `/v1/node/:id/allocations` streamed |
 | **M4** logs, fs, exec through the servers | recorded HTTP and CLI against Go clients | M2; streams towards the peer that dialled, in kiyome-rpc |
 | **M5** ronin's client with `raw_exec` | the lifecycle suite against ronin and against Go servers | M3 |
 | **M6** crash and disconnect | the crash-restart suite | M5; privileged ci (OQ-08) |
 | **M7** `exec` driver | driver suite | OQ-05; libseccomp in the dev image |
 | **M8** `docker`, bridge network, host volumes | driver suite, port mapping | M6 |
-| **M9** exit | Go `api` suite at 70 %, mTLS, mixed suite each night | all |
+| **M9** exit | TLS recorded; Go `api` suite at 70 %, mTLS, mixed suite each night | all |
 
 ## Global Constraints
 
