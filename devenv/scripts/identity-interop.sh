@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# How the identity of a node is renewed, and how the identities of tasks are
-# signed, by a 2.0.7 server: a 2.0.7 client that reaches it only through a
-# recording proxy (spikes/codec-msgpack), and made-up nodes that call it. Runs
-# on the host: it starts containers, isolated by
-# spikes/codec-msgpack/capture/isolated.sh.
+# How the identity of a node is renewed, how the identities of tasks are signed,
+# and what a node is told about its allocations, by a 2.0.7 server: a 2.0.7
+# client that reaches it only through a recording proxy (spikes/codec-msgpack),
+# and made-up nodes that call it. Runs on the host: it starts containers,
+# isolated by spikes/codec-msgpack/capture/isolated.sh.
 #   route      the client is told to renew over HTTP; a made-up node asks for a
 #              new identity and goes on with the old one
 #   short-ttl  which `NodeIdentityTTL` of a node pool the HTTP API takes; the
@@ -15,10 +15,15 @@
 #   index      which `Index` the answers of `Alloc.SignIdentities` have, after
 #              each of some writes; a job whose shortest TTL is 120 s; and which
 #              tokens bring a node its allocations and a new identity
+#   cases      no client: made-up nodes ask for, wait for and update allocations
+#              of their own (`Alloc.GetAllocs`, `Alloc.SignIdentities`,
+#              `Node.UpdateAlloc`), and register with a wrong token
+#   away       the client's proxy is paused for 200 s, so that its identity with
+#              a TTL of 60 s runs out; it has two jobs, one with `disconnect`
 #   devenv/scripts/identity-interop.sh [<run>[-2]] ... | facts
-# Without a name it makes each run twice, in about 30 minutes; `-2` is the
+# Without a name it makes each run twice, in about 50 minutes; `-2` is the
 # second time. Raw output in target/identity-interop/<run>/, with tokens; an
-# older one is kept beside it. Once all ten are there it writes
+# older one is kept beside it. Once all fourteen are there it writes
 # fixtures/wire/rpc/nomad-2.0.7/identity.json; `facts` does only that.
 set -euo pipefail
 
@@ -151,6 +156,14 @@ run_short_ttl() {
   at watched
   wait_for "a heartbeat with it" beats 1 "$(marked watched)"
 }
+# keep_on <step>: makes its calls about every 4 s, until KEEP is killed.
+keep_on() {
+  while sleep 4; do
+    # One that was not sent has a line of its own, with which `facts` fails.
+    calls "$1" "$ON" && cat "$RAW/$1.jsonl" >>"$RAW/kept.jsonl" || echo '{"error":"not sent"}' >>"$RAW/kept.jsonl"
+  done &
+  KEEP=$!
+}
 # rotated <case> <flags...>: what the command says, the keys after it, what the
 # client does then, and the old identity of the made-up node.
 rotated() {
@@ -177,11 +190,7 @@ run_rotate() {
   made_up .
   know first first register
   # It beats all the time with its first identity.
-  while sleep 4; do
-    # One that was not sent has a line of its own, with which `facts` fails.
-    calls keep "$ON" && cat "$RAW/keep.jsonl" >>"$RAW/kept.jsonl" || echo '{"error":"not sent"}' >>"$RAW/kept.jsonl"
-  done &
-  KEEP=$!
+  keep_on keep
   rotated plain
   rotated now -now
   rotated full -now -full
@@ -260,6 +269,172 @@ second() {
 }
 changed() { holds "allocation/$(known a)" ".AllocModifyIndex > $(known known) and .Job.Priority == 60"; }
 
+# place <name> <node> [jq filter that changes the job]: a job of that name with
+# one allocation, which ON gets by it. A failure brings no other one.
+place() {
+  job_on "$2" ".Job.ID = \"$1\" | .Job.Name = \"$1\" | .Job.TaskGroups[0].ReschedulePolicy = {Attempts: 0, Unlimited: false} | ${3:-.}"
+  wait_for "an allocation of $1" placed "$1"
+}
+placed() {
+  local got
+  # shellcheck disable=SC2016 # jq expands these
+  got=$(api "job/$1/allocations" | caller jq -c --argjson on "$ON" --arg name "$1" '.[0].ID // empty | $on + {($name): .}')
+  [ -n "$got" ] && ON=$got
+}
+with_priority() { holds "allocation/$(known "$1")" ".Job.Priority == $2"; } # name in ON, priority
+# status <step> <name in ON, or unknown> <client status> ...: in one Node.UpdateAlloc.
+status() {
+  local step=$1 on
+  shift
+  # shellcheck disable=SC2016 # jq expands these
+  on=$(caller jq -nc --argjson on "$ON" '$on + {entries: [$ARGS.positional | range(0; length; 2) as $i | .[$i:$i + 2]]}' --args "$@")
+  calls "status.$step" "$on"
+}
+# indexes <stage>: the allocations as they are then; ON has the indexes of a, and the highest.
+indexes() {
+  local id
+  for id in $(api allocations | caller jq -r '.[].ID'); do
+    api "allocation/$id" | caller jq -c '{ID, CreateIndex, AllocModifyIndex, ModifyIndex}'
+  done >"$RAW/$1.allocations.jsonl"
+  # shellcheck disable=SC2016 # jq expands $on
+  ON=$(caller jq -sc --argjson on "$ON" '(.[] | select(.ID == $on.a)) as $a
+    | $on + {created: $a.CreateIndex, changed: $a.AllocModifyIndex, written: $a.ModifyIndex, highest: (map(.ModifyIndex) | max)}' "/out/$1.allocations.jsonl")
+}
+# shown <case> <time> <names in ON>: what the HTTP API has of these allocations and their jobs.
+shown() {
+  local step=$1.$2 name
+  shift 2
+  for name in "$@"; do
+    # shellcheck disable=SC2016 # jq expands $name and $step
+    { api "allocation/$(known "$name")"; api "job/$name"; api "job/$name/summary"; api "job/$name/evaluations"; } |
+      caller jq -sc --arg name "$name" --arg step "$step" '{step: $step, name: $name, allocation: (.[0] | {ClientStatus, ClientDescription, DesiredStatus, AllocModifyIndex, ModifyIndex}),
+        job: .[1].Status, summary: (.[2].Summary.g | with_entries(select(.value != 0))), evaluations: (.[3] | map("\(.TriggeredBy): \(.Status)") | sort)}' >>"$RAW/shown.jsonl"
+  done
+}
+# one_after <case> <client statuses...>: one after the other, of an allocation of its own.
+one_after() {
+  local name=$1 n=0 value
+  shift
+  place "$name" node-1
+  shown "$name" 0 "$name"
+  for value in "$@"; do
+    n=$((n + 1))
+    status "$name.$n" "$name" "$value"
+    shown "$name" "$n" "$name"
+  done
+}
+run_cases() {
+  local waiting extra name
+  up
+  extra=".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 3600}')"
+  calls nodes null
+  ON='{}'
+  know first nodes register
+  keep_on beats
+  wait_for "node-1 ready" node_is node-1 ready
+  wait_for "node-2 ready" node_is node-2 ready
+  for name in a c d; do place "$name" node-1 "$extra"; done
+  place b node-2
+  # Its three indexes differ, and another one was written last.
+  place a node-1 "$extra | .Job.Priority = 60"
+  wait_for "a changed in place" with_priority a 60
+  status set-up.1 a pending
+  status set-up.2 c pending
+  indexes quiet
+  LIMIT=20 calls quiet "$ON"
+
+  at waiting
+  LIMIT=90 calls waiting "$ON" &
+  waiting=$!
+  sleep 5
+  at "b, of another node"
+  calls status-b "$ON"
+  sleep 5
+  at "c, another one of the node"
+  status waiting.c c running
+  sleep 5
+  at "a, by its client"
+  status waiting.a a running
+  sleep 5
+  at "d, its job changed in place"
+  place d node-1 "$extra | .Job.Priority = 60"
+  wait_for "d changed in place" with_priority d 60
+  wait "$waiting"
+  indexes waiting
+  # So that no wait of the last stage seems to end with this one.
+  sleep 3
+
+  at creating
+  LIMIT=90 calls creating "$ON" &
+  waiting=$!
+  sleep 5
+  at "e, a new one of the node"
+  place e node-1
+  sleep 5
+  # Ends those that still wait.
+  at "a and d, by their client"
+  status creating.a a running d running
+  wait "$waiting"
+  indexes creating
+
+  one_after odd odd
+  one_after empty ''
+  one_after running-after-complete running complete running
+  one_after failed-after-complete running complete failed
+  one_after complete-after-failed running failed complete
+  one_after running-after-failed running failed running
+  one_after pending-after-running running pending
+  one_after same-twice running running
+  place with-unknown node-1
+  shown with-unknown 0 with-unknown
+  status with-unknown.1 unknown running with-unknown running
+  shown with-unknown 1 with-unknown
+  place with-odd node-1
+  place beside-odd node-1
+  shown with-odd 0 with-odd beside-odd
+  status with-odd.1 with-odd odd beside-odd running
+  shown with-odd 1 with-odd beside-odd
+  calls tokens "$ON"
+  kill "$KEEP" && KEEP=''
+}
+
+run_away() {
+  local extra
+  up
+  extra=".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 60}')"
+  pool 60
+  with_client -node-pool=ttl-60-s
+  ON='{}'
+  place plain client-1 "$extra | .Job.NodePool = \"ttl-60-s\""
+  place kept client-1 "$extra | .Job.NodePool = \"ttl-60-s\" | .Job.Type = \"service\"
+    | .Job.TaskGroups[0] |= (del(.ReschedulePolicy) | .Disconnect = {LostAfter: 3600000000000, Replace: false})"
+  wait_for "plain running" ran plain
+  wait_for "kept running" ran kept
+  wait_for "a renewal of each" signed 4 0
+  wait_for "a renewal of the node's" renewed 2 0
+  at gone
+  podman pause codec-proxy >/dev/null
+  wait_for "client-1 away" node_is client-1 disconnected
+  away disconnected
+  wait_for "200 s without the server" since gone 200
+  away before-back
+  at back
+  podman unpause codec-proxy >/dev/null
+  # Whatever the client does in this time is recorded.
+  wait_for "150 s with it" since back 150
+  away after
+}
+ran() { holds "job/$1/allocations" '.[0].ClientStatus == "running"'; }
+since() { [ $(($(caller date +%s%3N) - $(marked "$1"))) -ge $(($2 * 1000)) ]; } # mark, seconds
+# away <name>: the client's node and the allocations of its jobs, as the HTTP API has them.
+away() {
+  local name
+  # shellcheck disable=SC2016 # jq expands $name
+  { api "node/$CLIENT"; for name in plain kept; do api "job/$name/allocations"; done; } |
+    caller jq -sc --arg name "$1" '{name: $name, node: (.[0] | {Status, Events: (.Events | map(.Message))}),
+      plain: (.[1] | sort_by(.CreateIndex) | map({ClientStatus, DesiredStatus})), kept: (.[2] | sort_by(.CreateIndex) | map({ClientStatus, DesiredStatus}))}' >>"$RAW/away.jsonl"
+}
+
 one_run() { # name of the run
   new_raw "$1"
   local run=${1%-2} CLIENT ON=null
@@ -276,7 +451,7 @@ facts() {
     # The single calls of the made-up nodes, each with what was sent.
     for file in "$dir"/*.calls.jsonl; do
       step=$(basename "$file" .calls.jsonl)
-      [ "$step" != until ] && [ "$step" != keep ] || continue
+      [ "$step" != until ] && [ "$step" != keep ] && [ "$step" != beats ] || continue
       paste -d "\n" "$file" "$dir/$step.jsonl" | jq -c --arg step "$step" -n "inputs as \$sent | input + {sent: \$sent, step: \$step}"
     done >"$dir/made-up.jsonl"
     # The allocations at each state of the run `index`.
@@ -291,15 +466,21 @@ facts() {
         --slurpfile before "$dir/$name.node-before.json" --slurpfile after "$dir/$name.node-after.json" \
         "{name: \$name, text: \$text, code: \$code[0], keys: \$keys[0], before: \$before[0], after: \$after[0]}"
     done >"$dir/rotations.jsonl"
-    touch "$dir"/{http.jsonl,ages.jsonl,kept.jsonl}
+    # The allocations after each stage of the run `cases`.
+    for name in quiet waiting creating; do
+      [ -f "$dir/$name.allocations.jsonl" ] || continue
+      jq -sc --arg name "$name" "{(\$name): .}" "$dir/$name.allocations.jsonl"
+    done | jq -s add >"$dir/stages.json"
+    touch "$dir"/{http,ages,kept,shown,away}.jsonl
     [ -f "$dir/pools.json" ] || echo "[]" >"$dir/pools.json"
     jq -n --arg run "$run" --rawfile marks "$dir/marks.txt" --slurpfile calls "$dir/conns/calls.jsonl" --slurpfile on "$dir/on.json" \
       --slurpfile made_up "$dir/made-up.jsonl" --slurpfile rotations "$dir/rotations.jsonl" --slurpfile states "$dir/states.jsonl" --slurpfile http "$dir/http.jsonl" \
       --slurpfile ages "$dir/ages.jsonl" --slurpfile kept "$dir/kept.jsonl" --slurpfile pools "$dir/pools.json" \
+      --slurpfile shown "$dir/shown.jsonl" --slurpfile stages "$dir/stages.json" --slurpfile away "$dir/away.jsonl" \
       -f devenv/scripts/identity-interop.jq' facts "$1" "$2"
 }
 
 OUT=target/identity-interop
-RUNS=(route short-ttl rotate sign index)
+RUNS=(route short-ttl rotate sign index cases away)
 make_runs "$@"
 make_fixture identity.json "Nomad 2.0.7 server and client, ACLs off, no TLS; made-up nodes"

@@ -1,7 +1,7 @@
 # The calls that rpc-errors.sh makes in one step, for `xtask fixtures rpc-call`,
 # those of servers-interop.sh (`writes`, `reads-both`, `write`, `behind`), and
-# those of identity-interop.sh (`first` to `index`), where $on also has the
-# identities that node a got, `first` and `second`:
+# those of identity-interop.sh (`first` to `index`, and `status` to `tokens`),
+# where $on also has the identities that node a got, `first` and `second`:
 #   jq -nc --arg step nodes|beats|calls|after|reads|... --argjson on '{"a": <allocation of node a>, "index": <index>}' \
 #     -f rpc-errors-calls.jq
 # Each right call is followed by the same one with one thing wrong. All nodes,
@@ -39,6 +39,8 @@ def by($token): .body.AuthToken = $token | if .body.SecretID then .body.SecretID
 # Each identity that is asked for is one of the task `t`, unless the change says otherwise.
 def sign($name; $names; change): call($name; "Alloc.SignIdentities"; {Region: "global", AllowStale: true, AuthToken: $on.first,
   Identities: ($names | map({AllocID: $on.a, WorkloadIdentifier: "t", WorkloadType: 0, IdentityName: ., InterpolatedWorkloadIdentifier: ""}))} | change);
+# An identity with another signature.
+def altered: split(".") | .[2] |= .[:100] + "AAAAAAAA" + .[108:] | join(".");
 # Those that start together.
 def together: map(.name) as $all | .[] | .with = $all;
 def both(call): call, (call | .name += "-stale" | .body.AllowStale = true);
@@ -180,9 +182,48 @@ elif $step == "sign" then
   sign("sign-one-right-one-wrong"; ["extra", "other"]; .),
   sign("sign-none"; []; .),
   sign("sign-token-wrong"; ["extra"]; .AuthToken = wrong),
-  # The identity with another signature.
-  sign("sign-token-altered"; ["extra"]; .AuthToken |= (split(".") | .[2] |= .[:100] + "AAAAAAAA" + .[108:] | join("."))),
+  sign("sign-token-altered"; ["extra"]; .AuthToken |= altered),
   sign("sign-token-empty"; ["extra"]; .AuthToken = "")
+elif $step == "status" then
+  # $on.entries: pairs of a name in $on, or `unknown`, and a client status.
+  update("update"; .Alloc = [$on.entries[] | {ID: ($on[.[0]] // id(98)), NodeID: id(a), ClientStatus: .[1], ClientDescription: "sent with \(.[1])"}])
+elif $step == "status-b" then
+  # Node b, for its own allocation.
+  update("update-b"; .AuthToken = secret(b) | .Alloc = [{ID: $on.b, NodeID: id(b), ClientStatus: "running"}])
+elif $step == "quiet" then
+  # Nothing is written meanwhile. Of the allocation a $on has `created` <
+  # `changed` < `written`, its CreateIndex, AllocModifyIndex and ModifyIndex;
+  # `highest` is the ModifyIndex of c, the last one written.
+  def ids($all): .AllocIDs = $all;
+  def min($i): .MinQueryIndex = $i | .MaxQueryTime = 3000000000;
+  [fetch("fetch-min-created-less-1"; min($on.created - 1)),
+    fetch("fetch-min-created"; min($on.created)),
+    fetch("fetch-min-changed-less-1"; min($on.changed - 1)),
+    fetch("fetch-min-changed"; min($on.changed)),
+    fetch("fetch-min-written-less-1"; min($on.written - 1)),
+    fetch("fetch-min-written"; min($on.written)),
+    fetch("fetch-min-highest"; min($on.highest)),
+    fetch("fetch-min-highest-time-0"; .MinQueryIndex = $on.highest),
+    fetch("fetch-known-and-unknown"; ids([$on.a, id(98)])),
+    fetch("fetch-unknown-and-known"; ids([id(98), $on.a])),
+    fetch("fetch-known-and-unknown-min-written-less-1"; ids([$on.a, id(98)]) | min($on.written - 1)),
+    fetch("fetch-known-and-unknown-min-written"; ids([$on.a, id(98)]) | min($on.written)),
+    fetch("fetch-unknown-min-written"; ids([id(98)]) | min($on.written)),
+    sign("sign-min-highest-time-0"; ["extra"]; .MinQueryIndex = $on.highest),
+    sign("sign-unknown-min-highest-time-0"; ["extra"]; .Identities[0].AllocID = id(98) | .MinQueryIndex = $on.highest)
+  ] | together
+elif $step == "waiting" or $step == "creating" then
+  # Longer than the writes take that the script makes meanwhile.
+  def min: .MinQueryIndex = $on.highest | .MaxQueryTime = 60000000000;
+  [fetch("fetch-own"; min),
+    fetch("fetch-own-and-unknown"; min | .AllocIDs += [id(98)]),
+    fetch("fetch-unknown"; min | .AllocIDs = [id(98)]),
+    fetch("fetch-changed-later"; min | .AllocIDs = [$on.d]),
+    sign("sign-own"; ["extra"]; min),
+    sign("sign-unknown"; ["extra"]; min | .Identities[0].AllocID = id(98))] | together
+elif $step == "tokens" then
+  register("register-token-wrong"; a; .Node.Status = "ready" | .AuthToken = wrong),
+  register("register-token-altered"; a; .Node.Status = "ready" | .AuthToken = ($on.first | altered))
 else
   [
     waits("wait-0"; .MaxQueryTime = 0),

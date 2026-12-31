@@ -80,6 +80,29 @@ def client_signings($ttl): signings as $s | ([$rpcs[] | select(.method == "Alloc
     # Of the time between two questions; another number of times each pass.
     gaps: ($s | map(.ms) | . as $ms | [range(1; length) | ($ms[.] - $ms[. - 1]) / 1000] | if all(.[]; . >= $ttl / 2 and . <= $ttl / 2 + $ttl / 20 + 2)
       then "from half of the shortest TTL to a tenth of that and 2 s more" else {smallest: min, largest: max} end)};
+# The run `cases`: an allocation by its name in $on, and an index by all that it
+# is the same as in the allocations of $stage. Each is written once at most in a
+# stage, so its ModifyIndex names the write.
+def alloc: . as $id | [$on | to_entries[] | select(.value == $id) | .key][0] // "unknown";
+def index_of($stage): . as $i | [$stage[] | (.ID | alloc) as $name | del(.ID) | to_entries | map(select(.value == $i) | .key)
+    | select(. != []) | "\(join(", ")) of \($name)"] | if . == [] then "another" else . end;
+# The calls of a stage, with the allocations as they were $before it.
+def stage($name; $before): $stages[0][$name] as $after | $stages[0][$before] as $before | ($at[$name]) as $from
+  | [$made_up[] | select(.step == $name)] | map(.sent.body as $b | (.ms + ($from // 0)) as $end | {key: .name, value: ({
+      asked: ($b.AllocIDs // ($b.Identities | map(.AllocID)) | map(alloc)),
+      MinQueryIndex: ($b.MinQueryIndex | if . == null then "none" else . as $min | index_of($before)
+        | if . == "another" then $min + 1 | index_of($before) | if . == "another" then . else map("\(.), less 1") end else . end end),
+      MaxQueryTime_s: (($b.MaxQueryTime // 0) / 1e9),
+      when: (if .error then .error elif .ms < 1000 then "at once" elif .ms >= $b.MaxQueryTime / 1e6 then "after MaxQueryTime and up to a sixteenth more"
+        # A mark is made shortly before its write.
+        else "with the write to \($at | to_entries | map(select(.value < $end + 2000)) | max_by(.value).key)" end)}
+      + (if .error then {} else .answer | {Index: (.Index | index_of($after))}
+          + (if has("Allocs") then {Allocs: (.Allocs | if . then map(.ID | alloc) else . end)}
+            else {signed: (.SignedIdentities // [] | length), Rejections: (.Rejections | if . then map(.Reason) else . end)} end) end))}) | from_entries;
+# The run `away`: the token of a call as it was when it was sent, and its answer.
+def token_then: .body.AuthToken as $t | if $t | token | test("^(identity|another)") then (if (.body.AuthToken | claims.exp) < .ms / 1000 then "an identity that ran out" else "an identity in its time" end)
+  else $t | token end;
+def result: if .answered == null then "no answer" elif .error != "" then (.error | uuids) elif .answer.SignedIdentity? then "a new identity" else "taken" end;
 def made_up(f): [$made_up[] | select(f)] | map({key: .name, value: one}) | from_entries;
 {($run): (
   if $run == "route" then {
@@ -139,6 +162,33 @@ def made_up(f): [$made_up[] | select(f)] | map({key: .name, value: one}) | from_
             Index: ($names + (if $min then [{key: "MinQueryIndex", value: $min}] else [] end) | map(select(.value == $index) | .key)),
             when: (if .ms < 1000 then "at once" elif .ms >= 3000 and .ms < 3500 then "after MaxQueryTime" else "\(.ms) ms" end),
             signed: (.answer.SignedIdentities // [] | length), rejected: (.answer.Rejections // [] | map(.Reason))} end)}) | from_entries)}) | from_entries)
+  } elif $run == "cases" then (if any($kept[]; .error) then error("a heartbeat failed") else . end
+    | ([$made_up[] | select(.step | startswith("status."))] | INDEX(.step | sub("^status\\."; ""))) as $updates | {
+    # In `quiet` nothing was written; `when` names the writes of the others.
+    quiet: stage("quiet"; "quiet"),
+    waiting: stage("waiting"; "quiet"),
+    creating: stage("creating"; "waiting"),
+    # What the HTTP API shows of an allocation and its job, at first and after each update.
+    updates: ($shown | group_by(.name) | map({key: .[0].name, value: (. as $all | to_entries | map(.key as $k | .value | $updates[.step] as $u | {
+        sent: (if $u then $u.sent.body.Alloc | map("\(.ID | alloc): \(.ClientStatus)") else null end),
+        answer: (if $u == null then null elif $u.error then $u.error elif $u.answer.Index == .allocation.ModifyIndex then "Index is the ModifyIndex of the allocation" else "another Index" end),
+        ModifyIndex: (if $k == 0 then "the first" elif .allocation.ModifyIndex > $all[$k - 1].allocation.ModifyIndex then "higher" else "the same" end),
+        AllocModifyIndex: (if .allocation.AllocModifyIndex == $all[0].allocation.AllocModifyIndex then "the first" else "another" end)}
+        + (.allocation | {ClientStatus, ClientDescription, DesiredStatus}) + {job, summary, evaluations}))}) | from_entries),
+    registrations: ([$made_up[] | select(.step == "tokens")] | map({key: .name, value: (.error // "taken")}) | from_entries)})
+  elif $run == "away" then ($rpcs | map(select(.ms > $at.back) | . + {done: (.answered // infinite)})) as $after
+    | ($after | map(select(.method == "Node.Register"))[0]) as $registration | {
+    # At each look: the node, and the allocations of its jobs, the oldest first.
+    looks: ($away | map({key: .name, value: (del(.name) | .node.Events |= unique)}) | from_entries),
+    registrations: ($after | map(select(.method == "Node.Register") | "\(token_then) -> \(result)")),
+    # Its calls until it registered, and after, without their order.
+    before_the_registration: ($after | map(select(.ms < $registration.ms) | "\(.method), \(token_then) -> \(result)") | unique),
+    after_the_registration: ($after | map(select(.ms > $registration.ms) | "\(.method), \(token_then) -> \(result)") | unique),
+    updates: ($after | map(select(.method == "Node.UpdateAlloc") | "\(.body.Alloc | map("\(.ID | alloc | if . == "unknown" then "another" else . end): \(.ClientStatus)") | sort | join(", ")) -> \(result)")),
+    # For the job `kept`, from the pause on: one line for each run of the same.
+    signings_of_kept: ($after | map(select(.method == "Alloc.SignIdentities" and .answered and .body.Identities[0].AllocID == $on.kept)) | {
+      answers: (map(result) | changes),
+      seconds_from_the_refusal_to_the_next: (map(select(.error != ""))[-1] as $last | map(select(.ms > $last.ms))[0].ms - $last.ms | . / 1000 | round)})
   } else {
     client: ({
       request: (signings[0].body | del(.Identities) | .AuthToken |= token | .MinQueryIndex = "<index>"),
