@@ -115,7 +115,8 @@ pub fn invalid_type(kind: &str) -> Problem {
 /// items, the priority. The total count comes after it
 /// ([`crate::limits::check_count`]). Empty when nothing is wrong.
 ///
-/// Provisional: the ID before missing groups before the type.
+/// Provisional: the ID before missing groups before the type, and that two
+/// groups without a name count as groups of one name.
 #[must_use]
 pub fn validate(job: &Job) -> Vec<Problem> {
     let groups = job.task_groups.as_deref().unwrap_or_default();

@@ -147,7 +147,18 @@ Recorded 2026-12-14. Routes and bodies: https://developer.hashicorp.com/nomad/ap
 Recorded 2026-12-14 with the reference's client. Routes and bodies: https://developer.hashicorp.com/nomad/api-docs/nodes.
 
 - Drain answers `{EvalCreateIndex, EvalIDs, Index, NodeModifyIndex}`. Setting a drain makes the node `ineligible`, sets `DrainStrategy` and `LastDrain` (`AccessorID: "token:acls-disabled"`, `Status: "draining"`), appends `Node drain strategy set`, and writes no evaluation. The drainer marks allocations `Migrate` ("alloc is being migrated"); on completion `LastDrain.Status` is `complete`, the node stays `ineligible`, and `Node drain complete` is appended (`deadline_reached: "true"` when the deadline ended it).
-- `MarkEligible: true` makes the node `eligible` (also after a completed drain, `LastDrain` unchanged); `EvalIDs` names the `node-update` evaluations it makes (`null` if none) and `EvalCreateIndex` is the index plus one. They are for each `service` and `batch` job with a non-terminal allocation on the node and for each `system` job that could run there, but for no `sysbatch` job; the eligibility route makes the same ones when the node was `ineligible`, with a `NodeModifyIndex` of 0 in its answer (`node_eligibility.toml`). ronin still differs in both (`rpc.md` §4). `{}` on a node not draining writes and changes nothing.
+- `MarkEligible: true` makes the node `eligible` (also after a completed drain, `LastDrain` unchanged); `EvalIDs` names the `node-update` evaluations it makes. They are for each `service` and `batch` job with a non-terminal allocation on the node and for each `system` job that is not stopped and whose datacenters take the node, but for no `sysbatch` job. The eligibility route makes the same ones when the node was `ineligible` (`node_eligibility.toml`). ronin still differs in both (`rpc.md` §4). `{}` on a node not draining writes and changes nothing.
+- **The answers when a node is made eligible.** `NodeModifyIndex` equals `Index` from the drain call and is 0 from the route.
+  - With evaluations `EvalCreateIndex` is theirs, from a write after the node's: `Index` plus one where it was seen.
+  - Without one `EvalIDs` is `null`, and the other fields depend on the case:
+
+  | Case | `Index` | `EvalCreateIndex` | Recorded |
+  |---|---|---|---|
+  | Drain call, the node was eligible already | a new index | 0 | `node_eligibility` `mark-already` |
+  | Route, the node was eligible already | 0 | 0 | `node_eligibility` `eligible-already` |
+  | Route, the node was `ineligible`, no job in the state | a new index | 0 | `nodes` `eligible`, `cli-nodes` `eligibility-enable` |
+  | Drain call, the node was `ineligible`, no job in the state | a new index | 0 | `cli-nodes` `drain-disable` |
+  | Drain call, the node was `ineligible`, one `service` job whose allocation there had ended | a new index | a later index than `Index` | `node_drain` `mark-eligible` |
 - Purge answers a node update response with `EvalIDs` and `EvalCreateIndex` the index plus one; the node is then 404 `node not found`.
 - A node's `SecretID` is empty in every answer, as recorded, and in the events. A `filter` on a list of nodes reads it as empty too (provisional): it could else be asked for it a few characters at a time.
 - A node ID that is not 36 characters is 500 `node lookup failed: index error: UUID must be 36 characters` on drain, purge and eligibility; an unknown full ID is 500 `node not found` on drain and purge.
@@ -443,7 +454,7 @@ Recorded 2026-12-20 (plan H23, Task 112, Q143–Q146), against a 2.0.7 server wi
   - Within a task, `Missing task driver` comes before `ShutdownDelay must be a positive value` (`no-driver-delay`).
   - Within a group, the group's own errors come before its tasks' items (`Task group count can't be negative`, then `Task tk validation failed: …`: `count-and-task`), and tasks come in declaration order, not name order (`tz` before `ta`: `two-bad-tasks`).
   - Groups come in job order (`a`, then `b`: `two-groups`), and the group items come before the priority (`Task group grp validation failed: …`, then `job priority must be between [1, 100]`: `priority-count`).
-  - A job's items come in this order (`job-limits` `order-*`, 2026-12-26): `Missing job ID` or the type, a group's `ShutdownDelay`, the count of a `system` group, the group items, the priority, the total count. Over several groups, each one in turn gives its repeated name, its `ShutdownDelay` and its `system` count, and only then come the group items of all (`group_names` `order-*`). Not recorded, so ronin's order is provisional: the ID before `Missing job task groups` before the type.
+  - A job's items come in this order (`job-limits` `order-*`, 2026-12-26): `Missing job ID` or the type, a group's `ShutdownDelay`, the count of a `system` group, the group items, the priority, the total count. Over several groups, each one in turn gives its repeated name, its `ShutdownDelay` and its `system` count, and only then come the group items of all (`group_names` `order-*`). Not recorded, so ronin's order is provisional: the ID before `Missing job task groups` before the type. Not recorded either: two groups without a name, which ronin refuses with `Job task group 2 redefines '' from group 1`.
 - **Texts.**
   - A group `Count` of -1: `Task group count can't be negative`, a group item (`count-negative`).
   - Two tasks named `tk`: `Task 2 redefines 'tk' from task 1`, a group item (`duplicate-task`).
