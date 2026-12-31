@@ -10,7 +10,8 @@
 //! Go's multierror frame (recorded in `validation.toml`, plan Q143): a
 //! task without a driver or with a negative `ShutdownDelay`; a group with
 //! a negative count or two tasks of one name; a job priority outside
-//! [1, 100], and a group's negative `ShutdownDelay`, at job level.
+//! [1, 100], two groups of one name (`group_names.toml`), and a group's
+//! negative `ShutdownDelay`, at job level.
 //!
 //! Warnings do not reject a job. Recorded: a task with services and no
 //! `ShutdownDelay` (`search` step `runner`). Observed on the 2.0.7
@@ -20,6 +21,7 @@
 //! silences the group's item, and the order across several groups.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use ronin_structs::go::quote;
 use ronin_structs::{Job, Task, TaskGroup};
@@ -108,12 +110,12 @@ pub fn invalid_type(kind: &str) -> Problem {
 }
 
 /// What is wrong with the canonicalized `job`, in the recorded order
-/// (`job-limits` `order-*`): the ID, the type, the groups' delays, the
-/// `system` counts, the groups' items, the priority. The total count comes
-/// after it ([`crate::limits::check_count`]). Empty when nothing is wrong.
+/// (`job-limits` and `group_names`, `order-*`): the ID, the type, for each
+/// group its repeated name, its delay and its `system` count, then the groups'
+/// items, the priority. The total count comes after it
+/// ([`crate::limits::check_count`]). Empty when nothing is wrong.
 ///
-/// Provisional: the ID before missing groups before the type, and, over several
-/// groups, each kind of item for all of them before the next kind.
+/// Provisional: the ID before missing groups before the type.
 #[must_use]
 pub fn validate(job: &Job) -> Vec<Problem> {
     let groups = job.task_groups.as_deref().unwrap_or_default();
@@ -128,14 +130,20 @@ pub fn validate(job: &Job) -> Vec<Problem> {
     if !TYPES.contains(&job.r#type.as_str()) {
         problems.push(invalid_type(&job.r#type));
     }
-    // Not nested under the group (recorded `group-delay`).
-    for group in groups {
+    // Not nested under the group, and one group after the other (recorded
+    // `group-delay`, `group_names` `order-*`).
+    let mut first = HashMap::new();
+    for (n, group) in (1..).zip(groups) {
+        let TaskGroup { name, count, .. } = group;
+        if let Some(m) = first_of_name(&mut first, name, n) {
+            problems.push(Problem::Text(format!(
+                "Job task group {n} redefines '{name}' from group {m}"
+            )));
+        }
         if group.shutdown_delay.is_some_and(|d| d < 0) {
             problems.push(text(NEGATIVE_SHUTDOWN_DELAY));
         }
-    }
-    if job.r#type == "system" {
-        for TaskGroup { name, count, .. } in groups.iter().filter(|g| g.count > 1) {
+        if job.r#type == "system" && *count > 1 {
             problems.push(Problem::Text(format!(
                 "Job task group {name} has count {count}. Count cannot exceed 1 with system \
                  scheduler"
@@ -147,6 +155,22 @@ pub fn validate(job: &Job) -> Vec<Problem> {
         problems.push(text("job priority must be between [1, 100]"));
     }
     problems
+}
+
+/// The number of the first item named `name`, if `first` has one; otherwise
+/// item `n` is the first.
+fn first_of_name<'a>(
+    first: &mut HashMap<&'a str, usize>,
+    name: &'a str,
+    n: usize,
+) -> Option<usize> {
+    match first.entry(name) {
+        Entry::Occupied(e) => Some(*e.get()),
+        Entry::Vacant(e) => {
+            e.insert(n);
+            None
+        }
+    }
 }
 
 /// The group's item, if anything in it is wrong: its own problems (count,
@@ -162,15 +186,13 @@ fn group_item(group: &TaskGroup) -> Option<Problem> {
     }
     // Numbered from 1, each repeat naming the first of its name (recorded
     // `duplicate-task`: `Task 2 redefines 'tk' from task 1`).
-    let mut first: HashMap<&str, usize> = HashMap::new();
+    let mut first = HashMap::new();
     for (n, task) in (1..).zip(tasks) {
-        if let Some(m) = first.get(task.name.as_str()) {
+        if let Some(m) = first_of_name(&mut first, &task.name, n) {
             problems.push(Problem::Text(format!(
                 "Task {n} redefines '{}' from task {m}",
                 task.name
             )));
-        } else {
-            first.insert(&task.name, n);
         }
     }
     problems.extend(tasks.iter().filter_map(task_item));

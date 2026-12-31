@@ -1,0 +1,633 @@
+{
+  "scenario": "group_names",
+  "steps": [
+    {
+      "name": "two-validate",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "two",
+            "Name": "two",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "grp",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Job task group 2 redefines 'grp' from group 1\n\n",
+          "ValidationErrors": [
+            "Job task group 2 redefines 'grp' from group 1"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "two-plan",
+      "request": {
+        "body": {
+          "Diff": true,
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "two",
+            "Name": "two",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "grp",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/job/two/plan"
+      },
+      "response": {
+        "body": {
+          "raw": "1 error occurred:\n\t* Job task group 2 redefines 'grp' from group 1\n\n"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 500
+      }
+    },
+    {
+      "name": "two-register",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "two",
+            "Name": "two",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "grp",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "raw": "1 error occurred:\n\t* Job task group 2 redefines 'grp' from group 1\n\n"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 500
+      }
+    },
+    {
+      "name": "order-validate",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "order",
+            "Name": "order",
+            "Priority": 1000,
+            "TaskGroups": [
+              {
+                "Count": 2,
+                "Name": "a",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "b",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 2,
+                "Name": "a",
+                "ShutdownDelay": -1,
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "b",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "a",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "8 errors occurred:\n\t* Job task group a has count 2. Count cannot exceed 1 with system scheduler\n\t* Job task group 3 redefines 'a' from group 1\n\t* ShutdownDelay must be a positive value\n\t* Job task group a has count 2. Count cannot exceed 1 with system scheduler\n\t* Job task group 4 redefines 'b' from group 2\n\t* Job task group 5 redefines 'a' from group 1\n\t* Task group b validation failed: 1 error occurred:\n\t* Task tk validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n\n\t* job priority must be between [1, 100]\n\n",
+          "ValidationErrors": [
+            "Job task group a has count 2. Count cannot exceed 1 with system scheduler",
+            "Job task group 3 redefines 'a' from group 1",
+            "ShutdownDelay must be a positive value",
+            "Job task group a has count 2. Count cannot exceed 1 with system scheduler",
+            "Job task group 4 redefines 'b' from group 2",
+            "Job task group 5 redefines 'a' from group 1",
+            "Task group b validation failed: 1 error occurred:\n\t* Task tk validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n",
+            "job priority must be between [1, 100]"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "order-plan",
+      "request": {
+        "body": {
+          "Diff": true,
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "order",
+            "Name": "order",
+            "Priority": 1000,
+            "TaskGroups": [
+              {
+                "Count": 2,
+                "Name": "a",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "b",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 2,
+                "Name": "a",
+                "ShutdownDelay": -1,
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "b",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "a",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/job/order/plan"
+      },
+      "response": {
+        "body": {
+          "raw": "8 errors occurred:\n\t* Job task group a has count 2. Count cannot exceed 1 with system scheduler\n\t* Job task group 3 redefines 'a' from group 1\n\t* ShutdownDelay must be a positive value\n\t* Job task group a has count 2. Count cannot exceed 1 with system scheduler\n\t* Job task group 4 redefines 'b' from group 2\n\t* Job task group 5 redefines 'a' from group 1\n\t* Task group b validation failed: 1 error occurred:\n\t* Task tk validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n\n\t* job priority must be between [1, 100]\n\n"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 500
+      }
+    },
+    {
+      "name": "order-register",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "order",
+            "Name": "order",
+            "Priority": 1000,
+            "TaskGroups": [
+              {
+                "Count": 2,
+                "Name": "a",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "b",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 2,
+                "Name": "a",
+                "ShutdownDelay": -1,
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "b",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              },
+              {
+                "Count": 1,
+                "Name": "a",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "raw": "8 errors occurred:\n\t* Job task group a has count 2. Count cannot exceed 1 with system scheduler\n\t* Job task group 3 redefines 'a' from group 1\n\t* ShutdownDelay must be a positive value\n\t* Job task group a has count 2. Count cannot exceed 1 with system scheduler\n\t* Job task group 4 redefines 'b' from group 2\n\t* Job task group 5 redefines 'a' from group 1\n\t* Task group b validation failed: 1 error occurred:\n\t* Task tk validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n\n\t* job priority must be between [1, 100]\n\n"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 500
+      }
+    },
+    {
+      "name": "nothing-registered",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-index": "0",
+          "x-nomad-knownleader": "true",
+          "x-nomad-lastcontact": "0"
+        },
+        "status": 200
+      }
+    }
+  ]
+}

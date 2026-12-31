@@ -984,6 +984,6 @@ mod validation {
         for scenario in &scenarios {
             seen += refused_as_recorded(scenario).await;
         }
-        assert_eq!(seen, 24);
+        assert_eq!(seen, 28);
     }
 }

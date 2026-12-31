@@ -1,5 +1,5 @@
 //! Job validation (JS-004; recorded scenarios `jobs.toml`, step
-//! `register-invalid`, and `validation.toml`).
+//! `register-invalid`, `validation.toml` and `group_names.toml`).
 
 #![allow(
     clippy::unwrap_used,
@@ -26,10 +26,10 @@ fn refusal(raw: &Value) -> String {
     multierror(&validate(&canonicalize(raw, "global").unwrap()))
 }
 
-/// The recording of the `validation` scenario.
-fn recording() -> Value {
+/// The recording of the scenario `name`.
+fn recording(name: &str) -> Value {
     let path = format!(
-        "{}/../../fixtures/api/recorded/validation.json",
+        "{}/../../fixtures/api/recorded/{name}.json",
         env!("CARGO_MANIFEST_DIR")
     );
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
@@ -206,7 +206,7 @@ fn warnings_follow_the_tasks() {
 // plan Q143)
 #[test]
 fn validation_errors_nest() {
-    let recording = recording();
+    let recording = recording("validation");
     let mut seen = 0;
     for step in recording["steps"].as_array().unwrap() {
         let Some(want) = step["response"]["body"]["raw"].as_str() else {
@@ -249,9 +249,26 @@ fn every_level_nests_in_order() {
     );
 }
 
-// req: JS-004 (every item of a job over two groups: all delays, then all
-// `system` counts, then the group items; recorded for one group each,
-// `job-limits` `order-system-validate`; the order over both is provisional)
+// req: JS-004 (two task groups of one name, byte for byte as recorded at
+// plan and register, `group_names`: `two`, and `order`, where the groups
+// have every other kind of item too)
+#[test]
+fn a_group_of_a_name_already_taken_is_refused() {
+    let recording = recording("group_names");
+    let mut seen = 0;
+    for step in recording["steps"].as_array().unwrap() {
+        let Some(want) = step["response"]["body"]["raw"].as_str() else {
+            continue;
+        };
+        let name = step["name"].as_str().unwrap();
+        assert_eq!(refusal(&step["request"]["body"]["Job"]), want, "{name}");
+        seen += 1;
+    }
+    assert_eq!(seen, 4);
+}
+
+// req: JS-004 (every item of a job over two groups: each group's delay and
+// `system` count, then the group items; recorded `group_names` `order-*`)
 #[test]
 fn delays_and_system_counts_come_before_the_group_items() {
     let group = |name: &str| json!({"Name": name, "Count": 2, "ShutdownDelay": -1, "Tasks": [{"Name": "t"}]});
@@ -262,7 +279,7 @@ fn delays_and_system_counts_come_before_the_group_items() {
         |g| format!("Job task group {g} has count 2. Count cannot exceed 1 with system scheduler");
     let got = problems(&raw);
     assert_eq!(got.len(), 7);
-    assert_eq!(got[..4], [delay, delay, &count("a"), &count("b")]);
+    assert_eq!(got[..4], [delay, &count("a"), delay, &count("b")]);
     assert!(got[4].starts_with("Task group a validation failed"));
     assert!(got[5].starts_with("Task group b validation failed"));
     assert_eq!(got[6], "job priority must be between [1, 100]");

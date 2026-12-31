@@ -1,0 +1,66 @@
+# Two task groups of one name in a job, at validate, plan and register.
+# Routes: https://developer.hashicorp.com/nomad/api-docs/jobs and
+# https://developer.hashicorp.com/nomad/api-docs/validate.
+# Recorded against a server without -dev (`reference-server`), client-free:
+# every job is refused, so nothing is placed or written.
+name = "group_names"
+description = "two task groups of one name: status and text at validate, plan and register, and the order among a job's items"
+profile = "reference-server"
+
+[normalize]
+headers = ["content-type", "x-nomad-index", "x-nomad-knownleader", "x-nomad-lastcontact"]
+index_keys = ["x-nomad-index", "Index", "CreateIndex", "ModifyIndex", "JobModifyIndex"]
+time_keys = ["SubmitTime"]
+addresses = true
+
+[[step]]
+name = "two-validate"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job": {"ID": "two", "Name": "two", "Type": "service", "Datacenters": ["*"], "TaskGroups": [{"Name": "grp", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "grp", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "two-plan"
+method = "PUT"
+path = "/v1/job/two/plan"
+body = '{"Job": {"ID": "two", "Name": "two", "Type": "service", "Datacenters": ["*"], "TaskGroups": [{"Name": "grp", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "grp", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}, "Diff": true}'
+expect_status = 500
+raw = true
+
+[[step]]
+name = "two-register"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "two", "Name": "two", "Type": "service", "Datacenters": ["*"], "TaskGroups": [{"Name": "grp", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "grp", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 500
+raw = true
+
+# Repeats of two names, beside every other kind of item.
+[[step]]
+name = "order-validate"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job": {"ID": "order", "Name": "order", "Type": "system", "Datacenters": ["*"], "TaskGroups": [{"Name": "a", "Count": 2, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "b", "Count": 1, "Tasks": [{"Name": "tk", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "a", "Count": 2, "ShutdownDelay": -1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "b", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "a", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}], "Priority": 1000}}'
+expect_status = 200
+
+[[step]]
+name = "order-plan"
+method = "PUT"
+path = "/v1/job/order/plan"
+body = '{"Job": {"ID": "order", "Name": "order", "Type": "system", "Datacenters": ["*"], "TaskGroups": [{"Name": "a", "Count": 2, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "b", "Count": 1, "Tasks": [{"Name": "tk", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "a", "Count": 2, "ShutdownDelay": -1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "b", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "a", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}], "Priority": 1000}, "Diff": true}'
+expect_status = 500
+raw = true
+
+[[step]]
+name = "order-register"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "order", "Name": "order", "Type": "system", "Datacenters": ["*"], "TaskGroups": [{"Name": "a", "Count": 2, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "b", "Count": 1, "Tasks": [{"Name": "tk", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "a", "Count": 2, "ShutdownDelay": -1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "b", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}, {"Name": "a", "Count": 1, "Tasks": [{"Name": "tk", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}], "Priority": 1000}}'
+expect_status = 500
+raw = true
+
+[[step]]
+name = "nothing-registered"
+path = "/v1/jobs"
+expect_status = 200
