@@ -94,6 +94,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use kiyome_core::{Clock, IdGen};
+use ronin_scheduler::alloc::is_live;
 use ronin_state::State;
 use ronin_structs::go::GoTime;
 use ronin_structs::{Allocation, Deployment, DeploymentState, Evaluation, Job};
@@ -228,14 +229,14 @@ impl Group<'_> {
     fn healthy(&self) -> usize {
         self.allocs
             .iter()
-            .filter(|a| live(a) && health(a) == Some(true))
+            .filter(|a| is_live(a) && health(a) == Some(true))
             .count()
     }
 
     fn healthy_canaries(&self) -> usize {
         self.allocs
             .iter()
-            .filter(|a| live(a) && canary(a) && health(a) == Some(true))
+            .filter(|a| is_live(a) && canary(a) && health(a) == Some(true))
             .count()
     }
 
@@ -294,13 +295,6 @@ impl Group<'_> {
             Some(by.max(nanos(go_nanos(set))))
         }
     }
-}
-
-const CLIENT_TERMINAL: [&str; 3] = ["complete", "failed", "lost"];
-
-/// Desired to run and not stopped on its client.
-fn live(alloc: &Allocation) -> bool {
-    alloc.desired_status == "run" && !CLIENT_TERMINAL.contains(&alloc.client_status.as_str())
 }
 
 fn health(alloc: &Allocation) -> Option<bool> {

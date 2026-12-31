@@ -2,7 +2,11 @@
 
 use ronin_structs::Allocation;
 
-/// Client statuses after which an allocation runs no more.
+/// Client statuses of an allocation that has ended: it runs no more, holds no
+/// room, and no plan writes another one over them. `complete` and `failed` are
+/// what its client said, and stay. `lost` is what a server said of a node that is
+/// away: the client may be back and say otherwise. `unknown` is no end: the
+/// allocation may still run.
 pub const CLIENT_TERMINAL: [&str; 3] = ["complete", "failed", "lost"];
 
 /// Desired to run and not stopped on its client: it holds resources.

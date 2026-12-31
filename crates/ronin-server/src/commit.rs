@@ -12,6 +12,10 @@
 //! also gets `CreateIndex`. An allocation's `AllocModifyIndex` is set on
 //! creation and whenever its desired status, description or transition
 //! changes; client updates leave it.
+//!
+//! An allocation that ended on its client stays so: nothing writes another
+//! client status over `complete` or `failed`, and only its client one over
+//! `lost`.
 
 use std::sync::Arc;
 
@@ -20,13 +24,16 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use kiyome_core::IdGen;
 use ronin_jobspec::validate::multierror_texts;
+use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
 use ronin_scheduler::diff::same_job;
-use ronin_state::{State, Txn};
+use ronin_scheduler::reschedule::{Policy, Reschedule, decide};
+use ronin_state::{State, Table, Txn};
 use ronin_structs::go::{Bytes, GoTime};
 use ronin_structs::secret::Secret;
 use ronin_structs::{
-    AllocDeploymentStatus, Allocation, Deployment, DrainMetadata, DrainSpec, DrainStrategy,
-    Evaluation, Job, JobSubmission, Namespace, Node, NodeEvent, NodePool, SchedulerConfiguration,
+    AllocDeploymentStatus, AllocNetworkStatus, Allocation, Deployment, DrainMetadata, DrainSpec,
+    DrainStrategy, Evaluation, Job, JobSubmission, Namespace, Node, NodeEvent, NodePool,
+    SchedulerConfiguration, TaskState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +45,7 @@ use crate::drainer::DrainWrites;
 use crate::eval_writes::EvalWrites;
 use crate::eval_writes::{
     TRIGGER_ALLOC_STOP, TRIGGER_JOB_DEREGISTER, TRIGGER_JOB_REGISTER, TRIGGER_JOB_SCALING,
-    TRIGGER_PERIODIC_JOB,
+    TRIGGER_PERIODIC_JOB, TRIGGER_RESCHEDULE_LATER,
 };
 use crate::gc::{GcPlan, eval_terminal};
 use crate::heartbeat::{Expired, MissedHeartbeat, missed_heartbeat};
@@ -47,6 +54,7 @@ use crate::namespaces;
 use crate::node_pools;
 use crate::nodes;
 use crate::periodic::Launch;
+use crate::plan_request::{CLIENT_LOST, CLIENT_UNKNOWN, DESIRED_RUN};
 use crate::summary::{
     JOB_DEAD, JOB_PENDING, is_parent, job_status, reconcile, refresh, refresh_summary,
     status_after_eval_delete, write_status,
@@ -56,12 +64,10 @@ pub use crate::variables::{VarConflict, VarOp};
 use ronin_structs::autopilot::AutopilotConfig;
 use ronin_structs::variable::Items;
 
+/// Client status of an allocation whose tasks have all ended well.
+pub(crate) const ALLOC_COMPLETE: &str = "complete";
 /// Client status of a failed allocation.
-const ALLOC_FAILED: &str = "failed";
-/// Client status of an allocation whose node is gone.
-const CLIENT_LOST: &str = "lost";
-/// Client status of an allocation whose node disconnected.
-const CLIENT_UNKNOWN: &str = "unknown";
+pub(crate) const ALLOC_FAILED: &str = "failed";
 /// Evaluation status: replaced by a newer one of its job.
 pub const EVAL_CANCELED: &str = "canceled";
 /// Evaluation status: could not be processed.
@@ -386,6 +392,42 @@ pub enum Write {
         /// For the IDs of the evaluations.
         seed: String,
     },
+    /// What a client reports of its node's allocations. An entry for one that is
+    /// unknown, of another node, or ended otherwise, is left out.
+    ClientUpdates {
+        /// The node.
+        node_id: String,
+        /// The reports, in the client's order.
+        updates: Vec<ClientUpdate>,
+        /// For the IDs of the evaluations.
+        seed: String,
+    },
+}
+
+/// What a client says of one allocation: all that a report changes of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ClientUpdate {
+    /// The allocation's ID.
+    pub id: String,
+    /// Its client status.
+    pub client_status: String,
+    /// The client's words for it.
+    pub client_description: String,
+    /// The state of each of its tasks.
+    pub task_states: Option<IndexMap<String, Option<TaskState>>>,
+    /// Its network.
+    pub network_status: Option<Box<AllocNetworkStatus>>,
+    /// Its health in its deployment, once the client knows it.
+    pub health: Option<ClientHealth>,
+}
+
+/// The health of an allocation, as its client judged it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientHealth {
+    /// Whether it is healthy.
+    pub healthy: bool,
+    /// When that was known.
+    pub timestamp: GoTime,
 }
 
 /// A job version, by number or by its tag's name.
@@ -421,6 +463,9 @@ pub struct Applied {
     pub removed_nodes: Vec<String>,
     /// Evaluations deleted: the leader drops them (plan Q128).
     pub removed_evals: Vec<String>,
+    /// The computed classes of the nodes on which an allocation ended or was
+    /// stopped, each once: they may have room.
+    pub freed: Vec<String>,
     /// The variable written.
     pub variable: Option<Arc<ronin_structs::variable::Variable>>,
     /// Whether a scheduler configuration write replaced it (`Some(false)`:
@@ -572,6 +617,18 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             node_evals(txn, Some(&before), &node, &seed, now, &mut applied);
             applied.nodes.push(node);
         }
+        Write::ClientUpdates {
+            node_id,
+            updates,
+            seed,
+        } => client_updates(
+            txn,
+            (&node_id, &seed),
+            updates,
+            now,
+            &mut applied,
+            &mut allocs_written,
+        )?,
         Write::Drain(drain) => drains(txn, drain, now, &mut applied, &mut allocs_written),
         Write::Launches(launches) => {
             for (launch, eval_id) in launches {
@@ -641,6 +698,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
                 txn,
                 (&namespace, &job_id),
                 force_reschedule,
+                &mut applied,
                 &mut allocs_written,
             )?;
             // It names the job's last change, its status's included
@@ -768,7 +826,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             stable,
         } => stability(txn, (&namespace, &job_id), version, stable, &mut applied)?,
         Write::StopAlloc { alloc_id, eval_id } => {
-            let job = stop_alloc(txn, alloc_id, &mut allocs_written)?;
+            let job = stop_alloc(txn, alloc_id, &mut applied, &mut allocs_written)?;
             let e = job_eval(eval_id, &job, TRIGGER_ALLOC_STOP, now);
             applied.evals.push(eval(txn, e));
         }
@@ -845,13 +903,15 @@ fn refresh_all(txn: &mut Txn<'_>, keys: &[(String, String)], applied: &mut Appli
 /// The allocation as it stands now with a plan's changes to it: those the
 /// applier rebased it with (its desired status and description, a lost or
 /// unknown client status, its preemption, job and follow-up). What was
-/// written since the plan was applied stays.
+/// written since the plan was applied stays, the end on its client too.
 fn planned_onto(current: &Allocation, planned: Allocation) -> Allocation {
     let mut a = current.clone();
     a.desired_status = planned.desired_status;
     a.desired_description = planned.desired_description;
     a.preempted_by_allocation = planned.preempted_by_allocation;
-    if [CLIENT_LOST, CLIENT_UNKNOWN].contains(&planned.client_status.as_str()) {
+    if [CLIENT_LOST, CLIENT_UNKNOWN].contains(&planned.client_status.as_str())
+        && !CLIENT_TERMINAL.contains(&current.client_status.as_str())
+    {
         a.client_status = planned.client_status;
     }
     if planned.job.is_some() {
@@ -883,7 +943,7 @@ fn plan(
             Some(current) => planned_onto(current, a),
             None => a,
         };
-        alloc(txn, a);
+        alloc(txn, a, applied);
     }
     if let Some(d) = request.deployment {
         deployment(txn, d);
@@ -925,8 +985,9 @@ fn plan(
     }
 }
 
-/// Writes `a` with its indexes stamped.
-fn alloc(txn: &mut Txn<'_>, mut a: Allocation) {
+/// Writes `a` with its indexes stamped. One that is live no more frees room on
+/// its node, whatever wrote it.
+fn alloc(txn: &mut Txn<'_>, mut a: Allocation, applied: &mut Applied) {
     let index = txn.index();
     match txn.state().alloc(&a.id) {
         None => {
@@ -940,10 +1001,83 @@ fn alloc(txn: &mut Txn<'_>, mut a: Allocation) {
             } else {
                 old.alloc_modify_index
             };
+            if is_live(old)
+                && !is_live(&a)
+                && let Some(node) = txn.state().node(&a.node_id)
+                && !applied.freed.contains(&node.computed_class)
+            {
+                applied.freed.push(node.computed_class.clone());
+            }
         }
     }
     a.modify_index = index;
     txn.upsert_alloc(a);
+}
+
+/// Writes what the client of the node `node_id` reports of its allocations. An
+/// entry for an unknown one is left out, and so is one for an allocation of
+/// another node (ronin's own rule), and one that gives an ended allocation
+/// another status. The table's index moves also if none is left, as recorded.
+///
+/// A failure that may be rescheduled evaluates its job, once in a write, with an
+/// ID from `seed`.
+fn client_updates(
+    txn: &mut Txn<'_>,
+    (node_id, seed): (&str, &str),
+    updates: Vec<ClientUpdate>,
+    now: i64,
+    applied: &mut Applied,
+    allocs_written: &mut Vec<(String, String)>,
+) -> Result<(), CommitError> {
+    let node = txn.state().node(node_id);
+    let node = node.ok_or(CommitError::Refused(nodes::ERR_PERMISSION))?;
+    nodes::check_reports(node).map_err(CommitError::Rejected)?;
+    txn.touch_table(Table::Allocs);
+    let mut failed = IndexMap::new();
+    for u in updates {
+        let old = txn.state().alloc(&u.id).filter(|a| a.node_id == node_id);
+        let Some(old) = old else { continue };
+        let same = old.client_status == u.client_status;
+        if !same && [ALLOC_COMPLETE, ALLOC_FAILED].contains(&old.client_status.as_str()) {
+            continue;
+        }
+        let fails = !same && u.client_status == ALLOC_FAILED;
+        let mut a = Allocation {
+            client_status: u.client_status,
+            client_description: u.client_description,
+            task_states: u.task_states,
+            network_status: u.network_status,
+            modify_time: now,
+            ..old.as_ref().clone()
+        };
+        if let Some(h) = u.health {
+            set_health(&mut a, h.healthy, h.timestamp, txn.index());
+        }
+        let key = (a.namespace.clone(), a.job_id.clone());
+        if fails
+            && !failed.contains_key(&key)
+            && let Some(job) = to_reschedule(txn.state(), &a, now)
+        {
+            let id = nodes::eval_id(seed, node_id, job);
+            let e = job_eval(id, job, TRIGGER_RESCHEDULE_LATER, now);
+            failed.insert(key.clone(), e);
+        }
+        allocs_written.push(key);
+        alloc(txn, a, applied);
+    }
+    for e in failed.into_values() {
+        applied.evals.push(eval(txn, e));
+    }
+    Ok(())
+}
+
+/// The job of `a`, which failed, if the scheduler replaces it at `now` or later.
+fn to_reschedule<'a>(state: &'a State, a: &Allocation, now: i64) -> Option<&'a Job> {
+    let job = state.job(&a.namespace, &a.job_id)?;
+    let mut groups = job.task_groups.iter().flatten();
+    let policy = Policy::of(groups.find(|g| g.name == a.task_group)?, &job.r#type)?;
+    let wanted = a.desired_status == DESIRED_RUN && !job.stop;
+    (wanted && decide(a, &policy, now) != Reschedule::Never).then_some(job)
 }
 
 fn desired_changed(old: &Allocation, new: &Allocation) -> bool {
@@ -1198,7 +1332,7 @@ fn drains(
         allocs_written.push((a.namespace.clone(), a.job_id.clone()));
         let mut marked = a;
         marked.desired_transition.migrate = Some(true);
-        alloc(txn, marked);
+        alloc(txn, marked, applied);
     }
     for e in drain.evals {
         applied.evals.push(eval(txn, e.as_ref().clone()));
@@ -1609,6 +1743,7 @@ fn evaluate(
     txn: &mut Txn<'_>,
     key: (&str, &str),
     force_reschedule: bool,
+    applied: &mut Applied,
     allocs_written: &mut Vec<(String, String)>,
 ) -> Result<Job, CommitError> {
     let job = stored_job(txn, key)?;
@@ -1628,7 +1763,7 @@ fn evaluate(
         for mut a in failed {
             a.desired_transition.force_reschedule = Some(true);
             allocs_written.push((a.namespace.clone(), a.job_id.clone()));
-            alloc(txn, a);
+            alloc(txn, a, applied);
         }
     }
     Ok(job)
@@ -1655,6 +1790,7 @@ fn set_eligibility(
 fn stop_alloc(
     txn: &mut Txn<'_>,
     id: String,
+    applied: &mut Applied,
     allocs_written: &mut Vec<(String, String)>,
 ) -> Result<Job, CommitError> {
     let mut a = txn
@@ -1674,7 +1810,7 @@ fn stop_alloc(
         });
     a.desired_transition.migrate = Some(true);
     allocs_written.push((a.namespace.clone(), a.job_id.clone()));
-    alloc(txn, a);
+    alloc(txn, a, applied);
     Ok(job)
 }
 
@@ -1842,15 +1978,9 @@ fn deployments(
         let Some(mut a) = txn.state().alloc(&h.alloc_id).map(|a| a.as_ref().clone()) else {
             continue;
         };
-        let canary = a.deployment_status.as_ref().is_some_and(|s| s.canary);
-        a.deployment_status = Some(Box::new(AllocDeploymentStatus {
-            healthy: Some(h.healthy),
-            timestamp: go_time(h.at),
-            modify_index: txn.index(),
-            canary,
-        }));
+        set_health(&mut a, h.healthy, go_time(h.at), txn.index());
         allocs_written.push((a.namespace.clone(), a.job_id.clone()));
-        alloc(txn, a);
+        alloc(txn, a, applied);
     }
     // The watcher's evaluations take the write's time (recorded).
     for e in writes.evals {
@@ -1861,6 +1991,18 @@ fn deployments(
         };
         applied.evals.push(eval(txn, e));
     }
+}
+
+/// Sets the health of `a` in its deployment, in the write at `index`; a canary
+/// stays one.
+fn set_health(a: &mut Allocation, healthy: bool, timestamp: GoTime, index: u64) {
+    let canary = a.deployment_status.as_ref().is_some_and(|s| s.canary);
+    a.deployment_status = Some(Box::new(AllocDeploymentStatus {
+        healthy: Some(healthy),
+        timestamp,
+        modify_index: index,
+        canary,
+    }));
 }
 
 /// Marks the deployment's job version stable, and the job if it still is
@@ -2019,6 +2161,9 @@ pub fn report(leader: &mut Leader, applied: &Applied, index: u64) {
     }
     for id in &applied.removed_nodes {
         leader.node_removed(id);
+    }
+    for class in &applied.freed {
+        leader.unblock(class, index);
     }
     for id in &applied.removed_evals {
         leader.eval_removed(id);
@@ -2310,13 +2455,13 @@ fn purge_node(
     let live: Vec<Allocation> = txn
         .state()
         .allocs_by_node(&id)
-        .filter(|a| !["complete", "failed", ALLOC_LOST].contains(&a.client_status.as_str()))
+        .filter(|a| !CLIENT_TERMINAL.contains(&a.client_status.as_str()))
         .map(|a| a.as_ref().clone())
         .collect();
     for mut a in live {
         allocs_written.push((a.namespace.clone(), a.job_id.clone()));
         ALLOC_LOST.clone_into(&mut a.client_status);
-        alloc(txn, a);
+        alloc(txn, a, applied);
     }
     txn.delete_node(&id);
     applied.removed_nodes.push(id);

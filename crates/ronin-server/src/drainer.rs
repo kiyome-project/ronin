@@ -51,6 +51,7 @@ use kiyome_core::{Clock, IdGen};
 use serde::{Deserialize, Serialize};
 
 use crate::leader::wall_deadline;
+use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
 use ronin_state::State;
 use ronin_structs::go::GoTime;
 use ronin_structs::{Allocation, DrainStrategy, Evaluation, Job, Node};
@@ -58,7 +59,6 @@ use ronin_structs::{Allocation, DrainStrategy, Evaluation, Job, Node};
 /// Evaluation trigger for drain migrations.
 pub const TRIGGER_NODE_DRAIN: &str = "node-drain";
 
-const CLIENT_TERMINAL: [&str; 3] = ["complete", "failed", "lost"];
 const JOB_SYSTEM: &str = "system";
 const JOB_BATCH: [&str; 2] = ["batch", "sysbatch"];
 
@@ -190,7 +190,7 @@ impl Drainer {
         self.marking.retain(|id| {
             state
                 .alloc(id)
-                .is_some_and(|a| live(a) && !marked_in_state(a))
+                .is_some_and(|a| is_live(a) && !marked_in_state(a))
         });
 
         let mut deadline: Option<jiff::Timestamp> = None;
@@ -227,7 +227,7 @@ impl Drainer {
                     continue;
                 }
                 others_left = true;
-                if !live(alloc) || self.is_marked(alloc) {
+                if !is_live(alloc) || self.is_marked(alloc) {
                     continue;
                 }
                 match class {
@@ -240,7 +240,7 @@ impl Drainer {
                 }
             }
             if forced || !others_left {
-                mark.extend(system.iter().filter(|a| live(a) && !self.is_marked(a)));
+                mark.extend(system.iter().filter(|a| is_live(a) && !self.is_marked(a)));
             }
             let started_at = node
                 .drain_strategy
@@ -295,7 +295,7 @@ impl Drainer {
             .filter(|a| {
                 self.is_marked(a)
                     || forced.contains(&a.id)
-                    || (live(a)
+                    || (is_live(a)
                         && a.deployment_status
                             .as_deref()
                             .and_then(|d| d.healthy)
@@ -371,11 +371,6 @@ fn timestamp(t: &GoTime) -> jiff::Timestamp {
 /// Not stopped on the client yet.
 fn on_node(alloc: &Allocation) -> bool {
     !CLIENT_TERMINAL.contains(&alloc.client_status.as_str())
-}
-
-/// Desired to run and not stopped on the client.
-fn live(alloc: &Allocation) -> bool {
-    alloc.desired_status == "run" && on_node(alloc)
 }
 
 fn marked_in_state(alloc: &Allocation) -> bool {

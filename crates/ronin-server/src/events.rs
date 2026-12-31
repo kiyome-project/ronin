@@ -56,6 +56,9 @@ pub const PLAN_RESULT: &str = "PlanResult";
 pub const EVALUATION_UPDATED: &str = "EvaluationUpdated";
 /// A job evaluated, an allocation stopped, a drain's migrations.
 pub const ALLOCATION_UPDATE_DESIRED_STATUS: &str = "AllocationUpdateDesiredStatus";
+/// What a client reports of its allocations (the public event stream page's type
+/// list; provisional).
+pub const ALLOCATION_UPDATED: &str = "AllocationUpdated";
 /// The deployment watcher's writes.
 pub const DEPLOYMENT_STATUS_UPDATE: &str = "DeploymentStatusUpdate";
 /// A node's eligibility.
@@ -164,6 +167,7 @@ pub fn tag(write: &Write) -> Tag {
         Write::StopAlloc { .. } | Write::Evaluate { .. } => {
             Tag::of(ALLOCATION_UPDATE_DESIRED_STATUS)
         }
+        Write::ClientUpdates { .. } => Tag::of(ALLOCATION_UPDATED),
         // A collection's jobs, each a deleted job; its evaluations,
         // allocations and deployments emit nothing (recorded `system.toml`,
         // plan Q126; nodes provisional).

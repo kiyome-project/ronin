@@ -58,6 +58,10 @@ pub const METHOD_GET_CLIENT_ALLOCS: &str = "Node.GetClientAllocs";
 /// `AllocsGetResponse`.
 pub const METHOD_GET_ALLOCS: &str = "Alloc.GetAllocs";
 
+/// A client reports what became of its node's allocations:
+/// `AllocUpdateRequest` → `GenericResponse`.
+pub const METHOD_UPDATE_ALLOC: &str = "Node.UpdateAlloc";
+
 /// Passes what a client called for its node on to the leader: [`NodeRequest`]
 /// → the answer of its method (ronin-internal).
 pub const METHOD_NODE: &str = "Ronin.Node";

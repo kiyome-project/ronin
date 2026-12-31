@@ -311,7 +311,7 @@ fn updates_rebase_on_the_latest_allocation() {
         ("stop", "why", "running", 9)
     );
     let c = &r.committed.stop["n2"][0];
-    assert_eq!(c.client_status, "lost");
+    assert_eq!(c.client_status, "complete", "it ended meanwhile");
     // "b" was stopped meanwhile: its in-place update does not revive it.
     let upserts: Vec<&Allocation> = r.committed.upsert.values().flatten().collect();
     let ids: Vec<&str> = upserts.iter().map(|a| a.id.as_str()).collect();
@@ -537,4 +537,49 @@ fn a_stopped_job_gets_no_new_allocations() {
         )]
     );
     assert_eq!(r.refresh_index, Some(42));
+}
+
+// req: STS-4 (an allocation that ended on its client while the plan was made keeps
+// its end: a stop, a preemption and a mark write no client status over it)
+#[test]
+fn an_ended_allocation_keeps_its_end() {
+    let running = Allocation {
+        create_index: 3,
+        ..alloc("a", "n1", 100)
+    };
+    let lost = Allocation {
+        client_status: "lost".into(),
+        ..stopped(running.clone())
+    };
+    let r = apply(&state(vec![running]), request(vec![], vec![lost.clone()]));
+    assert_eq!(r.committed.stop["n1"], [lost]);
+    for ended in ["complete", "failed", "lost"] {
+        let ended = Allocation {
+            client_status: ended.into(),
+            create_index: 3,
+            ..alloc("a", "n1", 100)
+        };
+        let s = state(vec![ended.clone()]);
+        let says = |status: &str| Allocation {
+            client_status: status.into(),
+            ..ended.clone()
+        };
+        let evicted = Allocation {
+            desired_status: "evict".into(),
+            preempted_by_allocation: "p".into(),
+            ..says("running")
+        };
+        for (upsert, stop, desired) in [
+            (vec![], vec![stopped(says("lost"))], "stop"),
+            (vec![], vec![evicted], "evict"),
+            (vec![says("unknown")], vec![], "run"),
+        ] {
+            let r = apply(&s, request(upsert, stop));
+            let lists = [r.committed.stop, r.committed.upsert];
+            let got = lists.iter().flat_map(IndexMap::values).flatten().next();
+            let got = got.unwrap();
+            assert_eq!(got.client_status, ended.client_status);
+            assert_eq!(got.desired_status, desired);
+        }
+    }
 }

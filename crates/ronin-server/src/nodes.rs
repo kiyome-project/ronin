@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::commit::CommitError;
+use crate::commit::{CommitError, NODE_STATUS_DISCONNECTED, NODE_STATUS_DOWN};
 use crate::leader::{EVAL_PENDING, NODE_ELIGIBLE, NODE_INITIALIZING, NODE_READY};
 use crate::node_pools::{POOL_ALL, POOL_DEFAULT, valid_name};
 use crate::raft::hex;
@@ -184,6 +184,21 @@ pub fn known<'a>(state: &'a State, id: &str, secret: &Secret) -> Result<&'a Node
 #[must_use]
 pub fn is_secret(state: &State, secret: &Secret) -> bool {
     !secret.is_empty() && state.nodes_by_secret(secret).next().is_some()
+}
+
+/// Refuses what a client reports of the allocations of `node` while the node is
+/// away (recorded); its next heartbeat makes it `ready`.
+///
+/// # Errors
+/// The recorded text, with the node's status.
+pub fn check_reports(node: &Node) -> Result<(), String> {
+    let Node { id, status, .. } = node;
+    if [NODE_STATUS_DOWN, NODE_STATUS_DISCONNECTED].contains(&status.as_str()) {
+        return Err(format!(
+            "node {id} is not allowed to update allocs while in status {status}"
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses one more node where there are `count`.
@@ -491,7 +506,7 @@ fn takes(job: &Job, datacenter: &str, cost: &mut usize) -> bool {
 
 /// The ID of the evaluation of `job` for the node `node_id` in the entry with
 /// `seed`: a UUID that is the same on every server.
-fn eval_id(seed: &str, node_id: &str, job: &Job) -> String {
+pub(crate) fn eval_id(seed: &str, node_id: &str, job: &Job) -> String {
     let named = json!([seed, node_id, job.namespace, job.id]);
     let hash: [u8; 32] = Sha256::digest(named.to_string()).into();
     let mut id = [0; 16];

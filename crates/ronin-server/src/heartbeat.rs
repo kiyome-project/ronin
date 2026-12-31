@@ -33,6 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kiyome_core::{Clock, Rng, rng};
+use ronin_scheduler::alloc::is_live;
 use ronin_state::State;
 use serde::{Deserialize, Serialize};
 
@@ -85,8 +86,6 @@ pub enum MissedHeartbeat {
     },
 }
 
-const CLIENT_TERMINAL: [&str; 3] = ["complete", "failed", "lost"];
-
 /// Decides what a missed heartbeat makes of node `node_id`: disconnected
 /// when one of its running allocations (desired `run`, client status not
 /// terminal) belongs to a group with a positive `disconnect.lost_after` or
@@ -95,9 +94,7 @@ const CLIENT_TERMINAL: [&str; 3] = ["complete", "failed", "lost"];
 pub fn missed_heartbeat(state: &State, node_id: &str) -> MissedHeartbeat {
     let lost_after = state
         .allocs_by_node(node_id)
-        .filter(|a| {
-            a.desired_status == "run" && !CLIENT_TERMINAL.contains(&a.client_status.as_str())
-        })
+        .filter(|a| is_live(a))
         .filter_map(|a| {
             // The allocation's own copy of its job, else the job in the state.
             let job = a

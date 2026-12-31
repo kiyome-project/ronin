@@ -10,7 +10,9 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use ronin_server::applier::{PlanResult, Ticket};
-use ronin_server::commit::{Submission, VarOp, VersionRef, Write, apply};
+use ronin_server::commit::{
+    ClientHealth, ClientUpdate, Submission, VarOp, VersionRef, Write, apply,
+};
 use ronin_server::dispatch::DispatchRequest;
 use ronin_server::eval_writes::EvalWrites;
 use ronin_server::plan_request::PlanRequest;
@@ -25,8 +27,9 @@ use ronin_structs::autopilot::AutopilotConfig;
 use ronin_structs::go::{GoTime, Opaque};
 use ronin_structs::variable::{Items, VariableLock};
 use ronin_structs::{
-    Allocation, Deployment, DrainSpec, DrainStrategy, Evaluation, Job, JobSubmission, Namespace,
-    Node, NodePool, SchedulerConfiguration, Task, TaskGroup,
+    AllocNetworkStatus, Allocation, Deployment, DrainSpec, DrainStrategy, Evaluation, Job,
+    JobSubmission, Namespace, Node, NodePool, SchedulerConfiguration, Task, TaskEvent, TaskGroup,
+    TaskState,
 };
 
 fn job() -> Job {
@@ -366,6 +369,37 @@ fn every_write() -> Vec<Write> {
             status: s("ready"),
             seed: s("seed"),
         },
+        Write::ClientUpdates {
+            node_id: s("n1"),
+            updates: vec![ClientUpdate {
+                id: s("a1"),
+                client_status: s("failed"),
+                client_description: s("Failed tasks"),
+                task_states: Some(IndexMap::from([(
+                    s("t"),
+                    Some(TaskState {
+                        state: s("dead"),
+                        failed: true,
+                        finished_at: GoTime::from_unix(1_767_225_600, 5),
+                        events: Some(vec![TaskEvent {
+                            r#type: s("Terminated"),
+                            exit_code: 1,
+                            ..Default::default()
+                        }]),
+                        ..Default::default()
+                    }),
+                )])),
+                network_status: Some(Box::new(AllocNetworkStatus {
+                    address: s("127.0.0.1"),
+                    ..Default::default()
+                })),
+                health: Some(ClientHealth {
+                    healthy: false,
+                    timestamp: GoTime::from_unix(1_767_225_600, 6),
+                }),
+            }],
+            seed: s("seed"),
+        },
     ]
 }
 
@@ -510,7 +544,10 @@ fn every_write_round_trips() {
 fn kind_table_is_pinned() {
     // req: FSM-1
     let kinds: Vec<u8> = every_write().iter().map(Write::kind).collect();
-    assert_eq!(kinds, (1..=36).chain([38, 40, 41, 42]).collect::<Vec<u8>>());
+    assert_eq!(
+        kinds,
+        (1..=36).chain([38, 40, 41, 42, 43]).collect::<Vec<u8>>()
+    );
     // req: RFT-002 (the group entry's kind is no write's)
     assert!(!kinds.contains(&GROUP_KIND));
     // req: SNAP-001 (raft restore Q2: neither is the restore entry's)

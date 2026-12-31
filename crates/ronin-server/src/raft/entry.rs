@@ -35,6 +35,7 @@
 //! | 18 | `LapseLocks` | 36 | `Stability` |
 //! | 38 | `PlanJobOnce` | 40 | `RegisterNode` |
 //! | 41 | `NodesExpired` | 42 | `NodeStatus` |
+//! | 43 | `ClientUpdates` | | |
 //!
 //! Kind 38 is the `Plan` that leaders write now, with its job once (raft
 //! liveness plan Q5). A server that does not know it halts. Kind 1 has every
@@ -57,6 +58,9 @@
 //! Kind 41 is what leaders write now when timers of nodes run out, and kind 42 a
 //! status that a client reports. A server that does not know them halts. Kind 5
 //! applies as it always did: the nodes change, no job is evaluated.
+//!
+//! Kind 43 is what a client reports of its allocations. A server that does not
+//! know it halts.
 
 use kiyome_raft::openraft::{Entry as RaftEntry, EntryPayload};
 pub use ronin_rpc::ArchiveId;
@@ -200,6 +204,7 @@ kinds! {
     RegisterNode = 40,
     NodesExpired = 41,
     NodeStatus = 42,
+    ClientUpdates = 43,
 }
 
 /// `write` as an entry the leader proposes at `now`.

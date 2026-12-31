@@ -70,6 +70,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use kiyome_core::Clock;
+use ronin_scheduler::alloc::CLIENT_TERMINAL;
 use ronin_state::State;
 use ronin_structs::{Allocation, Deployment, Evaluation, Job};
 use serde::{Deserialize, Serialize};
@@ -78,7 +79,6 @@ use serde::{Deserialize, Serialize};
 pub const MIN_INTERVAL: Duration = Duration::from_secs(1);
 
 const EVAL_TERMINAL: [&str; 3] = ["complete", "failed", "canceled"];
-const ALLOC_CLIENT_TERMINAL: [&str; 3] = ["complete", "failed", "lost"];
 const DEPLOYMENT_TERMINAL: [&str; 3] = ["successful", "failed", "cancelled"];
 const JOB_DEAD: &str = "dead";
 const JOB_BATCH: &str = "batch";
@@ -348,7 +348,7 @@ pub(crate) fn eval_terminal(eval: &Evaluation) -> bool {
 }
 
 fn alloc_terminal(alloc: &Allocation) -> bool {
-    ALLOC_CLIENT_TERMINAL.contains(&alloc.client_status.as_str())
+    CLIENT_TERMINAL.contains(&alloc.client_status.as_str())
 }
 
 fn deployment_terminal(deployment: &Deployment) -> bool {

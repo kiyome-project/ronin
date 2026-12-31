@@ -500,7 +500,10 @@ fn writes_of_keeps_the_outbox_order() {
             Write::Launches(_) => "launches",
             Write::Gc(_) => "gc",
             Write::Deployments(_) => "deployments",
-            Write::UpsertNode(_) | Write::RegisterNode { .. } | Write::NodeStatus { .. } => "node",
+            Write::UpsertNode(_)
+            | Write::RegisterNode { .. }
+            | Write::ClientUpdates { .. }
+            | Write::NodeStatus { .. } => "node",
             Write::Register { .. }
             | Write::Deregister { .. }
             | Write::Evaluate { .. }
@@ -4451,6 +4454,547 @@ mod jobs_once {
             assert_eq!(state.alloc("a-0").unwrap().followup_eval_id, "f1");
             let version = state.job_version("default", "web", 1).unwrap();
             assert!(held(&state).iter().all(|j| Arc::ptr_eq(j, version)));
+        }
+    }
+}
+
+/// What a client reports of its allocations (WIRE-001; `rpc.md` §4,
+/// `Node.UpdateAlloc`).
+mod client_updates {
+    use super::*;
+    use ronin_server::commit::{ClientHealth, ClientUpdate, CommitError};
+    use ronin_server::{AllocHealth, DeploymentWrites};
+    use ronin_state::{Snapshot, Table};
+    use ronin_structs::go::GoTime;
+    use ronin_structs::{
+        AllocDeploymentStatus, AllocNetworkStatus, Node, ReschedulePolicy, TaskGroup, TaskState,
+    };
+
+    /// The node `id` of the class `v1:<id>`.
+    fn node(id: &str, status: &str) -> Node {
+        Node {
+            id: id.into(),
+            status: status.into(),
+            computed_class: format!("v1:{id}"),
+            ..Node::default()
+        }
+    }
+
+    /// The job `id`, whose group reschedules `attempts` times, after a minute.
+    fn job_of(id: &str, kind: &str, attempts: i64) -> Job {
+        Job {
+            id: id.into(),
+            r#type: kind.into(),
+            job_modify_index: 2,
+            task_groups: Some(vec![TaskGroup {
+                name: "g".into(),
+                count: 1,
+                reschedule_policy: Some(Box::new(ReschedulePolicy {
+                    attempts,
+                    interval: 3_600_000_000_000,
+                    delay: 60_000_000_000,
+                    delay_function: "constant".into(),
+                    ..ReschedulePolicy::default()
+                })),
+                ..TaskGroup::default()
+            }]),
+            ..job()
+        }
+    }
+
+    /// An allocation of `job` on `node`.
+    fn of(id: &str, job: &str, node: &str, status: &str) -> Allocation {
+        Allocation {
+            job_id: job.into(),
+            node_id: node.into(),
+            client_status: status.into(),
+            job: None,
+            ..alloc(id, 3)
+        }
+    }
+
+    /// The nodes `n1` and `n2`, both ready, with these, at index 3.
+    fn with(jobs: Vec<Job>, allocs: Vec<Allocation>) -> StateStore {
+        let mut store = StateStore::new();
+        let mut txn = store.txn(3).unwrap();
+        for id in ["n1", "n2"] {
+            txn.upsert_node(node(id, "ready"));
+        }
+        for job in jobs {
+            txn.upsert_job(job);
+        }
+        for alloc in allocs {
+            txn.upsert_alloc(alloc);
+        }
+        txn.commit();
+        store
+    }
+
+    fn says(id: &str, status: &str) -> ClientUpdate {
+        ClientUpdate {
+            id: id.into(),
+            client_status: status.into(),
+            ..ClientUpdate::default()
+        }
+    }
+
+    fn report_of(updates: Vec<ClientUpdate>) -> Write {
+        Write::ClientUpdates {
+            node_id: "n1".into(),
+            updates,
+            seed: "seed".into(),
+        }
+    }
+
+    fn try_at(store: &mut StateStore, index: u64, write: Write) -> Result<Applied, CommitError> {
+        let mut txn = store.txn(index).unwrap();
+        let applied = apply(&mut txn, write, NOW)?;
+        txn.commit();
+        Ok(applied)
+    }
+
+    fn status(state: &Snapshot, id: &str) -> (String, u64) {
+        let a = state.alloc(id).unwrap();
+        (a.client_status.clone(), a.modify_index)
+    }
+
+    // req: WIRE-001 (as recorded: an update writes the client's fields, and moves
+    // `ModifyIndex` but not `AllocModifyIndex`; the same one again changes nothing
+    // but the index)
+    #[test]
+    fn a_report_changes_only_the_clients_fields() {
+        let before = Allocation {
+            desired_description: "kept".into(),
+            followup_eval_id: "f".into(),
+            deployment_status: Some(Box::new(AllocDeploymentStatus {
+                canary: true,
+                ..AllocDeploymentStatus::default()
+            })),
+            ..of("a", "web", "n1", "pending")
+        };
+        let mut store = with(vec![job()], vec![before.clone()]);
+        let states = IndexMap::from([("t".to_owned(), Some(TaskState::default()))]);
+        let network = Box::new(AllocNetworkStatus {
+            address: "127.0.0.1".into(),
+            ..AllocNetworkStatus::default()
+        });
+        let update = ClientUpdate {
+            client_description: "Tasks are running".into(),
+            task_states: Some(states.clone()),
+            network_status: Some(network.clone()),
+            ..says("a", "running")
+        };
+        for index in [10, 11] {
+            let applied = try_at(&mut store, index, report_of(vec![update.clone()])).unwrap();
+            assert_eq!((applied.evals.len(), applied.freed.len()), (0, 0));
+            let want = Allocation {
+                client_status: "running".into(),
+                client_description: "Tasks are running".into(),
+                task_states: Some(states.clone()),
+                network_status: Some(network.clone()),
+                modify_time: NOW,
+                modify_index: index,
+                ..before.clone()
+            };
+            assert_eq!(**store.snapshot().alloc("a").unwrap(), want);
+        }
+        let state = store.snapshot();
+        let summary = state.job_summary("default", "web").unwrap();
+        assert_eq!(summary.modify_index, 10, "not written again");
+    }
+
+    // req: WIRE-001 (health: one that the client does not know leaves what is
+    // there; else it is written with the write's index, and `Canary` stays, by the
+    // deployment watcher's write too)
+    #[test]
+    fn a_report_of_health_keeps_the_canary() {
+        for canary in [true, false] {
+            let mut store = with(
+                vec![job()],
+                vec![Allocation {
+                    deployment_status: canary.then(|| {
+                        Box::new(AllocDeploymentStatus {
+                            canary,
+                            ..AllocDeploymentStatus::default()
+                        })
+                    }),
+                    ..of("a", "web", "n1", "running")
+                }],
+            );
+            let timestamp = GoTime::from_unix(77, 5);
+            let known = ClientUpdate {
+                health: Some(ClientHealth {
+                    healthy: true,
+                    timestamp,
+                }),
+                ..says("a", "running")
+            };
+            let want = |healthy, modify_index| {
+                Some(Box::new(AllocDeploymentStatus {
+                    canary,
+                    healthy: Some(healthy),
+                    modify_index,
+                    timestamp,
+                }))
+            };
+            let health = |store: &StateStore| {
+                let state = store.snapshot();
+                state.alloc("a").unwrap().deployment_status.clone()
+            };
+            try_at(&mut store, 10, report_of(vec![known])).unwrap();
+            assert_eq!(health(&store), want(true, 10));
+            try_at(&mut store, 11, report_of(vec![says("a", "running")])).unwrap();
+            assert_eq!(health(&store), want(true, 10), "not said again");
+            let watcher = Write::Deployments(DeploymentWrites {
+                alloc_health: vec![AllocHealth {
+                    alloc_id: "a".into(),
+                    healthy: false,
+                    at: jiff::Timestamp::new(77, 5).unwrap(),
+                }],
+                ..DeploymentWrites::default()
+            });
+            try_at(&mut store, 12, watcher).unwrap();
+            assert_eq!(health(&store), want(false, 12));
+        }
+    }
+
+    // req: WIRE-001 (plan Q5: `complete` and `failed` stay, whatever comes later;
+    // from anything else each status that a client may send is taken)
+    #[test]
+    fn an_ended_allocation_stays_ended() {
+        let taken = ["pending", "running", "complete", "failed"];
+        for before in [
+            "pending", "running", "complete", "failed", "lost", "unknown",
+        ] {
+            for sent in taken {
+                let mut store = with(vec![job()], vec![of("a", "web", "n1", before)]);
+                let late = ClientUpdate {
+                    client_description: "late".into(),
+                    ..says("a", sent)
+                };
+                try_at(&mut store, 10, report_of(vec![late])).unwrap();
+                let state = store.snapshot();
+                let ended = before == "complete" || before == "failed";
+                let stays = ended && before != sent;
+                let want = if stays { (before, 3) } else { (sent, 10) };
+                assert_eq!(status(&state, "a"), (want.0.into(), want.1), "{before}");
+                let described = &state.alloc("a").unwrap().client_description;
+                assert_eq!(described.is_empty(), stays, "{before}, {sent}");
+            }
+        }
+        // Within one update, too.
+        let mut store = with(vec![job()], vec![of("a", "web", "n1", "running")]);
+        let both = vec![says("a", "complete"), says("a", "running")];
+        try_at(&mut store, 10, report_of(both)).unwrap();
+        assert_eq!(status(&store.snapshot(), "a"), ("complete".into(), 10));
+    }
+
+    // req: WIRE-001 (plan Q4, ronin's own rule: an allocation of another node is as
+    // one that does not exist. Such entries are left out and the others written; if
+    // none is left the table's index moves all the same, as recorded)
+    #[test]
+    fn a_node_reports_only_its_own_allocations() {
+        for others in [vec!["b"], vec!["nope"], vec!["b", "nope"], vec![]] {
+            for own in [true, false] {
+                let allocs = vec![
+                    of("a", "web", "n1", "pending"),
+                    of("b", "web", "n2", "pending"),
+                ];
+                let mut store = with(vec![job()], allocs);
+                let mut updates: Vec<_> = others.iter().map(|id| says(id, "running")).collect();
+                if own {
+                    updates.push(says("a", "running"));
+                }
+                try_at(&mut store, 10, report_of(updates)).unwrap();
+                let state = store.snapshot();
+                let want = if own { ("running", 10) } else { ("pending", 3) };
+                assert_eq!(status(&state, "a"), (want.0.into(), want.1));
+                assert_eq!(status(&state, "b"), ("pending".into(), 3));
+                assert_eq!(state.allocs().count(), 2);
+                assert_eq!(state.table_index(Table::Allocs), 10);
+            }
+        }
+    }
+
+    // req: WIRE-001 (as recorded: a node that is `down` or `disconnected` may not
+    // report, judged again at the apply, which then writes nothing; nor may one
+    // that was purged)
+    #[test]
+    fn a_node_that_is_away_reports_nothing() {
+        let mut store = with(vec![job()], vec![of("a", "web", "n1", "running")]);
+        let report = || report_of(vec![says("a", "complete")]);
+        for away in ["down", "disconnected"] {
+            let mut txn = store.next_txn();
+            txn.upsert_node(node("n1", away));
+            txn.commit();
+            let refused = try_at(&mut store, 10, report()).unwrap_err();
+            let why = format!("node n1 is not allowed to update allocs while in status {away}");
+            assert_eq!(refused.to_string(), why);
+        }
+        let mut txn = store.next_txn();
+        txn.delete_node("n1");
+        txn.commit();
+        let refused = try_at(&mut store, 10, report()).unwrap_err();
+        assert_eq!(refused.to_string(), "Permission denied");
+        assert_eq!(status(&store.snapshot(), "a"), ("running".into(), 3));
+
+        let mut txn = store.next_txn();
+        txn.upsert_node(node("n1", "initializing"));
+        txn.commit();
+        try_at(&mut store, 10, report()).unwrap();
+        assert_eq!(status(&store.snapshot(), "a"), ("complete".into(), 10));
+    }
+
+    // req: WIRE-001, STS-4 (as recorded: the summary and the status of the job
+    // follow; a batch job whose last allocation is complete is dead)
+    #[test]
+    fn the_job_follows_its_allocations() {
+        let allocs = ["a", "b"].map(|id| of(id, "sum", "n1", "running"));
+        let mut store = with(vec![job_of("sum", "batch", 0)], allocs.into());
+        for (index, id, want) in [(10, "a", ("running", 1, 1)), (11, "b", ("dead", 0, 2))] {
+            let applied = try_at(&mut store, index, report_of(vec![says(id, "complete")])).unwrap();
+            let state = store.snapshot();
+            let summary = state.job_summary("default", "sum").unwrap();
+            let g = summary.summary.as_ref().unwrap()["g"].clone();
+            let job = state.job("default", "sum").unwrap();
+            assert_eq!((&*job.status, g.running, g.complete), want);
+            assert_eq!(applied.jobs.len(), 1, "its status changed");
+        }
+    }
+
+    // req: SCH-001 (an allocation that is live before a write and not after it frees
+    // room on its node, whatever wrote it; each class is named once)
+    #[test]
+    fn what_ends_or_stops_frees_room() {
+        let stop = |id: &str, node: &str| {
+            let stopped = Allocation {
+                desired_status: "stop".into(),
+                ..of(id, "web", node, "running")
+            };
+            let committed = PlanRequest {
+                stop: IndexMap::from([(node.to_owned(), vec![stopped])]),
+                ..PlanRequest::default()
+            };
+            let result = PlanResult {
+                committed,
+                ..PlanResult::default()
+            };
+            Write::Plan(ticket(), result)
+        };
+        let placed = PlanResult {
+            committed: PlanRequest {
+                upsert: by_node(vec![of("new", "web", "n1", "pending")]),
+                ..PlanRequest::default()
+            },
+            ..PlanResult::default()
+        };
+        let purge = Write::NodePurge {
+            node_id: "n2".into(),
+        };
+        let mark = Write::StopAlloc {
+            alloc_id: "a".into(),
+            eval_id: "e".into(),
+        };
+        let both = vec![says("a", "complete"), says("b", "failed")];
+        for (write, want) in [
+            (report_of(both), vec!["v1:n1"]),
+            (report_of(vec![says("a", "running")]), vec![]),
+            (report_of(vec![says("ended", "complete")]), vec![]),
+            (report_of(vec![says("stopped", "complete")]), vec![]),
+            (report_of(vec![says("c", "complete")]), vec![]),
+            (stop("a", "n1"), vec!["v1:n1"]),
+            (stop("c", "n2"), vec!["v1:n2"]),
+            (stop("ended", "n1"), vec![]),
+            (Write::Plan(ticket(), placed), vec![]),
+            (purge, vec!["v1:n2"]),
+            (mark, vec![]),
+        ] {
+            let stopped = Allocation {
+                desired_status: "stop".into(),
+                ..of("stopped", "web", "n1", "running")
+            };
+            let allocs = vec![
+                of("a", "web", "n1", "running"),
+                of("b", "web", "n1", "running"),
+                of("c", "web", "n2", "running"),
+                of("ended", "web", "n1", "complete"),
+                stopped,
+            ];
+            let mut store = with(vec![job()], allocs);
+            let what = format!("{write:?}");
+            let applied = try_at(&mut store, 10, write).unwrap();
+            assert_eq!(applied.freed, want, "{what}");
+        }
+    }
+
+    // req: SCH-001 (the leader hears of the room: the evaluation that waits for it
+    // goes to the broker)
+    #[test]
+    fn freed_room_releases_a_blocked_evaluation() {
+        let mut l = leader();
+        l.eval_committed(eval("e1", "blocked", 3), 3);
+        assert_eq!(l.blocked().stats().total_blocked, 1);
+        let applied = Applied {
+            freed: vec!["v1:n1".into()],
+            ..Applied::default()
+        };
+        report(&mut l, &applied, 10);
+        let left = l.blocked().stats().total_blocked;
+        assert_eq!((left, l.broker().stats().total_ready), (0, 1));
+    }
+
+    // req: SCH-001 (as recorded: a failure that may be rescheduled, now or later,
+    // makes an `alloc-failure` evaluation in the write; none if it may not)
+    #[test]
+    fn a_failure_is_evaluated_if_it_may_be_rescheduled() {
+        let run = || of("a", "j", "n1", "running");
+        let stopped = Allocation {
+            desired_status: "stop".into(),
+            ..run()
+        };
+        let elsewhere = Allocation {
+            task_group: "gone".into(),
+            ..run()
+        };
+        let stop = Job {
+            stop: true,
+            ..job_of("j", "batch", 1)
+        };
+        let now = Allocation {
+            desired_transition: DesiredTransition {
+                reschedule: Some(true),
+                ..DesiredTransition::default()
+            },
+            ..run()
+        };
+        let batch = || vec![job_of("j", "batch", 1)];
+        for (what, jobs, alloc, sent, want) in [
+            ("later", batch(), run(), "failed", 1),
+            ("now", batch(), now, "failed", 1),
+            (
+                "service",
+                vec![job_of("j", "service", 1)],
+                run(),
+                "failed",
+                1,
+            ),
+            ("complete", batch(), run(), "complete", 0),
+            (
+                "no attempts",
+                vec![job_of("j", "batch", 0)],
+                run(),
+                "failed",
+                0,
+            ),
+            ("system", vec![job_of("j", "system", 1)], run(), "failed", 0),
+            ("not wanted", batch(), stopped, "failed", 0),
+            ("no group", batch(), elsewhere, "failed", 0),
+            ("job stopped", vec![stop], run(), "failed", 0),
+            ("job gone", vec![], run(), "failed", 0),
+            (
+                "failed before",
+                batch(),
+                of("a", "j", "n1", "failed"),
+                "failed",
+                0,
+            ),
+            (
+                "from lost",
+                batch(),
+                of("a", "j", "n1", "lost"),
+                "failed",
+                1,
+            ),
+        ] {
+            let mut store = with(jobs, vec![alloc]);
+            let applied = try_at(&mut store, 10, report_of(vec![says("a", sent)])).unwrap();
+            assert_eq!(applied.evals.len(), want, "{what}");
+            if let Some(e) = applied.evals.first() {
+                let kind = store.snapshot().job("default", "j").unwrap().r#type.clone();
+                let want = Evaluation {
+                    id: e.id.clone(),
+                    job_id: "j".into(),
+                    r#type: kind,
+                    job_modify_index: 2,
+                    triggered_by: "alloc-failure".into(),
+                    create_time: NOW,
+                    modify_time: NOW,
+                    ..eval("", "pending", 10)
+                };
+                assert_eq!(**e, want, "{what}");
+                assert_eq!(store.snapshot().eval(&e.id), Some(e));
+            }
+        }
+    }
+
+    // req: STS-4 (one evaluation for each job in a write, in the order of the
+    // client's entries, with IDs that every server makes from the seed)
+    #[test]
+    fn a_report_evaluates_each_job_once() {
+        let ids = |seed: &str| {
+            let jobs = ["z", "b"].map(|id| job_of(id, "batch", 1));
+            let allocs = [("1", "z"), ("2", "b"), ("3", "z"), ("4", "b")];
+            let allocs = allocs.map(|(id, job)| of(id, job, "n1", "running"));
+            let mut store = with(jobs.into(), allocs.into());
+            let write = Write::ClientUpdates {
+                node_id: "n1".into(),
+                updates: ["1", "2", "3", "4"].map(|id| says(id, "failed")).into(),
+                seed: seed.into(),
+            };
+            let applied = try_at(&mut store, 10, write).unwrap();
+            let of = applied
+                .evals
+                .iter()
+                .map(|e| (e.job_id.clone(), e.id.clone()));
+            of.collect::<Vec<_>>()
+        };
+        let made = ids("1");
+        let jobs: Vec<_> = made.iter().map(|(job, _)| job.as_str()).collect();
+        assert_eq!(jobs, ["z", "b"]);
+        assert_eq!(made, ids("1"));
+        assert!(made.iter().all(|e| !ids("2").contains(e)));
+        assert_ne!(made[0].1, made[1].1);
+    }
+
+    // req: STS-4 (what a plan or a purge says of an allocation that ended meanwhile
+    // changes no client status: `complete`, `failed` and `lost` stay)
+    #[test]
+    fn a_plan_or_a_purge_leaves_an_ended_allocation_its_end() {
+        for ended in ["complete", "failed", "lost"] {
+            for (planned, stops) in [("lost", true), ("unknown", false)] {
+                let allocs = vec![of("a", "web", "n1", ended), of("b", "web", "n1", "running")];
+                let mut store = with(vec![job()], allocs);
+                let list = ["a", "b"].map(|id| Allocation {
+                    desired_status: if stops { "stop" } else { "run" }.into(),
+                    ..of(id, "web", "n1", planned)
+                });
+                let list = by_node(list.into());
+                let mut committed = PlanRequest::default();
+                *(if stops {
+                    &mut committed.stop
+                } else {
+                    &mut committed.upsert
+                }) = list;
+                let result = PlanResult {
+                    committed,
+                    ..PlanResult::default()
+                };
+                try_at(&mut store, 10, Write::Plan(ticket(), result)).unwrap();
+                let state = store.snapshot();
+                assert_eq!(status(&state, "a"), (ended.into(), 10));
+                assert_eq!(status(&state, "b"), (planned.into(), 10));
+                let desired = &state.alloc("a").unwrap().desired_status;
+                assert_eq!(desired == "stop", stops);
+            }
+            let allocs = vec![of("a", "web", "n1", ended), of("b", "web", "n1", "unknown")];
+            let mut store = with(vec![job()], allocs);
+            let purge = Write::NodePurge {
+                node_id: "n1".into(),
+            };
+            try_at(&mut store, 10, purge).unwrap();
+            let state = store.snapshot();
+            assert_eq!(status(&state, "a"), (ended.into(), 3));
+            assert_eq!(status(&state, "b"), ("lost".into(), 10));
         }
     }
 }

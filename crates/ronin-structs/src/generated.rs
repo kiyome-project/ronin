@@ -768,7 +768,7 @@ pub struct AllocUpdateRequest {
     pub allocs_updated: Option<Vec<Allocation>>,
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `Evals`, Go type `[]*Evaluation`.
     #[serde(rename = "Evals")]
     pub evals: Option<Vec<Evaluation>>,

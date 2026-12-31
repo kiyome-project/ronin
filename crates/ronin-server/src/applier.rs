@@ -21,8 +21,8 @@
 //!   plan still evicts an allocation of its job;
 //! - stops, in-place updates and marks apply to the allocation as the
 //!   latest state has it, not to the worker's older copy: a stop sets the
-//!   desired status and description (and `lost`, and the preemptor of an
-//!   eviction); an update sets the job,
+//!   desired status and description (and `lost` unless it has ended, and the
+//!   preemptor of an eviction); an update sets the job,
 //!   `unknown` on a still live allocation, and a follow-up ID. Those of
 //!   allocations the state no longer has are dropped, and so are updates
 //!   of allocations no longer meant to run. Eligibility and drains are not
@@ -37,7 +37,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
-use ronin_scheduler::alloc::is_live;
+use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
 use ronin_scheduler::verify::node_takes;
 use ronin_state::State;
 use ronin_structs::Allocation;
@@ -198,7 +198,9 @@ fn rebase_stop(state: &State, planned: &Allocation) -> Option<Allocation> {
     a.desired_status.clone_from(&planned.desired_status);
     a.desired_description
         .clone_from(&planned.desired_description);
-    if planned.client_status == CLIENT_LOST {
+    if planned.client_status == CLIENT_LOST
+        && !CLIENT_TERMINAL.contains(&current.client_status.as_str())
+    {
         CLIENT_LOST.clone_into(&mut a.client_status);
     }
     a.preempted_by_allocation
