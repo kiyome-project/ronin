@@ -38,7 +38,7 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
-podman run -d --name gossip-rust "${ISOLATED[@]}" -v rsmad-target:/cache/target --entrypoint sh "$DEV_IMAGE" -c \
+podman run -d --name gossip-rust "${ISOLATED[@]}" -v ronin-target:/cache/target --entrypoint sh "$DEV_IMAGE" -c \
   'ip=$(hostname -i | cut -d" " -f1); exec /cache/target/spike-gossip/debug/ronin_node --name rust1.global \
      --bind 0.0.0.0:4648 --advertise "$ip:4648" --join '"$NOMAD_IP"':4648 --serf --secs 20 \
      --tag role=nomad --tag region=global --tag dc=dc1 --tag build=2.0.7 \

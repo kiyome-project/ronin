@@ -45,7 +45,7 @@ for _ in $(seq 1 30); do
 done
 
 "$ROOT/dev" sh -c 'cd spikes/consul-vault-clients && CARGO_TARGET_DIR=/cache/target/spike-cv cargo build -q'
-podman run --rm "${ISOLATED[@]}" -v rsmad-target:/cache/target --entrypoint sh "$DEV_IMAGE" -c '
+podman run --rm "${ISOLATED[@]}" -v ronin-target:/cache/target --entrypoint sh "$DEV_IMAGE" -c '
   set -e
   openssl ecparam -name prime256v1 -genkey -noout -out /tmp/key.pem
   openssl pkcs8 -topk8 -nocrypt -in /tmp/key.pem -out /tmp/key8.pem
