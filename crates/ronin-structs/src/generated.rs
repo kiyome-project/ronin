@@ -160,7 +160,7 @@ impl GoZero for ACLWhoAmIResponse {
     }
 }
 
-/// Go `Action`.
+/// `Action`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Action {
@@ -561,7 +561,7 @@ impl GoZero for AllocNetworkStatus {
     }
 }
 
-/// Go `AllocSignIdentitiesRequest`.
+/// `AllocSignIdentitiesRequest`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct AllocSignIdentitiesRequest {
@@ -644,7 +644,7 @@ impl GoZero for AllocSignIdentitiesRequest {
     }
 }
 
-/// Go `AllocSignIdentitiesResponse`.
+/// `AllocSignIdentitiesResponse`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct AllocSignIdentitiesResponse {
@@ -2935,7 +2935,7 @@ impl GoZero for DesiredUpdates {
 /// Go `DiffType` (`diff.go`): `string`.
 pub type DiffType = String;
 
-/// Go `DisconnectStrategy`.
+/// `DisconnectStrategy`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct DisconnectStrategy {
@@ -3184,7 +3184,7 @@ impl GoZero for EphemeralDisk {
     }
 }
 
-/// Go `EvalCountResponse`.
+/// `EvalCountResponse`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct EvalCountResponse {
@@ -4533,7 +4533,7 @@ impl GoZero for JobSummary {
     }
 }
 
-/// Go `JobUIConfig`.
+/// `JobUIConfig`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct JobUIConfig {
@@ -4560,7 +4560,7 @@ impl GoZero for JobUIConfig {
     }
 }
 
-/// Go `JobUILink`.
+/// `JobUILink`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct JobUILink {
@@ -4587,7 +4587,7 @@ impl GoZero for JobUILink {
     }
 }
 
-/// Go `JobVersionTag`.
+/// `JobVersionTag`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct JobVersionTag {
@@ -4834,7 +4834,7 @@ impl GoZero for MultiregionStrategy {
     }
 }
 
-/// Go `NUMA`.
+/// `NUMA`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct NUMA {
@@ -5905,7 +5905,7 @@ impl GoZero for NodePoolSchedulerConfiguration {
     }
 }
 
-/// Go `NodeProcessorResources`.
+/// `NodeProcessorResources`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct NodeProcessorResources {
@@ -6501,7 +6501,7 @@ impl GoZero for NodeUpdateStatusRequest {
     }
 }
 
-/// Go `NumaCore`.
+/// `NumaCore`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct NumaCore {
@@ -6559,7 +6559,7 @@ impl GoZero for NumaCore {
     }
 }
 
-/// Go `NumaTopology`.
+/// `NumaTopology`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct NumaTopology {
@@ -6951,7 +6951,7 @@ impl GoZero for QueryOptions {
     }
 }
 
-/// Go `RejectedTaskIdentity`.
+/// `RejectedTaskIdentity`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct RejectedTaskIdentity {
@@ -7454,7 +7454,7 @@ impl GoZero for SchedulerConfiguration {
     }
 }
 
-/// Go `Secret`.
+/// `Secret`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Secret {
@@ -8046,7 +8046,7 @@ impl GoZero for SidecarTask {
     }
 }
 
-/// Go `SignedTaskIdentity`.
+/// `SignedTaskIdentity`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct SignedTaskIdentity {
@@ -8102,7 +8102,7 @@ impl GoZero for SignedTaskIdentity {
     }
 }
 
-/// Go `SnapshotIndexEntry`.
+/// `SnapshotIndexEntry`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct SnapshotIndexEntry {
@@ -8446,7 +8446,7 @@ impl GoZero for TaskCSIPluginConfig {
     }
 }
 
-/// Go `TaskConsul`.
+/// `TaskConsul`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct TaskConsul {
@@ -8927,7 +8927,7 @@ impl GoZero for TaskHandle {
     }
 }
 
-/// Go `TaskIdentityRequest`.
+/// `TaskIdentityRequest`, from the overlay; the name may be ronin's own.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct TaskIdentityRequest {

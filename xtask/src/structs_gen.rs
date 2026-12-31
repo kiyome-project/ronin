@@ -110,7 +110,22 @@ pub fn run(root: &Path, check: bool) -> Result<String> {
     let source = source
         .replace("!self.job.is_go_zero()", "self.job.is_some()")
         .replace("self.job.is_go_zero()", "self.job.is_none()");
-    let source = rustfmt(&source)?;
+    // The generator takes each name for one of Go's; only those of the base,
+    // which come with their file, are known to be.
+    let source: Vec<_> = source
+        .lines()
+        .map(|line| {
+            let name = line
+                .strip_prefix("/// Go `")
+                .and_then(|l| l.strip_suffix("`."));
+            // More than a name has the file of the base in it.
+            let name = name.filter(|name| !name.contains('`'));
+            name.map_or(line.into(), |name| {
+                format!("/// `{name}`, from the overlay; the name may be ronin's own.")
+            })
+        })
+        .collect();
+    let source = rustfmt(&source.join("\n"))?;
     let output = config.output.display();
     let path = root.join(&config.output);
     let types = schema.types.len();
@@ -193,5 +208,12 @@ mod tests {
         let written = std::fs::read_to_string(dir.path().join(output)).unwrap();
         assert_eq!(written, std::fs::read_to_string(repo.join(output)).unwrap());
         assert!(written.contains("pub nodes: Option<crate::numa::NumaNodes>,"));
+        for comment in [
+            "/// Go `Allocation` (`structs.go`).\n",
+            "/// Go `DiffType` (`diff.go`): `string`.\n",
+            "/// `SignedTaskIdentity`, from",
+        ] {
+            assert!(written.contains(comment), "{comment}");
+        }
     }
 }
