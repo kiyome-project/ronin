@@ -64,13 +64,13 @@ use ronin_server::{
 };
 use tempfile::TempDir;
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::{AbortHandle, JoinHandle};
 use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
 use crate::cluster::{RaftControl, run_cluster};
-use crate::node_rpc::NodeRpc;
+use crate::node_rpc::{NodeRpc, WAITS};
 use crate::rpc::{Methods, PoolForwarder, blocking_pool, forward_pool};
 use crate::warnings;
 
@@ -609,6 +609,7 @@ impl Agent {
             api: api.clone(),
             forwarder,
             replies: Arc::clone(&methods.replies),
+            waits: Arc::new(Semaphore::new(WAITS)),
         });
         let _ = methods.http.set(Local::new(api.clone()));
         let (stop, stopped) = oneshot::channel::<()>();

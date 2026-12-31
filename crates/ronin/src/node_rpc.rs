@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kiyome_rpc::{Body, Reply};
+use kiyome_rpc::{Body, ChargedReply, Reply};
 use ronin_gossip::ServerTags;
 use ronin_http::blocking::{DEFAULT_WAIT, jittered};
 use ronin_http::job_routes::ERR_NO_LEADER;
@@ -38,9 +38,9 @@ use ronin_structs::{
     NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest, NodeUpdateResponse,
     NodeUpdateStatusRequest,
 };
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 
-use crate::rpc::{ERR_NO_ROOM, PoolForwarder};
+use crate::rpc::{ERR_NO_ROOM, PoolForwarder, room};
 
 /// A registration without a node.
 const ERR_NO_NODE: &str = "the request has no node";
@@ -49,12 +49,27 @@ const ERR_NO_NODE: &str = "the request has no node";
 /// registration takes about 50 MiB and 30 ms (measured; provisional).
 static TURNS: Semaphore = Semaphore::const_new(4);
 
-/// How many fetches with a request over [`SMALL_BODY`] wait at once: each holds its
-/// IDs, up to about 20 MiB (provisional).
-static LARGE_WAITS: Semaphore = Semaphore::const_new(LARGE_WAITS_MAX as usize);
-const LARGE_WAITS_MAX: u32 = 16;
-/// [`LARGE_WAITS`] have no room.
-const ERR_LARGE_WAITS: &str = "too many large reads are waiting; repeat the read";
+/// What the IDs of all fetches that wait may take together, in units of
+/// [`ID_LEN`] bytes and at least one for each ID (provisional).
+pub(crate) const WAITS: usize = 16_384;
+/// What those of one fetch may take.
+const MAX_WAITS: usize = WAITS / 4;
+/// The bytes of an allocation's ID.
+const ID_LEN: usize = 36;
+/// [`WAITS`] has no room.
+const ERR_WAITS: &str = "too many large reads are waiting; repeat the read";
+
+/// From how many IDs on a thread is set aside to look them up (provisional).
+const LONG: usize = 256;
+
+/// Runs `look`, which goes through `ids`.
+fn through<R>(ids: &BTreeSet<String>, look: impl FnOnce() -> R) -> R {
+    if ids.len() < LONG {
+        look()
+    } else {
+        blocking(look)
+    }
+}
 
 /// The turn of a request of `len` bytes; a small one needs none.
 async fn turn(len: usize) -> Option<SemaphorePermit<'static>> {
@@ -72,6 +87,8 @@ pub(crate) struct NodeRpc {
     pub(crate) forwarder: Option<Arc<PoolForwarder>>,
     /// The budget for answers that are not sent yet, one permit per byte.
     pub(crate) replies: Arc<Semaphore>,
+    /// [`WAITS`].
+    pub(crate) waits: Arc<Semaphore>,
 }
 
 /// What a request comes to on the state that the leader has.
@@ -110,7 +127,7 @@ impl NodeRpc {
     ///
     /// Drop the future when the caller goes away. While it waits it holds neither
     /// the request nor a state.
-    pub(crate) async fn client_allocs(&self, body: Body, held: Option<Body>) -> Reply {
+    pub(crate) async fn client_allocs(&self, body: Body, held: Option<Body>) -> ChargedReply {
         if body.len() > MAX_BODY {
             return Err(ERR_BODY.into());
         }
@@ -126,15 +143,14 @@ impl NodeRpc {
     /// its node's, once one of them was written after the index that the client
     /// has seen. Otherwise as [`Self::client_allocs`], but that it holds the IDs
     /// while it waits.
-    pub(crate) async fn get_allocs(&self, body: Body, held: Option<Body>) -> Reply {
+    pub(crate) async fn get_allocs(&self, body: Body, held: Option<Body>) -> ChargedReply {
         if body.len() > MAX_BODY {
             return Err(ERR_BODY.into());
         }
-        let mut asked: Asked = {
+        let asked = {
             let _turn = turn(body.len()).await;
             blocking(|| decode::<AllocsGetRequest>(&body))?.into()
         };
-        asked.large = body.len() > SMALL_BODY;
         drop(body);
         Ok(self.read(asked, held.is_some()).await?)
     }
@@ -146,7 +162,7 @@ impl NodeRpc {
     /// whether a node exists that is not here, or not with this secret. A
     /// follower that is behind may lack it, and a client stops what an answer
     /// lacks and registers again when it is refused.
-    async fn read(&self, asked: Asked, passed_on: bool) -> Result<Vec<u8>, String> {
+    async fn read(&self, asked: Asked, passed_on: bool) -> Result<Body, String> {
         let Asked {
             region,
             what,
@@ -154,7 +170,6 @@ impl NodeRpc {
             seen,
             stale,
             wait,
-            large,
         } = asked;
         self.in_region(&region)?;
         tokens.dedup();
@@ -202,7 +217,7 @@ impl NodeRpc {
         let wait = u64::try_from(wait).ok().filter(|n| *n > 0);
         let wait = wait.map_or(DEFAULT_WAIT, Duration::from_nanos);
         drop((questions, region));
-        self.answer_after(&question, stale, wait, large).await
+        self.answer_after(&question, stale, wait).await
     }
 
     /// The answer to `question` once there is news for its client, or after `wait`
@@ -212,29 +227,31 @@ impl NodeRpc {
         question: &Question,
         any_server: bool,
         wait: Duration,
-        large: bool,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Body, String> {
         let reader = self.api.reader();
         let mut deadline = self.api.clock.sleep(jittered(&self.api, wait));
-        let (mut before, mut waited, mut _turn) = (None, false, None);
+        let (mut before, mut waited, mut _kept) = (None, false, None);
         let state = loop {
             let state = reader.snapshot();
             let index = state.index();
-            let look = question.look(&state, &mut before);
-            if let Look::News = look {
-                break Some(state);
-            }
-            let set = question.watched(&state);
-            drop(state);
-            if let Look::Gone = look {
-                // It may have been registered again.
-                match self.ask(&question.who(), index).await {
-                    Err(e) if e == ERR_PERMISSION => return self.told(None, question, 0),
-                    known => drop(known?),
+            let set = match question.look(&state, &mut before) {
+                Look::News => break Some(state),
+                Look::Nothing(set) => {
+                    drop(state);
+                    set
                 }
-            }
-            if large && !waited {
-                _turn = Some(LARGE_WAITS.try_acquire().map_err(|_| ERR_LARGE_WAITS)?);
+                Look::Gone(set) => {
+                    drop(state);
+                    // It may have been registered again.
+                    match self.ask(&question.who(), index).await {
+                        Err(e) if e == ERR_PERMISSION => return self.told(None, question, 0),
+                        known => drop(known?),
+                    }
+                    set
+                }
+            };
+            if !waited {
+                _kept = self.wait(question)?;
             }
             waited = true;
             tokio::select! {
@@ -266,7 +283,7 @@ impl NodeRpc {
     /// What the leader answers to `question`, at once. `here` is the index of what
     /// this server goes by: a leader's answer from before that would send the
     /// client round in a loop, so it is none.
-    async fn ask(&self, question: &Question, here: u64) -> Result<Vec<u8>, String> {
+    async fn ask(&self, question: &Question, here: u64) -> Result<Body, String> {
         let question = &Question {
             seen: question.seen.max(here),
             ..question.clone()
@@ -274,7 +291,7 @@ impl NodeRpc {
         if let Some(forwarder) = &self.forwarder {
             let (method, body) = question.request()?;
             if let Some(answer) = forwarder.node(method, &body).await? {
-                return Ok(answer);
+                return self.charged(answer);
             }
         }
         self.as_leader(question)
@@ -282,7 +299,7 @@ impl NodeRpc {
 
     /// [`Self::ask`] on the leader. One whose state is behind the question's index
     /// has no answer.
-    fn as_leader(&self, question: &Question) -> Result<Vec<u8>, String> {
+    fn as_leader(&self, question: &Question) -> Result<Body, String> {
         self.leader()?;
         let state = self.api.reader().snapshot();
         if !question.known(&state) {
@@ -298,12 +315,7 @@ impl NodeRpc {
     /// read of its allocations that is none, as recorded, and the client's next
     /// call is refused; a fetch is refused itself. A list of a node's allocations
     /// has at least the index `least`.
-    fn told(
-        &self,
-        state: Option<&State>,
-        question: &Question,
-        least: u64,
-    ) -> Result<Vec<u8>, String> {
+    fn told(&self, state: Option<&State>, question: &Question, least: u64) -> Result<Body, String> {
         let known_leader = self.api.known_leader();
         let last_contact = self.api.cluster.last_contact().as_nanos();
         let last_contact = i64::try_from(last_contact).unwrap_or(i64::MAX);
@@ -311,17 +323,34 @@ impl NodeRpc {
             What::OfNode(id) => id,
             What::These(ids) => {
                 let state = state.ok_or(ERR_PERMISSION)?;
-                let own: Vec<_> = question.own(state, ids).collect();
-                let index = own.iter().map(|a| a.modify_index).max();
-                let news = index.filter(|index| *index > question.seen);
-                return blocking(|| {
-                    let _room = news.map(|_| self.room(&own)).transpose()?;
-                    encode(&AllocsGetResponse {
-                        allocs: news.map(|_| own.iter().map(|a| Allocation::clone(a)).collect()),
-                        index: news.unwrap_or_else(|| allocs_index(state)),
-                        known_leader,
-                        last_contact,
-                        ..AllocsGetResponse::default()
+                return through(ids, || {
+                    let own: Vec<_> = question.own(state, ids).collect();
+                    let index = own.iter().map(|a| a.modify_index).max();
+                    let Some(index) = index.filter(|index| *index > question.seen) else {
+                        return self.charged(encode(&AllocsGetResponse {
+                            index: allocs_index(state),
+                            known_leader,
+                            last_contact,
+                            ..AllocsGetResponse::default()
+                        })?);
+                    };
+                    // One is enough to be as large as a job.
+                    blocking(|| {
+                        let size = self.size(&own)?;
+                        let room = self.room(size)?;
+                        let answer = encode(&AllocsGetResponse {
+                            allocs: Some(own.iter().map(|a| Allocation::clone(a)).collect()),
+                            index,
+                            known_leader,
+                            last_contact,
+                            ..AllocsGetResponse::default()
+                        })?;
+                        // For what is around the allocations.
+                        let rest = self.room(answer.len() - size)?;
+                        let mut answer = Body::new(answer);
+                        answer.hold(room);
+                        answer.hold(rest);
+                        Ok(answer)
                     })
                 });
             }
@@ -330,29 +359,54 @@ impl NodeRpc {
         let allocs = allocs.map(|a| (a.id.clone(), a.alloc_modify_index));
         let allocs = Some(allocs.collect());
         let now = self.api.reader().snapshot();
-        encode(&NodeClientAllocsResponse {
+        self.charged(encode(&NodeClientAllocsResponse {
             allocs,
             index: allocs_index(state.unwrap_or(&now)).max(least),
             known_leader,
             last_contact,
             migrate_tokens: Some(<_>::default()),
             ..NodeClientAllocsResponse::default()
-        })
+        })?)
     }
 
-    /// Room in the reply budget for `allocs`, taken one by one: thousands may share
-    /// a large job, which the answer has once for each.
-    fn room(&self, allocs: &[&Arc<Allocation>]) -> Result<SemaphorePermit<'_>, String> {
-        let take = |len: usize| {
-            let bytes = u32::try_from(len).unwrap_or(u32::MAX);
-            let room = self.replies.try_acquire_many(bytes);
-            room.map_err(|_| ERR_NO_ROOM.to_owned())
-        };
-        let mut room = take(0)?;
+    /// What `allocs` take in an answer. Thousands may share a large job, which the
+    /// answer has once for each: it stops where there is no room for more.
+    fn size(&self, allocs: &[&Arc<Allocation>]) -> Result<usize, String> {
+        let free = self.replies.available_permits();
+        let mut size = 0;
         for alloc in allocs {
-            room.merge(take(encode(alloc.as_ref())?.len())?);
+            size += encode(alloc.as_ref())?.len();
+            if size > free {
+                return Err(ERR_NO_ROOM.to_owned());
+            }
         }
-        Ok(room)
+        Ok(size)
+    }
+
+    /// Room for `bytes` in the reply budget.
+    fn room(&self, bytes: usize) -> Result<OwnedSemaphorePermit, String> {
+        room(&self.replies, bytes).ok_or_else(|| ERR_NO_ROOM.to_owned())
+    }
+
+    /// `answer`, which holds its room until it is sent.
+    fn charged(&self, answer: Vec<u8>) -> Result<Body, String> {
+        let room = self.room(answer.len())?;
+        let mut answer = Body::new(answer);
+        answer.hold(room);
+        Ok(answer)
+    }
+
+    /// The room in [`WAITS`] for what `question` keeps while it waits, if it needs
+    /// any.
+    fn wait(&self, question: &Question) -> Result<Option<SemaphorePermit<'_>>, String> {
+        let What::These(ids) = &question.what else {
+            return Ok(None);
+        };
+        let units = ids.iter().map(|id| id.len().div_ceil(ID_LEN).max(1));
+        let units = units.sum::<usize>().max(1);
+        let units = u32::try_from(units).ok().filter(|_| units <= MAX_WAITS);
+        let room = units.and_then(|units| self.waits.try_acquire_many(units).ok());
+        room.map(Some).ok_or_else(|| ERR_WAITS.to_owned())
     }
 
     /// This server's leader while it leads and has its majority.
@@ -527,8 +581,6 @@ struct Asked {
     stale: bool,
     /// In nanoseconds.
     wait: i64,
-    /// Whether it waits only if [`LARGE_WAITS`] has room.
-    large: bool,
 }
 
 impl From<NodeSpecificRequest> for Asked {
@@ -540,7 +592,6 @@ impl From<NodeSpecificRequest> for Asked {
             seen: req.min_query_index,
             stale: req.allow_stale,
             wait: req.max_query_time,
-            large: false,
         }
     }
 }
@@ -555,7 +606,6 @@ impl From<AllocsGetRequest> for Asked {
             seen: req.min_query_index,
             stale: req.allow_stale,
             wait: req.max_query_time,
-            large: false,
         }
     }
 }
@@ -638,63 +688,85 @@ impl Question {
     /// What `state` has for the client. `before` is what the last look saw at a
     /// state that was not behind.
     fn look(&self, state: &State, before: &mut Option<(u64, usize, u64)>) -> Look {
-        let seen = self.seen;
-        // An older state than the client has seen may lack what it knows.
-        if state.index() < seen {
-            return Look::Nothing;
+        match &self.what {
+            What::OfNode(id) => self.look_of_node(state, id, before),
+            What::These(ids) => through(ids, || self.look_at_these(state, ids, before)),
         }
-        if !self.known(state) {
-            return Look::Gone;
-        }
-        let sum = |allocs: &mut dyn Iterator<Item = &Arc<Allocation>>| {
-            allocs.fold((state.restored_at(), 0, 0), |(at, count, last), a| {
-                (at, count + 1, last.max(a.modify_index))
-            })
-        };
-        // Keys share buckets, so the key's index may be that of another: hence the
-        // look at the table's, and at what was there before.
-        let written = allocs_index(state) > seen;
-        let news = match &self.what {
-            What::OfNode(id) => {
-                let now = sum(&mut state.allocs_by_node(id));
-                let key = WatchKey::AllocsByNode(id.clone());
-                let changed = state.key_index(&key) > seen && written;
-                let last = before.replace(now);
-                seen == 0 || changed && last != Some(now)
-            }
-            What::These(ids) => {
-                let now @ (restored, count, last) = sum(&mut self.own(state, ids));
-                let first = before.replace(now).is_none();
-                // While all of them exist, a write to another one is no news.
-                let any = first || ids.is_empty() || count < ids.len() || restored > seen;
-                last > seen || any && written
-            }
-        };
-        if news { Look::News } else { Look::Nothing }
     }
 
-    /// What wakes a read that has found nothing in `state`.
-    fn watched(&self, state: &State) -> WatchSet {
+    fn look_of_node(
+        &self,
+        state: &State,
+        id: &str,
+        before: &mut Option<(u64, usize, u64)>,
+    ) -> Look {
+        let of_node = WatchKey::AllocsByNode(id.to_owned());
         let mut set = WatchSet::new();
-        match &self.what {
-            What::OfNode(id) => {
-                set.key(&WatchKey::AllocsByNode(id.clone()));
-                set.key(&WatchKey::Node(id.clone()));
-            }
-            What::These(ids) => {
-                let all = !ids.is_empty() && self.own(state, ids).count() == ids.len();
-                // A node comes before its allocations. Until it is here, each wake-up
-                // asks the leader, so not every write may be one.
-                if all || !self.known(state) {
-                    for id in ids.iter() {
-                        set.key(&WatchKey::Alloc(id.clone()));
-                    }
-                } else {
-                    set.table(Table::Allocs);
-                }
-            }
+        set.key(&of_node);
+        set.key(&WatchKey::Node(id.to_owned()));
+        // An older state than the client has seen may lack what it knows.
+        if state.index() < self.seen {
+            return Look::Nothing(set);
         }
-        set
+        if !self.known(state) {
+            return Look::Gone(set);
+        }
+        let modified = state.allocs_by_node(id).map(|a| a.modify_index);
+        let now = modified.fold((state.restored_at(), 0, 0), |(at, count, last), m| {
+            (at, count + 1, last.max(m))
+        });
+        // Keys share buckets, so the key's index may be that of another: hence the
+        // look at the table's, and at what was there before.
+        let changed = state.key_index(&of_node) > self.seen && allocs_index(state) > self.seen;
+        let last = before.replace(now);
+        if self.seen == 0 || changed && last != Some(now) {
+            return Look::News;
+        }
+        Look::Nothing(set)
+    }
+
+    fn look_at_these(
+        &self,
+        state: &State,
+        ids: &BTreeSet<String>,
+        before: &mut Option<(u64, usize, u64)>,
+    ) -> Look {
+        let mut set = WatchSet::new();
+        let Some(node) = state.nodes_by_secret(&self.secret).next() else {
+            // Whatever node comes may be the client's. Its allocations may be here
+            // already: a purge leaves them.
+            set.table(Table::Nodes);
+            return if state.index() < self.seen {
+                Look::Nothing(set)
+            } else {
+                Look::Gone(set)
+            };
+        };
+        set.key(&WatchKey::Node(node.id.clone()));
+        if state.index() < self.seen {
+            // Any write may be the one that this state lacks.
+            set.table(Table::Allocs);
+            return Look::Nothing(set);
+        }
+        let mut keys = set.clone();
+        let (mut count, mut last) = (0, 0);
+        for alloc in self.own(state, ids) {
+            (count, last) = (count + 1, last.max(alloc.modify_index));
+            keys.key(&WatchKey::Alloc(alloc.id.clone()));
+        }
+        let restored = state.restored_at();
+        let first = before.replace((restored, count, last)).is_none();
+        // While all of them exist, a write to another one is no news.
+        let all = count == ids.len() && count > 0;
+        let any = first || !all || restored > self.seen;
+        if last > self.seen || any && allocs_index(state) > self.seen {
+            return Look::News;
+        }
+        if !all {
+            set.table(Table::Allocs);
+            return Look::Nothing(set);
+        }
+        Look::Nothing(keys)
     }
 }
 
@@ -703,9 +775,10 @@ enum Look {
     /// What the client has not seen: another set of the node's allocations, one of
     /// those asked for changed, or a restore.
     News,
-    /// The node is not here, or has another secret.
-    Gone,
-    Nothing,
+    /// The node is not here, or has another secret; what to wait for.
+    Gone(WatchSet),
+    /// What to wait for.
+    Nothing(WatchSet),
 }
 
 /// The index of an answer about allocations: that of their table, as recorded,
@@ -792,6 +865,7 @@ pub(crate) mod tests {
             },
             forwarder: None,
             replies: Arc::new(Semaphore::new(crate::rpc::RPC_REPLY_BUDGET)),
+            waits: Arc::new(Semaphore::new(WAITS)),
         }
     }
 
@@ -2012,7 +2086,7 @@ pub(crate) mod tests {
         let (rpc, _, _) = fetching();
         let mut call = pin!(fetched(&rpc, fetch(&["a", "b"], 10)));
         assert_eq!(now(&mut call).await, None);
-        assert_eq!(rpc.api.reader().watch_registrations(), 2);
+        assert_eq!(rpc.api.reader().watch_registrations(), 3, "and its node");
     }
 
     // req: WIRE-001 (a fetch waits as long as a read of the node's allocations, and
@@ -2048,6 +2122,11 @@ pub(crate) mod tests {
         assert_eq!(now(&mut call).await, None, "still behind");
         kept.has_alloc("c", 21);
         assert_eq!(now(&mut call).await, Some(whole(21, &["c"])));
+        // It has all that is asked for, and catches up by a write to another one.
+        let mut call = pin!(fetched(&rpc, fetch(&["a"], 25)));
+        assert_eq!(now(&mut call).await, None);
+        kept.has_alloc("b", 26);
+        assert_eq!(now(&mut call).await, Some(nil(26)));
         // It never does.
         let mut call = pin!(fetched(&rpc, fetch(&["c"], 30)));
         assert_eq!(now(&mut call).await, None);
@@ -2072,19 +2151,21 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_purged_node_fetches_nothing() {
         let refused = Err(ERR_PERMISSION.to_owned());
-        let (rpc, kept, clock) = fetching();
+        let (rpc, kept, _) = fetching();
         let mut call = pin!(fetched(&rpc, fetch(&["a"], 10)));
         assert_eq!(now(&mut call).await, None);
         kept.purge(11);
         kept.has_alloc("a", 12);
         assert_eq!(now(&mut call).await, Some(refused.clone()));
 
-        kept.register(13);
-        let mut call = pin!(fetched(&rpc, fetch(&["a"], 13)));
-        assert_eq!(now(&mut call).await, None);
-        kept.purge(14);
-        clock.advance(Duration::from_mins(6));
-        assert_eq!(now(&mut call).await, Some(refused));
+        // The purge alone ends it, whatever is asked for.
+        for (ids, index) in [(&["a"][..], 13), (&["nope"], 15), (&[], 17)] {
+            kept.register(index);
+            let mut call = pin!(fetched(&rpc, fetch(ids, index)));
+            assert_eq!(now(&mut call).await, None);
+            kept.purge(index + 1);
+            assert_eq!(now(&mut call).await, Some(refused.clone()), "{ids:?}");
+        }
     }
 
     // req: WIRE-001 (an answer without room is refused before it is made, and one
@@ -2092,52 +2173,90 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_fetch_without_room_is_refused() {
         let (mut rpc, _, _) = fetching();
-        let of = |id: &str| encode(&alloc(id, ID, 8)).unwrap().len();
-        rpc.replies = Arc::new(Semaphore::new(of("a") + of("b") - 1));
+        let body = Body::new(encode(&fetch(&["a"], 0)).unwrap());
+        let len = rpc.get_allocs(body, None).await.unwrap().len();
+        rpc.replies = Arc::new(Semaphore::new(len));
         let refused = fetched(&rpc, fetch(&["a", "b"], 0)).await;
         assert_eq!(refused, Err(crate::rpc::ERR_NO_ROOM.to_owned()));
         assert_eq!(fetched(&rpc, fetch(&["a"], 0)).await, whole(8, &["a"]));
-        assert_eq!(rpc.replies.available_permits(), of("a") + of("b") - 1);
+        assert_eq!(rpc.replies.available_permits(), len);
+        // Room for the allocation, but not for what is around it.
+        rpc.replies = Arc::new(Semaphore::new(len - 1));
+        let refused = fetched(&rpc, fetch(&["a"], 0)).await;
+        assert_eq!(refused, Err(crate::rpc::ERR_NO_ROOM.to_owned()));
     }
 
     // req: WIRE-001 (a fetch that waits holds nothing of its request but the IDs,
-    // and only a few with many of them wait at a time)
+    // whose room it gives back however it ends; one that does not wait needs none)
     #[tokio::test]
-    async fn few_large_fetches_wait() {
-        let (rpc, _, _) = fetching();
-        let ids: Vec<_> = (0..2000).map(|n| n.to_string()).collect();
+    async fn what_waiting_fetches_keep_is_bounded() {
+        let (rpc, kept, _) = fetching();
+        let free = || rpc.waits.available_permits();
+        let refused = || Err(ERR_WAITS.to_owned());
+        let ids: Vec<_> = (0..=MAX_WAITS).map(|n| n.to_string()).collect();
         let ids: Vec<_> = ids.iter().map(String::as_str).collect();
-        let all = LARGE_WAITS.acquire_many(LARGE_WAITS_MAX).await.unwrap();
-        let refused = fetched(&rpc, fetch(&ids, 10)).await;
-        assert_eq!(refused, Err(ERR_LARGE_WAITS.to_owned()));
-        assert_eq!(fetched(&rpc, fetch(&ids, 9)).await, nil(10), "no wait");
-        assert_eq!(now(&mut pin!(fetched(&rpc, fetch(&["a"], 10)))).await, None);
-        // One of just the size that needs no turn.
-        let mut small = fetch(&["a"], 10);
-        let len = encode(&small).unwrap().len();
-        small.filter = "x".repeat(SMALL_BODY - len - 2);
-        assert_eq!(encode(&small).unwrap().len(), SMALL_BODY);
-        assert_eq!(now(&mut pin!(fetched(&rpc, small))).await, None);
-        drop(all);
+        let most = &ids[1..];
 
-        // One that is woken for nothing goes on in its turn.
-        let mut large = fetch(&["a"], 10);
-        large.filter = "x".repeat(SMALL_BODY);
+        let room = Arc::new(Semaphore::new(1));
+        let mut body = Body::new(encode(&fetch(most, 10)).unwrap());
+        body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
+        {
+            let mut call = pin!(rpc.get_allocs(body, None));
+            assert!(now(&mut call).await.is_none());
+            assert_eq!(room.available_permits(), 1);
+            assert_eq!(free(), WAITS - MAX_WAITS);
+            // One of ordinary size waits beside it.
+            let mut call = pin!(fetched(&rpc, fetch(&["a"], 10)));
+            assert_eq!(now(&mut call).await, None);
+            assert_eq!(free(), WAITS - MAX_WAITS - 1);
+        }
+        assert_eq!(free(), WAITS, "their callers are gone");
+        assert_eq!(fetched(&rpc, fetch(&ids, 10)).await, refused(), "too many");
+        assert_eq!(fetched(&rpc, fetch(&ids, 9)).await, nil(10), "no wait");
+
+        // By their bytes, but at least one for each and for the call. What is woken
+        // for nothing takes no more.
+        let long = "x".repeat(2 * ID_LEN + 1);
         let bucket = WatchKey::Alloc("a".into()).bucket();
         let mut names = (0..).map(|n: u32| n.to_string());
         let near = names.find(|n| WatchKey::Alloc(n.clone()).bucket() == bucket);
-        {
-            let (rpc, kept, _) = fetching();
-            let left = usize::try_from(LARGE_WAITS_MAX).unwrap() - 1;
-            let mut call = pin!(fetched(&rpc, large));
+        let near = near.unwrap();
+        for (n, (ids, units)) in (0..).zip([
+            (&["a"][..], 1),
+            (&["a", "b"], 2),
+            (&[], 1),
+            (&["", "b"], 2),
+            (&[&long[..2 * ID_LEN]], 2),
+            (&[&long], 3),
+        ]) {
+            let index = 10 + 2 * n;
+            let mut call = pin!(fetched(&rpc, fetch(ids, index)));
             assert_eq!(now(&mut call).await, None);
-            assert_eq!(LARGE_WAITS.available_permits(), left);
-            kept.has_alloc(&near.unwrap(), 11);
-            assert_eq!(now(&mut call).await, None);
-            assert_eq!(LARGE_WAITS.available_permits(), left);
-            kept.has_alloc("a", 12);
-            assert_eq!(now(&mut call).await, Some(whole(12, &["a"])));
+            assert_eq!(free(), WAITS - units, "{ids:?}");
+            kept.has_alloc(&near, index + 1);
+            if ids == ["a"] {
+                assert_eq!(now(&mut call).await, None);
+                assert_eq!(free(), WAITS - units);
+            }
+            kept.has_alloc("a", index + 2);
+            let _ = now(&mut call).await;
         }
+        assert_eq!(free(), WAITS, "each was answered or dropped");
+
+        // Without room, and back after an error.
+        let all = rpc.waits.acquire_many(u32::try_from(WAITS).unwrap()).await;
+        let all = all.unwrap();
+        assert_eq!(fetched(&rpc, fetch(&["a"], 30)).await, refused());
+        assert_eq!(fetched(&rpc, fetch(&["a"], 0)).await, whole(22, &["a"]));
+        let mut list = pin!(allocs(&rpc, read(30)));
+        assert_eq!(now(&mut list).await, None, "it keeps no IDs");
+        drop(all);
+        let mut call = pin!(fetched(&rpc, fetch(&["a"], 30)));
+        assert_eq!(now(&mut call).await, None);
+        assert_eq!(free(), WAITS - 1);
+        kept.purge(31);
+        assert_eq!(now(&mut call).await, Some(Err(ERR_PERMISSION.to_owned())));
+        assert_eq!(free(), WAITS);
 
         // The leader is not asked with all of them whether it knows the node.
         let question = Question {
@@ -2152,17 +2271,6 @@ pub(crate) mod tests {
         };
         let asked = (METHOD_GET_ALLOCS, encode(&asked).unwrap());
         assert_eq!(question.who().request(), Ok(asked));
-
-        let room = Arc::new(Semaphore::new(1));
-        let mut body = Body::new(encode(&fetch(&ids, 10)).unwrap());
-        body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
-        {
-            let mut call = pin!(rpc.get_allocs(body, None));
-            assert!(now(&mut call).await.is_none());
-            assert_eq!(room.available_permits(), 1);
-            let left = usize::try_from(LARGE_WAITS_MAX).unwrap() - 1;
-            assert_eq!(LARGE_WAITS.available_permits(), left);
-        }
     }
 
     // req: WIRE-001 (thousands of reads wait at a time: none keeps the state that

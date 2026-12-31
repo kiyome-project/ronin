@@ -33,14 +33,14 @@ use ronin_server::log::LogError;
 use ronin_server::raft::{RaftLog, StageError};
 use ronin_server::snapshot::RestoreError;
 use ronin_server::worker::BoxFuture;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::node_rpc::NodeRpc;
 
 /// No forwarded request is answered before the routes are built.
 const ERR_NOT_SERVING: &str = "the HTTP API is not serving yet";
 /// Unread answers left no room for this read's (provisional).
-pub(crate) const ERR_NO_ROOM: &str = "the leader is short of room for answers; repeat the read";
+pub(crate) const ERR_NO_ROOM: &str = "the server is short of room for answers; repeat the read";
 
 /// A [`METHOD_NODE`] that is none: its text would quote a node's secret.
 const ERR_BAD_NODE_REQUEST: &str = "malformed Ronin.Node request";
@@ -53,10 +53,11 @@ const ERR_NOT_OURS: &str = "the request is for another server or Raft group";
 /// The answer to [`METHOD_PING`], as recorded (`rpc.md` §4).
 const EMPTY_MAP: &[u8] = &[0x80];
 
-/// The bytes the answers of [`METHOD_HTTP`] and [`METHOD_ARCHIVE`] may hold
-/// while they wait for their peers to read them (provisional). One answer is
-/// at most
-/// [`MAX_VALUE`] and its headers, so it fits when nothing else is held.
+/// The bytes that answers may hold until their peers have read them
+/// (provisional): those of [`METHOD_HTTP`], [`METHOD_ARCHIVE`], [`METHOD_NODE`]
+/// and of what a client calls for its node. One to a server is at most
+/// [`MAX_VALUE`] and its headers, so it fits when nothing else is held. One of
+/// [`METHOD_GET_ALLOCS`] to a client may be larger than all of it, and is refused.
 pub(crate) const RPC_REPLY_BUDGET: usize = 256 << 20;
 
 /// How long a forwarded request that is no long-poll may take
@@ -100,19 +101,24 @@ impl Default for Methods {
     }
 }
 
+/// Room for `bytes` in the budget `replies`; `None` when there is none now.
+pub(crate) fn room(replies: &Arc<Semaphore>, bytes: usize) -> Option<OwnedSemaphorePermit> {
+    let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+    Arc::clone(replies).try_acquire_many_owned(bytes).ok()
+}
+
 impl Methods {
     /// `reply`, holding its size of the reply budget until the session has
     /// written it. It never waits: without room, a `read` is refused and
     /// any other answer goes uncharged, since its write is committed and an
     /// error would invite a second one.
     fn charged(&self, reply: Vec<u8>, read: bool) -> ChargedReply {
-        let bytes = u32::try_from(reply.len()).unwrap_or(u32::MAX);
-        let room = Arc::clone(&self.replies).try_acquire_many_owned(bytes);
+        let room = room(&self.replies, reply.len());
         let mut body = Body::new(reply);
         match room {
-            Ok(room) => body.hold(room),
-            Err(_) if read => return Err(ERR_NO_ROOM.into()),
-            Err(_) => {}
+            Some(room) => body.hold(room),
+            None if read => return Err(ERR_NO_ROOM.into()),
+            None => {}
         }
         Ok(body)
     }
@@ -127,10 +133,10 @@ impl Methods {
     async fn node(&self, method: String, body: Body, held: Option<Body>) -> ChargedReply {
         let nodes = self.nodes.get().cloned().ok_or(ERR_NOT_SERVING)?;
         if method == METHOD_GET_CLIENT_ALLOCS {
-            return self.charged(nodes.client_allocs(body, held).await?, true);
+            return nodes.client_allocs(body, held).await;
         }
         if method == METHOD_GET_ALLOCS {
-            return self.charged(nodes.get_allocs(body, held).await?, true);
+            return nodes.get_allocs(body, held).await;
         }
         let cluster = Arc::clone(&nodes.api.cluster);
         let call = tokio::spawn(async move {
@@ -1680,7 +1686,11 @@ pub(crate) mod tests {
                 };
                 let body = Body::new(encode(&req).unwrap());
                 let answer = follower.client_allocs(body, None);
-                tokio::time::timeout(WAIT, answer).await.unwrap().unwrap()
+                tokio::time::timeout(WAIT, answer)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .into_vec()
             }
         };
         assert_eq!(read(true).await, encode(&"done").unwrap());
@@ -2075,6 +2085,26 @@ pub(crate) mod tests {
         }
     }
 
+    // req: WIRE-001, WIRE-004 (a purge leaves the allocations: a follower that has
+    // them and lacks the node answers as soon as the node is there again)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_node_that_comes_back_ends_a_fetch() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        for server in [leader, follower] {
+            server.kept.has_alloc("a", 8);
+            server.kept.purge(10);
+        }
+        leader.kept.register(12);
+        let mut open = pin!(follower.fetch(&["a"], 7, true));
+        assert!(waits(&mut open).await);
+        follower.kept.register(12);
+        assert_eq!(open.await, whole(8, &["a"]));
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
     // req: WIRE-001 (an answer larger than the budget is an error, one larger than
     // a session reads is sent whole; the session serves on after both)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2092,6 +2122,7 @@ pub(crate) mod tests {
                 });
             });
         }
+        let (replies, kept_ids) = (Arc::clone(&nodes.replies), Arc::clone(&nodes.waits));
         let methods = node_methods(None, nodes);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -2116,6 +2147,22 @@ pub(crate) mod tests {
         assert_eq!(ask(&["a"]).await, whole(8, &["a"]));
         assert_eq!(ask(&["a", "b"]).await, Err(ERR_NO_ROOM.to_owned()));
         assert_eq!(ask(&["b"]).await, whole(9, &["b"]));
+        until("each answer gave its room back", &|| {
+            replies.available_permits() == 20 << 20
+        })
+        .await;
+
+        // The session ends while a fetch waits.
+        let free = || kept_ids.available_permits();
+        let all = free();
+        let waiting = || free() == all - 1;
+        let req = encode(&node_rpc::fetch(&["a"], 9)).unwrap();
+        tokio::select! {
+            answer = pool.call(&addr, METHOD_GET_ALLOCS, &req) => panic!("{answer:?}"),
+            () = until("it waits", &waiting) => {}
+        }
+        drop(pool);
+        until("its IDs are gone", &|| free() == all).await;
     }
 
     // req: WIRE-004 (a leader that comes back within `leader_wait` is waited for
