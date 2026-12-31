@@ -37,7 +37,10 @@ impl Mode {
         if mode == "null-identity" {
             return Mode::NullIdentity;
         }
-        if let Some((method, text)) = mode.strip_prefix("fail=").and_then(|f| f.split_once(':')) {
+        if let Some((method, text)) = mode.strip_prefix("fail=").and_then(|f| f.split_once(':'))
+            && !method.is_empty()
+            && !text.is_empty()
+        {
             return Mode::Fail {
                 method: method.to_string(),
                 text: text.to_string(),
@@ -71,11 +74,12 @@ pub struct Rpc {
 }
 
 /// Bytes of a stream that is not msgpack RPC (type 0x01), as they passed, its
-/// type byte among them; or why the rest of a stream passes unread.
+/// type byte among them; or why bytes of a stream passed unread.
 #[derive(Debug, PartialEq)]
 pub struct Piece {
+    /// 0 for the rest of a connection that ends inside a frame's header.
     pub stream: u32,
-    pub bytes: Result<Vec<u8>, Error>,
+    pub bytes: Result<Vec<u8>, String>,
 }
 
 /// What comes out of a [`Tap`].
@@ -108,7 +112,8 @@ struct Stream {
     reading: Reading,
     /// Payload short of a whole value.
     pending: Vec<u8>,
-    header: Option<Value>,
+    /// One that waits for its body, and whether it was made to fail.
+    header: Option<(Value, bool)>,
 }
 
 /// shortcut: with `null-identity` and `fail` a value is held back until it is
@@ -155,8 +160,13 @@ impl Tap {
         while let Some(header) = self.buf.get(pos..pos + 12) {
             let id = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
             let len = u32::from_be_bytes([header[8], header[9], header[10], header[11]]) as usize;
+            // FIN or RST: the sender ends the stream.
+            let last = header[3] & 0x0c != 0;
             // Only data frames (type 0) have a payload.
             if header[1] != 0 {
+                if last && let Some(stream) = self.streams.get_mut(&id) {
+                    out.extend(data_frame(id, &stream.rest(id, &mut seen)));
+                }
                 out.extend_from_slice(header);
                 pos += 12;
                 continue;
@@ -167,7 +177,11 @@ impl Tap {
             // yamux: the client opens the odd streams, the server the even ones.
             let opener = (id % 2 == 1) == (self.dir == Dir::ClientToServer);
             let stream = self.streams.entry(id).or_default();
-            let passed = stream.payload(id, payload, opener, &self.mode, &self.types, &mut seen);
+            let mut passed =
+                stream.payload(id, payload, opener, &self.mode, &self.types, &mut seen);
+            if last {
+                passed.extend(stream.rest(id, &mut seen));
+            }
             // A frame may carry nothing but a flag.
             if !passed.is_empty() || len == 0 || header[2..4] != [0, 0] {
                 out.extend_from_slice(&header[..8]);
@@ -184,6 +198,38 @@ impl Tap {
         };
         seen
     }
+
+    /// The connection ended, or was cut: what is still held back.
+    pub fn finish(&mut self) -> Passed {
+        let (mut out, mut seen) = (Vec::new(), Passed::default());
+        for (&id, stream) in &mut self.streams {
+            out.extend(data_frame(id, &stream.rest(id, &mut seen)));
+        }
+        if !self.buf.is_empty() {
+            let id = self
+                .buf
+                .get(4..8)
+                .map_or(0, |id| u32::from_be_bytes(id.try_into().expect("4 bytes")));
+            seen.pieces.push(Piece {
+                stream: id,
+                bytes: Err("truncated: the connection ends inside a frame".into()),
+            });
+            out.append(&mut self.buf);
+        }
+        if matches!(self.mode, Mode::NullIdentity | Mode::Fail { .. }) {
+            seen.bytes = out;
+        }
+        seen
+    }
+}
+
+/// A yamux data frame without flags; nothing for no payload.
+fn data_frame(stream: u32, payload: &[u8]) -> Vec<u8> {
+    if payload.is_empty() {
+        return Vec::new();
+    }
+    let len = payload.len() as u32;
+    [&[0; 4], &stream.to_be_bytes(), &len.to_be_bytes(), payload].concat()
 }
 
 /// shortcut: an address cut in two by a read is passed on as it is, until a
@@ -206,6 +252,28 @@ fn renamed(data: &[u8], pairs: &[(String, String)]) -> Vec<u8> {
 }
 
 impl Stream {
+    /// What is held back at the end of the stream, reported if there is any.
+    fn rest(&mut self, id: u32, seen: &mut Passed) -> Vec<u8> {
+        if !self.pending.is_empty() || self.header.is_some() {
+            let why = format!("truncated{}", self.place());
+            seen.pieces.push(Piece {
+                stream: id,
+                bytes: Err(why),
+            });
+        }
+        self.header = None;
+        std::mem::take(&mut self.pending)
+    }
+
+    /// Where in the stream the next value is, for an error.
+    fn place(&self) -> String {
+        let Some((header, _)) = &self.header else {
+            return String::new();
+        };
+        let method = header.get("ServiceMethod").and_then(Value::as_str);
+        format!(" in the body of {}", method.unwrap_or("no method"))
+    }
+
     /// The payload to pass on for `data`.
     fn payload(
         &mut self,
@@ -254,9 +322,11 @@ impl Stream {
                 Err(Error::Truncated) => break,
                 Err(e) => {
                     self.reading = Reading::Unread;
+                    let why = format!("{e}{}; the rest is not read", self.place());
+                    self.header = None;
                     seen.pieces.push(Piece {
                         stream: id,
-                        bytes: Err(e),
+                        bytes: Err(why),
                     });
                     out.extend_from_slice(rest);
                     return out;
@@ -264,36 +334,38 @@ impl Stream {
             };
             let raw = &rest[..used];
             pos += used;
-            let is_header = self.header.is_none();
-            let header = self.header.take().unwrap_or_else(|| value.clone());
-            let called = header.get("ServiceMethod").and_then(Value::as_str);
-            let error = match mode {
-                Mode::Fail { method, text } if !opener && called == Some(method) => Some(text),
-                _ => None,
-            };
-            if is_header {
-                let changed = error.and_then(|text| {
-                    let text = Value::Raw(text.clone().into_bytes());
-                    with_field(raw, "Error", &text.to_go_bytes())
-                });
+            let Some((header, failed)) = self.header.take() else {
+                let called = value.get("ServiceMethod").and_then(Value::as_str);
+                let mut failed = false;
+                let mut changed = None;
+                if let Mode::Fail { method, text } = mode
+                    && !opener
+                    && called == Some(method)
+                {
+                    let error = Value::Raw(text.clone().into_bytes());
+                    changed = with_field(raw, "Error", &error.to_go_bytes());
+                    failed = changed.is_some() || value.get("Error") == Some(&error);
+                }
                 out.extend_from_slice(changed.as_deref().unwrap_or(raw));
-                self.header = Some(header);
+                self.header = Some((value, failed));
                 continue;
-            }
+            };
+            let called = header.get("ServiceMethod").and_then(Value::as_str);
             let answer = !opener && matches!(called, Some("Node.Register" | "Node.UpdateStatus"));
             let nulled = if matches!(mode, Mode::NullIdentity) && answer {
                 with_field(raw, "SignedIdentity", &[0xc0])
             } else {
                 None
             };
-            out.extend_from_slice(match error {
-                Some(_) => NO_BODY,
-                None => nulled.as_deref().unwrap_or(raw),
+            out.extend_from_slice(if failed {
+                NO_BODY
+            } else {
+                nulled.as_deref().unwrap_or(raw)
             });
             seen.rpcs.push(Rpc {
                 stream: id,
                 nulled: nulled.is_some(),
-                failed: error.is_some(),
+                failed,
                 header,
                 body: value,
             });

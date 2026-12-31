@@ -124,6 +124,7 @@ save_logs() { # to $RAW/<name without codec->.log
 
 # to_fixtures <file> <its name in fixtures/wire/rpc/nomad-2.0.7>: copies a file
 # of facts there, unless it names a local egress target, which is not printed.
+# Without fixtures/cli/egress-targets.local, as in another clone, there is none.
 to_fixtures() {
   local targets target
   targets=$(egress_targets) || { echo "cannot read fixtures/cli/egress-targets.local" >&2; exit 1; }

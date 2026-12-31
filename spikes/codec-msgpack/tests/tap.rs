@@ -229,7 +229,8 @@ fn bytes_that_are_no_msgpack_end_the_log_of_their_direction_alone() {
         let bad = down.push(&frame(1, NO_MSGPACK));
         assert_eq!(bad.pieces.len(), 1);
         assert_eq!(bad.pieces[0].stream, 1);
-        assert!(bad.pieces[0].bytes.is_err());
+        let why = error(&bad.pieces[0]);
+        assert!(why.contains("0xc1") && why.contains("Status.Ping"), "{why}");
         out.extend(bad.bytes);
         // From here on it is not read, not even what is msgpack.
         for payload in [&rpc(Some(""), "Status.Ping", &[0x80])[..], NO_MSGPACK] {
@@ -251,6 +252,95 @@ fn bytes_that_are_no_msgpack_end_the_log_of_their_direction_alone() {
         up.push(&frame(3, &[&[0x01], &call[..]].concat()));
         let answer = frame(3, &rpc(Some(""), "Status.Ping", &[0x80]));
         assert_eq!(down.push(&answer).rpcs.len(), 1);
+    }
+}
+
+/// Why the rest of a stream was not read.
+fn error(piece: &Piece) -> String {
+    piece.bytes.as_ref().unwrap_err().to_string()
+}
+
+/// A header, and a body that is cut in a long string.
+fn cut_answer() -> Vec<u8> {
+    let body = [&[0xda, 0xff, 0xff][..], &[b'x'; 30]].concat();
+    rpc(Some(""), "Status.Ping", &body)
+}
+
+#[test]
+fn what_is_held_back_goes_before_the_end_of_its_stream() {
+    let whole_header = rpc(Some(""), "Status.Ping", &[]);
+    for mode in modes() {
+        for (cut, method) in [
+            (cut_answer(), "Status.Ping"),
+            (whole_header.clone(), "Status.Ping"),
+            (whole_header[..9].to_vec(), ""),
+        ] {
+            // FIN and RST, on a data frame and on a window update.
+            for (kind, flag) in [(0, 4), (0, 8), (1, 4), (1, 8)] {
+                let [mut up, mut down] = Tap::pair(&mode);
+                let call = [&[0x01][..], &rpc(None, "Status.Ping", &[0x80])].concat();
+                up.push(&[&[0x06][..], &frame(1, &call)].concat());
+                let mut end = frame(1, &[]);
+                (end[1], end[3]) = (kind, flag);
+
+                let mut out = down.push(&frame(1, &cut)).bytes;
+                let last = down.push(&end);
+                assert_eq!(last.pieces.len(), 1);
+                assert_eq!(last.pieces[0].stream, 1);
+                let why = error(&last.pieces[0]);
+                assert!(why.contains("truncated") && why.contains(method), "{why}");
+                out.extend(last.bytes);
+                let frames = frames(&out);
+                let payloads: Vec<u8> = frames.iter().flat_map(|(_, p)| p.to_vec()).collect();
+                assert_eq!(payloads, cut, "no byte is lost");
+                let flags: Vec<_> = frames.iter().map(|(h, _)| (h[1], h[3])).collect();
+                assert_eq!(flags.last(), Some(&(kind, flag)));
+                assert_eq!(flags.iter().filter(|f| f.1 != 0).count(), 1);
+                // It is said once.
+                assert_eq!(down.finish().pieces, []);
+            }
+        }
+    }
+}
+
+#[test]
+fn what_is_held_back_goes_before_the_end_of_the_connection() {
+    for mode in modes() {
+        let [mut up, mut down] = Tap::pair(&mode);
+        let call = [&[0x01][..], &rpc(None, "Status.Ping", &[0x80])].concat();
+        up.push(&[&[0x06][..], &frame(1, &call)].concat());
+        assert_eq!(up.finish().pieces, [], "nothing is cut here");
+
+        let half = &frame(3, b"never whole")[..15];
+        let mut out = down.push(&[&frame(1, &cut_answer()), half].concat()).bytes;
+        let last = down.finish();
+        let errors: Vec<_> = last.pieces.iter().map(|p| (p.stream, error(p))).collect();
+        assert_eq!(errors.len(), 2);
+        assert!(errors[0].0 == 1 && errors[0].1.contains("truncated"));
+        assert!(errors[1].0 == 3 && errors[1].1.contains("truncated"));
+        out.extend(last.bytes);
+        let whole = out.strip_suffix(half).expect("the cut frame comes last");
+        let payloads: Vec<u8> = frames(whole).iter().flat_map(|(_, p)| p.to_vec()).collect();
+        assert_eq!(payloads, cut_answer(), "no byte is lost");
+    }
+}
+
+#[test]
+fn fail_changes_no_answer_without_an_error_field() {
+    let mode = Mode::parse("fail=Status.Ping:no");
+    for (error, failed) in [(None, false), (Some("no"), true), (Some("other"), true)] {
+        let [mut up, mut down] = Tap::pair(&mode);
+        let call = [&[0x01][..], &rpc(None, "Status.Ping", &[0x80])].concat();
+        up.push(&[&[0x06][..], &frame(1, &call)].concat());
+        let sent = frame(1, &rpc(error, "Status.Ping", &[0x05]));
+        let passed = down.push(&sent);
+        assert_eq!(passed.rpcs[0].failed, failed);
+        let want = if failed {
+            frame(1, &rpc(Some("no"), "Status.Ping", &[0x80]))
+        } else {
+            sent
+        };
+        assert_eq!(passed.bytes, want);
     }
 }
 
@@ -319,6 +409,8 @@ fn a_mode_that_is_none_stops_the_proxy() {
         "",
         "call",
         "fail=Node.Register",
+        "fail=Node.Register:",
+        "fail=:no",
         "as=",
         "as=10.0.0.1:1",
         "as=10.0.0.1:1=10.0.0.10:1",

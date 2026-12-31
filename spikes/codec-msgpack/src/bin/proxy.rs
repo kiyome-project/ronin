@@ -7,7 +7,9 @@
 //! the client gets (`tap.rs`). With `as`, addresses of equal length, a server
 //! can name its own address and the client still stays here.
 //! In an OUTDIR with recordings it goes on with the next number and appends to
-//! the logs, so a restart writes over nothing.
+//! the logs, so a restart writes over nothing. A stream or a connection that
+//! ends inside a value or a frame has a line `truncated` in streams.jsonl, but
+//! not if the proxy itself is killed.
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,9 +17,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use spike_codec_msgpack::msgpack::Value;
-use spike_codec_msgpack::tap::{Mode, Tap};
+use spike_codec_msgpack::tap::{Mode, Passed, Tap};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 
 /// calls.jsonl and streams.jsonl.
@@ -32,8 +35,8 @@ struct Calls {
 }
 
 impl Calls {
-    fn pass(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-        let passed = self.tap.push(bytes);
+    /// Logs what the tap saw; returns the bytes to pass on.
+    fn log(&self, passed: Passed) -> std::io::Result<Vec<u8>> {
         let ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("after 1970")
@@ -53,7 +56,7 @@ impl Calls {
                 json!({"ms": ms, "conn": self.conn, "dir": self.dir, "stream": p.stream});
             match p.bytes {
                 Ok(bytes) => line["bytes"] = json!(base64(&bytes)),
-                Err(e) => line["error"] = json!(format!("the rest is not read: {e}")),
+                Err(e) => line["error"] = json!(e),
             }
             logs[1].write_all(format!("{line}\n").as_bytes())?;
         }
@@ -113,22 +116,43 @@ fn to_json(v: &Value) -> serde_json::Value {
     }
 }
 
+/// Passes one direction on until it ends or is cut.
 async fn pump(
-    mut from: tokio::net::tcp::OwnedReadHalf,
-    mut to: tokio::net::tcp::OwnedWriteHalf,
+    mut from: OwnedReadHalf,
+    mut to: OwnedWriteHalf,
     mut log: File,
     mut calls: Option<Calls>,
+) -> std::io::Result<()> {
+    let ended = pass(&mut from, &mut to, &mut log, &mut calls).await;
+    if let Some(c) = &mut calls {
+        let passed = c.tap.finish();
+        let rest = c.log(passed)?;
+        log.write_all(&rest).await?;
+        // After a cut there may be nobody to take it.
+        to.write_all(&rest).await.ok();
+    }
+    to.shutdown().await.ok();
+    log.flush().await?;
+    ended
+}
+
+async fn pass(
+    from: &mut OwnedReadHalf,
+    to: &mut OwnedWriteHalf,
+    log: &mut File,
+    calls: &mut Option<Calls>,
 ) -> std::io::Result<()> {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         let n = from.read(&mut buf).await?;
         if n == 0 {
-            to.shutdown().await.ok();
-            log.flush().await?;
             return Ok(());
         }
-        let passed = match &mut calls {
-            Some(c) => c.pass(&buf[..n])?,
+        let passed = match calls {
+            Some(c) => {
+                let passed = c.tap.push(&buf[..n]);
+                c.log(passed)?
+            }
             None => buf[..n].to_vec(),
         };
         log.write_all(&passed).await?;
@@ -191,9 +215,15 @@ async fn main() -> std::io::Result<()> {
                 .expect("s2c");
             let (cr, cw) = client.into_split();
             let (sr, sw) = server.into_split();
-            let a = tokio::spawn(pump(cr, sw, c2s, up));
-            let b = tokio::spawn(pump(sr, cw, s2c, down));
-            let _ = tokio::join!(a, b);
+            let run = |dir, from, to, log, calls| {
+                tokio::spawn(async move {
+                    if let Err(e) = pump(from, to, log, calls).await {
+                        eprintln!("proxy: conn {id} {dir}: {e}");
+                    }
+                })
+            };
+            run("c2s", cr, sw, c2s, up);
+            run("s2c", sr, cw, s2c, down);
         });
     }
 }
