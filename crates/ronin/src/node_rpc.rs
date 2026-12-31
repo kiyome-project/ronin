@@ -1937,7 +1937,11 @@ pub(crate) mod tests {
         let refused = fetched(&rpc, elsewhere).await;
         assert_eq!(refused, Err("region \"eu\" is not served here".into()));
         let odd = encode(&IndexMap::from([("AllocIDs", SECRET)])).unwrap();
-        for (body, large) in [(vec![0; MAX_BODY + 1], true), (odd, false)] {
+        for (body, large) in [
+            (vec![0; MAX_BODY + 1], true),
+            (vec![0; MAX_BODY], false),
+            (odd, false),
+        ] {
             let refused = rpc.get_allocs(Body::new(body), None).await;
             let text = refused.unwrap_err().text;
             assert_eq!(text == ERR_BODY, large, "{text}");
@@ -1993,11 +1997,22 @@ pub(crate) mod tests {
         let bucket = WatchKey::Alloc("a".into()).bucket();
         let mut names = (0..).map(|n: u32| n.to_string());
         let near = names.find(|n| WatchKey::Alloc(n.clone()).bucket() == bucket);
-        let (rpc, kept, _) = fetching();
-        let mut call = pin!(fetched(&rpc, fetch(&["a"], 10)));
+        let near = near.unwrap();
+        for restored in [false, true] {
+            let (rpc, kept, _) = fetching();
+            if restored {
+                kept.restart(20);
+            }
+            let mut call = pin!(fetched(&rpc, fetch(&["a"], 20 - 10 * u64::from(!restored))));
+            assert_eq!(now(&mut call).await, None);
+            kept.has_alloc(&near, 21);
+            assert_eq!(now(&mut call).await, None, "not the one asked for");
+        }
+        // It is woken by the two, not by each write.
+        let (rpc, _, _) = fetching();
+        let mut call = pin!(fetched(&rpc, fetch(&["a", "b"], 10)));
         assert_eq!(now(&mut call).await, None);
-        kept.has_alloc(&near.unwrap(), 11);
-        assert_eq!(now(&mut call).await, None, "not the one asked for");
+        assert_eq!(rpc.api.reader().watch_registrations(), 2);
     }
 
     // req: WIRE-001 (a fetch waits as long as a read of the node's allocations, and
@@ -2097,7 +2112,21 @@ pub(crate) mod tests {
         assert_eq!(refused, Err(ERR_LARGE_WAITS.to_owned()));
         assert_eq!(fetched(&rpc, fetch(&ids, 9)).await, nil(10), "no wait");
         assert_eq!(now(&mut pin!(fetched(&rpc, fetch(&["a"], 10)))).await, None);
+        // One of just the size that needs no turn.
+        let mut small = fetch(&["a"], 10);
+        let len = encode(&small).unwrap().len();
+        small.filter = "x".repeat(SMALL_BODY - len - 2);
+        assert_eq!(encode(&small).unwrap().len(), SMALL_BODY);
+        assert_eq!(now(&mut pin!(fetched(&rpc, small))).await, None);
         drop(all);
+
+        // The leader is not asked with all of them whether it knows the node.
+        let question = Question {
+            what: What::These(Arc::new(["a".to_owned()].into())),
+            secret: SECRET.into(),
+            seen: 10,
+        };
+        assert!(matches!(question.who().what, What::These(ids) if ids.is_empty()));
 
         let room = Arc::new(Semaphore::new(1));
         let mut body = Body::new(encode(&fetch(&ids, 10)).unwrap());

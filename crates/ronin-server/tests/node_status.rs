@@ -13,7 +13,7 @@ use kiyome_core::{Env, Supervisor};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::commit::{Applied, CommitError, VarOp, Write, apply};
 use ronin_server::log::{LocalLog, Log};
-use ronin_server::nodes::{ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_node};
+use ronin_server::nodes::{ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_node, is_secret};
 use ronin_server::scheduler::SchedulerProcessor;
 use ronin_server::{Expired, Leader, LeaderConfig, LeaderHandle, Processor};
 use ronin_state::{Snapshot, StateStore};
@@ -241,6 +241,21 @@ fn a_status_needs_the_nodes_secret() {
         assert_eq!(refused, Err(CommitError::Refused(ERR_PERMISSION)), "{id}");
     }
     assert_eq!(store.snapshot().index(), 1);
+}
+
+// req: WIRE-001, SEC-004 (a token that names no node must be the secret of one;
+// an empty one never is)
+#[test]
+fn a_token_is_the_secret_of_some_node() {
+    let bare = Node {
+        secret_id: "".into(),
+        ..node("bare", "ready")
+    };
+    let store = store(vec![node("n1", "ready"), bare], vec![], vec![]);
+    let state = store.snapshot();
+    for (token, want) in [(SECRET, true), ("other", false), ("", false), ("n1", false)] {
+        assert_eq!(is_secret(&state, &token.into()), want, "{token}");
+    }
 }
 
 // req: spec 05 §3 (a node that is ready again: the jobs that it runs and each
