@@ -140,7 +140,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 ## 4. Methods observed
 
-`Status.Ping`, `Node.Register`, `Node.UpdateStatus`, `Node.GetClientAllocs`, `Node.UpdateAlloc`, `Alloc.GetAllocs`, `Alloc.SignIdentities`, `ACL.WhoAmI`, `Variables.Read`, `ServiceRegistration.Upsert`, `ServiceRegistration.DeleteByID`, and the server-to-client calls `FileSystem.Stat`, `Allocations.Stats` and `Allocations.Checks`.
+`Status.Ping`, `Node.Register`, `Node.UpdateStatus`, `Node.GetClientAllocs`, `Node.UpdateAlloc`, `Alloc.GetAllocs`, `Alloc.SignIdentities`, `ACL.WhoAmI`, `Variables.Read`, `ServiceRegistration.Upsert`, `ServiceRegistration.DeleteByID`, and the server-to-client calls `FileSystem.Stat`, `Allocations.Stats`, `Allocations.Checks`, `NodeIdentity.Get` and `NodeIdentity.Renew`.
 
 **ronin** serves `Status.Ping`: the answer is an empty map, as recorded. It needs no leader, and nothing in the request is looked at.
 
@@ -301,7 +301,7 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
   - a region that exists but is not the server's;
   - where the reference's limits are, if it has any above the sizes tried;
   - `Node.Register` with the pool `all`, with an ID in upper case, with a request that takes more than its budget of memory decoded, with a node that has no JSON form, and with 100 000 nodes there already;
-  - `Node.GetClientAllocs` with only one of `SecretID` and `AuthToken` right.
+  - `Node.GetClientAllocs` with one of `SecretID` and `AuthToken` right and the other wrong. With one right and the other empty it is taken ("How identities are renewed and signed").
 
 ### Allocations that go wrong
 
@@ -446,7 +446,82 @@ Nomad 2.0.7 signs an identity for each node (`SignedIdentity` in the answers of 
 
 In these runs, of 6 to 8 minutes each with one server and ACLs off, a client that got no node identity stayed `ready`, and its allocations ran until its node was purged. The server did sign: the proxy took the node's identity out, and the identities of the tasks came through.
 
-**Not tested:** the renewal of an identity, which is valid for 24 h; ACLs on; several servers without an identity; an empty string instead of nil; a server that cannot sign the identities of tasks either.
+How an identity is renewed is in the next section.
+
+**Not tested:** ACLs on; several servers without an identity; an empty string instead of nil; a server that cannot sign the identities of tasks either.
+
+### How identities are renewed and signed
+
+`devenv/scripts/identity-interop.sh` ran a 2.0.7 server, a 2.0.7 client behind a proxy and made-up nodes that call the server, in four runs, each made twice. ACLs and TLS off, one server. The facts are in `fixtures/wire/rpc/nomad-2.0.7/identity.json`, by run; `differs_the_second_time` there names each value in which the two times differ.
+
+**The identity of a node** is a JWT, `alg` `RS256`, with a `kid`. Its claims: `aud` `nomadproject.io`, `iat`, `nbf` the same as `iat`, `exp`, `jti`, `sub` `node:<region>:<pool>:<node ID>:default`, `nomad_node_id`, `nomad_node_pool`, `nomad_node_datacenter`. `exp` is `iat` and the `NodeIdentityTTL` of the node's pool, 24 h by default. A new one has the same claims with another `jti` and new times.
+
+**When the server signs one.** It is always the answer to a `Node.Register` or a `Node.UpdateStatus` that brings it, in `SignedIdentity`; else that field is nil. No answer has a field that asks the client to renew.
+
+| The call | `SignedIdentity` | Seen in |
+|---|---|---|
+| `Node.Register` with an empty `AuthToken`: a new node | a new one | each run |
+| `Node.Register` or `Node.UpdateStatus` with the node's `SecretID` as `AuthToken` | a new one each time | `route` `beat-with-the-secret`, `register-again-with-the-secret` |
+| the same with an identity that has more than a third of its time left | nil | `route` `beat`, `register-again` |
+| `Node.UpdateStatus` with an identity that has less than a third of its time left | a new one, unasked | `short-ttl`, a TTL of 60 s from 40 s on, one of 120 s from 80 s on, to 3 s |
+| `Node.UpdateStatus` with an identity and `ForceIdentityRenewal` | a new one | `route` `force` |
+
+- **Nothing is written** by a renewal: `Index` and `NodeModifyIndex` are 0, as in any heartbeat without a change. But if the key that signs is another one than before, the node is written: its `IdentitySigningKeyID` in the HTTP API becomes the ID of the new key, with a new `ModifyIndex`, and the answer has that index (`rotate`, `now` and `full`).
+- **The client** uses the new identity at once, in every call that it sends after the answer. It does not register again. Its `IdentitySigningKeyID` in `Node.UpdateStatus` was empty in every heartbeat.
+
+**Told to renew** (`route`): `POST /v1/client/identity/renew?node_id=<ID>` at the server answers `{}` (`GET` is `405`, `Invalid method`). The server calls `NodeIdentity.Renew` at the client, on a stream that it opens, with `NodeID`; the answer is an empty map. The client's next heartbeat has `ForceIdentityRenewal` true. It is sent when the time of the last `HeartbeatTTL` is over, not before; the one after it has the field false again. `GET /v1/client/identity?node_id=<ID>` then has the claims of the new identity.
+
+**A short TTL** (`short-ttl`): the HTTP API takes any `NodeIdentityTTL` for a pool that was tried, also 1 ns and -1 ns, and keeps it; 0 becomes 24 h. None was refused, so no least value was found. The runs used 60 s, longer than the 20 s that a client may wait between two heartbeats. The client got a new identity with its first heartbeat after 40 s, three times in each run, and stayed registered.
+
+**A new key** (`rotate`):
+
+- `nomad operator root keyring rotate` without another flag is refused by the command itself, exit code 1: `One of "-now" or "-prepublish" must be used.` and an explanation. Nothing changes.
+- With `-now`, and with `-now -full`, there is a new `active` key, and the old one is `inactive`. The two differ in nothing that was looked at here; there were no variables.
+- **No node renews because of it.** The client's heartbeats, at least three after each rotation, had the old identity and brought no new one; nor did those of the made-up node. A renewal that is asked for is signed by the new key.
+- **The identities of tasks** are signed by the new key from the next `Alloc.SignIdentities` on.
+
+**How long the old identity is taken.** A made-up node went on with its first identity after it had got a second one, for `Node.UpdateStatus` and, with an empty `SecretID`, for `Node.GetClientAllocs`:
+
+- After a renewal both are taken, while the first one has not run out.
+- After a rotation too, after two of them as well: the first key is `inactive` then, and still checks.
+- An identity with a TTL of 60 s is `Permission denied` for both when it was signed 135 s ago or earlier. When exactly it ends is not in the file.
+- The node's `SecretID` is taken in each of these cases, and brings a new identity with each heartbeat.
+
+**`Alloc.SignIdentities`** (`sign`): how a client gets the identities of its tasks other than `default`. That one comes with the allocation, in the `SignedIdentities` of each allocation in the answer to `Alloc.GetAllocs`, by the name of the task. It has no `exp`.
+
+- **The request** has `Identities`, a list with one entry for each identity of the allocation: `AllocID`, `WorkloadIdentifier` (the task), `WorkloadType` 0, `IdentityName`, `InterpolatedWorkloadIdentifier` empty. `AuthToken` is the node's identity, `AllowStale` true, `MinQueryIndex` one below the `Index` of the answer, `MaxQueryTime` 0.
+- **The answer** has `SignedIdentities`: each entry of the request with `JWT` and `Expiration`, the time of `exp`, or the zero time if the identity has no `ttl`; and `Rejections`, nil if there is none. `Index` was the highest `ModifyIndex` of the allocations.
+- **The claims:** `aud`, `iat`, `nbf`, `jti`, `exp` only with a `ttl`, `sub` `<region>:<namespace>:<job>:<group>:<task>:<name>`, `nomad_allocation_id`, `nomad_job_id`, `nomad_namespace`, `nomad_task`. The key is the one that signs the nodes' identities. One audience is a string, not a list; several were not recorded.
+- **Renewal** is the client's: it asks once for all identities of the allocation, of all its tasks. Then it asks for all that have a `ttl`, together, each time about half of the shortest `ttl` is over: 31 s or 32 s apart with 60 s (three times in each pass), although another one had 120 s.
+
+| Case, by the made-up node for its own allocation | Answer |
+|---|---|
+| `sign`, `sign-with-the-secret`: the identity `extra` of the task `t`, with the node's identity or its `SecretID` | signed |
+| `sign-without-ttl` | signed, `Expiration` zero |
+| `sign-unknown-allocation`: an ID that no allocation has | no error; a rejection, `allocation not found` |
+| `sign-unknown-task` | no error; `task not found` |
+| `sign-unknown-name`, `sign-default`: a name that the task does not have, and `default` | no error; `identity not found` |
+| `sign-one-right-one-wrong` | no error; the right one is signed, the other one a rejection |
+| `sign-none`: an empty list | `no identities requested` |
+| `sign-token-wrong` (a secret that no node has), `sign-token-altered` (the identity with another signature), `sign-token-empty` | `Permission denied` |
+
+A rejection has the fields of the entry and `Reason`.
+
+**ronin beside it** (read from its source; it was not run here):
+
+| What | ronin | Proposal |
+|---|---|---|
+| `SignedIdentity` in the answers to `Node.Register` and `Node.UpdateStatus` | always nil | M3: a client that has registered again needs it (above) |
+| an identity as `AuthToken` or `SecretID` | not known, so `Permission denied` in `Node.UpdateStatus`, and in `Node.GetClientAllocs` unless the other field has the secret | M3, together with the signing: from then on clients send it |
+| a new identity in the last third of the time, and with `ForceIdentityRenewal` | the field is not looked at | M3, together with the signing |
+| `NodeIdentityTTL` of a pool | takes each value, 0 is 24 h, as recorded; nothing uses it | M3 |
+| `IdentitySigningKeyID` of a node | stays empty | M3 |
+| `Alloc.SignIdentities` | `unknown method Alloc.SignIdentities` | M3: an allocation with a second identity does not start without it |
+| `default` in the answer to `Alloc.GetAllocs` | the method is not served | M3 |
+| `/v1/client/identity` and `/v1/client/identity/renew` | not served | M4, with the other calls from a server to a client |
+| `operator root keyring rotate` | no keyring | later, with the variables of Phase 3. M3 needs one key that all servers have and that outlives a restart |
+
+**Not recorded:** `-prepublish`; a key that is removed while identities signed by it are in use; a pool whose TTL is shorter than the time between two heartbeats; ACLs on; more than one server; several audiences.
 
 ### A client with ronin as its server
 
@@ -459,9 +534,39 @@ In these runs, of 6 to 8 minutes each with one server and ACLs off, a client tha
 - **It runs nothing yet.** ronin does not serve `Alloc.GetAllocs`, `Node.UpdateAlloc`, `Alloc.SignIdentities`, `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`: the answer is `unknown method <name>`. So the client is told of an allocation and cannot fetch it, and the allocation stays `pending`.
 - **A client with an allocation it cannot fetch does not rest.** It asks for its allocations again with its old `MinQueryIndex`, which is answered at once, calls `Alloc.GetAllocs` again, and sends a heartbeat each time: 90 to 370 rounds of three calls a minute in five runs, up to 81 calls in one second, with pauses of up to half a minute in between. One such client cost a debug build of ronin 1.5 to 2 % of a core instead of 0.9 to 1 %. Many of them can overload the servers, so register no jobs for such clients until ronin serves `Alloc.GetAllocs`.
 
-## 5. Open items (Phase 1)
+## 5. Open items
 
-- TLS upgrade preamble and mTLS (WIRE-006).
-- Streaming RPC framing (logs, exec, event stream) and server-to-server forwarding.
+- TLS upgrade preamble and mTLS (WIRE-006): recorded at the start of M9.
+- Streaming RPC framing (logs, exec, event stream) and server-to-server forwarding: M4.
 - Per-method request/response schemas, in the fixture format of `fixtures/api`.
 - Field-level types: `docs/protocol/schema/` (base from MPL v1.6.5, overlay for 2.0.7).
+
+**What the recordings of §4 and of `scheduler.md` ("When an allocation ends or its node is away") left open.** M3 to M9 are the milestones of Phase 2. "Recording" means that a further run can settle it; "older source" that no run is likely to, and that a separate agent in the protocol role could look it up in the MPL source up to v1.6.5 (`docs/spec/02-clean-room.md`), if the question is older than 2.0.
+
+| Open | Needed by | How to settle it |
+|---|---|---|
+| What makes a registration of a `down` node `ready` in one case and leave it `down` in the other | M3 | recording, with a made-up node: registration and heartbeat in both orders |
+| `Node.UpdateStatus` with another region or an odd status; `Node.Register` with the pool `all` or an ID in upper case | M3 | recording, as `rpc-errors.sh` |
+| `Node.GetClientAllocs` with one right token and one wrong one | M3 | recording, as `rpc-errors.sh` |
+| Which `system` and `sysbatch` jobs are evaluated when a node becomes `ready` or gets another class; a `system` job of another pool, or whose constraints refuse the node, when it is made eligible | M3 | recording, over HTTP with made-up nodes |
+| An `unknown` allocation whose deployment ends: does a replacement come then | M3 | recording |
+| A service without a running deployment that fails: which evaluation reschedules it | M3 | recording |
+| Whether the events of a `RescheduleTracker` add up | M3 | recording, with two attempts |
+| A task that ends by itself with 0 | M3 | recording |
+| `batch` and `system` jobs on a node that is away, canaries, `max_client_disconnect`, `stop_on_client_after`, a drain that finds no place | M3; the client's side M6 | recording |
+| Why `reconnect` ends as `failed`, with a `max-plan-attempts` after it, in some cases and not in others | M3: the end is the same, so ronin can do without | older source |
+| What `best_score` compares | M3 | recording, with nodes that differ clearly; else older source |
+| How a migrate token is made | M3 | older source |
+| `Alloc.SignIdentities` that fails for a client with a right identity: does it try again, and when | M3 | recording, with the proxy's mode `fail` |
+| Whether any refusal makes a client drop its token, and not only the one after a purge | M3 | recording, with the proxy's mode `fail` |
+| `-prepublish`, a removed key, several audiences | with the keyring, Phase 3 | recording |
+| A TTL shorter than the time between two heartbeats | M3, if ronin takes it as the reference does | recording |
+| A leader that is left alone without its majority; a server that leaves in order or is removed; a heartbeat in the seconds without a leader | M3 | recording, as `servers-interop.sh` |
+| An `Alloc.GetAllocs` alone that gets no answer | M3 | recording; the proxy needs a mode for it |
+| A client that calls a silent or refused address; how long it stays with a server; what makes the difference when it turns to one that is back | M5: ronin's client does its own | recording without a proxy |
+| What the delay before the second registration after a purge depends on (9 s to 30 s) | M5 | older source, or more runs |
+| Limits of the reference above the sizes tried | not needed: ronin has its own | - |
+| A second region | Phase 4, federation | recording |
+| ACLs on | Phase 3 | recording |
+
+**Still provisional in §4,** since no recording answers it: the refusals of `Node.Register` that are not under "What a server refuses", and those of `Node.UpdateStatus` but for `Permission denied`; the rows of "Evaluations when a node changes" that say so, and the limit of two evaluations; and what is ronin's own and has nothing beside it at the reference: the entry of a leader that loses its majority, a node that a follower lacks, the question to the leader, a cluster that was built anew, the texts of a question to a leader that goes away, and what bounds waiting calls.

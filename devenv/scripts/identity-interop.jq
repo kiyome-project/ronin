@@ -83,6 +83,7 @@ def made_up(f): [$made_up[] | select(f)] | map({key: .name, value: one}) | from_
   } elif $run == "short-ttl" then {
     pools: ($http | map({key: .name, value: "\(.status)\(if .body == "" then "" else ": \(.body)" end)"}) | from_entries),
     pools_after: ($pools[0] | map({key: .Name, value: .NodeIdentityTTL}) | from_entries),
+    identity: ($ids[0] | content),
     client: (client + {new_identity_by_age: ($beats | after_two_thirds)}),
     # Asked about once a second.
     renewed_from: ({"beat-60-s": 60, "beat-120-s": 120} | with_entries(.key as $name | .value as $ttl

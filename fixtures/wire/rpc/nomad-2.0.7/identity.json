@@ -1,0 +1,969 @@
+{
+  "reference": "Nomad 2.0.7 server and client, ACLs off, no TLS; made-up nodes",
+  "recorded_by": "devenv/scripts/identity-interop.sh",
+  "runs": {
+    "route": {
+      "http": {
+        "claims-before": {
+          "status": "200",
+          "body": "the claims of identity 1"
+        },
+        "renew-get": {
+          "status": "405",
+          "body": "Invalid method"
+        },
+        "renew": {
+          "status": "200",
+          "body": "{}"
+        },
+        "claims-after": {
+          "status": "200",
+          "body": "the claims of identity 2"
+        }
+      },
+      "client": {
+        "node_calls": [
+          "Node.Register, empty -> identity 1, Index 8",
+          "Node.UpdateStatus, identity 1 -> no identity",
+          "Node.Register, identity 1 -> no identity",
+          "Node.UpdateStatus, identity 1 -> no identity",
+          "Node.UpdateStatus, identity 1, ForceIdentityRenewal -> identity 2, Index 0",
+          "Node.UpdateStatus, identity 2 -> no identity"
+        ],
+        "fields_always_empty": {
+          "IdentitySigningKeyID": true
+        },
+        "sent_with_an_older_token": [],
+        "same_content_each_time": true,
+        "jti": "another each time"
+      },
+      "identity": {
+        "header": {
+          "alg": "RS256",
+          "kid": "<uuid>",
+          "typ": "JWT"
+        },
+        "claims": {
+          "aud": "nomadproject.io",
+          "exp": "iat + 86400 s",
+          "iat": "<seconds>",
+          "jti": "<uuid>",
+          "nbf": "iat + 0 s",
+          "nomad_node_datacenter": "dc1",
+          "nomad_node_id": "<uuid>",
+          "nomad_node_pool": "default",
+          "sub": "node:global:default:<uuid>:default"
+        }
+      },
+      "the_call": {
+        "from_the_server": 1,
+        "fields": [
+          "AllowStale",
+          "Namespace",
+          "NodeID",
+          "Region"
+        ],
+        "answer": [
+          {
+            "error": "",
+            "body": {}
+          }
+        ]
+      },
+      "the_heartbeat": {
+        "number_after_the_route": 1,
+        "when": "when the last answer's HeartbeatTTL was over"
+      },
+      "made_up": {
+        "beat": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "first identity",
+          "taken": true,
+          "SignedIdentity": null,
+          "Index": 0
+        },
+        "beat-with-the-secret": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "node secret",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 86400,
+            "key": "that of the first identity"
+          },
+          "Index": 0
+        },
+        "register-again": {
+          "method": "Node.Register",
+          "AuthToken": "first identity",
+          "taken": true,
+          "SignedIdentity": null,
+          "Index": "of a write"
+        },
+        "register-again-with-the-secret": {
+          "method": "Node.Register",
+          "AuthToken": "node secret",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 86400,
+            "key": "that of the first identity"
+          },
+          "Index": "of a write"
+        },
+        "beat-old": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "first identity",
+          "taken": true,
+          "SignedIdentity": null,
+          "Index": 0
+        },
+        "beat-new": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "second identity",
+          "taken": true,
+          "SignedIdentity": null,
+          "Index": 0
+        },
+        "beat-secret": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "node secret",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 86400,
+            "key": "that of the first identity"
+          },
+          "Index": 0
+        },
+        "read-old": {
+          "method": "Node.GetClientAllocs",
+          "AuthToken": "first identity",
+          "SecretID": "empty",
+          "taken": true,
+          "names_its_allocation": true
+        },
+        "read-new": {
+          "method": "Node.GetClientAllocs",
+          "AuthToken": "second identity",
+          "SecretID": "empty",
+          "taken": true,
+          "names_its_allocation": true
+        },
+        "read-secret": {
+          "method": "Node.GetClientAllocs",
+          "AuthToken": "node secret",
+          "SecretID": "empty",
+          "taken": true,
+          "names_its_allocation": true
+        },
+        "register": {
+          "method": "Node.Register",
+          "AuthToken": "empty",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 86400,
+            "key": "that of the first identity"
+          },
+          "Index": "of a write"
+        },
+        "force": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "first identity",
+          "ForceIdentityRenewal": true,
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 86400,
+            "key": "that of the first identity"
+          },
+          "Index": 0
+        }
+      }
+    },
+    "short-ttl": {
+      "pools": {
+        "pool -1": "200",
+        "pool 0": "200",
+        "pool 1": "200",
+        "pool 60000000000": "200",
+        "pool 120000000000": "200"
+      },
+      "pools_after": {
+        "all": 86400000000000,
+        "default": 86400000000000,
+        "ttl--1": -1,
+        "ttl-0": 86400000000000,
+        "ttl-1": 1,
+        "ttl-120-s": 120000000000,
+        "ttl-60-s": 60000000000
+      },
+      "identity": {
+        "header": {
+          "alg": "RS256",
+          "kid": "<uuid>",
+          "typ": "JWT"
+        },
+        "claims": {
+          "aud": "nomadproject.io",
+          "exp": "iat + 60 s",
+          "iat": "<seconds>",
+          "jti": "<uuid>",
+          "nbf": "iat + 0 s",
+          "nomad_node_datacenter": "dc1",
+          "nomad_node_id": "<uuid>",
+          "nomad_node_pool": "ttl-60-s",
+          "sub": "node:global:ttl-60-s:<uuid>:default"
+        }
+      },
+      "client": {
+        "node_calls": [
+          "Node.Register, empty -> identity 1, Index 13",
+          "Node.UpdateStatus, identity 1 -> no identity",
+          "Node.Register, identity 1 -> no identity",
+          "Node.UpdateStatus, identity 1 -> no identity",
+          "Node.UpdateStatus, identity 1 -> identity 2, Index 0",
+          "Node.UpdateStatus, identity 2 -> no identity",
+          "Node.UpdateStatus, identity 2 -> identity 3, Index 0",
+          "Node.UpdateStatus, identity 3 -> no identity",
+          "Node.UpdateStatus, identity 3 -> identity 4, Index 0",
+          "Node.UpdateStatus, identity 4 -> no identity"
+        ],
+        "fields_always_empty": {
+          "IdentitySigningKeyID": true
+        },
+        "sent_with_an_older_token": [],
+        "same_content_each_time": true,
+        "jti": "another each time",
+        "new_identity_by_age": {
+          "before": [
+            false
+          ],
+          "after": [
+            true
+          ]
+        }
+      },
+      "renewed_from": {
+        "beat-60-s": "two thirds of the TTL, to 3 s",
+        "beat-120-s": "two thirds of the TTL, to 3 s"
+      },
+      "made_up": {
+        "beat-old": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "first identity",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 60,
+            "key": "that of the first identity"
+          },
+          "Index": 0
+        },
+        "beat-new": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "second identity",
+          "taken": true,
+          "SignedIdentity": null,
+          "Index": 0
+        },
+        "beat-secret": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "node secret",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 60,
+            "key": "that of the first identity"
+          },
+          "Index": 0
+        },
+        "read-old": {
+          "method": "Node.GetClientAllocs",
+          "AuthToken": "first identity",
+          "SecretID": "empty",
+          "taken": true,
+          "names_its_allocation": true
+        },
+        "read-new": {
+          "method": "Node.GetClientAllocs",
+          "AuthToken": "second identity",
+          "SecretID": "empty",
+          "taken": true,
+          "names_its_allocation": true
+        },
+        "read-secret": {
+          "method": "Node.GetClientAllocs",
+          "AuthToken": "node secret",
+          "SecretID": "empty",
+          "taken": true,
+          "names_its_allocation": true
+        },
+        "late-beat-old": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "first identity",
+          "error": "Permission denied"
+        },
+        "late-beat-secret": {
+          "method": "Node.UpdateStatus",
+          "AuthToken": "node secret",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 60,
+            "key": "that of the first identity"
+          },
+          "Index": "of a write"
+        },
+        "late-read-old": {
+          "method": "Node.GetClientAllocs",
+          "AuthToken": "first identity",
+          "SecretID": "empty",
+          "error": "Permission denied"
+        },
+        "late-read-secret": {
+          "method": "Node.GetClientAllocs",
+          "AuthToken": "node secret",
+          "SecretID": "empty",
+          "taken": true,
+          "names_its_allocation": true
+        },
+        "register-60-s": {
+          "method": "Node.Register",
+          "AuthToken": "empty",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 60,
+            "key": "that of the first identity"
+          },
+          "Index": "of a write"
+        },
+        "register-120-s": {
+          "method": "Node.Register",
+          "AuthToken": "empty",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 120,
+            "key": "that of the first identity"
+          },
+          "Index": "of a write"
+        }
+      },
+      "late_is_after_its_signing": "more than 135 s"
+    },
+    "rotate": {
+      "client": {
+        "node_calls": [
+          "Node.Register, empty -> identity 1, Index 8",
+          "Node.UpdateStatus, identity 1 -> no identity",
+          "Node.Register, identity 1 -> no identity",
+          "Node.UpdateStatus, identity 1 -> no identity"
+        ],
+        "fields_always_empty": {
+          "IdentitySigningKeyID": true
+        },
+        "sent_with_an_older_token": [],
+        "same_content_each_time": true,
+        "jti": "another each time"
+      },
+      "made_up": {
+        "register": {
+          "method": "Node.Register",
+          "AuthToken": "empty",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 86400,
+            "key": "that of the first identity"
+          },
+          "Index": "of a write"
+        }
+      },
+      "kept": {
+        "errors": [],
+        "new_identities": 0
+      },
+      "cases": {
+        "plain": {
+          "exit_code": 1,
+          "said": [
+            "One of \"-now\" or \"-prepublish\" must be used.",
+            "If a key has been leaked use \"-now\" to force immediate rotation.",
+            "Otherwise please use \"-prepublish <duration>\" to ensure the new key is not used",
+            "to sign workload identities before JWKS endpoints are updated."
+          ],
+          "keys": [
+            "active"
+          ],
+          "client_heartbeats": [
+            "identity -> no identity"
+          ],
+          "task_identity": "signed by the active key",
+          "node_in_the_http_api": {
+            "IdentitySigningKeyID": "the same after the forced renewal",
+            "ModifyIndex": "the same"
+          },
+          "made_up": {
+            "beat-old": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "first identity",
+              "taken": true,
+              "SignedIdentity": null,
+              "Index": 0
+            },
+            "beat-new": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "a new identity",
+              "taken": true,
+              "SignedIdentity": null,
+              "Index": 0
+            },
+            "beat-secret": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "node secret",
+              "taken": true,
+              "SignedIdentity": {
+                "ttl_seconds": 86400,
+                "key": "that of the first identity"
+              },
+              "Index": 0
+            },
+            "read-old": {
+              "method": "Node.GetClientAllocs",
+              "AuthToken": "first identity",
+              "SecretID": "empty",
+              "taken": true,
+              "names_its_allocation": true
+            },
+            "read-new": {
+              "method": "Node.GetClientAllocs",
+              "AuthToken": "a new identity",
+              "SecretID": "empty",
+              "taken": true,
+              "names_its_allocation": true
+            },
+            "read-secret": {
+              "method": "Node.GetClientAllocs",
+              "AuthToken": "node secret",
+              "SecretID": "empty",
+              "taken": true,
+              "names_its_allocation": true
+            },
+            "force": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "first identity",
+              "ForceIdentityRenewal": true,
+              "taken": true,
+              "SignedIdentity": {
+                "ttl_seconds": 86400,
+                "key": "that of the first identity"
+              },
+              "Index": 0
+            }
+          }
+        },
+        "now": {
+          "exit_code": 0,
+          "said": "the new key",
+          "keys": [
+            "active",
+            "inactive"
+          ],
+          "client_heartbeats": [
+            "identity -> no identity"
+          ],
+          "task_identity": "signed by the active key",
+          "node_in_the_http_api": {
+            "IdentitySigningKeyID": "the active key after the forced renewal, not before",
+            "ModifyIndex": "higher"
+          },
+          "made_up": {
+            "beat-old": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "first identity",
+              "taken": true,
+              "SignedIdentity": null,
+              "Index": 0
+            },
+            "beat-new": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "a new identity",
+              "taken": true,
+              "SignedIdentity": null,
+              "Index": 0
+            },
+            "beat-secret": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "node secret",
+              "taken": true,
+              "SignedIdentity": {
+                "ttl_seconds": 86400,
+                "key": "another"
+              },
+              "Index": 0
+            },
+            "read-old": {
+              "method": "Node.GetClientAllocs",
+              "AuthToken": "first identity",
+              "SecretID": "empty",
+              "taken": true,
+              "names_its_allocation": true
+            },
+            "read-new": {
+              "method": "Node.GetClientAllocs",
+              "AuthToken": "a new identity",
+              "SecretID": "empty",
+              "taken": true,
+              "names_its_allocation": true
+            },
+            "read-secret": {
+              "method": "Node.GetClientAllocs",
+              "AuthToken": "node secret",
+              "SecretID": "empty",
+              "taken": true,
+              "names_its_allocation": true
+            },
+            "force": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "first identity",
+              "ForceIdentityRenewal": true,
+              "taken": true,
+              "SignedIdentity": {
+                "ttl_seconds": 86400,
+                "key": "another"
+              },
+              "Index": "of a write"
+            }
+          }
+        },
+        "full": {
+          "exit_code": 0,
+          "said": "the new key",
+          "keys": [
+            "active",
+            "inactive",
+            "inactive"
+          ],
+          "client_heartbeats": [
+            "identity -> no identity"
+          ],
+          "task_identity": "signed by the active key",
+          "node_in_the_http_api": {
+            "IdentitySigningKeyID": "the active key after the forced renewal, not before",
+            "ModifyIndex": "higher"
+          },
+          "made_up": {
+            "beat-old": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "first identity",
+              "taken": true,
+              "SignedIdentity": null,
+              "Index": 0
+            },
+            "beat-new": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "second identity",
+              "taken": true,
+              "SignedIdentity": null,
+              "Index": 0
+            },
+            "beat-secret": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "node secret",
+              "taken": true,
+              "SignedIdentity": {
+                "ttl_seconds": 86400,
+                "key": "another"
+              },
+              "Index": 0
+            },
+            "read-old": {
+              "method": "Node.GetClientAllocs",
+              "AuthToken": "first identity",
+              "SecretID": "empty",
+              "taken": true,
+              "names_its_allocation": true
+            },
+            "read-new": {
+              "method": "Node.GetClientAllocs",
+              "AuthToken": "second identity",
+              "SecretID": "empty",
+              "taken": true,
+              "names_its_allocation": true
+            },
+            "read-secret": {
+              "method": "Node.GetClientAllocs",
+              "AuthToken": "node secret",
+              "SecretID": "empty",
+              "taken": true,
+              "names_its_allocation": true
+            },
+            "force": {
+              "method": "Node.UpdateStatus",
+              "AuthToken": "first identity",
+              "ForceIdentityRenewal": true,
+              "taken": true,
+              "SignedIdentity": {
+                "ttl_seconds": 86400,
+                "key": "another"
+              },
+              "Index": "of a write"
+            }
+          }
+        }
+      }
+    },
+    "sign": {
+      "client": {
+        "request": {
+          "AllowStale": true,
+          "AuthToken": "identity 1",
+          "Filter": "",
+          "Forwarded": false,
+          "MaxQueryTime": 0,
+          "MinQueryIndex": "<index>",
+          "Namespace": "",
+          "NextToken": "",
+          "PerPage": 0,
+          "Prefix": "",
+          "Region": "global",
+          "Reverse": false
+        },
+        "an_entry": {
+          "AllocID": "<uuid>",
+          "IdentityName": "extra",
+          "InterpolatedWorkloadIdentifier": "",
+          "WorkloadIdentifier": "t",
+          "WorkloadType": 0
+        },
+        "asked": [
+          [
+            "t/extra",
+            "t/longer",
+            "t/plain",
+            "u/extra"
+          ],
+          [
+            "t/extra",
+            "t/longer",
+            "u/extra"
+          ]
+        ],
+        "signed": [
+          [
+            "t/extra",
+            "t/longer",
+            "t/plain",
+            "u/extra"
+          ],
+          [
+            "t/extra",
+            "t/longer",
+            "u/extra"
+          ]
+        ],
+        "errors": [
+          ""
+        ],
+        "Rejections": [
+          null
+        ],
+        "Index_less_MinQueryIndex": [
+          1
+        ],
+        "tokens": [
+          "identity 1"
+        ],
+        "gaps_seconds": {
+          "smallest": 32,
+          "largest": 32
+        }
+      },
+      "claims": {
+        "t/extra": {
+          "header": {
+            "alg": "RS256",
+            "kid": "<uuid>",
+            "typ": "JWT"
+          },
+          "claims": {
+            "aud": "example",
+            "exp": "iat + 60 s",
+            "iat": "<seconds>",
+            "jti": "<uuid>",
+            "nbf": "iat + 0 s",
+            "nomad_allocation_id": "<uuid>",
+            "nomad_job_id": "on-client-1",
+            "nomad_namespace": "default",
+            "nomad_task": "t",
+            "sub": "global:default:on-client-1:g:t:extra"
+          }
+        },
+        "t/longer": {
+          "header": {
+            "alg": "RS256",
+            "kid": "<uuid>",
+            "typ": "JWT"
+          },
+          "claims": {
+            "aud": "example",
+            "exp": "iat + 120 s",
+            "iat": "<seconds>",
+            "jti": "<uuid>",
+            "nbf": "iat + 0 s",
+            "nomad_allocation_id": "<uuid>",
+            "nomad_job_id": "on-client-1",
+            "nomad_namespace": "default",
+            "nomad_task": "t",
+            "sub": "global:default:on-client-1:g:t:longer"
+          }
+        },
+        "t/plain": {
+          "header": {
+            "alg": "RS256",
+            "kid": "<uuid>",
+            "typ": "JWT"
+          },
+          "claims": {
+            "aud": "example",
+            "iat": "<seconds>",
+            "jti": "<uuid>",
+            "nbf": "iat + 0 s",
+            "nomad_allocation_id": "<uuid>",
+            "nomad_job_id": "on-client-1",
+            "nomad_namespace": "default",
+            "nomad_task": "t",
+            "sub": "global:default:on-client-1:g:t:plain"
+          }
+        },
+        "u/extra": {
+          "header": {
+            "alg": "RS256",
+            "kid": "<uuid>",
+            "typ": "JWT"
+          },
+          "claims": {
+            "aud": "example",
+            "exp": "iat + 60 s",
+            "iat": "<seconds>",
+            "jti": "<uuid>",
+            "nbf": "iat + 0 s",
+            "nomad_allocation_id": "<uuid>",
+            "nomad_job_id": "on-client-1",
+            "nomad_namespace": "default",
+            "nomad_task": "u",
+            "sub": "global:default:on-client-1:g:u:extra"
+          }
+        }
+      },
+      "default_in_Alloc_GetAllocs": {
+        "t": {
+          "header": {
+            "alg": "RS256",
+            "kid": "<uuid>",
+            "typ": "JWT"
+          },
+          "claims": {
+            "aud": "nomadproject.io",
+            "iat": "<seconds>",
+            "jti": "<uuid>",
+            "nbf": "iat + 0 s",
+            "nomad_allocation_id": "<uuid>",
+            "nomad_job_id": "on-client-1",
+            "nomad_namespace": "default",
+            "nomad_task": "t",
+            "sub": "global:default:on-client-1:g:t:default"
+          }
+        },
+        "u": {
+          "header": {
+            "alg": "RS256",
+            "kid": "<uuid>",
+            "typ": "JWT"
+          },
+          "claims": {
+            "aud": "nomadproject.io",
+            "iat": "<seconds>",
+            "jti": "<uuid>",
+            "nbf": "iat + 0 s",
+            "nomad_allocation_id": "<uuid>",
+            "nomad_job_id": "on-client-1",
+            "nomad_namespace": "default",
+            "nomad_task": "u",
+            "sub": "global:default:on-client-1:g:u:default"
+          }
+        }
+      },
+      "same_key_as_the_node": true,
+      "made_up": {
+        "sign": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "first identity",
+          "taken": true,
+          "Index": "the highest ModifyIndex of an allocation",
+          "SignedIdentities": [
+            {
+              "AllocID": "<uuid>",
+              "Expiration": "exp",
+              "IdentityName": "extra",
+              "InterpolatedWorkloadIdentifier": "",
+              "WorkloadIdentifier": "t",
+              "WorkloadType": 0,
+              "ttl_seconds": 3600
+            }
+          ],
+          "Rejections": null
+        },
+        "sign-with-the-secret": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "node secret",
+          "taken": true,
+          "Index": "the highest ModifyIndex of an allocation",
+          "SignedIdentities": [
+            {
+              "AllocID": "<uuid>",
+              "Expiration": "exp",
+              "IdentityName": "extra",
+              "InterpolatedWorkloadIdentifier": "",
+              "WorkloadIdentifier": "t",
+              "WorkloadType": 0,
+              "ttl_seconds": 3600
+            }
+          ],
+          "Rejections": null
+        },
+        "sign-without-ttl": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "first identity",
+          "taken": true,
+          "Index": "the highest ModifyIndex of an allocation",
+          "SignedIdentities": [
+            {
+              "AllocID": "<uuid>",
+              "Expiration": "zero",
+              "IdentityName": "plain",
+              "InterpolatedWorkloadIdentifier": "",
+              "WorkloadIdentifier": "t",
+              "WorkloadType": 0,
+              "ttl_seconds": null
+            }
+          ],
+          "Rejections": null
+        },
+        "sign-unknown-allocation": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "first identity",
+          "taken": true,
+          "Index": "the highest ModifyIndex of an allocation",
+          "SignedIdentities": null,
+          "Rejections": [
+            {
+              "AllocID": "<uuid>",
+              "IdentityName": "extra",
+              "InterpolatedWorkloadIdentifier": "",
+              "Reason": "allocation not found",
+              "WorkloadIdentifier": "t",
+              "WorkloadType": 0
+            }
+          ]
+        },
+        "sign-unknown-task": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "first identity",
+          "taken": true,
+          "Index": "the highest ModifyIndex of an allocation",
+          "SignedIdentities": null,
+          "Rejections": [
+            {
+              "AllocID": "<uuid>",
+              "IdentityName": "extra",
+              "InterpolatedWorkloadIdentifier": "",
+              "Reason": "task not found",
+              "WorkloadIdentifier": "other",
+              "WorkloadType": 0
+            }
+          ]
+        },
+        "sign-unknown-name": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "first identity",
+          "taken": true,
+          "Index": "the highest ModifyIndex of an allocation",
+          "SignedIdentities": null,
+          "Rejections": [
+            {
+              "AllocID": "<uuid>",
+              "IdentityName": "other",
+              "InterpolatedWorkloadIdentifier": "",
+              "Reason": "identity not found",
+              "WorkloadIdentifier": "t",
+              "WorkloadType": 0
+            }
+          ]
+        },
+        "sign-default": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "first identity",
+          "taken": true,
+          "Index": "the highest ModifyIndex of an allocation",
+          "SignedIdentities": null,
+          "Rejections": [
+            {
+              "AllocID": "<uuid>",
+              "IdentityName": "default",
+              "InterpolatedWorkloadIdentifier": "",
+              "Reason": "identity not found",
+              "WorkloadIdentifier": "t",
+              "WorkloadType": 0
+            }
+          ]
+        },
+        "sign-one-right-one-wrong": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "first identity",
+          "taken": true,
+          "Index": "the highest ModifyIndex of an allocation",
+          "SignedIdentities": [
+            {
+              "AllocID": "<uuid>",
+              "Expiration": "exp",
+              "IdentityName": "extra",
+              "InterpolatedWorkloadIdentifier": "",
+              "WorkloadIdentifier": "t",
+              "WorkloadType": 0,
+              "ttl_seconds": 3600
+            }
+          ],
+          "Rejections": [
+            {
+              "AllocID": "<uuid>",
+              "IdentityName": "other",
+              "InterpolatedWorkloadIdentifier": "",
+              "Reason": "identity not found",
+              "WorkloadIdentifier": "t",
+              "WorkloadType": 0
+            }
+          ]
+        },
+        "sign-none": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "first identity",
+          "error": "no identities requested"
+        },
+        "sign-token-wrong": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "a secret that no node has",
+          "error": "Permission denied"
+        },
+        "sign-token-altered": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "the first identity with another signature",
+          "error": "Permission denied"
+        },
+        "sign-token-empty": {
+          "method": "Alloc.SignIdentities",
+          "AuthToken": "empty",
+          "error": "Permission denied"
+        }
+      }
+    }
+  },
+  "differs_the_second_time": {
+    "sign.client.gaps_seconds.smallest": {
+      "only_first": 32,
+      "only_second": 31
+    }
+  }
+}

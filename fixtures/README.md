@@ -19,6 +19,7 @@ Nomad source code.
 | `wire/rpc/nomad-2.0.7/client-on-ronin.json` | What a 2.0.7 client does with one and with three ronin servers (`docs/protocol/rpc.md` §4); from `devenv/scripts/client-interop.sh ronin ronin-3` |
 | `wire/rpc/nomad-2.0.7/allocs.json` | What a 2.0.7 server and its clients do when allocations fail, a node is away and comes back, a client cannot fetch, and data moves (`docs/protocol/rpc.md` §4, `scheduler.md`); from `devenv/scripts/alloc-interop.sh` |
 | `wire/rpc/nomad-2.0.7/three-servers.json` | What three 2.0.7 servers and a client do when servers stop, are killed, have no leader and return (`docs/protocol/rpc.md` §4); from `devenv/scripts/servers-interop.sh` |
+| `wire/rpc/nomad-2.0.7/identity.json` | How a 2.0.7 server and client renew the identity of a node and sign those of tasks, and what the server answers to made-up nodes about them (`docs/protocol/rpc.md` §4); from `devenv/scripts/identity-interop.sh` |
 | `wire/rpc/nomad-2.0.7/rpc-errors.json` | What a 2.0.7 server and ronin answer to right and wrong calls of made-up nodes on the RPC port (`docs/protocol/rpc.md` §4); from `devenv/scripts/rpc-errors.sh` |
 
 ## Recording
