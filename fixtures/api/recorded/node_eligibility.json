@@ -1,0 +1,5982 @@
+{
+  "scenario": "node_eligibility",
+  "steps": [
+    {
+      "name": "a-ineligible",
+      "request": {
+        "body": {
+          "Eligibility": "ineligible",
+          "NodeID": "cc000001-0000-4000-8000-000000000001"
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": 0,
+          "EvalIDs": null,
+          "Index": "<index:1>",
+          "NodeModifyIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-a-sys",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "a-sys",
+            "Name": "a-sys",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:2>",
+          "EvalID": "<volatile>",
+          "Index": "<index:2>",
+          "JobModifyIndex": "<index:2>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-a-sb",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "a-sb",
+            "Name": "a-sb",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:3>",
+          "EvalID": "<volatile>",
+          "Index": "<index:3>",
+          "JobModifyIndex": "<index:3>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-a-svc",
+      "request": {
+        "body": {
+          "Job": {
+            "Constraints": [
+              {
+                "LTarget": "${node.unique.name}",
+                "Operand": "=",
+                "RTarget": "nomad-client1"
+              }
+            ],
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "a-svc",
+            "Name": "a-svc",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:4>",
+          "EvalID": "<volatile>",
+          "Index": "<index:4>",
+          "JobModifyIndex": "<index:4>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-a-far",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "far"
+            ],
+            "ID": "a-far",
+            "Name": "a-far",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:5>",
+          "EvalID": "<volatile>",
+          "Index": "<index:5>",
+          "JobModifyIndex": "<index:5>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-a-stop",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "a-stop",
+            "Name": "a-stop",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:6>",
+          "EvalID": "<volatile>",
+          "Index": "<index:6>",
+          "JobModifyIndex": "<index:6>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-stop-running",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22a-stop%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "a-stop",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "a-stop.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-stop-it",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/a-stop"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:7>",
+          "EvalID": "<volatile>",
+          "Index": "<index:7>",
+          "JobModifyIndex": "<index:7>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-stopped",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22a-stop%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "All tasks have completed",
+            "ClientStatus": "complete",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "alloc not needed due to job update",
+            "DesiredStatus": "stop",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "a-stop",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "a-stop.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-blocked",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22a-svc%22%20and%20Status%20%3D%3D%20%22blocked%22"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "EscapedComputedClass": true,
+            "FailedTGAllocs": {
+              "g": {
+                "AllocationTime": "<volatile>",
+                "ClassExhausted": null,
+                "ClassFiltered": null,
+                "CoalescedFailures": 0,
+                "ConstraintFiltered": {
+                  "${node.unique.name} = nomad-client1": 1
+                },
+                "DimensionExhausted": null,
+                "NodePool": "default",
+                "NodesAvailable": {
+                  "dc1": 1
+                },
+                "NodesEvaluated": 1,
+                "NodesExhausted": 0,
+                "NodesFiltered": 1,
+                "NodesInPool": 1,
+                "QuotaExhausted": null,
+                "ResourcesExhausted": null,
+                "ScoreMetaData": null,
+                "Scores": null
+              }
+            },
+            "ID": "<volatile>",
+            "JobID": "a-svc",
+            "JobModifyIndex": "<index:4>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PreviousEval": "<volatile>",
+            "Priority": 50,
+            "SnapshotIndex": "<volatile>",
+            "Status": "blocked",
+            "StatusDescription": "created to place remaining allocations",
+            "TriggeredBy": "queued-allocs",
+            "Type": "service"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-sys-elsewhere",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22a-sys%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "a-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "a-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-sb-elsewhere",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22a-sb%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "a-sb",
+            "JobType": "sysbatch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "a-sb.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-jobs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/jobs?prefix=a-"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "far"
+            ],
+            "ID": "a-far",
+            "JobModifyIndex": "<index:5>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "a-far",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 0,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "a-far",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "system"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "a-sb",
+            "JobModifyIndex": "<index:3>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "a-sb",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 1,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "a-sb",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "sysbatch"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "a-stop",
+            "JobModifyIndex": "<index:7>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "a-stop",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 1,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 0,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "a-stop",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "dead",
+            "StatusDescription": "",
+            "Stop": true,
+            "SubmitTime": "<time>",
+            "Type": "system"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "a-svc",
+            "JobModifyIndex": "<index:4>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "a-svc",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 1,
+                  "Running": 0,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "a-svc",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "service"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "a-sys",
+            "JobModifyIndex": "<index:2>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "a-sys",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 1,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "a-sys",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-eligible",
+      "request": {
+        "body": {
+          "Eligibility": "eligible",
+          "NodeID": "cc000001-0000-4000-8000-000000000001"
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:9>",
+          "EvalIDs": [
+            "<volatile>"
+          ],
+          "Index": "<index:8>",
+          "NodeModifyIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-count",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+      },
+      "response": {
+        "body": {
+          "Count": 1,
+          "Index": "<index:9>",
+          "KnownLeader": true,
+          "LastContact": 0,
+          "NextToken": ""
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-released",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${blocked}"
+      },
+      "response": {
+        "body": {
+          "CreateIndex": "<volatile>",
+          "CreateTime": "<time>",
+          "DeploymentID": "<volatile>",
+          "EscapedComputedClass": true,
+          "ID": "<volatile>",
+          "JobID": "a-svc",
+          "JobModifyIndex": "<index:4>",
+          "ModifyIndex": "<volatile>",
+          "ModifyTime": "<time>",
+          "Namespace": "default",
+          "PlanAnnotations": {
+            "DesiredTGUpdates": {
+              "g": {
+                "Canary": 0,
+                "DestructiveUpdate": 0,
+                "Disconnect": 0,
+                "Ignore": 0,
+                "InPlaceUpdate": 0,
+                "Migrate": 0,
+                "Place": 1,
+                "Preemptions": 0,
+                "Reconnect": 0,
+                "RescheduleLater": 0,
+                "RescheduleNow": 0,
+                "Stop": 0
+              }
+            },
+            "PreemptedAllocs": null
+          },
+          "PreviousEval": "<volatile>",
+          "Priority": 50,
+          "QueuedAllocations": {
+            "g": 0
+          },
+          "SnapshotIndex": "<volatile>",
+          "Status": "complete",
+          "TriggeredBy": "queued-allocs",
+          "Type": "service"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-released-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${blocked}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "a-svc",
+            "JobType": "service",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "a-svc.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-sys-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22a-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "a-sys",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:8>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 2,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-sys-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${sys}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "a-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "a-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-sb-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/job/a-sb/evaluations"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "ID": "<volatile>",
+            "JobID": "a-sb",
+            "JobModifyIndex": "<index:3>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 0,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 1,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "job-register",
+            "Type": "sysbatch"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-sb-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22a-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-b0-sb",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "b0-sb",
+            "Name": "b0-sb",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:10>",
+          "EvalID": "<volatile>",
+          "Index": "<index:10>",
+          "JobModifyIndex": "<index:10>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-b0-batch",
+      "request": {
+        "body": {
+          "Job": {
+            "Constraints": [
+              {
+                "LTarget": "${node.unique.name}",
+                "Operand": "=",
+                "RTarget": "nomad-client1"
+              }
+            ],
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "b0-batch",
+            "Name": "b0-batch",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "batch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:11>",
+          "EvalID": "<volatile>",
+          "Index": "<index:11>",
+          "JobModifyIndex": "<index:11>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b0-sb-running",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22b0-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "b0-sb",
+            "JobType": "sysbatch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "b0-sb.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b0-batch-running",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22b0-batch%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "b0-batch",
+            "JobType": "batch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "b0-batch.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-ineligible",
+      "request": {
+        "body": {
+          "Eligibility": "ineligible",
+          "NodeID": "cc000001-0000-4000-8000-000000000001"
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": 0,
+          "EvalIDs": null,
+          "Index": "<index:12>",
+          "NodeModifyIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-b-sys",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "b-sys",
+            "Name": "b-sys",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:13>",
+          "EvalID": "<volatile>",
+          "Index": "<index:13>",
+          "JobModifyIndex": "<index:13>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-b-sb",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "b-sb",
+            "Name": "b-sb",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:14>",
+          "EvalID": "<volatile>",
+          "Index": "<index:14>",
+          "JobModifyIndex": "<index:14>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-b-svc",
+      "request": {
+        "body": {
+          "Job": {
+            "Constraints": [
+              {
+                "LTarget": "${node.unique.name}",
+                "Operand": "=",
+                "RTarget": "nomad-client1"
+              }
+            ],
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "b-svc",
+            "Name": "b-svc",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:15>",
+          "EvalID": "<volatile>",
+          "Index": "<index:15>",
+          "JobModifyIndex": "<index:15>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-blocked",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22b-svc%22%20and%20Status%20%3D%3D%20%22blocked%22"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "EscapedComputedClass": true,
+            "FailedTGAllocs": {
+              "g": {
+                "AllocationTime": "<volatile>",
+                "ClassExhausted": null,
+                "ClassFiltered": null,
+                "CoalescedFailures": 0,
+                "ConstraintFiltered": {
+                  "${node.unique.name} = nomad-client1": 1
+                },
+                "DimensionExhausted": null,
+                "NodePool": "default",
+                "NodesAvailable": {
+                  "dc1": 1
+                },
+                "NodesEvaluated": 1,
+                "NodesExhausted": 0,
+                "NodesFiltered": 1,
+                "NodesInPool": 1,
+                "QuotaExhausted": null,
+                "ResourcesExhausted": null,
+                "ScoreMetaData": null,
+                "Scores": null
+              }
+            },
+            "ID": "<volatile>",
+            "JobID": "b-svc",
+            "JobModifyIndex": "<index:15>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PreviousEval": "<volatile>",
+            "Priority": 50,
+            "SnapshotIndex": "<volatile>",
+            "Status": "blocked",
+            "StatusDescription": "created to place remaining allocations",
+            "TriggeredBy": "queued-allocs",
+            "Type": "service"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-sys-elsewhere",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22b-sys%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "b-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "b-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-sb-elsewhere",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22b-sb%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "b-sb",
+            "JobType": "sysbatch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "b-sb.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-jobs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/jobs?prefix=b-"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "b-sb",
+            "JobModifyIndex": "<index:14>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "b-sb",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 1,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "b-sb",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "sysbatch"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "b-svc",
+            "JobModifyIndex": "<index:15>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "b-svc",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 1,
+                  "Running": 0,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "b-svc",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "service"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "b-sys",
+            "JobModifyIndex": "<index:13>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "b-sys",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 1,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "b-sys",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-eligible",
+      "request": {
+        "body": {
+          "Eligibility": "eligible",
+          "NodeID": "cc000001-0000-4000-8000-000000000001"
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:17>",
+          "EvalIDs": [
+            "<volatile>",
+            "<volatile>",
+            "<volatile>",
+            "<volatile>"
+          ],
+          "Index": "<index:16>",
+          "NodeModifyIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-count",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+      },
+      "response": {
+        "body": {
+          "Count": 4,
+          "Index": "<index:17>",
+          "KnownLeader": true,
+          "LastContact": 0,
+          "NextToken": ""
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-released",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${blocked}"
+      },
+      "response": {
+        "body": {
+          "CreateIndex": "<volatile>",
+          "CreateTime": "<time>",
+          "DeploymentID": "<volatile>",
+          "EscapedComputedClass": true,
+          "ID": "<volatile>",
+          "JobID": "b-svc",
+          "JobModifyIndex": "<index:15>",
+          "ModifyIndex": "<volatile>",
+          "ModifyTime": "<time>",
+          "Namespace": "default",
+          "PlanAnnotations": {
+            "DesiredTGUpdates": {
+              "g": {
+                "Canary": 0,
+                "DestructiveUpdate": 0,
+                "Disconnect": 0,
+                "Ignore": 0,
+                "InPlaceUpdate": 0,
+                "Migrate": 0,
+                "Place": 1,
+                "Preemptions": 0,
+                "Reconnect": 0,
+                "RescheduleLater": 0,
+                "RescheduleNow": 0,
+                "Stop": 0
+              }
+            },
+            "PreemptedAllocs": null
+          },
+          "PreviousEval": "<volatile>",
+          "Priority": 50,
+          "QueuedAllocations": {
+            "g": 0
+          },
+          "SnapshotIndex": "<volatile>",
+          "Status": "complete",
+          "TriggeredBy": "queued-allocs",
+          "Type": "service"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-released-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${blocked}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "b-svc",
+            "JobType": "service",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "b-svc.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-sys-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22b-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "b-sys",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:16>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 2,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-sys-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${sys}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "b-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "b-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-left-a-sys",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22a-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "a-sys",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:16>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 2,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 2,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-left-a-svc",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22a-svc%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "a-svc",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:16>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 0,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "service"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-left-b0-sb",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22b0-sb%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-left-b0-batch",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22b0-batch%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "ID": "<volatile>",
+            "JobID": "b0-batch",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:16>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 0,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "batch"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-sb-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/job/b-sb/evaluations"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "ID": "<volatile>",
+            "JobID": "b-sb",
+            "JobModifyIndex": "<index:14>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 0,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 1,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "job-register",
+            "Type": "sysbatch"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "b-sb-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22b-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "a-sb-evals-later",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/job/a-sb/evaluations"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "ID": "<volatile>",
+            "JobID": "a-sb",
+            "JobModifyIndex": "<index:3>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 0,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 1,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "job-register",
+            "Type": "sysbatch"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-a-sys",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/a-sys?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:18>",
+          "EvalID": "<volatile>",
+          "Index": "<index:18>",
+          "JobModifyIndex": "<index:18>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-a-sb",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/a-sb?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:19>",
+          "EvalID": "<volatile>",
+          "Index": "<index:19>",
+          "JobModifyIndex": "<index:19>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-a-svc",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/a-svc?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:20>",
+          "EvalID": "<volatile>",
+          "Index": "<index:20>",
+          "JobModifyIndex": "<index:20>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-a-far",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/a-far?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:21>",
+          "EvalID": "<volatile>",
+          "Index": "<index:21>",
+          "JobModifyIndex": "<index:21>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-a-stop",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/a-stop?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:22>",
+          "EvalID": "<volatile>",
+          "Index": "<index:22>",
+          "JobModifyIndex": "<index:22>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-b0-sb",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/b0-sb?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:23>",
+          "EvalID": "<volatile>",
+          "Index": "<index:23>",
+          "JobModifyIndex": "<index:23>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-b0-batch",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/b0-batch?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:24>",
+          "EvalID": "<volatile>",
+          "Index": "<index:24>",
+          "JobModifyIndex": "<index:24>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-b-sys",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/b-sys?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:25>",
+          "EvalID": "<volatile>",
+          "Index": "<index:25>",
+          "JobModifyIndex": "<index:25>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-b-sb",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/b-sb?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:26>",
+          "EvalID": "<volatile>",
+          "Index": "<index:26>",
+          "JobModifyIndex": "<index:26>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-b-svc",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/b-svc?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:27>",
+          "EvalID": "<volatile>",
+          "Index": "<index:27>",
+          "JobModifyIndex": "<index:27>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "empty",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=ClientStatus%20%21%3D%20%22complete%22"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-ineligible",
+      "request": {
+        "body": {
+          "Eligibility": "ineligible",
+          "NodeID": "cc000001-0000-4000-8000-000000000001"
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": 0,
+          "EvalIDs": null,
+          "Index": "<index:28>",
+          "NodeModifyIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-c-sys",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "c-sys",
+            "Name": "c-sys",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:29>",
+          "EvalID": "<volatile>",
+          "Index": "<index:29>",
+          "JobModifyIndex": "<index:29>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-c-sb",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "c-sb",
+            "Name": "c-sb",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:30>",
+          "EvalID": "<volatile>",
+          "Index": "<index:30>",
+          "JobModifyIndex": "<index:30>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-c-svc",
+      "request": {
+        "body": {
+          "Job": {
+            "Constraints": [
+              {
+                "LTarget": "${node.unique.name}",
+                "Operand": "=",
+                "RTarget": "nomad-client1"
+              }
+            ],
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "c-svc",
+            "Name": "c-svc",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:31>",
+          "EvalID": "<volatile>",
+          "Index": "<index:31>",
+          "JobModifyIndex": "<index:31>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-blocked",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22c-svc%22%20and%20Status%20%3D%3D%20%22blocked%22"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "EscapedComputedClass": true,
+            "FailedTGAllocs": {
+              "g": {
+                "AllocationTime": "<volatile>",
+                "ClassExhausted": null,
+                "ClassFiltered": null,
+                "CoalescedFailures": 0,
+                "ConstraintFiltered": {
+                  "${node.unique.name} = nomad-client1": 1
+                },
+                "DimensionExhausted": null,
+                "NodePool": "default",
+                "NodesAvailable": {
+                  "dc1": 1
+                },
+                "NodesEvaluated": 1,
+                "NodesExhausted": 0,
+                "NodesFiltered": 1,
+                "NodesInPool": 1,
+                "QuotaExhausted": null,
+                "ResourcesExhausted": null,
+                "ScoreMetaData": null,
+                "Scores": null
+              }
+            },
+            "ID": "<volatile>",
+            "JobID": "c-svc",
+            "JobModifyIndex": "<index:31>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PreviousEval": "<volatile>",
+            "Priority": 50,
+            "SnapshotIndex": "<volatile>",
+            "Status": "blocked",
+            "StatusDescription": "created to place remaining allocations",
+            "TriggeredBy": "queued-allocs",
+            "Type": "service"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-sys-elsewhere",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22c-sys%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "c-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "c-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-sb-elsewhere",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22c-sb%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "c-sb",
+            "JobType": "sysbatch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "c-sb.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-jobs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/jobs?prefix=c-"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "c-sb",
+            "JobModifyIndex": "<index:30>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "c-sb",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 1,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "c-sb",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "sysbatch"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "c-svc",
+            "JobModifyIndex": "<index:31>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "c-svc",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 1,
+                  "Running": 0,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "c-svc",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "service"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "c-sys",
+            "JobModifyIndex": "<index:29>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "c-sys",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 1,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "c-sys",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-eligible",
+      "request": {
+        "body": {
+          "DrainSpec": null,
+          "MarkEligible": true
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:33>",
+          "EvalIDs": [
+            "<volatile>"
+          ],
+          "Index": "<index:32>",
+          "NodeModifyIndex": "<index:32>"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-count",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+      },
+      "response": {
+        "body": {
+          "Count": 1,
+          "Index": "<index:33>",
+          "KnownLeader": true,
+          "LastContact": 0,
+          "NextToken": ""
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-released",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${blocked}"
+      },
+      "response": {
+        "body": {
+          "CreateIndex": "<volatile>",
+          "CreateTime": "<time>",
+          "DeploymentID": "<volatile>",
+          "EscapedComputedClass": true,
+          "ID": "<volatile>",
+          "JobID": "c-svc",
+          "JobModifyIndex": "<index:31>",
+          "ModifyIndex": "<volatile>",
+          "ModifyTime": "<time>",
+          "Namespace": "default",
+          "PlanAnnotations": {
+            "DesiredTGUpdates": {
+              "g": {
+                "Canary": 0,
+                "DestructiveUpdate": 0,
+                "Disconnect": 0,
+                "Ignore": 0,
+                "InPlaceUpdate": 0,
+                "Migrate": 0,
+                "Place": 1,
+                "Preemptions": 0,
+                "Reconnect": 0,
+                "RescheduleLater": 0,
+                "RescheduleNow": 0,
+                "Stop": 0
+              }
+            },
+            "PreemptedAllocs": null
+          },
+          "PreviousEval": "<volatile>",
+          "Priority": 50,
+          "QueuedAllocations": {
+            "g": 0
+          },
+          "SnapshotIndex": "<volatile>",
+          "Status": "complete",
+          "TriggeredBy": "queued-allocs",
+          "Type": "service"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-released-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${blocked}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "c-svc",
+            "JobType": "service",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "c-svc.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-sys-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22c-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "c-sys",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:32>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 2,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-sys-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${sys}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "c-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "c-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-sb-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/job/c-sb/evaluations"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "ID": "<volatile>",
+            "JobID": "c-sb",
+            "JobModifyIndex": "<index:30>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 0,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 1,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "job-register",
+            "Type": "sysbatch"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-sb-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22c-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-d0-sb",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "d0-sb",
+            "Name": "d0-sb",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:34>",
+          "EvalID": "<volatile>",
+          "Index": "<index:34>",
+          "JobModifyIndex": "<index:34>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-d0-batch",
+      "request": {
+        "body": {
+          "Job": {
+            "Constraints": [
+              {
+                "LTarget": "${node.unique.name}",
+                "Operand": "=",
+                "RTarget": "nomad-client1"
+              }
+            ],
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "d0-batch",
+            "Name": "d0-batch",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "batch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:35>",
+          "EvalID": "<volatile>",
+          "Index": "<index:35>",
+          "JobModifyIndex": "<index:35>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d0-sb-running",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22d0-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "d0-sb",
+            "JobType": "sysbatch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "d0-sb.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d0-batch-running",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22d0-batch%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "d0-batch",
+            "JobType": "batch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "d0-batch.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-ineligible",
+      "request": {
+        "body": {
+          "Eligibility": "ineligible",
+          "NodeID": "cc000001-0000-4000-8000-000000000001"
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": 0,
+          "EvalIDs": null,
+          "Index": "<index:36>",
+          "NodeModifyIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-d-sys",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "d-sys",
+            "Name": "d-sys",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:37>",
+          "EvalID": "<volatile>",
+          "Index": "<index:37>",
+          "JobModifyIndex": "<index:37>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-d-sb",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "d-sb",
+            "Name": "d-sb",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:38>",
+          "EvalID": "<volatile>",
+          "Index": "<index:38>",
+          "JobModifyIndex": "<index:38>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-d-svc",
+      "request": {
+        "body": {
+          "Job": {
+            "Constraints": [
+              {
+                "LTarget": "${node.unique.name}",
+                "Operand": "=",
+                "RTarget": "nomad-client1"
+              }
+            ],
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "d-svc",
+            "Name": "d-svc",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:39>",
+          "EvalID": "<volatile>",
+          "Index": "<index:39>",
+          "JobModifyIndex": "<index:39>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-blocked",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22d-svc%22%20and%20Status%20%3D%3D%20%22blocked%22"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "EscapedComputedClass": true,
+            "FailedTGAllocs": {
+              "g": {
+                "AllocationTime": "<volatile>",
+                "ClassExhausted": null,
+                "ClassFiltered": null,
+                "CoalescedFailures": 0,
+                "ConstraintFiltered": {
+                  "${node.unique.name} = nomad-client1": 1
+                },
+                "DimensionExhausted": null,
+                "NodePool": "default",
+                "NodesAvailable": {
+                  "dc1": 1
+                },
+                "NodesEvaluated": 1,
+                "NodesExhausted": 0,
+                "NodesFiltered": 1,
+                "NodesInPool": 1,
+                "QuotaExhausted": null,
+                "ResourcesExhausted": null,
+                "ScoreMetaData": null,
+                "Scores": null
+              }
+            },
+            "ID": "<volatile>",
+            "JobID": "d-svc",
+            "JobModifyIndex": "<index:39>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PreviousEval": "<volatile>",
+            "Priority": 50,
+            "SnapshotIndex": "<volatile>",
+            "Status": "blocked",
+            "StatusDescription": "created to place remaining allocations",
+            "TriggeredBy": "queued-allocs",
+            "Type": "service"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-sys-elsewhere",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22d-sys%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "d-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "d-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-sb-elsewhere",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22d-sb%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "d-sb",
+            "JobType": "sysbatch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "d-sb.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000002-0000-4000-8000-000000000002",
+            "NodeName": "nomad-client2",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-jobs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/jobs?prefix=d-"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "d-sb",
+            "JobModifyIndex": "<index:38>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "d-sb",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 1,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "d-sb",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "sysbatch"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "d-svc",
+            "JobModifyIndex": "<index:39>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "d-svc",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 1,
+                  "Running": 0,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "d-svc",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "service"
+          },
+          {
+            "CreateIndex": "<volatile>",
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "d-sys",
+            "JobModifyIndex": "<index:37>",
+            "JobSummary": {
+              "Children": {
+                "Dead": 0,
+                "Pending": 0,
+                "Running": 0
+              },
+              "CreateIndex": "<volatile>",
+              "JobID": "d-sys",
+              "ModifyIndex": "<volatile>",
+              "Namespace": "default",
+              "Summary": {
+                "g": {
+                  "Complete": 0,
+                  "Failed": 0,
+                  "Lost": 0,
+                  "Queued": 0,
+                  "Running": 1,
+                  "Starting": 0,
+                  "Unknown": 0
+                }
+              }
+            },
+            "ModifyIndex": "<volatile>",
+            "Multiregion": null,
+            "Name": "d-sys",
+            "Namespace": "default",
+            "NodePool": "default",
+            "ParameterizedJob": false,
+            "ParentID": "",
+            "Periodic": false,
+            "Priority": 50,
+            "Status": "running",
+            "StatusDescription": "",
+            "Stop": false,
+            "SubmitTime": "<time>",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-eligible",
+      "request": {
+        "body": {
+          "DrainSpec": null,
+          "MarkEligible": true
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:41>",
+          "EvalIDs": [
+            "<volatile>",
+            "<volatile>",
+            "<volatile>",
+            "<volatile>"
+          ],
+          "Index": "<index:40>",
+          "NodeModifyIndex": "<index:40>"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-count",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+      },
+      "response": {
+        "body": {
+          "Count": 4,
+          "Index": "<index:41>",
+          "KnownLeader": true,
+          "LastContact": 0,
+          "NextToken": ""
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-released",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${blocked}"
+      },
+      "response": {
+        "body": {
+          "CreateIndex": "<volatile>",
+          "CreateTime": "<time>",
+          "DeploymentID": "<volatile>",
+          "EscapedComputedClass": true,
+          "ID": "<volatile>",
+          "JobID": "d-svc",
+          "JobModifyIndex": "<index:39>",
+          "ModifyIndex": "<volatile>",
+          "ModifyTime": "<time>",
+          "Namespace": "default",
+          "PlanAnnotations": {
+            "DesiredTGUpdates": {
+              "g": {
+                "Canary": 0,
+                "DestructiveUpdate": 0,
+                "Disconnect": 0,
+                "Ignore": 0,
+                "InPlaceUpdate": 0,
+                "Migrate": 0,
+                "Place": 1,
+                "Preemptions": 0,
+                "Reconnect": 0,
+                "RescheduleLater": 0,
+                "RescheduleNow": 0,
+                "Stop": 0
+              }
+            },
+            "PreemptedAllocs": null
+          },
+          "PreviousEval": "<volatile>",
+          "Priority": 50,
+          "QueuedAllocations": {
+            "g": 0
+          },
+          "SnapshotIndex": "<volatile>",
+          "Status": "complete",
+          "TriggeredBy": "queued-allocs",
+          "Type": "service"
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-released-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${blocked}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "d-svc",
+            "JobType": "service",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "d-svc.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-sys-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22d-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "d-sys",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:40>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 2,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-sys-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${sys}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "d-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "d-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-left-c-sys",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22c-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "c-sys",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:40>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 2,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 2,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-left-c-svc",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22c-svc%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "c-svc",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:40>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 0,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "service"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-left-d0-sb",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22d0-sb%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-left-d0-batch",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22d0-batch%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "ID": "<volatile>",
+            "JobID": "d0-batch",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:40>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 0,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "batch"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-sb-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/job/d-sb/evaluations"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "ID": "<volatile>",
+            "JobID": "d-sb",
+            "JobModifyIndex": "<index:38>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 0,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 1,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "job-register",
+            "Type": "sysbatch"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "d-sb-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22d-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "c-sb-evals-later",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/job/c-sb/evaluations"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "ID": "<volatile>",
+            "JobID": "c-sb",
+            "JobModifyIndex": "<index:30>",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 0,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 1,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "job-register",
+            "Type": "sysbatch"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-c-sys",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/c-sys?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:42>",
+          "EvalID": "<volatile>",
+          "Index": "<index:42>",
+          "JobModifyIndex": "<index:42>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-c-sb",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/c-sb?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:43>",
+          "EvalID": "<volatile>",
+          "Index": "<index:43>",
+          "JobModifyIndex": "<index:43>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-c-svc",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/c-svc?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:44>",
+          "EvalID": "<volatile>",
+          "Index": "<index:44>",
+          "JobModifyIndex": "<index:44>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-d0-sb",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/d0-sb?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:45>",
+          "EvalID": "<volatile>",
+          "Index": "<index:45>",
+          "JobModifyIndex": "<index:45>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-d0-batch",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/d0-batch?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:46>",
+          "EvalID": "<volatile>",
+          "Index": "<index:46>",
+          "JobModifyIndex": "<index:46>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-d-sys",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/d-sys?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:47>",
+          "EvalID": "<volatile>",
+          "Index": "<index:47>",
+          "JobModifyIndex": "<index:47>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-d-sb",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/d-sb?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:48>",
+          "EvalID": "<volatile>",
+          "Index": "<index:48>",
+          "JobModifyIndex": "<index:48>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "purge-d-svc",
+      "request": {
+        "body": null,
+        "method": "DELETE",
+        "path": "/v1/job/d-svc?purge=true"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:49>",
+          "EvalID": "<volatile>",
+          "Index": "<index:49>",
+          "JobModifyIndex": "<index:49>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "VolumeEvalID": "",
+          "VolumeEvalIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "empty-again",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=ClientStatus%20%21%3D%20%22complete%22"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-e-sys",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "e-sys",
+            "Name": "e-sys",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:50>",
+          "EvalID": "<volatile>",
+          "Index": "<index:50>",
+          "JobModifyIndex": "<index:50>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "register-e-sb",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "e-sb",
+            "Name": "e-sb",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "g",
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "t",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:51>",
+          "EvalID": "<volatile>",
+          "Index": "<index:51>",
+          "JobModifyIndex": "<index:51>",
+          "KnownLeader": false,
+          "LastContact": 0,
+          "NextToken": "",
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-sys-running",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22e-sys%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "e-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "e-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-sb-running",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "e-sb",
+            "JobType": "sysbatch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "e-sb.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-drain",
+      "request": {
+        "body": {
+          "DrainSpec": {
+            "Deadline": 5000000000,
+            "IgnoreSystemJobs": false
+          }
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": 0,
+          "EvalIDs": null,
+          "Index": "<index:52>",
+          "NodeModifyIndex": "<index:52>"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-drained",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/nodes?filter=ID%20%3D%3D%20%22cc000001-0000-4000-8000-000000000001%22"
+      },
+      "response": {
+        "body": [
+          {
+            "Address": "10.89.240.21",
+            "CreateIndex": "<volatile>",
+            "Datacenter": "dc1",
+            "Drain": false,
+            "Drivers": {
+              "docker": {
+                "Attributes": {},
+                "Detected": false,
+                "HealthDescription": "Failed to connect to docker daemon",
+                "Healthy": false,
+                "UpdateTime": "<time>"
+              },
+              "exec": {
+                "Attributes": {
+                  "driver.exec": "true"
+                },
+                "Detected": true,
+                "HealthDescription": "Healthy",
+                "Healthy": true,
+                "UpdateTime": "<time>"
+              },
+              "java": {
+                "Attributes": {},
+                "Detected": false,
+                "HealthDescription": "",
+                "Healthy": false,
+                "UpdateTime": "<time>"
+              },
+              "qemu": {
+                "Attributes": {},
+                "Detected": false,
+                "HealthDescription": "",
+                "Healthy": false,
+                "UpdateTime": "<time>"
+              },
+              "raw_exec": {
+                "Attributes": {
+                  "driver.raw_exec": "true"
+                },
+                "Detected": true,
+                "HealthDescription": "Healthy",
+                "Healthy": true,
+                "UpdateTime": "<time>"
+              }
+            },
+            "HostVolumes": {},
+            "ID": "cc000001-0000-4000-8000-000000000001",
+            "LastDrain": {
+              "AccessorID": "token:acls-disabled",
+              "Meta": null,
+              "StartedAt": "<time>",
+              "Status": "complete",
+              "UpdatedAt": "<time>"
+            },
+            "ModifyIndex": "<volatile>",
+            "Name": "nomad-client1",
+            "NodeClass": "",
+            "NodePool": "default",
+            "SchedulingEligibility": "ineligible",
+            "Status": "ready",
+            "StatusDescription": "",
+            "Version": "2.0.7"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-eligible",
+      "request": {
+        "body": {
+          "DrainSpec": null,
+          "MarkEligible": true
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:54>",
+          "EvalIDs": [
+            "<volatile>"
+          ],
+          "Index": "<index:53>",
+          "NodeModifyIndex": "<index:53>"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-count",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+      },
+      "response": {
+        "body": {
+          "Count": 1,
+          "Index": "<index:54>",
+          "KnownLeader": true,
+          "LastContact": 0,
+          "NextToken": ""
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-sys-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22e-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "e-sys",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:53>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 2,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-sys-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${sys}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "e-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "e-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-sb-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "e-sb-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "All tasks have completed",
+            "ClientStatus": "complete",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "alloc not needed as node is tainted",
+            "DesiredStatus": "stop",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": true,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "e-sb",
+            "JobType": "sysbatch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "e-sb.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "f-drain",
+      "request": {
+        "body": {
+          "DrainSpec": {
+            "Deadline": 5000000000,
+            "IgnoreSystemJobs": false
+          }
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": 0,
+          "EvalIDs": null,
+          "Index": "<index:55>",
+          "NodeModifyIndex": "<index:55>"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "f-drained",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/nodes?filter=ID%20%3D%3D%20%22cc000001-0000-4000-8000-000000000001%22"
+      },
+      "response": {
+        "body": [
+          {
+            "Address": "10.89.240.21",
+            "CreateIndex": "<volatile>",
+            "Datacenter": "dc1",
+            "Drain": false,
+            "Drivers": {
+              "docker": {
+                "Attributes": {},
+                "Detected": false,
+                "HealthDescription": "Failed to connect to docker daemon",
+                "Healthy": false,
+                "UpdateTime": "<time>"
+              },
+              "exec": {
+                "Attributes": {
+                  "driver.exec": "true"
+                },
+                "Detected": true,
+                "HealthDescription": "Healthy",
+                "Healthy": true,
+                "UpdateTime": "<time>"
+              },
+              "java": {
+                "Attributes": {},
+                "Detected": false,
+                "HealthDescription": "",
+                "Healthy": false,
+                "UpdateTime": "<time>"
+              },
+              "qemu": {
+                "Attributes": {},
+                "Detected": false,
+                "HealthDescription": "",
+                "Healthy": false,
+                "UpdateTime": "<time>"
+              },
+              "raw_exec": {
+                "Attributes": {
+                  "driver.raw_exec": "true"
+                },
+                "Detected": true,
+                "HealthDescription": "Healthy",
+                "Healthy": true,
+                "UpdateTime": "<time>"
+              }
+            },
+            "HostVolumes": {},
+            "ID": "cc000001-0000-4000-8000-000000000001",
+            "LastDrain": {
+              "AccessorID": "token:acls-disabled",
+              "Meta": null,
+              "StartedAt": "<time>",
+              "Status": "complete",
+              "UpdatedAt": "<time>"
+            },
+            "ModifyIndex": "<volatile>",
+            "Name": "nomad-client1",
+            "NodeClass": "",
+            "NodePool": "default",
+            "SchedulingEligibility": "ineligible",
+            "Status": "ready",
+            "StatusDescription": "",
+            "Version": "2.0.7"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "f-eligible",
+      "request": {
+        "body": {
+          "Eligibility": "eligible",
+          "NodeID": "cc000001-0000-4000-8000-000000000001"
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": "<index:57>",
+          "EvalIDs": [
+            "<volatile>"
+          ],
+          "Index": "<index:56>",
+          "NodeModifyIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "f-count",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+      },
+      "response": {
+        "body": {
+          "Count": 1,
+          "Index": "<index:57>",
+          "KnownLeader": true,
+          "LastContact": 0,
+          "NextToken": ""
+        },
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "f-sys-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22e-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [
+          {
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentID": "<volatile>",
+            "ID": "<volatile>",
+            "JobID": "e-sys",
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Namespace": "default",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeModifyIndex": "<index:56>",
+            "PlanAnnotations": {
+              "DesiredTGUpdates": {
+                "g": {
+                  "Canary": 0,
+                  "DestructiveUpdate": 0,
+                  "Disconnect": 0,
+                  "Ignore": 1,
+                  "InPlaceUpdate": 0,
+                  "Migrate": 0,
+                  "Place": 2,
+                  "Preemptions": 0,
+                  "Reconnect": 0,
+                  "RescheduleLater": 0,
+                  "RescheduleNow": 0,
+                  "Stop": 0
+                }
+              },
+              "PreemptedAllocs": null
+            },
+            "Priority": 50,
+            "QueuedAllocations": {
+              "g": 0
+            },
+            "SnapshotIndex": "<volatile>",
+            "Status": "complete",
+            "TriggeredBy": "node-update",
+            "Type": "system"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "f-sys-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluation/${sys}/allocations"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "Tasks are running",
+            "ClientStatus": "running",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "",
+            "DesiredStatus": "run",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": null,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "e-sys",
+            "JobType": "system",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "e-sys.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "f-sb-evals",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/evaluations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+      },
+      "response": {
+        "body": [],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "f-sb-allocs",
+      "request": {
+        "body": null,
+        "method": "GET",
+        "path": "/v1/allocations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+      },
+      "response": {
+        "body": [
+          {
+            "ClientDescription": "All tasks have completed",
+            "ClientStatus": "complete",
+            "CreateIndex": "<volatile>",
+            "CreateTime": "<time>",
+            "DeploymentStatus": "<volatile>",
+            "DesiredDescription": "alloc not needed as node is tainted",
+            "DesiredStatus": "stop",
+            "DesiredTransition": {
+              "ForceReschedule": null,
+              "Migrate": true,
+              "MigrateDisablePlacement": null,
+              "NoShutdownDelay": null,
+              "Reschedule": null
+            },
+            "EvalID": "<volatile>",
+            "FollowupEvalID": "",
+            "ID": "<volatile>",
+            "JobID": "e-sb",
+            "JobType": "sysbatch",
+            "JobVersion": 0,
+            "ModifyIndex": "<volatile>",
+            "ModifyTime": "<time>",
+            "Name": "e-sb.g[0]",
+            "Namespace": "default",
+            "NextAllocation": "",
+            "NodeID": "cc000001-0000-4000-8000-000000000001",
+            "NodeName": "nomad-client1",
+            "PreemptedAllocations": null,
+            "PreemptedByAllocation": "",
+            "RescheduleTracker": null,
+            "TaskGroup": "g",
+            "TaskStates": "<volatile>"
+          }
+        ],
+        "headers": {
+          "content-type": "application/json",
+          "x-nomad-knownleader": "true"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "eligible-already",
+      "request": {
+        "body": {
+          "Eligibility": "eligible",
+          "NodeID": "cc000001-0000-4000-8000-000000000001"
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": 0,
+          "EvalIDs": null,
+          "Index": 0,
+          "NodeModifyIndex": 0
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "mark-already",
+      "request": {
+        "body": {
+          "DrainSpec": null,
+          "MarkEligible": true
+        },
+        "method": "POST",
+        "path": "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+      },
+      "response": {
+        "body": {
+          "EvalCreateIndex": 0,
+          "EvalIDs": null,
+          "Index": "<index:58>",
+          "NodeModifyIndex": "<index:58>"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    }
+  ]
+}

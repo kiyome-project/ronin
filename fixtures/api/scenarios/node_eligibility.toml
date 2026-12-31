@@ -1,0 +1,877 @@
+# A node that is made eligible again: which jobs get an evaluation, and
+# whether a system job gets its allocation there back (docs/protocol/rpc.md
+# §4). Routes and bodies: https://developer.hashicorp.com/nomad/api-docs/nodes
+# The node is client1 of two alike: on client2 each system and sysbatch job
+# has an allocation meanwhile, so none is dead for want of a node. The service
+# and batch jobs may run on client1 only: a service job's evaluation is blocked until then.
+# A round's reads take the evaluations with the index of its write (`at`) as
+# their NodeModifyIndex, and count all that its answer names (`made`).
+# Not replayed against the dev agent (no client).
+name = "node_eligibility"
+description = "a node made eligible again, by the route and by MarkEligible: evaluations and allocations of system, sysbatch, service and batch jobs"
+profile = "reference-cluster"
+
+[normalize]
+headers = ["content-type", "x-nomad-knownleader"]
+index_keys = ["Index", "EvalCreateIndex", "NodeModifyIndex", "JobModifyIndex"]
+time_keys = [
+  "SubmitTime", "CreateTime", "ModifyTime", "StartedAt", "FinishedAt", "UpdatedAt", "StatusUpdatedAt",
+  "UpdateTime",
+]
+# The evaluations of one write run side by side, so the order of what they
+# write varies.
+volatile_keys = [
+  "CreateIndex", "ModifyIndex", "AllocModifyIndex", "SnapshotIndex", "AllocationTime", "TaskStates",
+  "DeploymentStatus",
+]
+# The answers name evaluations in random order, so IDs are not numbered. The
+# nodes' own IDs, with 0000 as their second part, stay.
+keep_uuids = true
+volatile_patterns = [
+  '[0-9a-f]{8}-(?:[1-9a-f][0-9a-f]{3}|0[1-9a-f][0-9a-f]{2}|00[1-9a-f][0-9a-f]|000[1-9a-f])(?:-[0-9a-f]{4}){2}-[0-9a-f]{12}',
+]
+
+# Round a: by the eligibility route, nothing on the node.
+[[step]]
+name = "a-ineligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+body = '{"NodeID": "cc000001-0000-4000-8000-000000000001", "Eligibility": "ineligible"}'
+expect_status = 200
+
+[[step]]
+name = "register-a-sys"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "a-sys", "Name": "a-sys", "Type": "system", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-a-sb"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "a-sb", "Name": "a-sb", "Type": "sysbatch", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-a-svc"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "a-svc", "Name": "a-svc", "Type": "service", "Datacenters": ["*"], "Constraints": [{"LTarget": "${node.unique.name}", "RTarget": "nomad-client1", "Operand": "="}], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+# No node is in its datacenter.
+[[step]]
+name = "register-a-far"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "a-far", "Name": "a-far", "Type": "system", "Datacenters": ["far"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+# Stopped before the node is eligible again.
+[[step]]
+name = "register-a-stop"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "a-stop", "Name": "a-stop", "Type": "system", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "a-stop-running"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22a-stop%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "a-stop-it"
+method = "DELETE"
+path = "/v1/job/a-stop"
+expect_status = 200
+
+[[step]]
+name = "a-stopped"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22a-stop%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "a-blocked"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22a-svc%22%20and%20Status%20%3D%3D%20%22blocked%22"
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "blocked", attempts = 120, interval_ms = 500 }
+capture = { blocked = "/0/ID" }
+
+[[step]]
+name = "a-sys-elsewhere"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22a-sys%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "a-sb-elsewhere"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22a-sb%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "a-jobs"
+path = "/v1/jobs?prefix=a-"
+expect_status = 200
+
+[[step]]
+name = "a-eligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+body = '{"NodeID": "cc000001-0000-4000-8000-000000000001", "Eligibility": "eligible"}'
+expect_status = 200
+capture = { at = "/Index", made = "/EvalCreateIndex" }
+
+[[step]]
+name = "a-count"
+path = "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "a-released"
+path = "/v1/evaluation/${blocked}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "a-released-allocs"
+path = "/v1/evaluation/${blocked}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "a-sys-evals"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22a-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+capture = { sys = "/0/ID" }
+
+[[step]]
+name = "a-sys-allocs"
+path = "/v1/evaluation/${sys}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "a-sb-evals"
+path = "/v1/job/a-sb/evaluations"
+expect_status = 200
+
+[[step]]
+name = "a-sb-allocs"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22a-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+
+# Round b: the same with allocations left on the node: those of round a, of
+# a sysbatch and of a batch job.
+[[step]]
+name = "register-b0-sb"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "b0-sb", "Name": "b0-sb", "Type": "sysbatch", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-b0-batch"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "b0-batch", "Name": "b0-batch", "Type": "batch", "Datacenters": ["*"], "Constraints": [{"LTarget": "${node.unique.name}", "RTarget": "nomad-client1", "Operand": "="}], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "b0-sb-running"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22b0-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b0-batch-running"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22b0-batch%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b-ineligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+body = '{"NodeID": "cc000001-0000-4000-8000-000000000001", "Eligibility": "ineligible"}'
+expect_status = 200
+
+[[step]]
+name = "register-b-sys"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "b-sys", "Name": "b-sys", "Type": "system", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-b-sb"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "b-sb", "Name": "b-sb", "Type": "sysbatch", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-b-svc"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "b-svc", "Name": "b-svc", "Type": "service", "Datacenters": ["*"], "Constraints": [{"LTarget": "${node.unique.name}", "RTarget": "nomad-client1", "Operand": "="}], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "b-blocked"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22b-svc%22%20and%20Status%20%3D%3D%20%22blocked%22"
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "blocked", attempts = 120, interval_ms = 500 }
+capture = { blocked = "/0/ID" }
+
+[[step]]
+name = "b-sys-elsewhere"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22b-sys%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b-sb-elsewhere"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22b-sb%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b-jobs"
+path = "/v1/jobs?prefix=b-"
+expect_status = 200
+
+[[step]]
+name = "b-eligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+body = '{"NodeID": "cc000001-0000-4000-8000-000000000001", "Eligibility": "eligible"}'
+expect_status = 200
+capture = { at = "/Index", made = "/EvalCreateIndex" }
+
+[[step]]
+name = "b-count"
+path = "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "b-released"
+path = "/v1/evaluation/${blocked}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b-released-allocs"
+path = "/v1/evaluation/${blocked}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b-sys-evals"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22b-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+capture = { sys = "/0/ID" }
+
+[[step]]
+name = "b-sys-allocs"
+path = "/v1/evaluation/${sys}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b-left-a-sys"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22a-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b-left-a-svc"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22a-svc%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b-left-b0-sb"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22b0-sb%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "b-left-b0-batch"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22b0-batch%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "b-sb-evals"
+path = "/v1/job/b-sb/evaluations"
+expect_status = 200
+
+[[step]]
+name = "b-sb-allocs"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22b-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+
+[[step]]
+name = "a-sb-evals-later"
+path = "/v1/job/a-sb/evaluations"
+expect_status = 200
+
+[[step]]
+name = "purge-a-sys"
+method = "DELETE"
+path = "/v1/job/a-sys?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-a-sb"
+method = "DELETE"
+path = "/v1/job/a-sb?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-a-svc"
+method = "DELETE"
+path = "/v1/job/a-svc?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-a-far"
+method = "DELETE"
+path = "/v1/job/a-far?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-a-stop"
+method = "DELETE"
+path = "/v1/job/a-stop?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-b0-sb"
+method = "DELETE"
+path = "/v1/job/b0-sb?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-b0-batch"
+method = "DELETE"
+path = "/v1/job/b0-batch?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-b-sys"
+method = "DELETE"
+path = "/v1/job/b-sys?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-b-sb"
+method = "DELETE"
+path = "/v1/job/b-sb?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-b-svc"
+method = "DELETE"
+path = "/v1/job/b-svc?purge=true"
+expect_status = 200
+
+[[step]]
+name = "empty"
+path = "/v1/allocations?filter=ClientStatus%20%21%3D%20%22complete%22"
+expect_status = 200
+wait = { pointer = "", equals = [], attempts = 120, interval_ms = 500 }
+
+# Rounds c and d: as a and b, by a drain with MarkEligible.
+[[step]]
+name = "c-ineligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+body = '{"NodeID": "cc000001-0000-4000-8000-000000000001", "Eligibility": "ineligible"}'
+expect_status = 200
+
+[[step]]
+name = "register-c-sys"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "c-sys", "Name": "c-sys", "Type": "system", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-c-sb"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "c-sb", "Name": "c-sb", "Type": "sysbatch", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-c-svc"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "c-svc", "Name": "c-svc", "Type": "service", "Datacenters": ["*"], "Constraints": [{"LTarget": "${node.unique.name}", "RTarget": "nomad-client1", "Operand": "="}], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "c-blocked"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22c-svc%22%20and%20Status%20%3D%3D%20%22blocked%22"
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "blocked", attempts = 120, interval_ms = 500 }
+capture = { blocked = "/0/ID" }
+
+[[step]]
+name = "c-sys-elsewhere"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22c-sys%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "c-sb-elsewhere"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22c-sb%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "c-jobs"
+path = "/v1/jobs?prefix=c-"
+expect_status = 200
+
+[[step]]
+name = "c-eligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+body = '{"DrainSpec": null, "MarkEligible": true}'
+expect_status = 200
+capture = { at = "/Index", made = "/EvalCreateIndex" }
+
+[[step]]
+name = "c-count"
+path = "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "c-released"
+path = "/v1/evaluation/${blocked}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "c-released-allocs"
+path = "/v1/evaluation/${blocked}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "c-sys-evals"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22c-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+capture = { sys = "/0/ID" }
+
+[[step]]
+name = "c-sys-allocs"
+path = "/v1/evaluation/${sys}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "c-sb-evals"
+path = "/v1/job/c-sb/evaluations"
+expect_status = 200
+
+[[step]]
+name = "c-sb-allocs"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22c-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+
+[[step]]
+name = "register-d0-sb"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "d0-sb", "Name": "d0-sb", "Type": "sysbatch", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-d0-batch"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "d0-batch", "Name": "d0-batch", "Type": "batch", "Datacenters": ["*"], "Constraints": [{"LTarget": "${node.unique.name}", "RTarget": "nomad-client1", "Operand": "="}], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "d0-sb-running"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22d0-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d0-batch-running"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22d0-batch%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d-ineligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+body = '{"NodeID": "cc000001-0000-4000-8000-000000000001", "Eligibility": "ineligible"}'
+expect_status = 200
+
+[[step]]
+name = "register-d-sys"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "d-sys", "Name": "d-sys", "Type": "system", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-d-sb"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "d-sb", "Name": "d-sb", "Type": "sysbatch", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-d-svc"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "d-svc", "Name": "d-svc", "Type": "service", "Datacenters": ["*"], "Constraints": [{"LTarget": "${node.unique.name}", "RTarget": "nomad-client1", "Operand": "="}], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "d-blocked"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22d-svc%22%20and%20Status%20%3D%3D%20%22blocked%22"
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "blocked", attempts = 120, interval_ms = 500 }
+capture = { blocked = "/0/ID" }
+
+[[step]]
+name = "d-sys-elsewhere"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22d-sys%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d-sb-elsewhere"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22d-sb%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d-jobs"
+path = "/v1/jobs?prefix=d-"
+expect_status = 200
+
+[[step]]
+name = "d-eligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+body = '{"DrainSpec": null, "MarkEligible": true}'
+expect_status = 200
+capture = { at = "/Index", made = "/EvalCreateIndex" }
+
+[[step]]
+name = "d-count"
+path = "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "d-released"
+path = "/v1/evaluation/${blocked}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d-released-allocs"
+path = "/v1/evaluation/${blocked}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d-sys-evals"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22d-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+capture = { sys = "/0/ID" }
+
+[[step]]
+name = "d-sys-allocs"
+path = "/v1/evaluation/${sys}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d-left-c-sys"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22c-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d-left-c-svc"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22c-svc%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d-left-d0-sb"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22d0-sb%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "d-left-d0-batch"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22d0-batch%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "d-sb-evals"
+path = "/v1/job/d-sb/evaluations"
+expect_status = 200
+
+[[step]]
+name = "d-sb-allocs"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22d-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+
+[[step]]
+name = "c-sb-evals-later"
+path = "/v1/job/c-sb/evaluations"
+expect_status = 200
+
+[[step]]
+name = "purge-c-sys"
+method = "DELETE"
+path = "/v1/job/c-sys?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-c-sb"
+method = "DELETE"
+path = "/v1/job/c-sb?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-c-svc"
+method = "DELETE"
+path = "/v1/job/c-svc?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-d0-sb"
+method = "DELETE"
+path = "/v1/job/d0-sb?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-d0-batch"
+method = "DELETE"
+path = "/v1/job/d0-batch?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-d-sys"
+method = "DELETE"
+path = "/v1/job/d-sys?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-d-sb"
+method = "DELETE"
+path = "/v1/job/d-sb?purge=true"
+expect_status = 200
+
+[[step]]
+name = "purge-d-svc"
+method = "DELETE"
+path = "/v1/job/d-svc?purge=true"
+expect_status = 200
+
+[[step]]
+name = "empty-again"
+path = "/v1/allocations?filter=ClientStatus%20%21%3D%20%22complete%22"
+expect_status = 200
+wait = { pointer = "", equals = [], attempts = 120, interval_ms = 500 }
+
+# Rounds e and f: the drain took the allocations of a system and a sysbatch
+# job off the node; then MarkEligible, and the eligibility route.
+[[step]]
+name = "register-e-sys"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "e-sys", "Name": "e-sys", "Type": "system", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "register-e-sb"
+method = "PUT"
+path = "/v1/jobs"
+body = '{"Job": {"ID": "e-sb", "Name": "e-sb", "Type": "sysbatch", "Datacenters": ["*"], "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec", "Config": {"command": "/bin/sleep", "args": ["3600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "e-sys-running"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22e-sys%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "e-sb-running"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "e-drain"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+body = '{"DrainSpec": {"Deadline": 5000000000, "IgnoreSystemJobs": false}}'
+expect_status = 200
+
+[[step]]
+name = "e-drained"
+path = "/v1/nodes?filter=ID%20%3D%3D%20%22cc000001-0000-4000-8000-000000000001%22"
+expect_status = 200
+wait = { pointer = "/0/LastDrain/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "e-eligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+body = '{"DrainSpec": null, "MarkEligible": true}'
+expect_status = 200
+capture = { at = "/Index", made = "/EvalCreateIndex" }
+
+[[step]]
+name = "e-count"
+path = "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "e-sys-evals"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22e-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+capture = { sys = "/0/ID" }
+
+[[step]]
+name = "e-sys-allocs"
+path = "/v1/evaluation/${sys}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "e-sb-evals"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "e-sb-allocs"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "f-drain"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+body = '{"DrainSpec": {"Deadline": 5000000000, "IgnoreSystemJobs": false}}'
+expect_status = 200
+
+[[step]]
+name = "f-drained"
+path = "/v1/nodes?filter=ID%20%3D%3D%20%22cc000001-0000-4000-8000-000000000001%22"
+expect_status = 200
+wait = { pointer = "/0/LastDrain/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "f-eligible"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+body = '{"NodeID": "cc000001-0000-4000-8000-000000000001", "Eligibility": "eligible"}'
+expect_status = 200
+capture = { at = "/Index", made = "/EvalCreateIndex" }
+
+[[step]]
+name = "f-count"
+path = "/v1/evaluations/count?filter=CreateIndex%20%3D%3D%20${made}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "f-sys-evals"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22e-sys%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/Status", equals = "complete", attempts = 120, interval_ms = 500 }
+capture = { sys = "/0/ID" }
+
+[[step]]
+name = "f-sys-allocs"
+path = "/v1/evaluation/${sys}/allocations"
+path_template = true
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "running", attempts = 120, interval_ms = 500 }
+
+[[step]]
+name = "f-sb-evals"
+path = "/v1/evaluations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeModifyIndex%20%3D%3D%20${at}"
+path_template = true
+expect_status = 200
+
+[[step]]
+name = "f-sb-allocs"
+path = "/v1/allocations?filter=JobID%20%3D%3D%20%22e-sb%22%20and%20NodeName%20%3D%3D%20%22nomad-client1%22"
+expect_status = 200
+wait = { pointer = "/0/ClientStatus", equals = "complete", attempts = 120, interval_ms = 500 }
+
+# The node is eligible already.
+[[step]]
+name = "eligible-already"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/eligibility"
+body = '{"NodeID": "cc000001-0000-4000-8000-000000000001", "Eligibility": "eligible"}'
+expect_status = 200
+
+[[step]]
+name = "mark-already"
+method = "POST"
+path = "/v1/node/cc000001-0000-4000-8000-000000000001/drain"
+body = '{"DrainSpec": null, "MarkEligible": true}'
+expect_status = 200

@@ -209,13 +209,19 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 | goes `down` or `disconnected`, also when the time of a disconnected one is up | each with an allocation on the node that has not ended |
 | becomes `ready`, by a registration or a heartbeat | the same; if the node is eligible, also each `system` and `sysbatch` job whose pool and datacenters take it (provisional) |
 | stays `ready` and registers with another `ComputedClass` | as when it becomes `ready` (provisional) |
-| is made eligible again by a drain cancelled with `MarkEligible` | each with an allocation on the node that has not ended (as recorded), but no other `system` or `sysbatch` job (a gap, below; provisional) |
-| is made eligible again by the eligibility route | none (a gap, below; provisional) |
+| is made eligible again by a drain with `MarkEligible` | each with an allocation on the node that has not ended, but no other `system` job (not as the reference, below) |
+| is made eligible again by the eligibility route | none (not as the reference, below) |
 | becomes or stays `initializing`, or changes nothing of the above | none |
 
 - A stopped job, and a periodic or parameterized one itself, gets none as a `system` or `sysbatch` job. A job that is gone gets none at all.
 - **At most two** evaluations of one job, node and this trigger are `pending` at a time; further ones are left out (provisional). One would not do: it may be running already, on a state from before the change. Of two one has not started, since a job's evaluations run one after another, and it will see the change. So a node that flaps does not pile them up. There is one gap: an evaluation that has reached its delivery limit gives up its turn before it is written as `failed`, so for that moment both can be running, and a change then waits for the job's next evaluation.
-- **A gap: a node that is made eligible again** (provisional). A `system` or `sysbatch` job that could take the node, but has no allocation on it, gets no evaluation, so it stays away from the node. What ends it: the job's next evaluation, whatever makes it; the node going `down` and coming back; or a registration with another `ComputedClass`. What a 2.0.7 server does here is not recorded yet.
+- **A node that is made eligible again, at the reference** (`fixtures/api/recorded/node_eligibility.json`, two alike nodes, three recordings alike). The eligibility route and a drain with `DrainSpec: null, MarkEligible: true` do the same. One write makes a `node-update` evaluation for each of these jobs, and the answer names them all:
+  - Each `system` job that is not stopped and whose datacenters take the node, with or without an allocation there. A stopped one and one of another datacenter, tried with the route only, get none. A new one gets its allocation on the node from this evaluation, and so does one that a drain took off the node.
+  - Each `service` and `batch` job with an allocation on the node that has not ended.
+  - No `sysbatch` job: not one that runs on the other node only, not one whose allocation on the node still runs, and not one that a drain took off the node. So the first and the last get no allocation there.
+  - A `service` job that is blocked gets no new evaluation. Its `blocked` one, with the trigger `queued-allocs`, is released and places the allocation.
+  - A node that is eligible already gives no evaluation. Not recorded: a job of another node pool.
+- **ronin still differs there.** A `system` job without an allocation on the node gets no evaluation, so it stays away from the node, also after a drain; the eligibility route makes none at all; and a `sysbatch` job with an allocation on the node gets one by `MarkEligible`. What brings a `system` job back: its next evaluation, whatever makes it; the node going `down` and coming back; or a registration with another `ComputedClass`.
 - `EvalIDs` and `EvalCreateIndex` in the answers to `Node.Register` and `Node.UpdateStatus` name those of the write; without any they are nil and 0.
 - Matching datacenters has a limit for each write, of about 0.1 s. Each pattern of a job costs 16 and the bytes of the pattern and of the node's datacenter, also behind one that matches; once more than 16 000 000 are spent, that job and every other such one count as matching. Both numbers are part of what the entries mean, so they never change without a new kind of entry.
 
