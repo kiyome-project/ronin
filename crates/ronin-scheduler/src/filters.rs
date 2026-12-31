@@ -36,6 +36,9 @@ pub fn job_pool(job: &Job) -> &str {
 /// Whether the node is in the job's node pool ([`job_pool`]). The
 /// built-in pool `all` takes every node (recorded: `fixtures/sched`,
 /// `pools-and-datacenters` step `all-dc2` and `system-mixed`).
+///
+/// Log entries of the kinds 40 to 42 use this at the apply: another answer needs
+/// a new kind of entry.
 #[must_use]
 pub fn in_pool(job: &Job, node: &Node) -> bool {
     let pool = job_pool(job);
@@ -45,6 +48,9 @@ pub fn in_pool(job: &Job, node: &Node) -> bool {
 /// Whether `datacenter` matches one of the job's `patterns`, where `*`
 /// matches any run of characters. No patterns means `["*"]`. Each pattern
 /// counts as it is tried; none matches once `steps` are spent.
+///
+/// Log entries of the kinds 40 to 42 use this at the apply, without a limit of
+/// steps: another answer needs a new kind of entry, other weights do not.
 #[must_use]
 pub fn in_datacenters(patterns: &[String], datacenter: &str, steps: &mut Steps) -> bool {
     patterns.is_empty()
@@ -53,7 +59,7 @@ pub fn in_datacenters(patterns: &[String], datacenter: &str, steps: &mut Steps) 
         })
 }
 
-/// `*`-only glob match.
+/// `*`-only glob match. Log entries use it too ([`in_datacenters`]).
 fn glob(pattern: &str, text: &str) -> bool {
     let Some((first, others)) = pattern.split_once('*') else {
         return pattern == text;

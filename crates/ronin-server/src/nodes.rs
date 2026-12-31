@@ -396,10 +396,18 @@ pub fn evals_for_node(
         .collect()
 }
 
-/// The most steps of matching datacenters in one entry, about 0.1 s. Once they
-/// are spent every other job counts as matching: an evaluation too many does no
-/// harm.
-const MATCH_STEPS: u64 = 1_000_000;
+/// What a pattern of datacenters counts in an entry, beside its bytes and those
+/// of the node's datacenter.
+///
+/// This and [`MATCH_COST`] are part of what the entries 40 to 42 mean: servers
+/// that count otherwise make other evaluations of the same entry. They never
+/// change without a new kind of entry, so they are not the scheduler's steps,
+/// whose weights are tuned.
+const PATTERN_COST: usize = 16;
+/// The most that matching datacenters may cost in one entry: under 0.1 s, the
+/// worst input found takes 0.06 s in a release build. Once it is spent every
+/// other job counts as matching: an evaluation too many does no harm.
+const MATCH_COST: usize = 16_000_000;
 
 /// The most `pending` evaluations of one job, node and trigger `node-update`.
 /// The broker runs one evaluation of a job at a time, so one of two has not
@@ -429,14 +437,13 @@ pub(crate) fn evals_of_change(
     }
     let mut jobs = jobs_on(state, &node.id);
     if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {
-        let mut steps = Steps::default();
-        steps.limit(MATCH_STEPS);
+        let mut cost = 0;
         jobs.extend(state.jobs().filter(|job| {
             matches!(job.r#type.as_str(), "system" | "sysbatch")
                 && !job.stop
                 && !is_parent(job)
                 && in_pool(job, node)
-                && takes(job, &node.datacenter, &mut steps)
+                && takes(job, &node.datacenter, &mut cost)
         }));
     }
     let mut open: HashMap<_, usize> = HashMap::new();
@@ -462,11 +469,17 @@ pub(crate) fn evals_of_change(
     evals
 }
 
-/// Whether the datacenters of `job` have `datacenter`; true once the `steps`
-/// are spent.
-fn takes(job: &Job, datacenter: &str, steps: &mut Steps) -> bool {
+/// Whether the datacenters of `job` have `datacenter`; true once the `cost` is
+/// over [`MATCH_COST`]. All patterns count, also behind one that matches.
+fn takes(job: &Job, datacenter: &str, cost: &mut usize) -> bool {
     let patterns = job.datacenters.as_deref().unwrap_or_default();
-    steps.spent() || in_datacenters(patterns, datacenter, steps) || steps.spent()
+    if *cost <= MATCH_COST {
+        let each = patterns.iter().map(String::len);
+        *cost += each
+            .map(|len| PATTERN_COST + len + datacenter.len())
+            .sum::<usize>();
+    }
+    *cost > MATCH_COST || in_datacenters(patterns, datacenter, &mut Steps::default())
 }
 
 /// The ID of the evaluation of `job` for the node `node_id` in the entry with

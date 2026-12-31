@@ -454,6 +454,35 @@ fn a_costly_datacenter_counts_as_matching() {
     assert_eq!(evaluated(&applied), ["b", "c"]);
 }
 
+// req: spec 05 §3, FSM-2 (what matching datacenters may cost in an entry is
+// part of the entry's meaning: 16 for each pattern and the bytes of both, also
+// behind one that matches, 16 000 000 in all. No patterns cost nothing)
+#[test]
+fn the_cost_of_matching_datacenters_is_fixed() {
+    // Of "dc*" and of "eu", for the datacenter "dc1".
+    let (first, other) = (16 + 3 + 3, 16 + 2 + 3);
+    let long = 16_000_000 - 3 * other - first - (16 + 3);
+    let of = |id: &str, patterns: Option<Vec<String>>| Job {
+        datacenters: patterns,
+        ..job(id, "system", 0)
+    };
+    let eu = || Some(vec!["eu".to_owned()]);
+    for (more, taken) in [(0, &["a", "c", "f"][..]), (1, &["a", "c", "e", "f"])] {
+        let jobs = vec![
+            of("a", Some(vec!["dc*".into(), "x".repeat(long + more)])),
+            of("b", eu()),
+            of("c", None),
+            of("d", eu()),
+            // The last that the entry pays for, unless there is one byte more.
+            of("e", eu()),
+            of("f", eu()),
+        ];
+        let mut store = store(vec![node("n", "down")], jobs, vec![]);
+        let applied = write(&mut store, status_of("n", SECRET, "ready")).unwrap();
+        assert_eq!(evaluated(&applied), taken);
+    }
+}
+
 // req: API-002 (the evaluations of an HTTP write, with IDs from its server)
 #[test]
 fn a_write_over_http_evaluates_the_jobs_on_the_node() {
