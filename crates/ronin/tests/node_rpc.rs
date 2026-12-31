@@ -12,8 +12,9 @@ use ronin::agent::{Agent, Ports};
 use ronin_cli::AgentArgs;
 use ronin_rpc::{RAFT_BYTE, SESSION_BYTE, STREAM_BYTE, decode, encode, pool_config};
 use ronin_structs::{
-    AllocsGetRequest, AllocsGetResponse, NodeClientAllocsResponse, NodeRegisterRequest,
-    NodeServerInfo, NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest,
+    AllocUpdateRequest, Allocation, AllocsGetRequest, AllocsGetResponse, GenericResponse,
+    NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
+    NodeUpdateResponse, NodeUpdateStatusRequest, TaskState,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -365,6 +366,79 @@ async fn a_recorded_read_gets_the_recorded_answer() {
     agent.stop().await.unwrap();
 }
 
+/// What the client of node `id` reports once the task of `alloc` runs.
+fn running(id: &str, alloc: &str) -> AllocUpdateRequest {
+    let state = TaskState {
+        state: "running".into(),
+        ..TaskState::default()
+    };
+    AllocUpdateRequest {
+        region: "global".into(),
+        auth_token: SECRET.into(),
+        alloc: Some(vec![Allocation {
+            id: alloc.into(),
+            node_id: id.into(),
+            client_status: "running".into(),
+            task_states: Some([("t".to_owned(), Some(state))].into_iter().collect()),
+            ..Allocation::default()
+        }]),
+        ..AllocUpdateRequest::default()
+    }
+}
+
+// req: WIRE-001, API-002 (what a client reports is what the HTTP API shows of its
+// allocation and of the job)
+#[tokio::test]
+async fn a_reported_status_is_shown() {
+    let agent = start(Ports::ephemeral()).await.unwrap();
+    let client = Client::new(agent.rpc_addr());
+    let mut req = registration().await;
+    let node = req.node.as_mut().unwrap();
+    node.status = "ready".into();
+    runs_jobs(node);
+    let id = node.id.clone();
+    let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    http(&agent, "PUT", "/v1/jobs", &job()).await;
+    let read = NodeSpecificRequest {
+        node_id: id.clone(),
+        secret_id: SECRET.into(),
+        min_query_index: 1,
+        ..NodeSpecificRequest::default()
+    };
+    let told: Value = client.call("Node.GetClientAllocs", &read).await.unwrap();
+    let alloc = told["Allocs"].as_object().unwrap().keys().next().unwrap();
+    let shown = async || {
+        let alloc = json_at(&agent, &format!("/v1/allocation/{alloc}")).await;
+        let summary = json_at(&agent, "/v1/job/j/summary").await;
+        (
+            alloc["ClientStatus"].clone(),
+            alloc["TaskStates"]["t"]["State"].clone(),
+            summary["Summary"]["g"]["Running"].clone(),
+            alloc["ModifyIndex"].as_u64(),
+        )
+    };
+    let mut update = running(&id, alloc);
+    let answer: GenericResponse = client.call("Node.UpdateAlloc", &update).await.unwrap();
+    let want = (
+        json!("running"),
+        json!("running"),
+        json!(1),
+        Some(answer.index),
+    );
+    assert_eq!(shown().await, want);
+    let entry = &mut update.alloc.as_mut().unwrap()[0];
+    entry.client_status = "complete".into();
+    let answer: GenericResponse = client.call("Node.UpdateAlloc", &update).await.unwrap();
+    let want = (
+        json!("complete"),
+        json!("running"),
+        json!(0),
+        Some(answer.index),
+    );
+    assert_eq!(shown().await, want);
+    agent.stop().await.unwrap();
+}
+
 // req: SEC-004 (a node's secret, right or wrong, is in no answer of the HTTP API
 // but the snapshot, in no event and in nothing that the agent prints)
 #[test]
@@ -417,16 +491,19 @@ async fn show_everything() {
     assert!(!shown.contains("5ec2e700"), "{shown}");
     let evals = json_at(&agent, "/v1/evaluations").await;
     let eval = evals[0]["ID"].as_str().unwrap();
+    let mut update = running(&id, &alloc);
+    let _: GenericResponse = client.call("Node.UpdateAlloc", &update).await.unwrap();
 
     // Refused, each quoted by no answer.
     let wrong = "5ec2e700-0000-4000-8000-00000000dead";
     read.secret_id = wrong.into();
     fetch.auth_token = wrong.into();
+    update.auth_token = wrong.into();
     let mut beat = heartbeat(&id);
     beat.auth_token = wrong.into();
     let mut other = req.clone();
     other.node.as_mut().unwrap().secret_id = wrong.into();
-    let odd = json!({"AllocIDs": SECRET, "NodeID": 5, "SecretID": SECRET, "Status": [SECRET], "Node": SECRET});
+    let odd = json!({"AllocIDs": SECRET, "NodeID": 5, "SecretID": SECRET, "Status": [SECRET], "Node": SECRET, "Alloc": SECRET});
     for why in [
         client.call::<_, Value>(method, &read).await,
         client.call(method, &odd).await,
@@ -434,6 +511,8 @@ async fn show_everything() {
         client.call("Alloc.GetAllocs", &odd).await,
         client.call("Node.UpdateStatus", &beat).await,
         client.call("Node.UpdateStatus", &odd).await,
+        client.call("Node.UpdateAlloc", &update).await,
+        client.call("Node.UpdateAlloc", &odd).await,
         client.call("Node.Register", &other).await,
         client.call("Node.Register", &odd).await,
     ] {
@@ -535,6 +614,7 @@ async fn show_everything() {
     tokio::time::timeout(WAIT, all).await.expect("the purge");
     let seen = String::from_utf8_lossy(&seen);
     assert!(seen.contains(&id) && !seen.contains("5ec2e700"), "{seen}");
+    assert!(seen.contains("\"AllocationUpdated\""), "{seen}");
     drop(stream);
     agent.stop().await.unwrap();
 }

@@ -25,15 +25,19 @@ use ronin_scheduler::filters::{in_datacenters, in_pool};
 use ronin_scheduler::steps::Steps;
 use ronin_state::State;
 use ronin_structs::secret::Secret;
-use ronin_structs::{Evaluation, Job, Node};
+use ronin_structs::{AllocUpdateRequest, Allocation, Evaluation, Job, Node};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::commit::{CommitError, NODE_STATUS_DISCONNECTED, NODE_STATUS_DOWN};
+use crate::commit::{
+    ALLOC_COMPLETE, ALLOC_FAILED, ClientHealth, ClientUpdate, CommitError,
+    NODE_STATUS_DISCONNECTED, NODE_STATUS_DOWN,
+};
 use crate::leader::{EVAL_PENDING, NODE_ELIGIBLE, NODE_INITIALIZING, NODE_READY};
 use crate::node_pools::{POOL_ALL, POOL_DEFAULT, valid_name};
+use crate::plan_request::CLIENT_PENDING;
 use crate::raft::hex;
 use crate::summary::is_parent;
 
@@ -44,6 +48,13 @@ pub const MAX_BODY: usize = MAX_NODE + (64 << 10);
 /// The most memory that a request about a node decodes to, twice at worst. A
 /// node of [`MAX_KEYS`] keys takes a tenth of it.
 const MAX_MEMORY: u64 = 16 << 20;
+/// The most bytes of what a client reports of its allocations in one call
+/// (provisional, like the next two).
+pub const MAX_UPDATES_BODY: usize = 8 << 20;
+/// The most allocations in one report.
+pub const MAX_UPDATES: usize = 10_000;
+/// The most memory that a report decodes to.
+const MAX_UPDATES_MEMORY: u64 = 128 << 20;
 /// The most bytes of a small request: it waits for no turn, so that
 /// registrations hold up no heartbeat. A recorded one has under 1100.
 pub const SMALL_BODY: usize = 4 << 10;
@@ -60,6 +71,12 @@ pub const MAX_NODES: usize = 100_000;
 
 /// Over [`MAX_BODY`].
 pub const ERR_BODY: &str = "request is larger than 1 MiB and 64 KiB";
+/// Over [`MAX_UPDATES_BODY`].
+pub const ERR_UPDATES_BODY: &str = "request is larger than 8 MiB";
+/// Over [`MAX_UPDATES`].
+pub const ERR_UPDATES: &str = "request has more than 10000 allocations";
+/// A report of nothing (recorded).
+pub const ERR_NO_UPDATES: &str = "must update at least one allocation";
 /// The ID is not a UUID as Nomad spells it.
 pub const ERR_NODE_ID: &str = "node ID must be a UUID of 36 characters";
 /// No secret.
@@ -111,10 +128,24 @@ impl From<NodeRefused> for CommitError {
 /// Why it is malformed, too deep or takes too much memory; the text quotes none of it, as
 /// a request carries the node's secret.
 pub fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, String> {
+    decode_within(body, MAX_MEMORY)
+}
+
+/// What a client reports of its allocations: [`decode`] with more memory. The
+/// caller has looked at its size ([`MAX_UPDATES_BODY`]).
+///
+/// # Errors
+/// As [`decode`].
+pub fn decode_updates(body: &[u8]) -> Result<AllocUpdateRequest, String> {
+    decode_within(body, MAX_UPDATES_MEMORY)
+}
+
+/// [`decode`] into at most `memory` bytes, fewer for a small request.
+fn decode_within<T: DeserializeOwned>(body: &[u8], memory: u64) -> Result<T, String> {
     let mut opts = kiyome_codec::Options::default();
     opts.max_bytes = Some(match body.len() {
         ..=SMALL_BODY => SMALL_MEMORY,
-        _ => MAX_MEMORY,
+        _ => memory,
     });
     opts.max_depth = Some(MAX_DEPTH);
     let request = kiyome_codec::from_slice_with(body, opts);
@@ -179,11 +210,21 @@ pub fn known<'a>(state: &'a State, id: &str, secret: &Secret) -> Result<&'a Node
     node.ok_or(NodeRefused(ERR_PERMISSION))
 }
 
-/// Whether a node in `state` has this `secret`, for a request that names no node.
-/// It takes the same time for few nodes and for many.
+/// The node in `state` with this `secret`, for a request that names no node. It
+/// takes the same time for few nodes and for many.
+///
+/// shortcut: of two nodes with one secret only the first is found, until a node's
+/// identity says which it is.
+#[must_use]
+pub fn of_secret<'a>(state: &'a State, secret: &Secret) -> Option<&'a Node> {
+    let node = state.nodes_by_secret(secret).next();
+    node.filter(|_| !secret.is_empty()).map(AsRef::as_ref)
+}
+
+/// Whether a node in `state` has this `secret`.
 #[must_use]
 pub fn is_secret(state: &State, secret: &Secret) -> bool {
-    !secret.is_empty() && state.nodes_by_secret(secret).next().is_some()
+    of_secret(state, secret).is_some()
 }
 
 /// Refuses what a client reports of the allocations of `node` while the node is
@@ -199,6 +240,34 @@ pub fn check_reports(node: &Node) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// What the entry `sent` of a client's report changes of its allocation. `None`
+/// for a status that no client may set (ronin's own rule: only a server says
+/// `lost` or `unknown`), and for what has no JSON form, as no read could show the
+/// allocation.
+#[must_use]
+pub fn client_update(sent: Allocation) -> Option<ClientUpdate> {
+    let taken = [CLIENT_PENDING, "running", ALLOC_COMPLETE, ALLOC_FAILED];
+    if !taken.contains(&sent.client_status.as_str()) {
+        return None;
+    }
+    let health = sent.deployment_status.and_then(|s| {
+        Some(ClientHealth {
+            healthy: s.healthy?,
+            timestamp: s.timestamp,
+        })
+    });
+    let update = ClientUpdate {
+        id: sent.id,
+        client_status: sent.client_status,
+        client_description: sent.client_description,
+        task_states: sent.task_states,
+        network_status: sent.network_status,
+        health,
+    };
+    let written = serde_json::to_writer(io::sink(), &update);
+    written.is_ok().then_some(update)
 }
 
 /// Refuses one more node where there are `count`.

@@ -9,8 +9,10 @@
 //! that is refused.
 
 use std::collections::BTreeSet;
+use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use kiyome_rpc::{Body, ChargedReply, Reply};
@@ -19,24 +21,26 @@ use ronin_http::blocking::{DEFAULT_WAIT, jittered};
 use ronin_http::job_routes::ERR_NO_LEADER;
 use ronin_http::{Api, Forwarder as _};
 use ronin_rpc::{
-    METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS, METHOD_REGISTER, METHOD_UPDATE_STATUS, encode,
-    unknown_method,
+    METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS, METHOD_REGISTER, METHOD_UPDATE_ALLOC,
+    METHOD_UPDATE_STATUS, encode, unknown_method,
 };
 use ronin_server::commit::{Applied, Write};
 use ronin_server::log::LogError;
 use ronin_server::node_pools::POOL_DEFAULT;
 use ronin_server::nodes::{
-    ERR_BODY, ERR_PERMISSION, MAX_BODY, NodeRefused, SMALL_BODY, check, check_pool, check_status,
-    computed_class, decode, full, is_secret, known, merge,
+    ERR_BODY, ERR_NO_UPDATES, ERR_PERMISSION, ERR_UPDATES, ERR_UPDATES_BODY, MAX_BODY, MAX_UPDATES,
+    MAX_UPDATES_BODY, NodeRefused, SMALL_BODY, check, check_pool, check_reports, check_status,
+    client_update, computed_class, decode, decode_updates, full, is_secret, known, merge,
+    of_secret,
 };
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
 use ronin_state::{Snapshot, State, Table, WatchKey, WatchSet};
 use ronin_structs::secret::Secret;
 use ronin_structs::{
-    Allocation, AllocsGetRequest, AllocsGetResponse, Node, NodeClientAllocsResponse,
-    NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest, NodeUpdateResponse,
-    NodeUpdateStatusRequest,
+    Allocation, AllocsGetRequest, AllocsGetResponse, GenericResponse, Node,
+    NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
+    NodeUpdateResponse, NodeUpdateStatusRequest,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 
@@ -104,8 +108,12 @@ impl NodeRpc {
     /// Answers `method`, on the leader if this server follows one. A call that
     /// was `passed_on` goes no further.
     pub(crate) async fn call(&self, method: &str, body: &[u8], passed_on: bool) -> Reply {
-        if body.len() > MAX_BODY {
-            return Err(ERR_BODY.into());
+        let (most, larger) = match method {
+            METHOD_UPDATE_ALLOC => (MAX_UPDATES_BODY, ERR_UPDATES_BODY),
+            _ => (MAX_BODY, ERR_BODY),
+        };
+        if body.len() > most {
+            return Err(larger.into());
         }
         let forwarder = self.forwarder.as_ref().filter(|_| !passed_on);
         if let Some(forwarder) = forwarder
@@ -116,6 +124,7 @@ impl NodeRpc {
         match method {
             METHOD_REGISTER => Ok(self.answer(body, Self::judged).await?),
             METHOD_UPDATE_STATUS => Ok(self.answer(body, Self::judged_status).await?),
+            METHOD_UPDATE_ALLOC => Ok(self.update_allocs(body).await?),
             _ => Err(unknown_method(method)),
         }
     }
@@ -560,6 +569,50 @@ impl NodeRpc {
         })
     }
 
+    /// Writes what a client reports of its node's allocations. That is no heartbeat.
+    async fn update_allocs(&self, body: &[u8]) -> Result<Vec<u8>, String> {
+        self.leader()?;
+        let turn = turn(body.len()).await;
+        let write = blocking(|| self.judged_updates(body))?;
+        let mut write = self.api.log.write(write);
+        // The log makes the entry at once. From then on it alone is left, and
+        // whoever waits for a majority must not hold a turn.
+        let made = poll_fn(|cx| Poll::Ready(blocking(|| write.as_mut().poll(cx)))).await;
+        drop(turn);
+        let written = match made {
+            Poll::Ready(written) => written,
+            Poll::Pending => write.await,
+        };
+        let (index, _) = written.map_err(refused)?;
+        encode(&GenericResponse { index })
+    }
+
+    /// Checks a report, `Node.UpdateAlloc`, against the limits and the state. Whose
+    /// it is, its token says; which of its allocations are the node's, the apply.
+    fn judged_updates(&self, body: &[u8]) -> Result<Write, String> {
+        let req = decode_updates(body)?;
+        self.in_region(&req.region)?;
+        let state = self.api.log.reader().snapshot();
+        let node = of_secret(&state, &req.auth_token).ok_or(ERR_PERMISSION)?;
+        let sent = req.alloc.unwrap_or_default();
+        if sent.is_empty() {
+            return Err(ERR_NO_UPDATES.to_owned());
+        }
+        if sent.len() > MAX_UPDATES {
+            return Err(ERR_UPDATES.to_owned());
+        }
+        if let Some(a) = sent.iter().find(|a| state.node(&a.node_id).is_none()) {
+            let id: String = a.node_id.chars().take(64).collect();
+            return Err(format!("node {id} not found"));
+        }
+        check_reports(node)?;
+        Ok(Write::ClientUpdates {
+            node_id: node.id.clone(),
+            updates: sent.into_iter().filter_map(client_update).collect(),
+            seed: self.api.ids.generate().to_string(),
+        })
+    }
+
     /// Refuses a request for another region than this server's.
     fn in_region(&self, region: &str) -> Result<(), String> {
         if region.is_empty() || region == self.api.region {
@@ -842,7 +895,8 @@ pub(crate) mod tests {
     use ronin_server::worker::BoxFuture;
     use ronin_server::{Expired, LeaderConfig};
     use ronin_state::{StateReader, StateStore, Txn};
-    use ronin_structs::Job;
+    use ronin_structs::{AllocUpdateRequest, Job};
+    use serde_json::{Value, json};
     use std::pin::{Pin, pin};
 
     /// The leader's address.
@@ -2324,5 +2378,391 @@ pub(crate) mod tests {
         assert_eq!(now(&mut list).await, None);
         kept.at(11, |txn| txn.upsert_alloc(alloc("x", "other", 11)));
         assert!(old.upgrade().is_none());
+    }
+
+    /// Another node, with a secret of its own.
+    const OTHER: &str = "00000000-0000-4000-8000-000000000002";
+
+    /// The leader of the node of [`request`], which has `status` and the
+    /// allocations `a` and `b`, and of [`OTHER`], which has `c`; all are pending.
+    fn placed(status: &str) -> NodeRpc {
+        let mut store = StateStore::new();
+        let mut txn = store.next_txn();
+        for (id, secret, status) in [(ID, SECRET, status), (OTHER, "other", "ready")] {
+            txn.upsert_node(Node {
+                id: id.into(),
+                secret_id: secret.into(),
+                status: status.into(),
+                ..Node::clone(request().node.as_ref().unwrap())
+            });
+        }
+        for (id, node) in [("a", ID), ("b", ID), ("c", OTHER)] {
+            txn.upsert_alloc(Allocation {
+                client_status: "pending".into(),
+                desired_status: "run".into(),
+                ..alloc(id, node, 1)
+            });
+        }
+        txn.commit();
+        leading_over(store)
+    }
+
+    /// What a client sends of the allocation `id`.
+    fn says(id: &str, status: &str) -> Allocation {
+        Allocation {
+            id: id.into(),
+            node_id: ID.into(),
+            client_status: status.into(),
+            ..Allocation::default()
+        }
+    }
+
+    pub(crate) fn update(alloc: Vec<Allocation>) -> AllocUpdateRequest {
+        AllocUpdateRequest {
+            region: "global".into(),
+            auth_token: SECRET.into(),
+            alloc: Some(alloc),
+            ..AllocUpdateRequest::default()
+        }
+    }
+
+    /// The index that the client is told, or why it is refused.
+    async fn report(rpc: &NodeRpc, req: &impl serde::Serialize) -> Result<u64, String> {
+        report_body(rpc, &encode(req).unwrap()).await
+    }
+
+    async fn report_body(rpc: &NodeRpc, body: &[u8]) -> Result<u64, String> {
+        let answer = rpc.call(METHOD_UPDATE_ALLOC, body, false).await;
+        let answer = answer.map_err(|e| e.text)?;
+        let told: GenericResponse = ronin_rpc::decode(&answer).unwrap();
+        assert_eq!(answer, encode(&told).unwrap(), "the index alone");
+        Ok(told.index)
+    }
+
+    /// The client status of `a`, `b` and `c`.
+    fn statuses(rpc: &NodeRpc) -> [String; 3] {
+        let state = rpc.api.log.reader().snapshot();
+        ["a", "b", "c"].map(|id| state.alloc(id).unwrap().client_status.clone())
+    }
+
+    // req: WIRE-001 (as recorded: what a client reports is written, and the answer
+    // has the index alone; also if no allocation is known. Ronin's own rules: what
+    // is not the node's own, or has a status that no client sets, is left out, and
+    // the others are written)
+    #[tokio::test]
+    async fn a_report_is_written() {
+        let rpc = placed("ready");
+        let healthy = |healthy| {
+            Some(Box::new(ronin_structs::AllocDeploymentStatus {
+                healthy,
+                ..ronin_structs::AllocDeploymentStatus::default()
+            }))
+        };
+        let state = ronin_structs::TaskState {
+            state: "running".into(),
+            ..ronin_structs::TaskState::default()
+        };
+        let network = ronin_structs::AllocNetworkStatus {
+            address: "127.0.0.3".into(),
+            ..ronin_structs::AllocNetworkStatus::default()
+        };
+        let whole = Allocation {
+            client_description: "Tasks are running".into(),
+            task_states: Some(IndexMap::from([("t".to_owned(), Some(state))])),
+            network_status: Some(Box::new(network)),
+            deployment_status: healthy(Some(true)),
+            // Not the client's to say.
+            desired_status: "stop".into(),
+            job_id: "x".into(),
+            ..says("a", "running")
+        };
+        let unjudged = Allocation {
+            deployment_status: healthy(None),
+            ..says("b", "running")
+        };
+        let entries = vec![says("nope", "running"), whole.clone(), unjudged];
+        assert_eq!(report(&rpc, &update(entries)).await, Ok(2));
+        let state = rpc.api.log.reader().snapshot();
+        let a = state.alloc("a").unwrap();
+        assert_eq!(
+            (&a.client_status, &a.client_description),
+            (&whole.client_status, &whole.client_description)
+        );
+        assert_eq!(a.task_states, whole.task_states);
+        assert_eq!(a.network_status, whole.network_status);
+        assert_eq!((&*a.desired_status, &*a.job_id), ("run", ""));
+        let health = a.deployment_status.as_ref().unwrap();
+        assert_eq!((health.healthy, health.modify_index), (Some(true), 2));
+        assert_eq!(state.alloc("b").unwrap().deployment_status, None);
+
+        assert_eq!(
+            report(&rpc, &update(vec![says("nope", "running")])).await,
+            Ok(3)
+        );
+        let state = rpc.api.log.reader().snapshot();
+        assert_eq!(state.table_index(Table::Allocs), 3);
+        assert!(state.alloc("nope").is_none());
+        // An entry's own node decides nothing.
+        let foreign = Allocation {
+            node_id: OTHER.into(),
+            ..says("c", "failed")
+        };
+        for odd in [
+            foreign,
+            says("a", "odd"),
+            says("a", ""),
+            says("a", "lost"),
+            says("a", "unknown"),
+        ] {
+            let entries = update(vec![odd, says("b", "pending")]);
+            report(&rpc, &entries).await.unwrap();
+            assert_eq!(statuses(&rpc), ["running", "pending", "pending"]);
+            report(&rpc, &update(vec![says("b", "running")]))
+                .await
+                .unwrap();
+        }
+        for status in ["complete", "failed"] {
+            let entries = update(vec![says("a", status)]);
+            report(&rpc, &entries).await.unwrap();
+            assert_eq!(statuses(&rpc)[0], "complete", "its end stays");
+        }
+    }
+
+    // req: WIRE-001 (a time that JSON cannot write would fail each read of the
+    // allocation)
+    #[tokio::test]
+    async fn a_report_without_a_json_form_is_left_out() {
+        let rpc = placed("ready");
+        let state = ronin_structs::TaskState {
+            // After the year 9999.
+            started_at: ronin_structs::go::GoTime {
+                sec: 400_000_000_000,
+                ..ronin_structs::go::GoTime::default()
+            },
+            ..ronin_structs::TaskState::default()
+        };
+        let odd = Allocation {
+            task_states: Some(IndexMap::from([("t".to_owned(), Some(state))])),
+            ..says("a", "running")
+        };
+        let entries = update(vec![odd, says("b", "running")]);
+        assert_eq!(report(&rpc, &entries).await, Ok(2));
+        assert_eq!(statuses(&rpc), ["pending", "running", "pending"]);
+    }
+
+    // req: WIRE-001, SEC-004 (as recorded: a wrong token, an empty one, an empty
+    // list and a node that does not exist; the limits are ronin's. What is refused
+    // writes nothing, and no text has the secret)
+    #[tokio::test]
+    async fn a_refused_report_writes_nothing() {
+        let rpc = placed("ready");
+        let with = |change: fn(&mut AllocUpdateRequest)| {
+            let mut req = update(vec![says("a", "running")]);
+            change(&mut req);
+            encode(&req).unwrap()
+        };
+        let none = "must update at least one allocation";
+        for (body, want) in [
+            (with(|r| r.auth_token = "nobody's".into()), ERR_PERMISSION),
+            (with(|r| r.auth_token = "".into()), ERR_PERMISSION),
+            (
+                with(|r| (r.auth_token, r.alloc) = ("".into(), None)),
+                ERR_PERMISSION,
+            ),
+            (with(|r| r.alloc = None), none),
+            (with(|r| r.alloc = Some(vec![])), none),
+            (
+                with(|r| r.alloc.as_mut().unwrap()[0].node_id = "0-99".into()),
+                "node 0-99 not found",
+            ),
+            (
+                with(|r| {
+                    r.alloc.as_mut().unwrap().push(Allocation {
+                        node_id: "x".repeat(9999),
+                        ..Allocation::default()
+                    });
+                }),
+                &format!("node {} not found", "x".repeat(64)),
+            ),
+            (
+                with(|r| r.region = "eu".into()),
+                "region \"eu\" is not served here",
+            ),
+            (
+                with(|r| r.alloc = Some(vec![Allocation::default(); MAX_UPDATES + 1])),
+                ERR_UPDATES,
+            ),
+            (vec![0; MAX_UPDATES_BODY + 1], ERR_UPDATES_BODY),
+        ] {
+            assert_eq!(report_body(&rpc, &body).await, Err(want.to_owned()));
+        }
+        let odd = IndexMap::from([("Alloc", SECRET)]);
+        for body in [encode(&odd).unwrap(), vec![0xc1], vec![0; MAX_UPDATES_BODY]] {
+            let text = report_body(&rpc, &body).await.unwrap_err();
+            assert!(!text.contains("5ec2e700"), "{text}");
+            assert_ne!(text, ERR_UPDATES_BODY, "it was decoded");
+        }
+        let req = format!("{:?}", update(vec![]));
+        assert!(!req.contains("5ec2e700"), "{req}");
+        assert_eq!(index(&rpc), 1);
+        // As many as one call may have, and more bytes than a node may.
+        let body = as_sent(MAX_UPDATES, &Value::Null);
+        assert!(body.len() > MAX_BODY && body.len() <= MAX_UPDATES_BODY);
+        assert_eq!(report_body(&rpc, &body).await, Ok(2));
+    }
+
+    // req: WIRE-001 (as recorded: a node that is away may not report, and may after
+    // its next heartbeat)
+    #[tokio::test]
+    async fn a_node_reports_again_after_its_heartbeat() {
+        for status in ["down", "disconnected"] {
+            let rpc = placed(status);
+            let req = update(vec![says("a", "running")]);
+            let text =
+                format!("node {ID} is not allowed to update allocs while in status {status}");
+            assert_eq!(report(&rpc, &req).await, Err(text));
+            assert_eq!(index(&rpc), 1);
+            beat(&rpc, &heartbeat("ready")).await.unwrap();
+            assert_eq!(report(&rpc, &req).await, Ok(3));
+            assert_eq!(statuses(&rpc)[0], "running");
+        }
+    }
+
+    // req: WIRE-001, STS-4 (a node that goes down or is purged right before the
+    // entry: the apply decides, and the client is told the same)
+    #[tokio::test]
+    async fn a_report_is_judged_again_at_its_entry() {
+        let down = Node {
+            status: "down".into(),
+            ..Node::clone(request().node.as_ref().unwrap())
+        };
+        let text = format!("node {ID} is not allowed to update allocs while in status down");
+        for (before, want) in [
+            (Write::UpsertNode(Box::new(down)), &*text),
+            (Write::NodePurge { node_id: ID.into() }, ERR_PERMISSION),
+        ] {
+            let mut rpc = placed("ready");
+            rpc.api.log = Arc::new(Raced(rpc.api.log, before));
+            let refused = report(&rpc, &update(vec![says("a", "running")])).await;
+            assert_eq!(refused, Err(want.to_owned()));
+            assert_ne!(statuses(&rpc)[0], "running");
+        }
+    }
+
+    /// A log that never answers; counts the turns that are free when it is given a
+    /// write.
+    #[derive(Debug)]
+    struct Hangs(StateReader, std::sync::atomic::AtomicUsize);
+
+    impl Log for Hangs {
+        fn write(&self, _: Write) -> BoxFuture<'_, Result<(u64, Applied), LogError>> {
+            Box::pin(async move {
+                let free = TURNS.available_permits();
+                self.1.store(free, std::sync::atomic::Ordering::SeqCst);
+                std::future::pending().await
+            })
+        }
+
+        fn reader(&self) -> StateReader {
+            self.0.clone()
+        }
+    }
+
+    // req: WIRE-001 (a large report has its turn until its entry is made, and no
+    // longer: a log that waits for its majority holds up no other client)
+    #[tokio::test]
+    async fn a_report_that_waits_for_the_log_has_no_turn() {
+        let mut rpc = placed("ready");
+        let log = Arc::new(Hangs(rpc.api.log.reader(), 9.into()));
+        rpc.api.log = Arc::clone(&log) as Arc<dyn Log>;
+        let body = encode(&update(vec![says("a", "running"); 100])).unwrap();
+        assert!(body.len() > SMALL_BODY);
+        let mut call = pin!(report_body(&rpc, &body));
+        assert!(now(&mut call).await.is_none());
+        assert_eq!(log.1.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(TURNS.available_permits(), 4);
+        let _all = TURNS.acquire_many(4).await.unwrap();
+        let mut next = pin!(report_body(&rpc, &body));
+        log.1.store(9, std::sync::atomic::Ordering::SeqCst);
+        assert!(now(&mut next).await.is_none());
+        assert_eq!(
+            log.1.load(std::sync::atomic::Ordering::SeqCst),
+            9,
+            "it waits"
+        );
+    }
+
+    // req: WIRE-001 (only a leader with its majority takes a report)
+    #[tokio::test]
+    async fn a_report_needs_a_leader() {
+        let rpc = placed("ready");
+        rpc.api.leader.as_ref().unwrap().with(Leader::revoke);
+        let refused = report(&rpc, &update(vec![says("a", "running")])).await;
+        assert_eq!(refused, Err(ERR_NO_LEADER.to_owned()));
+        assert_eq!(index(&rpc), 1);
+    }
+
+    /// The report of `n` allocations as a client writes it, each with `events` of
+    /// its one task.
+    fn as_sent(n: usize, events: &Value) -> Vec<u8> {
+        let state = json!({"State": "running", "Events": events});
+        let entry = |i: usize| {
+            json!({
+                "ID": format!("{i:036}"), "NodeID": ID, "ClientStatus": "running",
+                "ClientDescription": "Tasks are running", "TaskStates": {"t": state},
+                "NetworkStatus": null,
+            })
+        };
+        let entries: Vec<_> = (0..n).map(entry).collect();
+        encode(&json!({"Alloc": entries, "AuthToken": SECRET, "Region": "global"})).unwrap()
+    }
+
+    /// The leader of the node of [`request`] over a Raft log of its own.
+    async fn over_raft(dir: &tempfile::TempDir) -> (NodeRpc, Arc<ronin_server::raft::RaftLog>) {
+        let mut rpc = leading();
+        let log = crate::agent::lone_log(dir.path()).await;
+        rpc.api.log = Arc::clone(&log) as Arc<dyn Log>;
+        register(&rpc, &request()).await.unwrap();
+        (rpc, log)
+    }
+
+    // req: WIRE-001, RFT-002 (Q3: the largest report that a client's own events
+    // fill is taken: it fits in an entry of the Raft log)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_largest_report_fits_in_an_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rpc, log) = over_raft(&dir).await;
+        let event = ronin_structs::TaskEvent {
+            r#type: "Started".into(),
+            display_message: "Task started by client".into(),
+            ..ronin_structs::TaskEvent::default()
+        };
+        let event = serde_json::to_value(event).unwrap();
+        let ten = Value::from(vec![event; 10]);
+        let body = as_sent(MAX_UPDATES_BODY / as_sent(1, &ten).len(), &ten);
+        assert!((MAX_UPDATES_BODY / 10 * 9..=MAX_UPDATES_BODY).contains(&body.len()));
+        let before = index(&rpc);
+        assert!(report_body(&rpc, &body).await.unwrap() > before);
+        log.shutdown().await;
+    }
+
+    // req: WIRE-001, RFT-002 (events that a client left empty are whole in the
+    // entry: a report that only this makes too large is refused before the log has
+    // it, and the server goes on)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_report_that_grows_too_large_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rpc, log) = over_raft(&dir).await;
+        let before = index(&rpc);
+        let empty = Value::from(vec![json!({}); 100_000]);
+        let refused = report_body(&rpc, &as_sent(1, &empty)).await.unwrap_err();
+        assert!(refused.starts_with("the write is too large"), "{refused}");
+        assert_eq!(index(&rpc), before);
+        assert!(report_body(&rpc, &as_sent(1, &Value::Null)).await.is_ok());
+        // Many more take too much memory before they are an entry.
+        let empty = Value::from(vec![json!({}); 1_000_000]);
+        let refused = report_body(&rpc, &as_sent(1, &empty)).await.unwrap_err();
+        assert!(refused.contains("more than the budget"), "{refused}");
+        log.shutdown().await;
     }
 }

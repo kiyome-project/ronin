@@ -1755,6 +1755,8 @@ impl Log for RaftLog {
             let now = i64::try_from(self.deps.clock.now().as_nanosecond()).unwrap_or(i64::MAX);
             let entry =
                 encode(&write, now, None).map_err(|e| CommitError::Failed(e.to_string()))?;
+            // It may be large, and a majority may take long.
+            drop(write);
             let len = frame_len(&entry).map_err(|e| CommitError::Failed(e.to_string()))?;
             if len > MAX_ENTRY {
                 return Err(LogError::TooLarge(len));

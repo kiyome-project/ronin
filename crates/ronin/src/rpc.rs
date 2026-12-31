@@ -26,8 +26,8 @@ use ronin_rpc::{
     GROUP_LEN, HttpRequest, HttpResponse, IndexRequest, MAX_VALUE, METHOD_ARCHIVE,
     METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS, METHOD_HTTP,
     METHOD_INDEX, METHOD_NODE, METHOD_PING, METHOD_REGISTER, METHOD_RESTORE, METHOD_STAGE,
-    METHOD_UPDATE_STATUS, NodeRequest, RestoreRequest, StageRequest, decode, encode, forward_error,
-    pool_config, unknown_method,
+    METHOD_UPDATE_ALLOC, METHOD_UPDATE_STATUS, NodeRequest, RestoreRequest, StageRequest, decode,
+    encode, forward_error, pool_config, unknown_method,
 };
 use ronin_server::log::LogError;
 use ronin_server::raft::{RaftLog, StageError};
@@ -74,7 +74,7 @@ const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 /// before anything else, so without a leader too; [`METHOD_HTTP`], answered by this
 /// server's routes once they are built, [`METHOD_ELECT`], which starts an
 /// election on this server's Raft `log`, [`METHOD_REGISTER`],
-/// [`METHOD_UPDATE_STATUS`], [`METHOD_GET_CLIENT_ALLOCS`] and
+/// [`METHOD_UPDATE_STATUS`], [`METHOD_UPDATE_ALLOC`], [`METHOD_GET_CLIENT_ALLOCS`] and
 /// [`METHOD_GET_ALLOCS`], which a client calls for its node, and [`METHOD_NODE`], with which a follower passes it on,
 /// [`METHOD_ARCHIVE`] and [`METHOD_STAGE`], with which servers hand each other
 /// the archives of restores, [`METHOD_RESTORE`] and [`METHOD_INDEX`], what a
@@ -192,6 +192,7 @@ impl Router for Methods {
             }
             METHOD_REGISTER
             | METHOD_UPDATE_STATUS
+            | METHOD_UPDATE_ALLOC
             | METHOD_GET_CLIENT_ALLOCS
             | METHOD_GET_ALLOCS => self.node(method, body, None).await,
             METHOD_NODE => {
@@ -498,6 +499,7 @@ pub(crate) mod tests {
     use ronin_rpc::{SESSION_BYTE, STREAM_BYTE, session_config};
     use ronin_server::Leader;
     use ronin_server::log::Log;
+    use ronin_server::nodes::{ERR_UPDATES_BODY, MAX_UPDATES_BODY};
     use ronin_server::raft::{RpcLimits, serve_rpc, serve_rpc_with};
     use ronin_structs::{
         Allocation, AllocsGetRequest, NodeClientAllocsResponse, NodeSpecificRequest,
@@ -507,7 +509,7 @@ pub(crate) mod tests {
     use std::time::Instant;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::{TcpListener, TcpStream};
-    use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+    use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
     use tokio_util::sync::CancellationToken;
 
     const PEER: SocketAddr =
@@ -1711,6 +1713,15 @@ pub(crate) mod tests {
             .await;
         assert_eq!(huge.unwrap_err().text, ronin_server::nodes::ERR_BODY);
         assert!(asked.is_empty(), "neither is sent");
+        // The largest report crosses to the leader, which alone looks into it.
+        let mut report = vec![0; MAX_UPDATES_BODY];
+        let sent = follower.call(METHOD_UPDATE_ALLOC, &report, false).await;
+        assert_eq!(sent.map_err(|e| e.text), Ok(encode(&"done").unwrap()));
+        assert_eq!(asked.try_recv().unwrap(), METHOD_NODE);
+        report.push(0);
+        let huge = follower.call(METHOD_UPDATE_ALLOC, &report, false).await;
+        assert_eq!(huge.unwrap_err().text, ERR_UPDATES_BODY);
+        assert!(asked.is_empty());
         forwarder.log.shutdown().await;
     }
 
@@ -2223,26 +2234,36 @@ pub(crate) mod tests {
         }
     }
 
-    // req: WIRE-001, WIRE-004 (what a client asked for counts to the read budget
-    // while the leader is asked about it, and no longer than that)
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_read_keeps_its_charge_while_the_leader_is_asked() {
-        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    /// A follower whose leader answers a call for each of the turns it is given,
+    /// and what the leader is asked.
+    async fn behind_a_slow_leader(
+        dirs: &[tempfile::TempDir; 2],
+        nodes: NodeRpc,
+    ) -> (
+        Methods,
+        Arc<PoolForwarder>,
+        Arc<Semaphore>,
+        UnboundedReceiver<String>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
-        let (asks, mut asked) = unbounded_channel();
+        let (asks, asked) = unbounded_channel();
         let turns = Arc::new(Semaphore::new(0));
         tokio::spawn(fake(listener, Slow(asks, Arc::clone(&turns))));
-        let mut forwarder = followed(&dirs, addr).await;
+        let mut forwarder = followed(dirs, addr).await;
         forwarder.leader_wait = Duration::from_millis(50);
         let forwarder = Arc::new(forwarder);
-        let (nodes, kept, _) = node_rpc::reading();
-        kept.purge(9);
         let nodes = NodeRpc {
             forwarder: Some(Arc::clone(&forwarder)),
             ..nodes
         };
-        let methods = node_methods(None, nodes);
+        (node_methods(None, nodes), forwarder, turns, asked)
+    }
+
+    // req: WIRE-001, WIRE-004 (what a client asked for counts to the read budget
+    // while the leader is asked about it, and no longer than that)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_keeps_its_charge_while_the_leader_is_asked() {
         let fetch = encode(&AllocsGetRequest {
             allow_stale: true,
             ..node_rpc::fetch(&["a"], 7)
@@ -2251,10 +2272,14 @@ pub(crate) mod tests {
             allow_stale: true,
             ..node_rpc::read(7)
         });
-        for (term, method, request) in [
-            (10, METHOD_GET_ALLOCS, fetch.unwrap()),
-            (20, METHOD_GET_CLIENT_ALLOCS, read.unwrap()),
+        for (method, request) in [
+            (METHOD_GET_ALLOCS, fetch.unwrap()),
+            (METHOD_GET_CLIENT_ALLOCS, read.unwrap()),
         ] {
+            let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+            let (nodes, kept, _) = node_rpc::reading();
+            kept.purge(9);
+            let (methods, forwarder, turns, mut asked) = behind_a_slow_leader(&dirs, nodes).await;
             let room = Arc::new(Semaphore::new(1));
             let call = || {
                 let mut body = Body::new(request.clone());
@@ -2277,12 +2302,35 @@ pub(crate) mod tests {
             let refused = call();
             let sent = tokio::time::timeout(WAIT, asked.recv()).await;
             assert_eq!(sent.expect("asked").unwrap(), METHOD_NODE);
-            follow(&forwarder, term, NODE + 2).await;
+            follow(&forwarder, 10, NODE + 2).await;
             let refused = tokio::time::timeout(WAIT, refused).await.unwrap();
             assert_eq!(refused.unwrap().unwrap_err().text, ERR_LEADERSHIP_LOST);
             assert_eq!(room.available_permits(), 1, "after an error");
-            follow(&forwarder, term + 1, NODE).await;
+            forwarder.log.shutdown().await;
         }
+    }
+
+    // req: WIRE-001, WIRE-004 (a report that a follower passes on counts to its
+    // read budget until the leader has answered)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_report_keeps_its_charge_while_the_leader_is_asked() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let (methods, forwarder, turns, mut asked) =
+            behind_a_slow_leader(&dirs, node_rpc::leading()).await;
+        let room = Arc::new(Semaphore::new(1));
+        let mut body = Body::new(encode(&node_rpc::update(vec![])).unwrap());
+        body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
+        let call = tokio::spawn(async move {
+            let method = METHOD_UPDATE_ALLOC.to_owned();
+            methods.call_charged(method, body, PEER).await
+        });
+        let sent = tokio::time::timeout(WAIT, asked.recv()).await;
+        assert_eq!(sent.expect("asked").unwrap(), METHOD_NODE);
+        assert_eq!(room.available_permits(), 0);
+        turns.add_permits(1);
+        let answer = tokio::time::timeout(WAIT, call).await.unwrap().unwrap();
+        assert_eq!(answer.unwrap().into_vec(), encode(&()).unwrap());
+        assert_eq!(room.available_permits(), 1);
         forwarder.log.shutdown().await;
     }
 

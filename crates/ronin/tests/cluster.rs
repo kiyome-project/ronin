@@ -20,8 +20,9 @@ use ronin_gossip::raft_id;
 use ronin_rpc::{decode, encode, pool_config};
 use ronin_server::raft::TypeConfig;
 use ronin_structs::{
-    AllocsGetRequest, AllocsGetResponse, NodeClientAllocsResponse, NodeRegisterRequest,
-    NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest,
+    AllocUpdateRequest, Allocation, AllocsGetRequest, AllocsGetResponse, GenericResponse,
+    NodeClientAllocsResponse, NodeRegisterRequest, NodeSpecificRequest, NodeUpdateResponse,
+    NodeUpdateStatusRequest,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -594,10 +595,36 @@ async fn waiting_reads_hold_up_nothing_at_a_follower() {
     stop_all(agents).await;
 }
 
+/// The client of `node` reports to the server `through` that `alloc` runs, and
+/// every server shows it; the index.
+async fn reports_that_it_runs(
+    agents: &[Agent],
+    through: usize,
+    (node, alloc): (&str, &str),
+) -> u64 {
+    let report = AllocUpdateRequest {
+        auth_token: SECRET.into(),
+        alloc: Some(vec![Allocation {
+            id: alloc.into(),
+            node_id: node.into(),
+            client_status: "running".into(),
+            ..Allocation::default()
+        }]),
+        ..AllocUpdateRequest::default()
+    };
+    let written = call::<GenericResponse>(&agents[through], "Node.UpdateAlloc", &report).await;
+    let index = written.unwrap().index;
+    for agent in agents {
+        let path = format!("/v1/allocation/{alloc}?index={}", index - 1);
+        assert_eq!(json_at(agent, &path).await["ClientStatus"], "running");
+    }
+    index
+}
+
 // req: WIRE-001, WIRE-004 (every server tells a client that allows it of a new
 // allocation from its own state; what may not be stale comes from the leader,
-// also through a follower. When the leader crashes, a read that waits at a
-// follower goes on)
+// also through a follower. What the client reports to a follower is written once
+// for all. When the leader crashes, a read that waits at a follower goes on)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_server_tells_a_client_of_its_allocations() {
     let mut req = registration().await;
@@ -659,8 +686,12 @@ async fn every_server_tells_a_client_of_its_allocations() {
         assert_eq!(whole[0].job.as_ref().unwrap().id, "j");
     }
 
+    let alloc = allocs.keys().next().unwrap();
+    let node_id = &req.node.as_ref().unwrap().id;
+    let reported = reports_that_it_runs(&agents, through, (node_id, alloc)).await;
+
     let lost = agents.remove(leader);
-    let mut waits = Box::pin(told(&agents[0], read(strict.index, true)));
+    let mut waits = Box::pin(told(&agents[0], read(reported, true)));
     let crashed = async {
         lost.crash().await;
         // It answers again once there is a new leader.
