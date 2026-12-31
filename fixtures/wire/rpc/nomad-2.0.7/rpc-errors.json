@@ -1,0 +1,1622 @@
+{
+  "reference": "Nomad 2.0.7 server, ACLs off, no TLS; made-up nodes",
+  "recorded_by": "devenv/scripts/rpc-errors.sh",
+  "differs_between_two_runs": [],
+  "cases": {
+    "register": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "register-same-again": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": 0,
+          "NodeModifyIndex": 0,
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "register-b": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "beat": {
+      "method": "Node.UpdateStatus",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "beat-same-again": {
+      "method": "Node.UpdateStatus",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": 0,
+          "NodeModifyIndex": 0,
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": 0,
+          "NodeModifyIndex": 0,
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "beat-b": {
+      "method": "Node.UpdateStatus",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "register-c": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "register-other-secret": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "node secret ID does not match. Not registering node."
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "node secret ID does not match"
+      }
+    },
+    "register-other-secret-then-old": {
+      "method": "Node.UpdateStatus",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "register-other-secret-then-new": {
+      "method": "Node.UpdateStatus",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "Permission denied"
+      }
+    },
+    "register-no-attributes": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "missing attributes for client registration"
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "register-no-version": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "register-no-node": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "missing node for client registration"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "the request has no node"
+      }
+    },
+    "register-id-no-uuid": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "node lookup failed: index error: UUID must be 36 characters"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "node ID must be a UUID of 36 characters"
+      }
+    },
+    "register-secret-empty": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "missing node secret ID for client registration"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "node has no secret ID"
+      }
+    },
+    "register-status-odd": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "invalid status for node"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "node status must be initializing or ready"
+      }
+    },
+    "register-pool-unknown": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "the node's pool does not exist, and the node may not create it"
+      }
+    },
+    "register-pool-unknown-then-ready": {
+      "method": "Node.UpdateStatus",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "Permission denied"
+      }
+    },
+    "register-pool-unknown-create": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "register-region-empty": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "missing region for target RPC"
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "register-region-other": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "No path to region"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "region \"elsewhere\" is not served here"
+      }
+    },
+    "register-name-2-kib": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "node name, class, datacenter and pool must have at most 1024 bytes each"
+      }
+    },
+    "register-class-2-kib": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "node name, class, datacenter and pool must have at most 1024 bytes each"
+      }
+    },
+    "register-datacenter-2-kib": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "node name, class, datacenter and pool must have at most 1024 bytes each"
+      }
+    },
+    "register-pool-2-kib": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "invalid node pool: invalid name \"<2048 times n>\", must match regex ^[a-zA-Z0-9-_]{1,128}$"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "node name, class, datacenter and pool must have at most 1024 bytes each"
+      }
+    },
+    "register-20000-attributes": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "node has more than 10000 attributes and metadata"
+      }
+    },
+    "register-2-mib": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "request is larger than 1 MiB and 64 KiB"
+      }
+    },
+    "register-200-deep": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "error": "msgpack decode error [pos 304]: cannot decode signed integer: unrecognized descriptor byte: 91/array"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "nesting deeper than 100 levels"
+      }
+    },
+    "register-200-deep-in-an-unknown-field": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "nesting deeper than 100 levels"
+      }
+    },
+    "beat-secret-wrong": {
+      "method": "Node.UpdateStatus",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "Permission denied"
+      }
+    },
+    "beat-secret-empty": {
+      "method": "Node.UpdateStatus",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "Permission denied"
+      }
+    },
+    "beat-node-unknown": {
+      "method": "Node.UpdateStatus",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "Permission denied"
+      }
+    },
+    "read": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "highest ModifyIndex of all allocations",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "highest ModifyIndex of all allocations",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      }
+    },
+    "read-secret-wrong": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "Permission denied"
+      }
+    },
+    "read-secret-empty": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "Permission denied"
+      }
+    },
+    "read-node-unknown": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "Permission denied"
+      }
+    },
+    "fetch": {
+      "method": "Alloc.GetAllocs",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Allocs": [
+            {
+              "ID": "<allocation on node-1>",
+              "Job": true,
+              "SignedIdentities": {
+                "t": "token"
+              },
+              "not_shown": [
+                "AllocModifyIndex",
+                "AllocatedResources",
+                "ClientStatus",
+                "CreateIndex",
+                "CreateTime",
+                "DesiredStatus",
+                "EvalID",
+                "JobID",
+                "Metrics",
+                "ModifyIndex",
+                "ModifyTime",
+                "Name",
+                "Namespace",
+                "NodeID",
+                "NodeName",
+                "Resources",
+                "SharedResources",
+                "SigningKeyID",
+                "TaskGroup",
+                "TaskResources"
+              ]
+            }
+          ],
+          "Index": "ModifyIndex of the allocation",
+          "KnownLeader": true,
+          "SignedIdentities": null,
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Alloc.GetAllocs"
+      }
+    },
+    "fetch-secret-wrong": {
+      "method": "Alloc.GetAllocs",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Alloc.GetAllocs"
+      }
+    },
+    "fetch-secret-empty": {
+      "method": "Alloc.GetAllocs",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Alloc.GetAllocs"
+      }
+    },
+    "fetch-unknown": {
+      "method": "Alloc.GetAllocs",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Allocs": null,
+          "Index": "that of `read`",
+          "KnownLeader": true,
+          "SignedIdentities": null,
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Alloc.GetAllocs"
+      }
+    },
+    "fetch-none": {
+      "method": "Alloc.GetAllocs",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Allocs": null,
+          "Index": "that of `read`",
+          "KnownLeader": true,
+          "SignedIdentities": null,
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Alloc.GetAllocs"
+      }
+    },
+    "update": {
+      "method": "Node.UpdateAlloc",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "not_shown": []
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Node.UpdateAlloc"
+      }
+    },
+    "update-secret-wrong": {
+      "method": "Node.UpdateAlloc",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Node.UpdateAlloc"
+      }
+    },
+    "update-secret-empty": {
+      "method": "Node.UpdateAlloc",
+      "reference": {
+        "time": "at once",
+        "error": "Permission denied"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Node.UpdateAlloc"
+      }
+    },
+    "update-node-unknown": {
+      "method": "Node.UpdateAlloc",
+      "reference": {
+        "time": "at once",
+        "error": "node 00000000-0000-4000-8000-000000000099 not found"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Node.UpdateAlloc"
+      }
+    },
+    "update-none": {
+      "method": "Node.UpdateAlloc",
+      "reference": {
+        "time": "at once",
+        "error": "must update at least one allocation"
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Node.UpdateAlloc"
+      }
+    },
+    "update-unknown": {
+      "method": "Node.UpdateAlloc",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "not_shown": []
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Node.UpdateAlloc"
+      }
+    },
+    "read-after-updates": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "the highest index before it",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "highest ModifyIndex of all allocations",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      }
+    },
+    "register-before-the-waits": {
+      "method": "Node.Register",
+      "reference": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": "token",
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "answer": {
+          "Index": "above every index before it",
+          "NodeModifyIndex": "the same as Index",
+          "HeartbeatTTL": "10 to 20 s",
+          "SchedulingEligibility": "eligible",
+          "EvalIDs": null,
+          "SignedIdentity": null,
+          "not_shown": [
+            "EvalCreateIndex",
+            "Features",
+            "KnownLeader",
+            "LastContact",
+            "LeaderRPCAddr",
+            "NextToken",
+            "NumNodes",
+            "Servers"
+          ]
+        }
+      }
+    },
+    "wait-0": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "after 300 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "after 300 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      }
+    },
+    "wait-negative": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "after 300 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "after 300 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      }
+    },
+    "wait-5-s": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "after 5 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "after 5 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      }
+    },
+    "wait-8-min": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "after 300 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "after 480 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      }
+    },
+    "wait-20-min": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "after 300 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "after 600 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      }
+    },
+    "wait-ahead-stale": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "after 5 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "that of `read-after-updates`",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "after 5 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "that of `register-before-the-waits`, the latest write",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      }
+    },
+    "wait-ahead": {
+      "method": "Node.GetClientAllocs",
+      "reference": {
+        "time": "after 5 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "that of `read-after-updates`",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "after 5 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": [
+            "<allocation on node-1>"
+          ],
+          "Index": "that of `register-before-the-waits`, the latest write",
+          "KnownLeader": true,
+          "MigrateTokens": {},
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      }
+    },
+    "wait-fetch-unknown": {
+      "method": "Alloc.GetAllocs",
+      "reference": {
+        "time": "after 5 s and up to a sixteenth more",
+        "answer": {
+          "Allocs": null,
+          "Index": "MinQueryIndex",
+          "KnownLeader": true,
+          "SignedIdentities": null,
+          "not_shown": [
+            "LastContact",
+            "NextToken"
+          ]
+        }
+      },
+      "ronin": {
+        "time": "at once",
+        "error": "unknown method Alloc.GetAllocs"
+      }
+    }
+  },
+  "afterwards": {
+    "reference": {
+      "nodes": {
+        "node 1": {
+          "Status": "ready",
+          "NodePool": "default",
+          "Name": "node-1",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 2": {
+          "Status": "ready",
+          "NodePool": "default",
+          "Name": "node-2",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 3": {
+          "Status": "ready",
+          "NodePool": "default",
+          "Name": "node-3",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 8": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "node-8",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 14": {
+          "Status": "ready",
+          "NodePool": "unknown",
+          "Name": "node-14",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 15": {
+          "Status": "initializing",
+          "NodePool": "created",
+          "Name": "node-15",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 18": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "<2048 times n>",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 19": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "node-19",
+          "NodeClass": "<2048 times n>",
+          "Datacenter": "dc1"
+        },
+        "node 20": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "node-20",
+          "NodeClass": "",
+          "Datacenter": "<2048 times n>"
+        },
+        "node 22": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "node-22",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 23": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "node-23",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 25": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "node-25",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        }
+      },
+      "pools": [
+        "all",
+        "created",
+        "default",
+        "unknown"
+      ],
+      "allocations": {
+        "node-1": "running",
+        "node-2": "pending"
+      }
+    },
+    "ronin": {
+      "nodes": {
+        "node 1": {
+          "Status": "ready",
+          "NodePool": "default",
+          "Name": "node-1",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 2": {
+          "Status": "ready",
+          "NodePool": "default",
+          "Name": "node-2",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 3": {
+          "Status": "ready",
+          "NodePool": "default",
+          "Name": "node-3",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 8": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "node-8",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 9": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "node-9",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 15": {
+          "Status": "initializing",
+          "NodePool": "created",
+          "Name": "node-15",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        },
+        "node 16": {
+          "Status": "initializing",
+          "NodePool": "default",
+          "Name": "node-16",
+          "NodeClass": "",
+          "Datacenter": "dc1"
+        }
+      },
+      "pools": [
+        "all",
+        "created",
+        "default"
+      ],
+      "allocations": {
+        "node-1": "pending",
+        "node-2": "pending"
+      }
+    }
+  },
+  "node_secret_shown": {
+    "reference": {
+      "in_an_answer": false,
+      "in_the_http_api": false,
+      "in_the_log": false
+    },
+    "ronin": {
+      "in_an_answer": false,
+      "in_the_http_api": false,
+      "in_the_log": false
+    }
+  }
+}

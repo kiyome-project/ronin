@@ -3,6 +3,8 @@
 # recording proxy, sourced by capture.sh and devenv/scripts/client-interop.sh.
 # The latter also puts ronin in the server's place: one behind the proxy, or
 # three (codec-server, -2, -3) that the client reaches without it.
+# devenv/scripts/rpc-errors.sh takes a server alone, and codec-caller, no agent,
+# that calls it as a made-up node.
 # Needs ROOT (the repository) and RAW (where egress-probe.txt goes).
 #
 # RULE (fixtures/README.md, "Network isolation"): every container here sits
@@ -17,7 +19,7 @@ ISOLATED=(--pull never --network "$NET" --dns-search .)
 # shellcheck source=fixtures/cli/egress-probe-step.sh
 . "$ROOT/fixtures/cli/egress-probe-step.sh"
 
-CONTAINERS=(codec-server codec-server-2 codec-server-3 codec-proxy codec-client codec-control codec-jq)
+CONTAINERS=(codec-server codec-server-2 codec-server-3 codec-proxy codec-client codec-control codec-jq codec-caller)
 
 cleanup() {
   podman rm -f "${CONTAINERS[@]}" >/dev/null 2>&1 || true

@@ -1,0 +1,103 @@
+# The calls that rpc-errors.sh makes in one step, for `xtask fixtures rpc-call`:
+#   jq -nc --arg step nodes|beats|calls|after|reads --argjson on '{"a": <allocation of node a>, "index": <index>}' \
+#     -f rpc-errors-calls.jq
+# Each right call is followed by the same one with one thing wrong. All nodes,
+# their IDs and their secrets are made up.
+def id($n): "00000000-0000-4000-8000-\("00000000000\($n)" | .[-12:])";
+def secret($n): "5ec2e700-0000-4000-8000-\("00000000000\($n)" | .[-12:])";
+def a: 1; def b: 2; def c: 3;
+def wrong: secret(999);
+
+def call($name; $method; $body): {name: $name, method: $method, body: $body};
+def times($n): . as $s | reduce range($n) as $_ (""; . + $s);
+
+# The least a node needs to be taken, and to be given an allocation.
+def node($n): {
+  ID: id($n), SecretID: secret($n), Name: "node-\($n)", Datacenter: "dc1", NodePool: "default", Status: "initializing", Attributes: {"kernel.name": "linux", "nomad.version": "2.0.7"},
+  Drivers: {raw_exec: {Detected: true, Healthy: true}},
+  NodeResources: {Cpu: {CpuShares: 4000, TotalCpuCores: 4}, Memory: {MemoryMB: 4096}, Disk: {DiskMB: 40960},
+    Networks: [{Mode: "host", Device: "eth0", IP: "192.0.2.1", CIDR: "192.0.2.1/32", MBits: 1000}]}
+};
+# A device with an attribute of that value.
+def device(value): .Node.NodeResources.Devices = [{Vendor: "v", Type: "t", Name: "n", Attributes: {deep: value}}];
+def deep: reduce range(200) as $_ (1; [.]);
+def register($name; $n; change): call($name; "Node.Register";
+  {Region: "global", AuthToken: "", Node: node($n)} | change);
+def beat($name; $n; change): call($name; "Node.UpdateStatus";
+  {Region: "global", NodeID: id($n), AuthToken: secret($n), Status: "ready"} | change);
+def read($name; change): call($name; "Node.GetClientAllocs";
+  {Region: "global", NodeID: id(a), SecretID: secret(a), AuthToken: secret(a)} | change);
+def fetch($name; change): call($name; "Alloc.GetAllocs";
+  {Region: "global", AllowStale: true, AuthToken: secret(a), AllocIDs: [$on.a]} | change);
+def update($name; change): call($name; "Node.UpdateAlloc";
+  {Region: "global", AuthToken: secret(a), Alloc: [{ID: $on.a, NodeID: id(a), ClientStatus: "running"}]} | change);
+def waits($name; change): read($name; .AllowStale = true | .MinQueryIndex = $on.index | change);
+
+if $step == "nodes" then
+  register("register"; a; .),
+  register("register-same-again"; a; .),
+  register("register-b"; b; .),
+  beat("beat"; a; .),
+  beat("beat-same-again"; a; .),
+  beat("beat-b"; b; .)
+elif $step == "beats" then
+  beat("beat-a"; a; .),
+  beat("beat-b"; b; .)
+elif $step == "calls" then
+  register("register-c"; c; .),
+  register("register-other-secret"; c; .Node.SecretID = wrong),
+  beat("register-other-secret-then-old"; c; .),
+  beat("register-other-secret-then-new"; c; .AuthToken = wrong),
+  register("register-no-attributes"; 9; .Node.Attributes = {}),
+  register("register-no-version"; 8; .Node.Attributes |= del(.["nomad.version"])),
+  register("register-no-node"; 10; .Node = null),
+  register("register-id-no-uuid"; 11; .Node.ID = "no-uuid"),
+  register("register-secret-empty"; 12; .Node.SecretID = ""),
+  register("register-status-odd"; 13; .Node.Status = "odd"),
+  register("register-pool-unknown"; 14; .Node.NodePool = "unknown"),
+  beat("register-pool-unknown-then-ready"; 14; .),
+  register("register-pool-unknown-create"; 15; .Node.NodePool = "created" | .CreateNodePool = true),
+  register("register-region-empty"; 16; .Region = ""),
+  register("register-region-other"; 17; .Region = "elsewhere"),
+  register("register-name-2-kib"; 18; .Node.Name = ("n" | times(2048))),
+  register("register-class-2-kib"; 19; .Node.NodeClass = ("n" | times(2048))),
+  register("register-datacenter-2-kib"; 20; .Node.Datacenter = ("n" | times(2048))),
+  register("register-pool-2-kib"; 21; .Node.NodePool = ("n" | times(2048)) | .CreateNodePool = true),
+  register("register-20000-attributes"; 22; .Node.Attributes += ([range(20000) | {key: "a\(.)", value: "v"}] | from_entries)),
+  register("register-2-mib"; 23; .Node.Meta = {large: ("v" * 2097152)}),
+  register("register-200-deep"; 24; device(deep)),
+  register("register-200-deep-in-an-unknown-field"; 25; device({Unknown: deep})),
+  beat("beat-secret-wrong"; a; .AuthToken = wrong),
+  beat("beat-secret-empty"; a; .AuthToken = ""),
+  beat("beat-node-unknown"; 99; .),
+  read("read"; .),
+  read("read-secret-wrong"; .SecretID = wrong | .AuthToken = wrong),
+  read("read-secret-empty"; .SecretID = "" | .AuthToken = ""),
+  read("read-node-unknown"; .NodeID = id(99) | .SecretID = secret(99) | .AuthToken = secret(99)),
+  fetch("fetch"; .),
+  fetch("fetch-secret-wrong"; .AuthToken = wrong),
+  fetch("fetch-secret-empty"; .AuthToken = ""),
+  fetch("fetch-unknown"; .AllocIDs = [id(98)]),
+  fetch("fetch-none"; .AllocIDs = []),
+  update("update"; .),
+  update("update-secret-wrong"; .AuthToken = wrong),
+  update("update-secret-empty"; .AuthToken = ""),
+  update("update-node-unknown"; .Alloc[0].NodeID = id(99)),
+  update("update-none"; .Alloc = []),
+  update("update-unknown"; .Alloc[0].ID = id(98))
+elif $step == "after" then
+  # The index to wait from, and then a write that touches no allocation.
+  read("read-after-updates"; .),
+  register("register-before-the-waits"; 26; .)
+else
+  [
+    waits("wait-0"; .MaxQueryTime = 0),
+    waits("wait-negative"; .MaxQueryTime = -5000000000),
+    waits("wait-5-s"; .MaxQueryTime = 5000000000),
+    waits("wait-8-min"; .MaxQueryTime = 480000000000),
+    waits("wait-20-min"; .MaxQueryTime = 1200000000000),
+    waits("wait-ahead-stale"; .MaxQueryTime = 5000000000 | .MinQueryIndex += 1000000),
+    waits("wait-ahead"; .MaxQueryTime = 5000000000 | .MinQueryIndex += 1000000 | .AllowStale = false),
+    fetch("wait-fetch-unknown"; .AllocIDs = [id(98)] | .MaxQueryTime = 5000000000 | .MinQueryIndex = $on.index)
+  ] | (map(.name)) as $all | .[] | .with = $all
+end

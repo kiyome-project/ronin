@@ -9,6 +9,7 @@ Status: draft from the Phase 0 codec spike (ADR-0013). Covers the framing and ms
 | Recording of a Nomad 2.0.7 client↔server connection through a TCP proxy (`spikes/codec-msgpack/capture/capture.sh`), stored in `fixtures/wire/rpc/nomad-2.0.7/conns/` | observed | All framing facts below; the msgpack corpus |
 | Recordings of a 2.0.7 client and server with and without the signed node identity (`devenv/scripts/client-interop.sh`), `fixtures/wire/rpc/nomad-2.0.7/null-identity.json` | observed | §4, a client without a signed node identity |
 | Recordings of a 2.0.7 client whose servers are ronin (the same script, runs `ronin` and `ronin-3`), `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json` | observed | §4, a client with ronin as its server |
+| The same right and wrong calls of made-up nodes to a 2.0.7 server, twice, and to ronin (`devenv/scripts/rpc-errors.sh`), `fixtures/wire/rpc/nomad-2.0.7/rpc-errors.json` | observed | §4, what a server refuses |
 | `github.com/hashicorp/yamux` `spec.md` | MPL-2.0 | yamux header layout, cross-checked against the capture |
 | Nomad 2.0.7 binary build info (`go version -m`) | observed | yamux v0.1.2, go-msgpack/v2 v2.1.5, net-rpc-msgpackrpc/v2 v2.0.1 |
 
@@ -142,12 +143,12 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 **ronin** serves `Status.Ping`: the answer is an empty map, as recorded. It needs no leader, and nothing in the request is looked at.
 
-**ronin** serves `Node.Register` (node registration plan Q5 to Q8). Its texts, limits and refusals are provisional, since no recording shows a registration that is refused.
+**ronin** serves `Node.Register` (node registration plan Q5 to Q8). Its texts, limits and refusals are ronin's own. Those that were compared with the reference are below ("What a server refuses"); the others are provisional.
 
 - **The answer** is as recorded: `Index` and `NodeModifyIndex` of the write, `HeartbeatTTL` in nanoseconds (10 s to 20 s with few nodes), the `SchedulingEligibility` that the node has, `NumNodes` in the state, and as `Servers` those of the server's region that gossip shows alive, with the versions 0. `KnownLeader` is false and `Features` 0, as recorded. `SignedIdentity` is nil ("A client without a signed node identity").
 - **What the server keeps.** The node becomes what the client sends, but for `DrainStrategy`, `Drain`, `LastDrain`, `SchedulingEligibility`, `Events`, `CreateIndex`, `ModifyIndex`, `LastMissedHeartbeatIndex`, `LastAllocUpdateIndex`, `StatusUpdatedAt`, `IdentitySigningKeyID` and `ComputedClass`: what a client sends there is not looked at. A new node is `eligible` and has the event `Node registered` (subsystem `Cluster`), as recorded; a later registration adds none. The request's `NodeEvent`, nil in every recording, is not looked at.
 - **`ComputedClass`** is `v1:` and a SHA-256 over the datacenter, pool, class, attributes, metadata, drivers, devices and host volumes, without keys under `unique.`. The reference's own number is unknown; only servers compare it.
-- **A repeat.** A registration that changes nothing writes nothing: it renews the heartbeat, and its answer has 0 as `Index` and `NodeModifyIndex` (provisional: so the recorded heartbeats without a change answer). A node that is `down` or `disconnected` is always written.
+- **A repeat.** A registration that changes nothing writes nothing: it renews the heartbeat, and its answer has 0 as `Index` and `NodeModifyIndex`, as that of a heartbeat without a change. The reference writes each one. ronin keeps this deviation ("What a server refuses", below). A node that is `down` or `disconnected` is always written.
 - **Who it is.** The first registration sets the node's `SecretID`. A later one with another is `node secret ID does not match`. The `AuthToken` is not looked at.
 - **The pool.** A node that names none is in `default`. One whose pool does not exist needs `CreateNodePool`, else the error is `the node's pool does not exist, and the node may not create it`; so also when the pool goes while the registration is written. The name follows the rule for pools; `all` is refused.
 - **Refused**, with these errors, and nothing is written:
@@ -172,11 +173,11 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - **Without a leader** the error is `No cluster leader`; a leader that loses its majority while it writes answers `leadership lost while committing log`, and the write may still commit.
 - **Who may call it.** Until mTLS and ACLs, every host that reaches the RPC port can register nodes, and so get allocations with what is in them. Let only trusted networks reach it.
 
-**ronin** serves `Node.UpdateStatus`, a client's heartbeat (node registration plan, Task 7). Its refusals, but for `Permission denied`, are provisional.
+**ronin** serves `Node.UpdateStatus`, a client's heartbeat (node registration plan, Task 7). `Permission denied` is as recorded; its other refusals are provisional.
 
 - **The answer** has the fields of the one to `Node.Register`. With the status that the node has already nothing is written, `Index` and `NodeModifyIndex` are 0 and only the heartbeat is renewed; with another one they are the write's. Both are as recorded.
 - **What is written** is `Status`, `StatusUpdatedAt` by the leader's clock, and `ModifyIndex`. The request's `NodeEvent` and `UpdatedAt`, nil and 0 in every recording, are not looked at. The node gets no event: none was recorded for `initializing` to `ready`. Whether the reference adds one when a node goes `down` or comes back was not recorded; ronin adds none (open).
-- **Who it is.** `AuthToken` must be the node's `SecretID`. An unknown node, another secret and an empty one are all `Permission denied`, as recorded after a purge with the secret (below). It is looked at again when the write is applied.
+- **Who it is.** `AuthToken` must be the node's `SecretID`. An unknown node, another secret and an empty one are all `Permission denied`, as recorded (below). It is looked at again when the write is applied.
 - **Refused**, and nothing is written: another region, and a `Status` other than `initializing` or `ready`, with the errors of `Node.Register`. The limits of size, depth and memory are those of `Node.Register` too.
 - **Without a leader** the error is `No cluster leader`, as with `Node.Register`; the client tries again. A new leader gives each living node 5 minutes for its next heartbeat (provisional).
 - **A leader without its majority** refuses heartbeats once no majority has answered it for 2 s, so for as long no node goes `down` or `disconnected` because of a missing one. When the majority is back, each node has the time that a new leader gives it: 5 minutes, and a disconnected one at least its `lost_after`. An entry that was proposed in those first 2 s cannot be called back: it takes effect when the majority is back (provisional). The times start over after every such gap: with a majority that is lost for 2 s or longer more often than every 5 minutes, a dead node never goes `down`, and its allocations are not replaced.
@@ -186,15 +187,15 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 - **The answer** is as recorded: `Allocs` maps the ID of each allocation of the node, also of one that has ended, to its `AllocModifyIndex`; `MigrateTokens` is empty. `KnownLeader` and `LastContact` are those of the server that answers.
 - **`Index`** is that of the whole table of allocations, also for a node without any, and 1 if none was ever written, as recorded. After a restore it is the restore's at least. It never goes below the client's `MinQueryIndex`, unless the state itself is older.
-- **When it answers.** At once without `MinQueryIndex`. Else once the node's own allocations changed after that index: one came, went or changed, its client status too. A purge of the node and a restore end it as well. Another node's allocations and a new status of the node do not. Without news it ends after `MaxQueryTime`, 5 minutes for 0 and less and 10 minutes at most, plus up to a sixteenth, with the same answer (the limits and the sixteenth are the HTTP API's; provisional here).
+- **When it answers.** At once without `MinQueryIndex`. Else once the node's own allocations changed after that index: one came, went or changed, its client status too. A purge of the node and a restore end it as well. Another node's allocations and a new status of the node do not. Without news it ends after `MaxQueryTime`, 5 minutes for 0 and less and 10 minutes at most, plus up to a sixteenth, with the same answer (as recorded, but that the reference waits 5 minutes at most, below).
 - **Which server.** The call waits at the server asked, on its own state, and never at the leader for a follower. With `AllowStale` that server answers. Without it a follower waits for the news, or for the end of the time, and then gives the answer that the leader has at that moment. The recorded client sends its first read without it and the others with it.
 - **A node that a follower lacks,** or has with another secret: it asks the leader, at once and again whenever the node goes while the call waits, since it may only be behind (provisional).
   - If the leader refuses, the call is refused, or ends as with a purge if it has waited already.
   - If the leader knows the node, the call waits until this server has it too, and at the end of the time it gets the leader's answer. One without `MinQueryIndex` gets that at once.
 - **The question to the leader** is a `Ronin.Node` (§1) with `Node.GetClientAllocs`, the node's ID, one of the two tokens as `SecretID`, and `MinQueryIndex`. In a `Ronin.Node` this method never waits: the answer is what the leader has. A follower asks from its own index if that is higher than the client's (that of its allocations, or of its state if it lacks the node), so that no answer is older than what made it ask (provisional).
-- **A server that is behind.** A client stops what an answer lacks. So a server whose state is older than `MinQueryIndex` waits for it, and a follower that is still behind at the end asks the leader. A leader that is behind that index itself answers a follower `No cluster leader`, and a client that asked it directly gets what it has once the time is over (provisional).
+- **A server that is behind.** A client stops what an answer lacks. So a server whose state is older than `MinQueryIndex` waits for it, and a follower that is still behind at the end asks the leader. A leader that is behind that index itself answers a follower `No cluster leader`, and a client that asked it directly gets what it has once the time is over. That is as recorded but for the `Index` (below).
   - After a cluster was built anew without a restore, a client that kept a high index and asks through a follower waits its full time and then gets `No cluster leader`, until the new index passes its own (provisional).
-- **Who it is.** `SecretID` or `AuthToken` must be the node's secret; the recorded client sends both. An unknown node, another secret and an empty one are all `Permission denied`, as recorded for a heartbeat. A purge ends an open call without an error and without allocations, as recorded; the next call is refused.
+- **Who it is.** `SecretID` or `AuthToken` must be the node's secret; the recorded client sends both. An unknown node, another secret and an empty one are all `Permission denied`, as recorded (below). A purge ends an open call without an error and without allocations, as recorded; the next call is refused.
 - **Without a leader** a read that needs one gets `No cluster leader`. A follower's question to a leader that goes away ends the call: with `leadership lost while committing log` once the follower has not followed that leader for 5 s, or, if the connection breaks first, with the text for that, such as `stream closed before the reply` (provisional: the texts are those of a write).
 - **What bounds waiting calls** (provisional). A call that waits holds neither its request nor a state, about 10 KB of memory without its stream, and it ends when its caller goes away. One write wakes only the nodes it is for, and those few whose key shares a bucket with theirs.
   - *At the leader* nothing waits for a follower, so waiting calls take no stream between servers, and hold up no other call and no long poll at the follower. The questions share the session of the writes.
@@ -226,6 +227,80 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - Matching datacenters has a limit for each write, of about 0.1 s. Each pattern of a job costs 16 and the bytes of the pattern and of the node's datacenter, also behind one that matches; once more than 16 000 000 are spent, that job and every other such one count as matching. Both numbers are part of what the entries mean, so they never change without a new kind of entry.
 
 Captures contain the throwaway dev cluster's node secret as `AuthToken`; it has no meaning outside the recording.
+
+### What a server refuses
+
+`devenv/scripts/rpc-errors.sh` sends the same calls to a 2.0.7 server and to ronin: a right one, and then the same with one thing wrong. The nodes are made up, and there is no Go client. One server, ACLs and TLS off. The reference was recorded twice; the two runs gave the same facts. They are in `fixtures/wire/rpc/nomad-2.0.7/rpc-errors.json`, each under the name in the first column.
+
+The last column is *as recorded*; *limit of ronin*, a deviation that stays, since the reference has no such limit up to the size tried; *deviation kept*; or *to change in M3*. Kept is the repeated registration: each write is an entry in the log of all servers, and a 2.0.7 client registered with ronin without an error, each time it started (`fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`). An identity that the reference signs and ronin does not is left out of the rows ("A client without a signed node identity"): that is to change in M3 for every answer to `Node.Register` and `Node.UpdateStatus`, except for a node without `nomad.version`, for which the reference signs none. "Taken" means that the answer has no error.
+
+`Node.Register`:
+
+| Case | Reference | ronin | |
+|---|---|---|---|
+| `register`, `register-b`, `register-c`: a new node, region `global` | taken, `Index` and `NodeModifyIndex` are equal and above every index before | the same | as recorded |
+| `register-same-again`: the same bytes twice | taken, with an `Index` above every one before it, so written again | taken, not written, `Index` 0 | deviation kept |
+| `register-other-secret`: another `SecretID` for a known node; `…-then-old`, `…-then-new`: a heartbeat with each | `node secret ID does not match. Not registering node.`; the old secret stays the right one, and the new one is `Permission denied` | `node secret ID does not match`; the same | to change in M3 (text) |
+| `register-no-attributes` | `missing attributes for client registration` | taken | to change in M3 |
+| `register-no-version`: no attribute `nomad.version` | taken, with `SignedIdentity` nil | the same | as recorded |
+| `register-no-node` | `missing node for client registration` | `the request has no node` | to change in M3 (text) |
+| `register-id-no-uuid`: the ID `no-uuid` | `node lookup failed: index error: UUID must be 36 characters` | `node ID must be a UUID of 36 characters` | to change in M3 (text) |
+| `register-secret-empty` | `missing node secret ID for client registration` | `node has no secret ID` | to change in M3 (text) |
+| `register-status-odd`: the status `odd` | `invalid status for node` | `node status must be initializing or ready` | to change in M3 (text) |
+| `register-pool-unknown`: without `CreateNodePool` | taken; afterwards the pool is there | `the node's pool does not exist, and the node may not create it` | to change in M3 |
+| `register-pool-unknown-then-ready`: a heartbeat of that node | taken, and the node is `ready` | `Permission denied`: there is no such node | to change in M3, with the one before |
+| `register-pool-unknown-create`: with `CreateNodePool` | taken; afterwards the pool is there | the same | as recorded |
+| `register-region-empty` | `missing region for target RPC` | taken | to change in M3 |
+| `register-region-other`: the region `elsewhere` | `No path to region` | `region "elsewhere" is not served here` | to change in M3 (text) |
+| `register-name-2-kib` | taken, kept whole | `node name, class, datacenter and pool must have at most 1024 bytes each` | limit of ronin |
+| `register-class-2-kib` | taken, kept whole | the same error | limit of ronin |
+| `register-datacenter-2-kib` | taken, kept whole | the same error | limit of ronin |
+| `register-pool-2-kib` | `invalid node pool: invalid name "<name>", must match regex ^[a-zA-Z0-9-_]{1,128}$`, with the whole name | the same error as for the other names | to change in M3 (text) |
+| `register-20000-attributes` | taken | `node has more than 10000 attributes and metadata` | limit of ronin |
+| `register-2-mib`: 2 MiB of metadata | taken | `request is larger than 1 MiB and 64 KiB` | limit of ronin |
+| `register-200-deep`: a device's attribute that is 200 arrays inside each other | `msgpack decode error [pos <n>]: cannot decode signed integer: unrecognized descriptor byte: 91/array`: it has a type, and an array is none of it | `nesting deeper than 100 levels` | limit of ronin |
+| `register-200-deep-in-an-unknown-field`: the same in a field of the attribute that does not exist | taken | `nesting deeper than 100 levels` | limit of ronin |
+
+`Node.UpdateStatus`:
+
+| Case | Reference | ronin | |
+|---|---|---|---|
+| `beat`, `beat-b`: `ready` after `initializing` | taken, `Index` and `NodeModifyIndex` are equal and above every index before | the same | as recorded |
+| `beat-same-again` | taken, `Index` 0 | the same | as recorded |
+| `beat-secret-wrong`, `beat-secret-empty`, `beat-node-unknown` | `Permission denied` | the same | as recorded |
+
+`Node.GetClientAllocs`. In the calls that wait, `MinQueryIndex` is the `Index` of `read-after-updates`, and nothing changes in the allocations. Between that read and the waits a node registers (`register-before-the-waits`), so the latest write is not one to the allocations. All waits start together.
+
+| Case | Reference | ronin | |
+|---|---|---|---|
+| `read`: without `MinQueryIndex` | the node's allocation, at once; `Index` is the highest `ModifyIndex` of all allocations, here another node's | the same | as recorded |
+| `read-secret-wrong`, `read-secret-empty` (`SecretID` and `AuthToken` both), `read-node-unknown` | `Permission denied` | the same | as recorded |
+| `wait-0`, `wait-negative`: `MaxQueryTime` 0 and -5 s | the allocation after 5 minutes and up to a sixteenth more | the same | as recorded |
+| `wait-5-s` | after 5 s and up to a sixteenth more | the same | as recorded |
+| `wait-8-min`, `wait-20-min` | after 5 minutes and up to a sixteenth more, both | after 8 and 10 minutes and up to a sixteenth more | to change in M3 |
+| `wait-ahead-stale`, `wait-ahead`: `MinQueryIndex` 1 000 000 above the state, `MaxQueryTime` 5 s, with and without `AllowStale` | after 5 s and up to a sixteenth more, without an error: what the server has, with the `Index` of its allocations, that of `read-after-updates` | the same, but with the index of its latest write of any kind, that of `register-before-the-waits` | to change in M3 (`Index`) |
+
+`Alloc.GetAllocs` and `Node.UpdateAlloc`. ronin serves neither: its answer is `unknown method <name>` to each call, so every row is to change in M3. A request has no node of its own here, so a wrong secret is one that no node has.
+
+| Case | Reference |
+|---|---|
+| `fetch`: the node's own allocation | the allocation with its job and the signed identities of its tasks; `SignedIdentities` of the answer itself is nil. `Index` is the `ModifyIndex` of the allocation, not that of `read` |
+| `fetch-secret-wrong`, `fetch-secret-empty` | `Permission denied` |
+| `fetch-unknown`: an ID that no allocation has, without `MinQueryIndex` | no error, at once: `Allocs` is nil, `Index` is that of `read` |
+| `wait-fetch-unknown`: the same with the current `MinQueryIndex` and `MaxQueryTime` 5 s | the same after 5 s and up to a sixteenth more; `Index` is `MinQueryIndex` |
+| `fetch-none`: an empty list | no error, at once: `Allocs` is nil, `Index` is that of `read` |
+| `update`: the node's own allocation is `running` | taken, with an `Index` above every one before it; the answer has no other field |
+| `update-secret-wrong`, `update-secret-empty` | `Permission denied` |
+| `update-node-unknown`: `NodeID` of the allocation is one that no node has | `node <ID> not found` |
+| `update-unknown`: an ID that no allocation has | taken, with an `Index` above every one before it; no allocation is made. `read-after-updates` then has that `Index` too |
+| `update-none`: an empty list | `must update at least one allocation` |
+
+- **No secret** of a node was in an answer on the RPC port, in one of the HTTP API that the script asked for, or in the log of either server.
+- **Not recorded:**
+  - the same calls without a leader and at a follower; a region that exists but is not the server's;
+  - where the reference's limits are, if it has any above the sizes tried;
+  - `Node.Register` with the pool `all`, with an ID in upper case, with a request that takes more than its budget of memory decoded, with a node that has no JSON form, and with 100 000 nodes there already;
+  - `Node.GetClientAllocs` with only one of `SecretID` and `AuthToken` right.
 
 ### A client without a signed node identity
 

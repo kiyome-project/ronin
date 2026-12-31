@@ -159,6 +159,8 @@ Recorded 2026-12-14 with the reference's client. Routes and bodies: https://deve
   | Route, the node was `ineligible`, no job in the state | a new index | 0 | `nodes` `eligible`, `cli-nodes` `eligibility-enable` |
   | Drain call, the node was `ineligible`, no job in the state | a new index | 0 | `cli-nodes` `drain-disable` |
   | Drain call, the node was `ineligible`, one `service` job whose allocation there had ended | a new index | a later index than `Index` | `node_drain` `mark-eligible` |
+
+  What decides between the last two, whose `EvalCreateIndex` is 0 in `drain-disable` and a later index in `mark-eligible`, is not recorded.
 - Purge answers a node update response with `EvalIDs` and `EvalCreateIndex` the index plus one; the node is then 404 `node not found`.
 - A node's `SecretID` is empty in every answer, as recorded, and in the events. A `filter` on a list of nodes reads it as empty too (provisional): it could else be asked for it a few characters at a time.
 - A node ID that is not 36 characters is 500 `node lookup failed: index error: UUID must be 36 characters` on drain, purge and eligibility; an unknown full ID is 500 `node not found` on drain and purge.

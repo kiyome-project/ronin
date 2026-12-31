@@ -17,6 +17,7 @@ Nomad source code.
 | `wire/rpc/nomad-2.0.7/` | Raw client↔server RPC recording (`conns/NNN.c2s`, `.s2c`), a snapshot and the workload log (`docs/protocol/rpc.md`, `snapshot.md`); recorded with `spikes/codec-msgpack/capture/capture.sh` |
 | `wire/rpc/nomad-2.0.7/null-identity.json` | What a 2.0.7 client does with and without a signed node identity, and after its node is purged (`docs/protocol/rpc.md` §4); recorded with `devenv/scripts/client-interop.sh` |
 | `wire/rpc/nomad-2.0.7/client-on-ronin.json` | What a 2.0.7 client does with one and with three ronin servers (`docs/protocol/rpc.md` §4); from `devenv/scripts/client-interop.sh ronin ronin-3` |
+| `wire/rpc/nomad-2.0.7/rpc-errors.json` | What a 2.0.7 server and ronin answer to right and wrong calls of made-up nodes on the RPC port (`docs/protocol/rpc.md` §4); from `devenv/scripts/rpc-errors.sh` |
 
 ## Recording
 
@@ -173,12 +174,12 @@ check before it starts.
 `vault` runs no agent and publishes on `127.0.0.1` only; there is no `consul`
 profile (`spikes/consul-vault-clients/run.sh` covers Consul, with the probe). The
 spike scripts that start agents with a plain `podman run`
-(`spikes/codec-msgpack/capture/capture.sh` and
-`devenv/scripts/client-interop.sh`, both through `capture/isolated.sh`,
+(`spikes/codec-msgpack/capture/capture.sh`, `devenv/scripts/client-interop.sh` and
+`devenv/scripts/rpc-errors.sh`, all through `capture/isolated.sh`,
 `spikes/gossip-memberlist/reference.sh`,
 `spikes/consul-vault-clients/run.sh`) create their own `--internal`
 network, pass `--dns-search .` to every container, join by IP (the ronin
-servers of `client-interop.sh` too, with a key of their own), and run the
+servers of the last two scripts too, with a key of their own), and run the
 probe first through `egress_probe_podman`, against a control container
 and with `EGRESS_SUBNETS` naming their subnet.
 
