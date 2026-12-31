@@ -504,6 +504,18 @@ pub(crate) mod tests {
     /// How long a test waits for something to happen.
     const WAIT: Duration = Duration::from_secs(20);
 
+    /// Waits until `cond` holds, for [`WAIT`] at most. All tests that wait share
+    /// these lines: a loop of its own is run or not by timing, and so is its
+    /// coverage.
+    async fn until(what: &str, cond: &dyn Fn() -> bool) {
+        let held = tokio::time::timeout(WAIT, async {
+            while !cond() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        held.await.expect(what);
+    }
+
     // req: WIRE-004 (a forwarded request before the routes are built is
     // refused, not lost)
     #[tokio::test]
@@ -885,13 +897,10 @@ pub(crate) mod tests {
         let _ = call.await;
         assert_eq!(reads.available_permits(), 0, "the write goes on");
         log.open.notify_one();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !log.done.load(std::sync::atomic::Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
+        until("the write ran to its end", &|| {
+            log.done.load(Ordering::SeqCst)
         })
-        .await
-        .expect("the write ran to its end");
+        .await;
         let back = tokio::time::timeout(Duration::from_secs(5), reads.acquire()).await;
         assert!(back.is_ok(), "the request's charge is back");
         // The gated log refuses every write: nothing was committed.
@@ -960,18 +969,14 @@ pub(crate) mod tests {
         frame.extend(call);
         let mut client = TcpStream::connect(addr).await.unwrap();
         client.write_all(&frame).await.unwrap();
-        let until = |want| async move {
-            tokio::time::timeout(WAIT, async {
-                while free() != want {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            })
-            .await
-        };
-        let waiting = until(RPC_REPLY_BUDGET - size).await;
-        waiting.expect("the waiting reply holds its size");
-        let cut = until(RPC_REPLY_BUDGET).await;
-        cut.expect("the write deadline frees it");
+        until("the waiting reply holds its size", &|| {
+            free() == RPC_REPLY_BUDGET - size
+        })
+        .await;
+        until("the write deadline frees it", &|| {
+            free() == RPC_REPLY_BUDGET
+        })
+        .await;
         drop(client);
         stop.cancel();
         served.await.unwrap();
@@ -1060,13 +1065,10 @@ pub(crate) mod tests {
             blocking_pool: one(),
             leader_wait: LEADER_WAIT,
         });
-        tokio::time::timeout(WAIT, async {
-            while forwarder.leader().as_ref() != Some(leads_at) {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+        until("the follower knows its leader", &|| {
+            forwarder.leader().as_ref() == Some(leads_at)
         })
-        .await
-        .expect("the follower knows its leader");
+        .await;
         // One holds the only stream, the other waits for it.
         let polls = [(); 2].map(|()| {
             let forwarder = Arc::clone(&forwarder);
@@ -1117,13 +1119,10 @@ pub(crate) mod tests {
             blocking_pool: blocking_pool(),
             leader_wait: LEADER_WAIT,
         };
-        tokio::time::timeout(WAIT, async {
-            while follower.group().get().is_none() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+        until("the follower knows its group", &|| {
+            follower.group().get().is_some()
         })
-        .await
-        .expect("the follower knows its group");
+        .await;
         assert!(forwarder.leader().is_some(), "it took it from its leader");
         let refused = forwarder.forward(put()).await.unwrap_err();
         assert_eq!(refused, ERR_NO_LEADER);
@@ -1313,13 +1312,10 @@ pub(crate) mod tests {
         let added = leader.raft().add_learner(NODE + 1, learner, true).await;
         added.unwrap();
         let forwarder = forwarder(&log);
-        tokio::time::timeout(WAIT, async {
-            while forwarder.leader().as_ref() != Some(&leads_at) {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+        until("the follower knows its leader", &|| {
+            forwarder.leader().as_ref() == Some(&leads_at)
         })
-        .await
-        .expect("the follower knows its leader");
+        .await;
         leader.shutdown().await;
         forwarder
     }
@@ -1785,14 +1781,8 @@ pub(crate) mod tests {
         let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
         let [leader, follower] = &leader_and_follower(&dirs).await;
         let running = |want| async move {
-            let come = tokio::time::timeout(WAIT, async {
-                while (follower.calls(), leader.calls()) != want {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            });
-            let come = come.await.is_ok();
-            let got = (follower.calls(), leader.calls());
-            assert!(come, "{got:?}, not {want:?}");
+            let what = format!("calls at the follower and the leader: {want:?}");
+            until(&what, &|| (follower.calls(), leader.calls()) == want).await;
         };
         let request = |allow_stale| {
             let req = NodeSpecificRequest {
@@ -1919,6 +1909,8 @@ pub(crate) mod tests {
         for stale in [false, true] {
             for seen in [0, 15] {
                 assert_eq!(follower.read(seen, stale).await, refused);
+                // It leads: it asks nobody else.
+                assert_eq!(leader.read(seen, stale).await, refused);
             }
         }
         for server in [follower, leader] {
@@ -1990,6 +1982,24 @@ pub(crate) mod tests {
         for server in [follower, leader] {
             server.log.shutdown().await;
         }
+    }
+
+    // req: WIRE-004 (a leader that comes back within `leader_wait` is waited for
+    // again)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_leader_that_comes_back_is_not_given_up() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let mut forwarder = followed(&dirs, "127.0.0.1:1".to_owned()).await;
+        forwarder.leader_wait = WAIT;
+        let mut given_up = pin!(forwarder.given_up(NODE));
+        assert!(waits(&mut given_up).await);
+        // Each time it is polled in between, so it sees both.
+        follow(&forwarder, 9, NODE + 2).await;
+        assert!(waits(&mut given_up).await);
+        follow(&forwarder, 10, NODE).await;
+        assert!(waits(&mut given_up).await);
+        forwarder.log.shutdown().await;
+        given_up.await;
     }
 
     // req: WIRE-004 (a call that waits for a leader that is gone is answered)
@@ -2074,13 +2084,10 @@ pub(crate) mod tests {
             () = source.asked.notified() => {}
         }
         source.open.notify_one();
-        tokio::time::timeout(WAIT, async {
-            while log.reader().snapshot().index() == before {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+        until("it is restored", &|| {
+            log.reader().snapshot().index() != before
         })
-        .await
-        .expect("it is restored");
+        .await;
         log.shutdown().await;
         holder.shutdown().await;
     }

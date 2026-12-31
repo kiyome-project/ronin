@@ -1048,9 +1048,12 @@ mod tests {
             let machine = machine.clone();
             move || build(machine)
         });
-        while lock(&machine.inner).next_snapshot == started {
+        // No `while`: whether its body runs would hang on timing, and so its coverage.
+        let mut numbers = std::iter::repeat_with(|| {
             std::thread::yield_now();
-        }
+            lock(&machine.inner).next_snapshot
+        });
+        assert!(numbers.any(|number| number != started));
         let n = machine.install(&newer, &archive).unwrap();
         fs::write(path(&files, n, "snap"), &archive).unwrap();
         fs::write(path(&files, n, "json"), serde_json::to_vec(&newer).unwrap()).unwrap();

@@ -428,12 +428,12 @@ mod tests {
             let code = run(refs.as_slice(), &mut out, &mut err);
             (code, String::from_utf8(out).unwrap())
         });
-        let mut stream = loop {
-            if let Ok(s) = std::net::TcpStream::connect(&listen) {
-                break s;
-            }
+        // No loop: whether it goes round would hang on timing, and so its coverage.
+        let mut tries = std::iter::repeat_with(|| {
             std::thread::sleep(std::time::Duration::from_millis(20));
-        };
+            std::net::TcpStream::connect(&listen)
+        });
+        let mut stream = tries.find_map(Result::ok).unwrap();
         stream.write_all(b"PUT /__stop HTTP/1.1\r\n\r\n").unwrap();
         let (code, out) = proxy.join().unwrap();
         assert_eq!(code, 0);
