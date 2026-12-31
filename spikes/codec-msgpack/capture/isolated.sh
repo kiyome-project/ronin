@@ -100,10 +100,11 @@ client_up() { # name, address, configuration file in the container, client flags
     --entrypoint /entrypoint.sh "$NOMAD_IMAGE" agent -config "$config" "$@"
 }
 
+mark() { echo "$(date +%s) $*" | tee -a "$RAW/marks.txt"; }
 nomad() { podman exec codec-server nomad "$@"; }
-wait_for() { # description, command...
+wait_for() { # description, command...; for WAIT seconds, or 60
   local what=$1; shift
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 "${WAIT:-60}"); do
     if "$@" >/dev/null 2>&1; then return 0; fi
     sleep 1
   done

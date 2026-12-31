@@ -1,0 +1,5057 @@
+{
+  "reference": "Nomad 2.0.7 server and clients, ACLs off, no TLS",
+  "recorded_by": "devenv/scripts/alloc-interop.sh",
+  "runs": {
+    "fails": {
+      "jobs": {
+        "again-batch": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Not Restarting: Policy allows no restarts"
+              ],
+              "client_sent": [
+                "pending (No tasks have started), no health, task pending, restarts 0, last event Task Setup",
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "failed (Failed tasks), no health, task dead and failed, restarts 0, last event Not Restarting"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "pending (No tasks have started)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)"
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "follow_up": "alloc-reschedule"
+                },
+                {
+                  "desired": "stop",
+                  "client": "failed (Failed tasks)",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Not Restarting: Policy allows no restarts"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "failed (Failed tasks), no health, task dead and failed, restarts 0, last event Not Restarting"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "alloc-failure",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "alloc-failure",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after the end of a task",
+              "last": "complete",
+              "did": {
+                "Place": 1,
+                "Stop": 1
+              }
+            }
+          ],
+          "deployments": []
+        },
+        "again-service": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Not Restarting: Policy allows no restarts",
+                "Alloc Unhealthy: Unhealthy because of failed task"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "failed (Failed tasks), unhealthy, task dead and failed, restarts 0, last event Alloc Unhealthy"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "transition": [
+                    "Reschedule"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "follow_up": "alloc-reschedule",
+                  "transition": [
+                    "Reschedule"
+                  ]
+                },
+                {
+                  "desired": "stop",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule",
+                  "transition": [
+                    "Reschedule"
+                  ]
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Not Restarting: Policy allows no restarts",
+                "Alloc Unhealthy: Unhealthy because of failed task"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "failed (Failed tasks), unhealthy, task dead and failed, restarts 0, last event Alloc Unhealthy"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "alloc-failure",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "deployment-watcher",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after the end of a task",
+              "last": "complete",
+              "did": {
+                "Place": 1,
+                "Stop": 1
+              }
+            },
+            {
+              "name": "deployment-watcher 2",
+              "made_with": "DeploymentStatusUpdate",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "failed (Failed due to unhealthy allocations)"
+              ]
+            }
+          ]
+        },
+        "exits": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Restarting: Task restarting in <1 s and up to a quarter more>",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Not Restarting: Exceeded allowed attempts 1 in interval 10s and mode is \"fail\"",
+                "Alloc Unhealthy: Unhealthy because of failed task"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "pending (No tasks have started), no health, task pending, restarts 1, last event Restarting",
+                "running (Tasks are running), no health, task running, restarts 1, last event Started",
+                "failed (Failed tasks), unhealthy, task dead and failed, restarts 1, last event Alloc Unhealthy"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "pending (No tasks have started)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "DeploymentStatusUpdate",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "failed (Failed due to unhealthy allocations)"
+              ]
+            }
+          ]
+        },
+        "no-command": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Driver Failure: failed to launch command with executor: rpc error: code = Unknown desc = binary \"/no/such/command\" could not be found",
+                "Not Restarting: Policy allows no restarts",
+                "Alloc Unhealthy: Unhealthy because of failed task"
+              ],
+              "client_sent": [
+                "failed (Failed tasks), unhealthy, task dead and failed, restarts 0, last event Alloc Unhealthy"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "DeploymentStatusUpdate",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "failed (Failed due to unhealthy allocations)"
+              ]
+            }
+          ]
+        },
+        "reverted": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "pending (No tasks have started), no health, task pending, restarts 0, last event Task Setup",
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "pending (No tasks have started)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "stop (alloc is being updated due to job update)",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement"
+                },
+                {
+                  "desired": "stop (alloc is being updated due to job update)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Not Restarting: Policy allows no restarts",
+                "Alloc Unhealthy: Unhealthy because of failed task"
+              ],
+              "client_sent": [
+                "pending (No tasks have started), no health, task pending, restarts 0, last event Task Setup",
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "failed (Failed tasks), unhealthy, task dead and failed, restarts 0, last event Alloc Unhealthy"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "pending (No tasks have started)",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "previous": "first"
+                },
+                {
+                  "desired": "stop (alloc is being updated due to job update)",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "previous": "first",
+                  "next": "replacement 2"
+                }
+              ]
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "replacement"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "replacement"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "replacement"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "job-register 2",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "DestructiveUpdate": 1
+              }
+            },
+            {
+              "name": "deployment-watcher 2",
+              "made_with": "DeploymentStatusUpdate",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "DestructiveUpdate": 1
+              }
+            },
+            {
+              "name": "deployment-watcher 3",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            },
+            {
+              "version": 1,
+              "went": [
+                "running (Deployment is running)",
+                "failed (Failed due to unhealthy allocations - rolling back to job version 0)"
+              ]
+            },
+            {
+              "version": 2,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "reverted-late": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "stop (alloc is being updated due to job update)",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement"
+                },
+                {
+                  "desired": "stop (alloc is being updated due to job update)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Not Restarting: Policy allows no restarts",
+                "Alloc Unhealthy: Unhealthy because of failed task"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "failed (Failed tasks), unhealthy, task dead and failed, restarts 0, last event Alloc Unhealthy"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "previous": "first",
+                  "transition": [
+                    "Reschedule"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "previous": "first",
+                  "follow_up": "alloc-reschedule",
+                  "transition": [
+                    "Reschedule"
+                  ]
+                },
+                {
+                  "desired": "stop",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "previous": "first",
+                  "next": "replacement 2",
+                  "follow_up": "alloc-reschedule",
+                  "transition": [
+                    "Reschedule"
+                  ]
+                }
+              ]
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Not Restarting: Policy allows no restarts",
+                "Alloc Unhealthy: Unhealthy because of failed task"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "failed (Failed tasks), unhealthy, task dead and failed, restarts 0, last event Alloc Unhealthy"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "replacement",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "replacement on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "replacement",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "replacement on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "previous": "replacement",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "replacement on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "stop (alloc is being updated due to job update)",
+                  "client": "failed (Failed tasks)",
+                  "health": "unhealthy",
+                  "previous": "replacement",
+                  "next": "replacement 3",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "replacement on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "replacement 2"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "replacement 2"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "replacement 2"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "job-register 2",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "DestructiveUpdate": 1
+              }
+            },
+            {
+              "name": "alloc-failure",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "deployment-watcher 2",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "deployment-watcher 2",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after the end of a task",
+              "last": "complete",
+              "did": {
+                "Place": 1,
+                "Stop": 1
+              }
+            },
+            {
+              "name": "deployment-watcher 3",
+              "made_with": "DeploymentStatusUpdate",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "DestructiveUpdate": 1
+              }
+            },
+            {
+              "name": "deployment-watcher 4",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            },
+            {
+              "version": 1,
+              "went": [
+                "running (Deployment is running)",
+                "failed (Failed due to unhealthy allocations - rolling back to job version 0)"
+              ]
+            },
+            {
+              "version": 2,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "stopped": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "pending (No tasks have started), no health, task pending, restarts 0, last event Task Setup",
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), unhealthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "pending (No tasks have started)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "stop (alloc not needed due to job update)",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "stop (alloc not needed due to job update)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "unhealthy"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "job-deregister",
+              "made_with": "JobDeregistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Stop": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "cancelled (Cancelled because job is stopped)"
+              ]
+            }
+          ]
+        },
+        "waits": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Restarting: Task restarting in <1 s and up to a quarter more>",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Restarting: Exceeded allowed attempts, applying a delay - Task restarting in <what is left of the interval>",
+                "Started: Task started by client",
+                "Terminated: Exit Code: 1",
+                "Restarting: Task restarting in <1 s and up to a quarter more>",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), no health, task running, restarts 0, last event Terminated",
+                "pending (No tasks have started), no health, task pending, restarts 1, last event Restarting",
+                "running (Tasks are running), no health, task running, restarts 1, last event Started",
+                "pending (No tasks have started), no health, task pending, restarts 2, last event Restarting",
+                "running (Tasks are running), no health, task running, restarts 2, last event Started",
+                "pending (No tasks have started), no health, task pending, restarts 3, last event Restarting",
+                "running (Tasks are running), no health, task running, restarts 3, last event Started",
+                "complete (All tasks have completed), unhealthy, task dead, restarts 3, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "pending (No tasks have started)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "pending (No tasks have started)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "pending (No tasks have started)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "stop (alloc not needed due to job update)",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "stop (alloc not needed due to job update)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "unhealthy"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "job-deregister",
+              "made_with": "JobDeregistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Stop": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "cancelled (Cancelled because job is stopped)"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "lost": {
+      "jobs": {
+        "back-alone": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Reconnected: Client reconnected"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Reconnected"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "max-disconnect-timeout",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "states": [
+                    "unknown",
+                    "running"
+                  ]
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "max-disconnect-timeout",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "3600 s after it was made",
+              "last": "canceled (allocs reconnected)"
+            },
+            {
+              "name": "node-update 2",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "reconnect",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Reconnect": 1
+              }
+            },
+            {
+              "name": "node-update 3",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "back-best": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Reconnected: Client reconnected",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "stop (alloc not needed due to job update)",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule"
+                },
+                {
+                  "desired": "stop (alloc not needed due to job update)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "3600 s after it was made",
+              "last": "pending (created for delayed disconnect timeout)"
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after it was made",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "node-update 2",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Stop": 1
+              }
+            },
+            {
+              "name": "reconnect",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "back-early": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Reconnected: Client reconnected"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), no health, task running, restarts 0, last event Reconnected"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "follow_up": "max-disconnect-timeout",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "states": [
+                    "unknown",
+                    "running"
+                  ]
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "max-disconnect-timeout",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "3600 s after it was made",
+              "last": "canceled (allocs reconnected)"
+            },
+            {
+              "name": "node-update 2",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "reconnect",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "failed (maximum attempts reached (5))",
+              "blocked": "max-plan-attempts",
+              "did": {
+                "Ignore": 1,
+                "Reconnect": 1
+              }
+            },
+            {
+              "name": "max-plan-attempts",
+              "made_with": "EvaluationUpdated",
+              "previous": "reconnect",
+              "first": "blocked (created due to placement conflicts)",
+              "last": "canceled (canceled after more recent eval was processed)"
+            },
+            {
+              "name": "node-update 3",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Reconnect": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)"
+              ]
+            }
+          ]
+        },
+        "back-healthy": {
+          "allocations": {
+            "slow first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Reconnected: Client reconnected"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), no health, task running, restarts 0, last event Reconnected"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "follow_up": "max-disconnect-timeout",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "states": [
+                    "unknown",
+                    "running"
+                  ]
+                }
+              ]
+            },
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Reconnected: Client reconnected"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Reconnected"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "max-disconnect-timeout 2",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "states": [
+                    "unknown",
+                    "running"
+                  ]
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "g": {
+                  "Place": 1
+                },
+                "slow": {
+                  "Place": 1
+                }
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "slow": {
+                  "Ignore": 1
+                },
+                "g": {
+                  "Ignore": 1
+                }
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "max-disconnect-timeout 2",
+              "did": {
+                "g": {
+                  "Disconnect": 1,
+                  "Ignore": 1
+                },
+                "slow": {
+                  "Disconnect": 1,
+                  "Ignore": 1
+                }
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "3600 s after it was made",
+              "last": "canceled (allocs reconnected)"
+            },
+            {
+              "name": "max-disconnect-timeout 2",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "3600 s after it was made",
+              "last": "canceled (allocs reconnected)"
+            },
+            {
+              "name": "node-update 2",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "g": {
+                  "Ignore": 1
+                },
+                "slow": {
+                  "Ignore": 1
+                }
+              }
+            },
+            {
+              "name": "reconnect",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "slow": {
+                  "Ignore": 1,
+                  "Reconnect": 1
+                },
+                "g": {
+                  "Ignore": 1,
+                  "Reconnect": 1
+                }
+              }
+            },
+            {
+              "name": "node-update 3",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "g": {
+                  "Ignore": 1
+                },
+                "slow": {
+                  "Ignore": 1
+                }
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)"
+              ]
+            }
+          ]
+        },
+        "back-longest": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Reconnected: Client reconnected"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Reconnected"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "states": [
+                    "unknown",
+                    "running"
+                  ]
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "stop (alloc not needed due to disconnected client reconnect)",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "stop (alloc not needed due to disconnected client reconnect)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "3600 s after it was made",
+              "last": "pending (created for delayed disconnect timeout)"
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after it was made",
+              "last": "canceled (allocs reconnected)",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "node-update 2",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Stop": 1
+              }
+            },
+            {
+              "name": "reconnect",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Reconnect": 1
+              }
+            },
+            {
+              "name": "node-update 3",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "back-original": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Reconnected: Client reconnected"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Reconnected"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "states": [
+                    "unknown",
+                    "running"
+                  ]
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "stop (alloc not needed due to disconnected client reconnect)",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "stop (alloc not needed due to disconnected client reconnect)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "3600 s after it was made",
+              "last": "pending (created for delayed disconnect timeout)"
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after it was made",
+              "last": "canceled (allocs reconnected)",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "node-update 2",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Stop": 1
+              }
+            },
+            {
+              "name": "reconnect",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "failed (maximum attempts reached (5))",
+              "blocked": "max-plan-attempts",
+              "did": {
+                "Ignore": 1,
+                "Reconnect": 1
+              }
+            },
+            {
+              "name": "max-plan-attempts",
+              "made_with": "EvaluationUpdated",
+              "previous": "reconnect",
+              "first": "blocked (created due to placement conflicts)",
+              "last": "canceled (canceled after more recent eval was processed)"
+            },
+            {
+              "name": "node-update 3",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Reconnect": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "back-plain": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "lost (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement"
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1,
+                "Stop": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "back-replacement": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Reconnected: Client reconnected",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "stop (alloc not needed due to job update)",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule"
+                },
+                {
+                  "desired": "stop (alloc not needed due to job update)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "3600 s after it was made",
+              "last": "pending (created for delayed disconnect timeout)"
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after it was made",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "node-update 2",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Stop": 1
+              }
+            },
+            {
+              "name": "reconnect",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "back-short": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "lost (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule"
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "10 s after it was made",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Stop": 1
+              }
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after it was made",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "cut-original": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Reconnected: Client reconnected"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Reconnected"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "states": [
+                    "unknown",
+                    "running"
+                  ]
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), unhealthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "stop (alloc not needed due to disconnected client reconnect)",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "stop (alloc not needed due to disconnected client reconnect)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "unhealthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "3600 s after it was made",
+              "last": "pending (created for delayed disconnect timeout)"
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after it was made",
+              "last": "canceled (allocs reconnected)",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "node-update 2",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Stop": 1
+              }
+            },
+            {
+              "name": "reconnect",
+              "made_with": "AllocationUpdated",
+              "first": "pending",
+              "last": "failed (maximum attempts reached (5))",
+              "blocked": "max-plan-attempts",
+              "did": {
+                "Ignore": 1,
+                "Reconnect": 1
+              }
+            },
+            {
+              "name": "max-plan-attempts",
+              "made_with": "EvaluationUpdated",
+              "previous": "reconnect",
+              "first": "blocked (created due to placement conflicts)",
+              "last": "canceled (canceled after more recent eval was processed)"
+            },
+            {
+              "name": "node-update 3",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Reconnect": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "cut-plain": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "lost (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement"
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1,
+                "Stop": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "down-plain": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "lost (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement"
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1,
+                "Stop": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "late-alone": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "max-disconnect-timeout",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "lost (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "max-disconnect-timeout"
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "max-disconnect-timeout"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "max-disconnect-timeout",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "10 s after it was made",
+              "last": "complete",
+              "did": {
+                "Place": 1,
+                "Stop": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        },
+        "late-replace": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "run",
+                  "client": "unknown (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule",
+                  "states": [
+                    "unknown"
+                  ]
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "lost (alloc is unknown since its node is disconnected)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule"
+                },
+                {
+                  "desired": "stop (alloc is lost since its node is down)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "follow_up": "alloc-reschedule"
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "previous": "first",
+                  "reschedules": {
+                    "last": "ok",
+                    "of": [
+                      "first on client-1, delay 5 s"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "next": "alloc-reschedule",
+              "did": {
+                "Disconnect": 1,
+                "Ignore": 1,
+                "RescheduleLater": 1
+              }
+            },
+            {
+              "name": "max-disconnect-timeout",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed disconnect timeout)",
+              "waits": "10 s after it was made",
+              "last": "complete",
+              "did": {
+                "Ignore": 1,
+                "Stop": 1
+              }
+            },
+            {
+              "name": "alloc-reschedule",
+              "made_with": "EvaluationUpdated",
+              "previous": "node-update",
+              "first": "pending (created for delayed rescheduling)",
+              "waits": "5 s after it was made",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        }
+      },
+      "client_1": {
+        "down": {
+          "went": [
+            "down by NodeStreamEvent, last event Node heartbeat missed",
+            "down by NodeRegistration, last event Node heartbeat missed",
+            "ready by NodeStreamEvent, last event Node reregistered by heartbeat"
+          ],
+          "missed_while_disconnected": "never"
+        },
+        "back": {
+          "went": [
+            "disconnected by NodeStreamEvent, last event Node heartbeat missed",
+            "initializing by NodeStreamEvent, last event Node heartbeat missed",
+            "ready by NodeStreamEvent, last event Node heartbeat missed"
+          ],
+          "missed_while_disconnected": "more than once"
+        },
+        "late": {
+          "went": [
+            "disconnected by NodeStreamEvent, last event Node heartbeat missed",
+            "down by NodeStreamEvent, last event Node heartbeat missed",
+            "ready by NodeStreamEvent, last event Node reregistered by heartbeat"
+          ],
+          "missed_while_disconnected": "once"
+        },
+        "cut": {
+          "went": [
+            "disconnected by NodeStreamEvent, last event Node heartbeat missed",
+            "initializing by NodeStreamEvent, last event Node heartbeat missed",
+            "ready by NodeStreamEvent, last event Node heartbeat missed"
+          ],
+          "missed_while_disconnected": "once"
+        }
+      }
+    },
+    "cannot-fetch": {
+      "jobs": {
+        "failing": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)"
+              ]
+            }
+          ]
+        },
+        "hanging": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "node-update",
+              "made_with": "EvaluationUpdated",
+              "node": "client-1",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        }
+      },
+      "while_the_server_hangs": {
+        "gaps": {
+          "smallest": "about 40 s",
+          "largest": "about 40 s"
+        },
+        "each_on_another_connection": true,
+        "same_question": true,
+        "other_calls": [
+          "Node.GetClientAllocs",
+          "Node.Register",
+          "Node.UpdateStatus",
+          "Status.Ping"
+        ]
+      },
+      "while_the_fetch_fails": {
+        "errors": [
+          "Alloc.GetAllocs"
+        ],
+        "most_questions_of_a_round": 2,
+        "gaps_between_rounds": {
+          "smallest": "10 to 21 s",
+          "largest": "10 to 21 s"
+        },
+        "heartbeat_with_each": true,
+        "same_min_query_index": true
+      },
+      "client_1": {
+        "went": [
+          "initializing by NodeRegistration, last event Node registered",
+          "ready by NodeStreamEvent, last event Node registered",
+          "down by NodeStreamEvent, last event Node heartbeat missed",
+          "ready by NodeRegistration, last event Node re-registered"
+        ]
+      }
+    },
+    "migrates": {
+      "jobs": {
+        "migrating": {
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client",
+                "Killing: Sent interrupt. Waiting 5s before force killing",
+                "Terminated: Exit Code: 130, Signal: 2",
+                "Killed: Task successfully killed"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started",
+                "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+                "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "transition": [
+                    "Migrate"
+                  ]
+                },
+                {
+                  "desired": "stop (alloc is being migrated)",
+                  "client": "running (Tasks are running)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "transition": [
+                    "Migrate"
+                  ]
+                },
+                {
+                  "desired": "stop (alloc is being migrated)",
+                  "client": "complete (All tasks have completed)",
+                  "health": "healthy",
+                  "next": "replacement",
+                  "transition": [
+                    "Migrate"
+                  ]
+                }
+              ]
+            },
+            "replacement": {
+              "node": "client-2",
+              "task_events": [
+                "Received: Task received by client",
+                "Task Setup: Building Task Directory",
+                "Started: Task started by client"
+              ],
+              "client_sent": [
+                "running (Tasks are running), no health, task running, restarts 0, last event Started"
+              ],
+              "server_had": [
+                {
+                  "desired": "run",
+                  "client": "pending",
+                  "previous": "first"
+                },
+                {
+                  "desired": "run",
+                  "client": "running (Tasks are running)",
+                  "previous": "first"
+                }
+              ]
+            }
+          },
+          "evaluations": [
+            {
+              "name": "job-register",
+              "made_with": "JobRegistered",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Place": 1
+              }
+            },
+            {
+              "name": "deployment-watcher",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Ignore": 1
+              }
+            },
+            {
+              "name": "node-drain",
+              "made_with": "AllocationUpdateDesiredStatus",
+              "first": "pending",
+              "last": "complete",
+              "did": {
+                "Migrate": 1
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "version": 0,
+              "went": [
+                "running (Deployment is running)",
+                "successful (Deployment completed successfully)"
+              ]
+            }
+          ]
+        }
+      },
+      "starts_that_the_data_has_seen": 2,
+      "migrate_tokens": [
+        {
+          "client": "client-1",
+          "tokens": []
+        },
+        {
+          "client": "client-2",
+          "tokens": []
+        },
+        {
+          "client": "client-2",
+          "tokens": [
+            {
+              "of": "replacement on client-2",
+              "kind": "88 characters of URL-safe base64"
+            }
+          ]
+        }
+      ]
+    },
+    "updates": {
+      "request": [
+        {
+          "AuthToken": "<identity of the node>",
+          "Evals": null,
+          "Forwarded": false,
+          "IdempotencyToken": "",
+          "Namespace": "",
+          "Region": "global"
+        }
+      ],
+      "allocation_fields": {
+        "always": [
+          "ClientDescription",
+          "ClientStatus",
+          "ID",
+          "NetworkStatus",
+          "NodeID",
+          "TaskStates"
+        ],
+        "all": [
+          "ClientDescription",
+          "ClientStatus",
+          "DeploymentStatus",
+          "ID",
+          "NetworkStatus",
+          "NodeID",
+          "TaskStates"
+        ]
+      },
+      "NetworkStatus": [
+        {
+          "Address": "",
+          "AddressIPv6": "",
+          "DNS": null,
+          "InterfaceName": ""
+        }
+      ],
+      "kinds": [
+        {
+          "status": "complete",
+          "descriptions": [
+            "All tasks have completed"
+          ],
+          "DeploymentStatus": [
+            {
+              "Canary": false,
+              "Healthy": false,
+              "ModifyIndex": 0,
+              "Timestamp": "set"
+            },
+            {
+              "Canary": false,
+              "Healthy": true,
+              "ModifyIndex": 0,
+              "Timestamp": "set"
+            }
+          ],
+          "task": [
+            {
+              "State": "dead",
+              "Failed": false,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "set",
+              "Paused": ""
+            },
+            {
+              "State": "dead",
+              "Failed": false,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        },
+        {
+          "status": "failed",
+          "descriptions": [
+            "Failed tasks"
+          ],
+          "DeploymentStatus": [
+            "absent"
+          ],
+          "task": [
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        },
+        {
+          "status": "failed",
+          "descriptions": [
+            "Failed tasks"
+          ],
+          "DeploymentStatus": [
+            {
+              "Canary": false,
+              "Healthy": false,
+              "ModifyIndex": 0,
+              "Timestamp": "set"
+            }
+          ],
+          "task": [
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "set",
+              "Paused": ""
+            },
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            },
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "zero",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        },
+        {
+          "status": "pending",
+          "descriptions": [
+            "No tasks have started"
+          ],
+          "DeploymentStatus": [
+            "absent"
+          ],
+          "task": [
+            {
+              "State": "pending",
+              "Failed": false,
+              "StartedAt": "set",
+              "FinishedAt": "zero",
+              "LastRestart": "set",
+              "Paused": ""
+            },
+            {
+              "State": "pending",
+              "Failed": false,
+              "StartedAt": "zero",
+              "FinishedAt": "zero",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        },
+        {
+          "status": "running",
+          "descriptions": [
+            "Tasks are running"
+          ],
+          "DeploymentStatus": [
+            "absent"
+          ],
+          "task": [
+            {
+              "State": "running",
+              "Failed": false,
+              "StartedAt": "set",
+              "FinishedAt": "zero",
+              "LastRestart": "set",
+              "Paused": ""
+            },
+            {
+              "State": "running",
+              "Failed": false,
+              "StartedAt": "set",
+              "FinishedAt": "zero",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        },
+        {
+          "status": "running",
+          "descriptions": [
+            "Tasks are running"
+          ],
+          "DeploymentStatus": [
+            {
+              "Canary": false,
+              "Healthy": true,
+              "ModifyIndex": 0,
+              "Timestamp": "set"
+            }
+          ],
+          "task": [
+            {
+              "State": "running",
+              "Failed": false,
+              "StartedAt": "set",
+              "FinishedAt": "zero",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        }
+      ],
+      "most_events_of_a_task": 10,
+      "task_event_fields": [
+        [
+          "Details",
+          "DiskLimit",
+          "DisplayMessage",
+          "DownloadError",
+          "DriverError",
+          "DriverMessage",
+          "ExitCode",
+          "FailedSibling",
+          "FailsTask",
+          "GenericSource",
+          "KillError",
+          "KillReason",
+          "KillTimeout",
+          "Message",
+          "RestartReason",
+          "SetupError",
+          "Signal",
+          "StartDelay",
+          "TaskSignal",
+          "TaskSignalReason",
+          "Time",
+          "Type",
+          "ValidationError",
+          "VaultError"
+        ]
+      ],
+      "task_event_filled": {
+        "Alloc Unhealthy": [
+          {
+            "Details": [
+              "message"
+            ],
+            "DisplayMessage": "Unhealthy because of failed task",
+            "Message": "Unhealthy because of failed task"
+          }
+        ],
+        "Driver Failure": [
+          {
+            "Details": [
+              "driver_error"
+            ],
+            "DisplayMessage": "failed to launch command with executor: rpc error: code = Unknown desc = binary \"/no/such/command\" could not be found",
+            "DriverError": "failed to launch command with executor: rpc error: code = Unknown desc = binary \"/no/such/command\" could not be found"
+          }
+        ],
+        "Killed": [
+          {
+            "DisplayMessage": "Task successfully killed"
+          }
+        ],
+        "Killing": [
+          {
+            "Details": [
+              "kill_timeout"
+            ],
+            "DisplayMessage": "Sent interrupt. Waiting 5s before force killing",
+            "KillTimeout": 5000000000
+          }
+        ],
+        "Not Restarting": [
+          {
+            "Details": [
+              "fails_task",
+              "restart_reason"
+            ],
+            "DisplayMessage": "Exceeded allowed attempts 1 in interval 10s and mode is \"fail\"",
+            "FailsTask": true,
+            "RestartReason": "Exceeded allowed attempts 1 in interval 10s and mode is \"fail\""
+          },
+          {
+            "Details": [
+              "fails_task",
+              "restart_reason"
+            ],
+            "DisplayMessage": "Policy allows no restarts",
+            "FailsTask": true,
+            "RestartReason": "Policy allows no restarts"
+          }
+        ],
+        "Received": [
+          {
+            "DisplayMessage": "Task received by client"
+          }
+        ],
+        "Reconnected": [
+          {
+            "DisplayMessage": "Client reconnected"
+          }
+        ],
+        "Restarting": [
+          {
+            "Details": [
+              "restart_reason",
+              "start_delay"
+            ],
+            "DisplayMessage": "Exceeded allowed attempts, applying a delay - Task restarting in <what is left of the interval>",
+            "RestartReason": "Exceeded allowed attempts, applying a delay",
+            "StartDelay": "<nanoseconds>"
+          },
+          {
+            "Details": [
+              "restart_reason",
+              "start_delay"
+            ],
+            "DisplayMessage": "Task restarting in <1 s and up to a quarter more>",
+            "RestartReason": "Restart within policy",
+            "StartDelay": "<nanoseconds>"
+          }
+        ],
+        "Started": [
+          {
+            "DisplayMessage": "Task started by client"
+          }
+        ],
+        "Task Setup": [
+          {
+            "Details": [
+              "message"
+            ],
+            "DisplayMessage": "Building Task Directory",
+            "Message": "Building Task Directory"
+          }
+        ],
+        "Terminated": [
+          {
+            "Details": [
+              "exit_code",
+              "oom_killed",
+              "signal"
+            ],
+            "DisplayMessage": "Exit Code: 1",
+            "ExitCode": 1
+          },
+          {
+            "Details": [
+              "exit_code",
+              "oom_killed",
+              "signal"
+            ],
+            "DisplayMessage": "Exit Code: 130, Signal: 2",
+            "ExitCode": 130,
+            "Signal": 2
+          }
+        ]
+      },
+      "answer": [
+        [
+          "Index"
+        ]
+      ]
+    }
+  },
+  "differs_the_second_time": {
+    "cannot-fetch.jobs.failing.allocations.first.client_sent": {
+      "only_first": [],
+      "only_second": [
+        "pending (No tasks have started), no health, task pending, restarts 0, last event Task Setup"
+      ]
+    },
+    "cannot-fetch.jobs.failing.allocations.first.server_had": {
+      "only_first": [],
+      "only_second": [
+        {
+          "desired": "run",
+          "client": "pending (No tasks have started)"
+        }
+      ]
+    },
+    "cannot-fetch.while_the_server_hangs.other_calls": {
+      "only_first": [
+        "Node.GetClientAllocs",
+        "Status.Ping"
+      ],
+      "only_second": []
+    },
+    "fails.jobs.again-service.allocations.replacement.client_sent": {
+      "only_first": [],
+      "only_second": [
+        "failed (Failed tasks), unhealthy, task dead and failed, restarts 0, last event Not Restarting"
+      ]
+    },
+    "fails.jobs.reverted-late.allocations.replacement.client_sent": {
+      "only_first": [],
+      "only_second": [
+        "pending (No tasks have started), no health, task pending, restarts 0, last event Received"
+      ]
+    },
+    "fails.jobs.reverted-late.allocations.replacement.server_had": {
+      "only_first": [],
+      "only_second": [
+        {
+          "desired": "run",
+          "client": "pending (No tasks have started)",
+          "previous": "first"
+        }
+      ]
+    },
+    "fails.jobs.reverted.allocations.first.client_sent": {
+      "only_first": [
+        "pending (No tasks have started), no health, task pending, restarts 0, last event Task Setup"
+      ],
+      "only_second": []
+    },
+    "fails.jobs.reverted.allocations.first.server_had": {
+      "only_first": [
+        {
+          "desired": "run",
+          "client": "pending (No tasks have started)"
+        }
+      ],
+      "only_second": []
+    },
+    "fails.jobs.reverted.allocations.replacement.client_sent": {
+      "only_first": [
+        "pending (No tasks have started), no health, task pending, restarts 0, last event Task Setup"
+      ],
+      "only_second": []
+    },
+    "fails.jobs.reverted.allocations.replacement.server_had": {
+      "only_first": [
+        {
+          "desired": "run",
+          "client": "pending (No tasks have started)",
+          "previous": "first"
+        }
+      ],
+      "only_second": []
+    },
+    "fails.jobs.stopped.allocations.first.client_sent": {
+      "only_first": [
+        "pending (No tasks have started), no health, task pending, restarts 0, last event Task Setup"
+      ],
+      "only_second": []
+    },
+    "fails.jobs.stopped.allocations.first.server_had": {
+      "only_first": [
+        {
+          "desired": "run",
+          "client": "pending (No tasks have started)"
+        }
+      ],
+      "only_second": []
+    },
+    "fails.jobs.waits.allocations.first.client_sent": {
+      "only_first": [
+        "running (Tasks are running), no health, task running, restarts 0, last event Terminated"
+      ],
+      "only_second": []
+    },
+    "lost.client_1.down.went": {
+      "only_first": [
+        "down by NodeRegistration, last event Node heartbeat missed"
+      ],
+      "only_second": [
+        "down by NodeRegistration, last event Node reregistered by heartbeat"
+      ]
+    },
+    "lost.jobs.back-alone.evaluations": {
+      "only_first": [
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1
+          }
+        }
+      ],
+      "only_second": [
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "failed (maximum attempts reached (5))",
+          "blocked": "max-plan-attempts",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "max-plan-attempts",
+          "made_with": "EvaluationUpdated",
+          "previous": "reconnect",
+          "first": "blocked (created due to placement conflicts)",
+          "last": "canceled (canceled after more recent eval was processed)"
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        }
+      ]
+    },
+    "lost.jobs.back-best.allocations.first.client_sent": {
+      "only_first": [
+        "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+      ],
+      "only_second": [
+        "running (Tasks are running), healthy, task running, restarts 0, last event Reconnected"
+      ]
+    },
+    "lost.jobs.back-best.allocations.first.server_had": {
+      "only_first": [
+        {
+          "desired": "stop (alloc not needed due to job update)",
+          "client": "unknown (alloc is unknown since its node is disconnected)",
+          "health": "healthy",
+          "next": "replacement",
+          "follow_up": "alloc-reschedule"
+        },
+        {
+          "desired": "stop (alloc not needed due to job update)",
+          "client": "complete (All tasks have completed)",
+          "health": "healthy",
+          "next": "replacement",
+          "follow_up": "alloc-reschedule"
+        }
+      ],
+      "only_second": [
+        {
+          "desired": "run",
+          "client": "running (Tasks are running)",
+          "health": "healthy",
+          "next": "replacement",
+          "states": [
+            "unknown"
+          ]
+        },
+        {
+          "desired": "run",
+          "client": "running (Tasks are running)",
+          "health": "healthy",
+          "next": "replacement",
+          "states": [
+            "unknown",
+            "running"
+          ]
+        }
+      ]
+    },
+    "lost.jobs.back-best.allocations.first.task_events": {
+      "only_first": [
+        "Killing: Sent interrupt. Waiting 5s before force killing",
+        "Terminated: Exit Code: 130, Signal: 2",
+        "Killed: Task successfully killed"
+      ],
+      "only_second": []
+    },
+    "lost.jobs.back-best.allocations.replacement.client_sent": {
+      "only_first": [],
+      "only_second": [
+        "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+      ]
+    },
+    "lost.jobs.back-best.allocations.replacement.server_had": {
+      "only_first": [],
+      "only_second": [
+        {
+          "desired": "stop (alloc not needed due to disconnected client reconnect)",
+          "client": "running (Tasks are running)",
+          "health": "healthy",
+          "previous": "first",
+          "reschedules": {
+            "last": "ok",
+            "of": [
+              "first on client-1, delay 5 s"
+            ]
+          }
+        },
+        {
+          "desired": "stop (alloc not needed due to disconnected client reconnect)",
+          "client": "complete (All tasks have completed)",
+          "health": "healthy",
+          "previous": "first",
+          "reschedules": {
+            "last": "ok",
+            "of": [
+              "first on client-1, delay 5 s"
+            ]
+          }
+        }
+      ]
+    },
+    "lost.jobs.back-best.allocations.replacement.task_events": {
+      "only_first": [],
+      "only_second": [
+        "Killing: Sent interrupt. Waiting 5s before force killing",
+        "Terminated: Exit Code: 130, Signal: 2",
+        "Killed: Task successfully killed"
+      ]
+    },
+    "lost.jobs.back-best.evaluations": {
+      "only_first": [
+        {
+          "name": "alloc-reschedule",
+          "made_with": "EvaluationUpdated",
+          "previous": "node-update",
+          "first": "pending (created for delayed rescheduling)",
+          "waits": "5 s after it was made",
+          "last": "complete",
+          "did": {
+            "Place": 1
+          }
+        },
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1
+          }
+        }
+      ],
+      "only_second": [
+        {
+          "name": "alloc-reschedule",
+          "made_with": "EvaluationUpdated",
+          "previous": "node-update",
+          "first": "pending (created for delayed rescheduling)",
+          "waits": "5 s after it was made",
+          "last": "canceled (allocs reconnected)",
+          "did": {
+            "Place": 1
+          }
+        },
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "failed (maximum attempts reached (5))",
+          "blocked": "max-plan-attempts",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "max-plan-attempts",
+          "made_with": "EvaluationUpdated",
+          "previous": "reconnect",
+          "first": "blocked (created due to placement conflicts)",
+          "last": "canceled (canceled after more recent eval was processed)"
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        }
+      ]
+    },
+    "lost.jobs.back-early.evaluations": {
+      "only_first": [
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "failed (maximum attempts reached (5))",
+          "blocked": "max-plan-attempts",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "max-plan-attempts",
+          "made_with": "EvaluationUpdated",
+          "previous": "reconnect",
+          "first": "blocked (created due to placement conflicts)",
+          "last": "canceled (canceled after more recent eval was processed)"
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        }
+      ],
+      "only_second": [
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1
+          }
+        }
+      ]
+    },
+    "lost.jobs.back-healthy.allocations.first.server_had": {
+      "only_first": [
+        {
+          "desired": "run",
+          "client": "unknown (alloc is unknown since its node is disconnected)",
+          "health": "healthy",
+          "follow_up": "max-disconnect-timeout 2",
+          "states": [
+            "unknown"
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "desired": "run",
+          "client": "unknown (alloc is unknown since its node is disconnected)",
+          "health": "healthy",
+          "follow_up": "max-disconnect-timeout",
+          "states": [
+            "unknown"
+          ]
+        }
+      ]
+    },
+    "lost.jobs.back-healthy.allocations.slow first.server_had": {
+      "only_first": [
+        {
+          "desired": "run",
+          "client": "unknown (alloc is unknown since its node is disconnected)",
+          "follow_up": "max-disconnect-timeout",
+          "states": [
+            "unknown"
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "desired": "run",
+          "client": "unknown (alloc is unknown since its node is disconnected)",
+          "follow_up": "max-disconnect-timeout 2",
+          "states": [
+            "unknown"
+          ]
+        }
+      ]
+    },
+    "lost.jobs.back-longest.evaluations": {
+      "only_first": [
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1
+          }
+        }
+      ],
+      "only_second": [
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "failed (maximum attempts reached (5))",
+          "blocked": "max-plan-attempts",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "max-plan-attempts",
+          "made_with": "EvaluationUpdated",
+          "previous": "reconnect",
+          "first": "blocked (created due to placement conflicts)",
+          "last": "canceled (canceled after more recent eval was processed)"
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        }
+      ]
+    },
+    "lost.jobs.back-original.evaluations": {
+      "only_first": [
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "failed (maximum attempts reached (5))",
+          "blocked": "max-plan-attempts",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "max-plan-attempts",
+          "made_with": "EvaluationUpdated",
+          "previous": "reconnect",
+          "first": "blocked (created due to placement conflicts)",
+          "last": "canceled (canceled after more recent eval was processed)"
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        }
+      ],
+      "only_second": [
+        {
+          "name": "reconnect",
+          "made_with": "AllocationUpdated",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1
+          }
+        }
+      ]
+    },
+    "lost.jobs.cut-original.allocations.replacement.client_sent": {
+      "only_first": [
+        "complete (All tasks have completed), unhealthy, task dead, restarts 0, last event Killed"
+      ],
+      "only_second": [
+        "running (Tasks are running), healthy, task running, restarts 0, last event Started",
+        "complete (All tasks have completed), healthy, task dead, restarts 0, last event Killed"
+      ]
+    },
+    "lost.jobs.cut-original.allocations.replacement.server_had": {
+      "only_first": [
+        {
+          "desired": "stop (alloc not needed due to disconnected client reconnect)",
+          "client": "running (Tasks are running)",
+          "previous": "first",
+          "reschedules": {
+            "last": "ok",
+            "of": [
+              "first on client-1, delay 5 s"
+            ]
+          }
+        },
+        {
+          "desired": "stop (alloc not needed due to disconnected client reconnect)",
+          "client": "complete (All tasks have completed)",
+          "health": "unhealthy",
+          "previous": "first",
+          "reschedules": {
+            "last": "ok",
+            "of": [
+              "first on client-1, delay 5 s"
+            ]
+          }
+        }
+      ],
+      "only_second": [
+        {
+          "desired": "run",
+          "client": "running (Tasks are running)",
+          "health": "healthy",
+          "previous": "first",
+          "reschedules": {
+            "last": "ok",
+            "of": [
+              "first on client-1, delay 5 s"
+            ]
+          }
+        },
+        {
+          "desired": "stop (alloc not needed due to disconnected client reconnect)",
+          "client": "running (Tasks are running)",
+          "health": "healthy",
+          "previous": "first",
+          "reschedules": {
+            "last": "ok",
+            "of": [
+              "first on client-1, delay 5 s"
+            ]
+          }
+        },
+        {
+          "desired": "stop (alloc not needed due to disconnected client reconnect)",
+          "client": "complete (All tasks have completed)",
+          "health": "healthy",
+          "previous": "first",
+          "reschedules": {
+            "last": "ok",
+            "of": [
+              "first on client-1, delay 5 s"
+            ]
+          }
+        }
+      ]
+    },
+    "lost.jobs.cut-original.evaluations": {
+      "only_first": [
+        {
+          "name": "max-plan-attempts",
+          "made_with": "EvaluationUpdated",
+          "previous": "reconnect",
+          "first": "blocked (created due to placement conflicts)",
+          "last": "canceled (canceled after more recent eval was processed)"
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        }
+      ],
+      "only_second": [
+        {
+          "name": "max-plan-attempts",
+          "made_with": "EvaluationUpdated",
+          "previous": "reconnect",
+          "first": "blocked (created due to placement conflicts)",
+          "last": "complete",
+          "did": {
+            "Ignore": 1,
+            "Reconnect": 1
+          }
+        },
+        {
+          "name": "node-update 3",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "did": {
+            "Ignore": 1
+          }
+        }
+      ]
+    },
+    "lost.jobs.down-plain.allocations.first.client_sent": {
+      "only_first": [],
+      "only_second": []
+    },
+    "lost.jobs.down-plain.allocations.replacement.client_sent": {
+      "only_first": [],
+      "only_second": [
+        "running (Tasks are running), healthy, task running, restarts 0, last event Started"
+      ]
+    },
+    "lost.jobs.down-plain.allocations.replacement.server_had": {
+      "only_first": [],
+      "only_second": [
+        {
+          "desired": "run",
+          "client": "running (Tasks are running)",
+          "health": "healthy",
+          "previous": "first"
+        }
+      ]
+    },
+    "updates.kinds": {
+      "only_first": [
+        {
+          "status": "failed",
+          "descriptions": [
+            "Failed tasks"
+          ],
+          "DeploymentStatus": [
+            {
+              "Canary": false,
+              "Healthy": false,
+              "ModifyIndex": 0,
+              "Timestamp": "set"
+            }
+          ],
+          "task": [
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "set",
+              "Paused": ""
+            },
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            },
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "zero",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "status": "failed",
+          "descriptions": [
+            "Failed tasks"
+          ],
+          "DeploymentStatus": [
+            {
+              "Canary": false,
+              "Healthy": false,
+              "ModifyIndex": 0,
+              "Timestamp": "set"
+            },
+            {
+              "Canary": false,
+              "Healthy": false,
+              "ModifyIndex": 0,
+              "Timestamp": "zero"
+            }
+          ],
+          "task": [
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "set",
+              "Paused": ""
+            },
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            },
+            {
+              "State": "dead",
+              "Failed": true,
+              "StartedAt": "zero",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

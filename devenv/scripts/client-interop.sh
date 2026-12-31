@@ -29,7 +29,6 @@ RAW=''
 # shellcheck source=spikes/codec-msgpack/capture/isolated.sh
 . "$ROOT/spikes/codec-msgpack/capture/isolated.sh"
 
-mark() { echo "$(date +%s) $*" | tee -a "$RAW/marks.txt"; }
 # watch_node <seconds>: a line `<time> <id> <status> <eligibility>` every 5 s.
 watch_node() {
   local end=$(($(date +%s) + $1))

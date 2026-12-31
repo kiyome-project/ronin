@@ -1,0 +1,138 @@
+# The facts of one run of alloc-interop.sh, from its raw output:
+#   jq -n --arg run lost --slurpfile events events.jsonl --slurpfile calls conns/calls.jsonl \
+#     --slurpfile calls2 conns-2/calls.jsonl --rawfile marks marks.txt -f alloc-interop.jq
+# or with `--arg run updates`, no events and the calls of all runs, what the
+# clients fill in their updates.
+# Nodes, allocations and evaluations have names in place of their IDs, tokens
+# their kind, and times a class.
+def uuids: gsub("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"; "<uuid>");
+def filled: with_entries(select(.value | IN(null, "", 0, false, {}, []) | not));
+def seconds: . / 1e9 | round | "\(.) s";
+# The values one after another, each once until it changes.
+def changes: reduce .[] as $x ([]; if .[-1] == $x then . else . + [$x] end);
+def whole: sub("\\.[0-9]+"; "") | fromdate;
+def fraction: (capture("(?<f>\\.[0-9]+)Z$").f // "0") | tonumber;
+def go_time: if . == null then "nil" elif test("^\u0001\u0000+") and (explode | .[1:13] | all(. == 0)) then "zero" else "set" end;
+def lines: split("\n") | map(select(. != ""));
+
+($marks | lines | map(split(" ") | {at: ((.[0] | tonumber) * 1000), what: (.[1:] | join(" "))})) as $marks
+| [$events[] | .Index as $index | .Events[]? | {index: $index, by: .Type, topic: .Topic, is: .Payload[.Topic]}] as $events
+| ($events | map(select(.topic == "Node")) | map({key: .is.ID, value: .is.Name}) | from_entries) as $nodes
+| def of($topic): $events | map(select(.topic == $topic));
+# In the run `lost` what follows a job's stop is no part of it.
+(of("Evaluation") | map(select($run == "lost" and .is.TriggeredBy == "job-deregister"))
+  | map({key: .is.JobID, value: {index: .is.CreateIndex, ms: (.is.CreateTime / 1e6)}}) | from_entries) as $stops
+| def job($topic; $job): of($topic) | map(select(.is.JobID == $job and .index < ($stops[$job].index // infinite)));
+([$calls[], $calls2[]] | map(select(.dir == "c2s" and .header.ServiceMethod == "Node.UpdateAlloc"))
+  | map(.ms as $ms | .body.Alloc[] | {ms: $ms, is: .})) as $updates
+| def text: uuids | sub("restarting in (?<s>[0-9.]+)s$";
+    "restarting in <\(if (.s | tonumber) >= 1 and (.s | tonumber) <= 1.25 then "1 s and up to a quarter more" else "what is left of the interval" end)>");
+def health: if . == null then "no health" elif .Healthy then "healthy" elif .Healthy == false then "unhealthy" else "health open" end;
+def one_job($job):
+  # By name, in the order in which they were made.
+  (job("Allocation"; $job) | map(.is) | unique_by(.ID) | sort_by(.CreateIndex) | map(.ID)) as $allocs
+  | (job("Evaluation"; $job) | map(.is) | unique_by(.ID) | sort_by(.CreateIndex, .TriggeredBy, .CreateTime)) as $evals
+  # Those of a group other than `g` with its name before.
+  | (job("Allocation"; $job) | map(.is) | unique_by(.ID) | group_by(.TaskGroup) | map(sort_by(.CreateIndex) | to_entries | map({key: .value.ID, value: (
+      (if .value.TaskGroup == "g" then "" else "\(.value.TaskGroup) " end)
+      + (if .key == 0 then "first" elif .key == 1 then "replacement" else "replacement \(.key)" end))})) | add // [] | from_entries) as $alloc
+  | (reduce $evals[] as $e ({n: {}, names: {}}; .n[$e.TriggeredBy] += 1
+      | .names[$e.ID] = $e.TriggeredBy + (if .n[$e.TriggeredBy] > 1 then " \(.n[$e.TriggeredBy])" else "" end)) | .names) as $eval
+  | (job("Allocation"; $job) | map(.is.TaskStates[]?.FinishedAt // empty) | unique) as $ends
+  | {allocations: ($allocs | map(. as $id | {key: $alloc[$id], value: (
+      ($updates | map(select(.is.ID == $id and .ms < ($stops[$job].ms // infinite)))) as $sent
+      | {node: $nodes[job("Allocation"; $job)[] | select(.is.ID == $id) | .is.NodeID],
+        task_events: ($sent | map(.is.TaskStates[]?.Events[]?) | unique_by(.Time, .Type) | map("\(.Type): \(.DisplayMessage | text)")),
+        client_sent: ($sent | map(.is | (.TaskStates // {} | to_entries[0].value) as $t
+          | "\(.ClientStatus) (\(.ClientDescription)), \(.DeploymentStatus | health), task \($t.State)\(if $t.Failed then " and failed" else "" end), restarts \($t.Restarts), last event \($t.Events[-1].Type)")),
+        server_had: (job("Allocation"; $job) | map(select(.is.ID == $id) | .is | {
+            desired: "\(.DesiredStatus)\(if .DesiredDescription then " (\(.DesiredDescription))" else "" end)",
+            client: "\(.ClientStatus)\(if .ClientDescription then " (\(.ClientDescription))" else "" end)",
+            health: (if .DeploymentStatus then (.DeploymentStatus | health) else null end),
+            previous: $alloc[.PreviousAllocation // ""], next: $alloc[.NextAllocation // ""],
+            follow_up: $eval[.FollowupEvalID // ""],
+            transition: (.DesiredTransition // {} | filled | keys),
+            states: (.AllocStates // [] | map(.Value)),
+            reschedules: (.RescheduleTracker | if . then {last: .LastReschedule,
+              of: (.Events | map("\($alloc[.PrevAllocID]) on \($nodes[.PrevNodeID]), delay \(.Delay | seconds)"))} else null end)
+          } | filled) | changes)})}) | from_entries),
+    evaluations: ($evals | map(.ID as $id | (job("Evaluation"; $job) | map(select(.is.ID == $id))) as $seen | $seen[-1].is as $last | {
+        name: $eval[$id], made_with: $seen[0].by, node: $nodes[.NodeID // ""], previous: $eval[.PreviousEval // ""],
+        first: "\($seen[0].is.Status)\(if $seen[0].is.StatusDescription then " (\($seen[0].is.StatusDescription))" else "" end)",
+        waits: (if .WaitUntil then .WaitUntil as $until | .CreateTime as $made
+          | first(($ends[] | select(fraction == ($until | fraction)) | "\(($until | whole) - whole) s after the end of a task"),
+            "\(($until | whole) + ($until | fraction) - $made / 1e9 | round) s after it was made") else null end),
+        last: "\($last.Status)\(if $last.StatusDescription then " (\($last.StatusDescription))" else "" end)",
+        next: $eval[$last.NextEval // ""], blocked: $eval[$last.BlockedEval // ""],
+        did: ($last.PlanAnnotations.DesiredTGUpdates // {} | map_values(filled) | filled | if keys - ["g"] == [] then .g // {} else . end)} | filled)),
+    deployments: (job("Deployment"; $job) | group_by(.is.JobVersion) | map({version: .[0].is.JobVersion,
+      went: (map("\(.is.Status) (\(.is.StatusDescription))") | changes)}))};
+# What each write made of a node.
+def went: map("\(.is.Status) by \(.by), last event \(.is.Events[-1].Message)") | changes;
+# Seconds between times in milliseconds, as a class.
+def gaps: . as $at | [range(1; length) | ($at[.] - $at[. - 1]) / 1000] | {smallest: min, largest: max}
+  | map_values(if . < 1 then "under 1 s" elif . < 10 then "1 to 10 s" elif . <= 21 then "10 to 21 s"
+    elif . >= 35 and . <= 45 then "about 40 s" else "\(round) s" end);
+def calls_between($from; $to): $calls | map(select(.ms >= ($marks[] | select(.what == $from) | .at) and .ms < ($marks[] | select(.what == $to) | .at)));
+if $run == "updates" then {updates:
+  # What a client fills in a `Node.UpdateAlloc`; a field that is not named is not there.
+  ([$calls[], $calls2[]] | map(select(.dir == "c2s" and .header.ServiceMethod == "Node.UpdateAlloc") | .body) | {
+    request: (map(del(.Alloc) | .AuthToken |= (if test("^eyJ") then "<identity of the node>" else "<other>" end)) | unique),
+    allocation_fields: (map(.Alloc[] | keys) | {always: (map(tojson) | unique | map(fromjson) | . as $all | $all[0] | map(select(. as $k | all($all[]; index([$k]))))),
+      all: (add | unique)}),
+    NetworkStatus: (map(.Alloc[].NetworkStatus) | unique),
+    kinds: (map(.Alloc[]) | group_by([.ClientStatus, .DeploymentStatus != null]) | map({
+      status: .[0].ClientStatus, descriptions: (map(.ClientDescription) | unique),
+      DeploymentStatus: (map(.DeploymentStatus | if . then (.Timestamp |= go_time) else "absent" end) | unique),
+      task: (map(.TaskStates[] | {State, Failed, StartedAt: (.StartedAt | go_time), FinishedAt: (.FinishedAt | go_time),
+        LastRestart: (.LastRestart | go_time), Paused}) | unique)})),
+    most_events_of_a_task: (map(.Alloc[].TaskStates[].Events | length) | max),
+    task_event_fields: (map(.Alloc[].TaskStates[].Events[] | keys) | unique),
+    task_event_filled: (map(.Alloc[].TaskStates[].Events[]) | group_by(.Type)
+      | map({key: .[0].Type, value: (map(filled | del(.Type, .Time) | (.Details // empty) |= keys | (.. | strings) |= text
+        | if .StartDelay then .StartDelay = "<nanoseconds>" else . end) | unique)}) | from_entries),
+    answer: ([$calls[], $calls2[]] | map(select(.dir == "s2c" and .header.ServiceMethod == "Node.UpdateAlloc" and .header.Error == "") | .body | keys) | unique)
+  })
+} else {($run): ({
+  jobs: (of("Job") | map(.is.ID) | unique | map({key: ., value: one_job(.)}) | from_entries)
+}
++ if $run == "lost" then {
+  client_1: ([$marks[] | select(.what | endswith(" gone")) | .what | split(" ")[0]] | map(. as $scenario
+    | ($marks[] | select(.what == "\($scenario) gone") | .at) as $from | ($marks[] | select(.what == "\($scenario) stop") | .at) as $to
+    # `StatusUpdatedAt` has whole seconds, as the marks.
+    | (of("Node") | map(select(.is.Name == "client-1" and .by != "AllocationUpdated")
+      | select((.is.StatusUpdatedAt // 0) * 1000 >= $from and (.is.StatusUpdatedAt // 0) * 1000 <= $to))) as $seen
+    | {key: $scenario, value: {
+        went: ($seen | went),
+        missed_while_disconnected: ($seen | map(select(.is.Status == "disconnected") | .index) | unique | length
+          | if . > 1 then "more than once" elif . == 1 then "once" else "never" end)}}) | from_entries)
+} else {} end
++ if $run == "cannot-fetch" then {
+  while_the_server_hangs: (calls_between("hang"; "answers") | map(select(.dir == "c2s"))
+    | (map(select(.header.ServiceMethod == "Alloc.GetAllocs"))) as $asked
+    | {gaps: ($asked | map(.ms) | gaps),
+      each_on_another_connection: ($asked | map(.conn) | length == (unique | length)),
+      same_question: ($asked | map(.body | [(.AllocIDs | length), .MinQueryIndex]) | unique | length == 1),
+      other_calls: (map(.header.ServiceMethod) | unique - ["Alloc.GetAllocs"])}),
+  while_the_fetch_fails: (calls_between("fail"; "fetch") | map(select(.dir == "c2s")) as $asked
+    | ($asked | map(select(.header.ServiceMethod == "Node.UpdateStatus") | .ms)) as $beats
+    # Questions less than a second apart are one round.
+    | (reduce ($asked[] | select(.header.ServiceMethod == "Alloc.GetAllocs") | .ms) as $ms ([];
+        if length > 0 and $ms - .[-1][-1] < 1000 then .[-1] += [$ms] else . + [[$ms]] end)) as $rounds
+    | {errors: ($calls | map(select(.failed == true) | .header.ServiceMethod) | unique),
+      most_questions_of_a_round: ($rounds | map(length) | max),
+      # The first ones come with the start of the proxy and the news of another allocation.
+      gaps_between_rounds: ($rounds[2:] | map(.[0]) | gaps),
+      heartbeat_with_each: ($rounds[2:] | all(.[0] as $ms | any($beats[]; . <= $ms and . > $ms - 1000))),
+      same_min_query_index: ($asked | map(select(.header.ServiceMethod == "Node.GetClientAllocs") | .body.MinQueryIndex) | unique | length == 1)}),
+  client_1: {went: (of("Node") | map(select(.by != "AllocationUpdated")) | went)}
+} else {} end
++ if $run == "migrates" then {
+  starts_that_the_data_has_seen: ($marks[] | select(.what | startswith("starts ")) | .what | split(" ")[1] | tonumber),
+  # Which answers of `Node.GetClientAllocs` name a token, and under which key.
+  migrate_tokens: (([$calls[] | .client = "client-1"] + [$calls2[] | .client = "client-2"])
+    | map(select(.dir == "s2c" and .header.ServiceMethod == "Node.GetClientAllocs")
+      | {client, tokens: (.body.MigrateTokens | if . then to_entries | map({
+          of: (.key as $id | first(of("Allocation")[] | select(.is.ID == $id) | .is | "\(if .PreviousAllocation then "replacement" else "first" end) on \($nodes[.NodeID])")),
+          kind: "\(.value | length) characters\(if .value | test("^[A-Za-z0-9_-]+=*$") then " of URL-safe base64" else "" end)"}) else . end)}) | unique)
+} else {} end)} end
