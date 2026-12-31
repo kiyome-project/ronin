@@ -12,8 +12,8 @@ use ronin::agent::{Agent, Ports};
 use ronin_cli::AgentArgs;
 use ronin_rpc::{RAFT_BYTE, SESSION_BYTE, STREAM_BYTE, decode, encode, pool_config};
 use ronin_structs::{
-    NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
-    NodeUpdateResponse, NodeUpdateStatusRequest,
+    AllocsGetRequest, AllocsGetResponse, NodeClientAllocsResponse, NodeRegisterRequest,
+    NodeServerInfo, NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -401,20 +401,37 @@ async fn show_everything() {
     let told: Value = client.call(method, &read).await.unwrap();
     let alloc = told["Allocs"].as_object().unwrap().keys().next();
     let alloc = alloc.expect("an allocation").clone();
+    let mut fetch = AllocsGetRequest {
+        region: "global".into(),
+        alloc_i_ds: Some(vec![alloc.clone()]),
+        auth_token: SECRET.into(),
+        min_query_index: first.index,
+        ..AllocsGetRequest::default()
+    };
+    let whole = client.call("Alloc.GetAllocs", &fetch).await;
+    let whole: AllocsGetResponse = whole.unwrap();
+    let got = &whole.allocs.as_ref().unwrap()[0];
+    assert_eq!((&got.id, whole.index), (&alloc, got.modify_index));
+    assert_eq!(got.job.as_ref().unwrap().id, "j");
+    let shown = serde_json::to_string(got).unwrap();
+    assert!(!shown.contains("5ec2e700"), "{shown}");
     let evals = json_at(&agent, "/v1/evaluations").await;
     let eval = evals[0]["ID"].as_str().unwrap();
 
     // Refused, each quoted by no answer.
     let wrong = "5ec2e700-0000-4000-8000-00000000dead";
     read.secret_id = wrong.into();
+    fetch.auth_token = wrong.into();
     let mut beat = heartbeat(&id);
     beat.auth_token = wrong.into();
     let mut other = req.clone();
     other.node.as_mut().unwrap().secret_id = wrong.into();
-    let odd = json!({"NodeID": 5, "SecretID": SECRET, "Status": [SECRET], "Node": SECRET});
+    let odd = json!({"AllocIDs": SECRET, "NodeID": 5, "SecretID": SECRET, "Status": [SECRET], "Node": SECRET});
     for why in [
         client.call::<_, Value>(method, &read).await,
         client.call(method, &odd).await,
+        client.call("Alloc.GetAllocs", &fetch).await,
+        client.call("Alloc.GetAllocs", &odd).await,
         client.call("Node.UpdateStatus", &beat).await,
         client.call("Node.UpdateStatus", &odd).await,
         client.call("Node.Register", &other).await,

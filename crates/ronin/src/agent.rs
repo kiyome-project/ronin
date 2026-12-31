@@ -608,6 +608,7 @@ impl Agent {
         let _ = methods.nodes.set(NodeRpc {
             api: api.clone(),
             forwarder,
+            replies: Arc::clone(&methods.replies),
         });
         let _ = methods.http.set(Local::new(api.clone()));
         let (stop, stopped) = oneshot::channel::<()>();

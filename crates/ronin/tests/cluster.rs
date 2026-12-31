@@ -20,8 +20,8 @@ use ronin_gossip::raft_id;
 use ronin_rpc::{decode, encode, pool_config};
 use ronin_server::raft::TypeConfig;
 use ronin_structs::{
-    NodeClientAllocsResponse, NodeRegisterRequest, NodeSpecificRequest, NodeUpdateResponse,
-    NodeUpdateStatusRequest,
+    AllocsGetRequest, AllocsGetResponse, NodeClientAllocsResponse, NodeRegisterRequest,
+    NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -641,6 +641,22 @@ async fn every_server_tells_a_client_of_its_allocations() {
         assert_eq!(told.last_contact == 0, at == leader, "{at}: {told:?}");
         assert_eq!((&told.allocs, told.index), (&strict.allocs, strict.index));
         assert!(told.known_leader);
+        let fetch = AllocsGetRequest {
+            alloc_i_ds: Some(allocs.keys().cloned().collect()),
+            auth_token: SECRET.into(),
+            min_query_index: allocs[0] - 1,
+            allow_stale: true,
+            ..AllocsGetRequest::default()
+        };
+        let whole = call::<AllocsGetResponse>(&agents[at], "Alloc.GetAllocs", &fetch).await;
+        let whole = whole.unwrap();
+        assert_eq!(whole.last_contact == 0, at == leader, "{at}");
+        let whole = whole.allocs.unwrap();
+        assert_eq!(
+            (whole.len(), &whole[0].id),
+            (1, allocs.keys().next().unwrap())
+        );
+        assert_eq!(whole[0].job.as_ref().unwrap().id, "j");
     }
 
     let lost = agents.remove(leader);

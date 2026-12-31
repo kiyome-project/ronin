@@ -179,6 +179,13 @@ pub fn known<'a>(state: &'a State, id: &str, secret: &Secret) -> Result<&'a Node
     node.ok_or(NodeRefused(ERR_PERMISSION))
 }
 
+/// Whether a node in `state` has this `secret`, for a request that names no node.
+/// It takes the same time for few nodes and for many.
+#[must_use]
+pub fn is_secret(state: &State, secret: &Secret) -> bool {
+    !secret.is_empty() && state.nodes_by_secret(secret).next().is_some()
+}
+
 /// Refuses one more node where there are `count`.
 ///
 /// # Errors

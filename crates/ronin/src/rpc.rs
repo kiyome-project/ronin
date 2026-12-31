@@ -24,10 +24,10 @@ use ronin_http::snapshot::restore_error;
 use ronin_rpc::{
     ArchiveId, ArchivePart, ArchiveRequest, BootstrapRequest, ERR_TOO_LARGE, ElectRequest,
     GROUP_LEN, HttpRequest, HttpResponse, IndexRequest, MAX_VALUE, METHOD_ARCHIVE,
-    METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_GET_CLIENT_ALLOCS, METHOD_HTTP, METHOD_INDEX,
-    METHOD_NODE, METHOD_PING, METHOD_REGISTER, METHOD_RESTORE, METHOD_STAGE, METHOD_UPDATE_STATUS,
-    NodeRequest, RestoreRequest, StageRequest, decode, encode, forward_error, pool_config,
-    unknown_method,
+    METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS, METHOD_HTTP,
+    METHOD_INDEX, METHOD_NODE, METHOD_PING, METHOD_REGISTER, METHOD_RESTORE, METHOD_STAGE,
+    METHOD_UPDATE_STATUS, NodeRequest, RestoreRequest, StageRequest, decode, encode, forward_error,
+    pool_config, unknown_method,
 };
 use ronin_server::log::LogError;
 use ronin_server::raft::{RaftLog, StageError};
@@ -40,7 +40,7 @@ use crate::node_rpc::NodeRpc;
 /// No forwarded request is answered before the routes are built.
 const ERR_NOT_SERVING: &str = "the HTTP API is not serving yet";
 /// Unread answers left no room for this read's (provisional).
-const ERR_NO_ROOM: &str = "the leader is short of room for answers; repeat the read";
+pub(crate) const ERR_NO_ROOM: &str = "the leader is short of room for answers; repeat the read";
 
 /// A [`METHOD_NODE`] that is none: its text would quote a node's secret.
 const ERR_BAD_NODE_REQUEST: &str = "malformed Ronin.Node request";
@@ -73,8 +73,8 @@ const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 /// before anything else, so without a leader too; [`METHOD_HTTP`], answered by this
 /// server's routes once they are built, [`METHOD_ELECT`], which starts an
 /// election on this server's Raft `log`, [`METHOD_REGISTER`],
-/// [`METHOD_UPDATE_STATUS`] and [`METHOD_GET_CLIENT_ALLOCS`], which a client
-/// calls for its node, and [`METHOD_NODE`], with which a follower passes it on,
+/// [`METHOD_UPDATE_STATUS`], [`METHOD_GET_CLIENT_ALLOCS`] and
+/// [`METHOD_GET_ALLOCS`], which a client calls for its node, and [`METHOD_NODE`], with which a follower passes it on,
 /// [`METHOD_ARCHIVE`] and [`METHOD_STAGE`], with which servers hand each other
 /// the archives of restores, [`METHOD_RESTORE`] and [`METHOD_INDEX`], what a
 /// follower needs of its leader for a restore and a save (raft restore plan Q6,
@@ -129,6 +129,9 @@ impl Methods {
         if method == METHOD_GET_CLIENT_ALLOCS {
             return self.charged(nodes.client_allocs(body, held).await?, true);
         }
+        if method == METHOD_GET_ALLOCS {
+            return self.charged(nodes.get_allocs(body, held).await?, true);
+        }
         let cluster = Arc::clone(&nodes.api.cluster);
         let call = tokio::spawn(async move {
             let answer = nodes.call(&method, &body, held.is_some()).await;
@@ -181,9 +184,10 @@ impl Router for Methods {
                 };
                 self.charged(answer?, read)
             }
-            METHOD_REGISTER | METHOD_UPDATE_STATUS | METHOD_GET_CLIENT_ALLOCS => {
-                self.node(method, body, None).await
-            }
+            METHOD_REGISTER
+            | METHOD_UPDATE_STATUS
+            | METHOD_GET_CLIENT_ALLOCS
+            | METHOD_GET_ALLOCS => self.node(method, body, None).await,
             METHOD_NODE => {
                 let req: Result<NodeRequest, _> = decode(&body);
                 let req = req.map_err(|_| ERR_BAD_NODE_REQUEST)?;
@@ -477,7 +481,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::agent::{NODE, lone_log, test_log};
     use crate::cluster::tests::lone_cluster as raft_cluster;
-    use crate::node_rpc::tests as node_rpc;
+    use crate::node_rpc::tests::{self as node_rpc, nil, whole};
     use kiyome_core::{RandomIdGen, SystemClock};
     use kiyome_raft::openraft::raft::AppendEntriesRequest;
     use kiyome_raft::openraft::{BasicNode, Vote};
@@ -489,7 +493,9 @@ pub(crate) mod tests {
     use ronin_server::Leader;
     use ronin_server::log::Log;
     use ronin_server::raft::{RpcLimits, serve_rpc, serve_rpc_with};
-    use ronin_structs::{NodeClientAllocsResponse, NodeSpecificRequest};
+    use ronin_structs::{
+        Allocation, AllocsGetRequest, NodeClientAllocsResponse, NodeSpecificRequest,
+    };
     use std::pin::{Pin, pin};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
@@ -1520,6 +1526,7 @@ pub(crate) mod tests {
     fn node_methods(me: Option<&Arc<RaftLog>>, nodes: NodeRpc) -> Methods {
         Methods {
             log: me.cloned(),
+            replies: Arc::clone(&nodes.replies),
             nodes: Arc::new(OnceLock::from(nodes)),
             ..Methods::default()
         }
@@ -1903,9 +1910,9 @@ pub(crate) mod tests {
         let refused = Err("Permission denied".to_owned());
         assert_eq!(follower.read(7, false).await, refused, "it did not wait");
         follower.clock.advance(Duration::from_mins(6));
-        assert_eq!(strict.await, Ok((15, Vec::new())), "only the leader knows");
+        assert_eq!(strict.await, Ok((11, Vec::new())), "only the leader knows");
         follower.kept.purge(16);
-        assert_eq!(open.await, Ok((15, Vec::new())));
+        assert_eq!(open.await, Ok((11, Vec::new())));
         for stale in [false, true] {
             for seen in [0, 15] {
                 assert_eq!(follower.read(seen, stale).await, refused);
@@ -1982,6 +1989,133 @@ pub(crate) mod tests {
         for server in [follower, leader] {
             server.log.shutdown().await;
         }
+    }
+
+    impl Alone {
+        /// What a client is told that fetches `ids` and has seen `seen`.
+        async fn fetch(&self, ids: &[&str], seen: u64, allow_stale: bool) -> node_rpc::Fetched {
+            let req = AllocsGetRequest {
+                allow_stale,
+                ..node_rpc::fetch(ids, seen)
+            };
+            let body = Body::new(encode(&req).unwrap());
+            let answer = self
+                .methods
+                .call_charged(METHOD_GET_ALLOCS.into(), body, PEER);
+            let answer = tokio::time::timeout(WAIT, answer).await.unwrap();
+            let answer = answer.map_err(|e| e.text)?;
+            assert_eq!(answer.charged(), answer.len());
+            node_rpc::fetched_of(&answer)
+        }
+    }
+
+    // req: WIRE-001, WIRE-004 (a stale fetch is answered by the server asked, once
+    // it has caught up; another one waits there too, and has what the leader has)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_follower_answers_a_fetch() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        for server in [leader, follower] {
+            server.kept.has_alloc("a", 8);
+        }
+        leader.kept.has_alloc("a", 9);
+        assert_eq!(follower.fetch(&["a"], 0, true).await, whole(8, &["a"]));
+        assert_eq!(follower.fetch(&["a"], 0, false).await, whole(9, &["a"]));
+        // The client was told of the write by the leader.
+        let mut stale = pin!(follower.fetch(&["a"], 8, true));
+        let mut strict = pin!(follower.fetch(&["a"], 8, false));
+        assert!(waits(&mut stale).await);
+        assert!(waits(&mut strict).await);
+        leader.kept.has_alloc("a", 10);
+        follower.kept.has_alloc("a", 9);
+        assert_eq!(stale.await, whole(9, &["a"]));
+        assert_eq!(strict.await, whole(10, &["a"]), "the leader's");
+
+        // The leader has not applied what the follower goes by.
+        follower.kept.has_alloc("a", 11);
+        let behind = Err(ERR_NO_LEADER.to_owned());
+        assert_eq!(follower.fetch(&["a"], 10, false).await, behind);
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
+    // req: WIRE-001, WIRE-004, SEC-004 (a follower that lacks the node asks the
+    // leader whether its token is right, and waits until it has the allocation)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_follower_that_lacks_the_node_fetches_from_the_leader() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        follower.kept.purge(6);
+        leader.kept.has_alloc("a", 8);
+        assert_eq!(follower.fetch(&["a"], 0, true).await, whole(8, &["a"]));
+        assert_eq!(follower.fetch(&["nope"], 0, true).await, nil(8));
+        let mut open = pin!(follower.fetch(&["a"], 7, true));
+        let mut late = pin!(follower.fetch(&["a"], 7, true));
+        assert!(waits(&mut open).await);
+        follower.kept.register(7);
+        follower.kept.has_alloc("a", 8);
+        assert_eq!(open.await, whole(8, &["a"]));
+        // It never comes here: the leader's answer.
+        follower.kept.purge(9);
+        leader.kept.at(9, |_| {});
+        assert!(waits(&mut late).await);
+        follower.clock.advance(Duration::from_mins(6));
+        assert_eq!(late.await, whole(8, &["a"]));
+
+        leader.kept.purge(10);
+        for seen in [0, 7] {
+            for stale in [false, true] {
+                let refused = follower.fetch(&["a"], seen, stale).await;
+                assert_eq!(refused, Err("Permission denied".to_owned()));
+            }
+        }
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
+    // req: WIRE-001 (an answer larger than the budget is an error, one larger than
+    // a session reads is sent whole; the session serves on after both)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_large_fetch_does_not_end_its_session() {
+        let (mut nodes, kept, _) = node_rpc::reading();
+        nodes.replies = Arc::new(Semaphore::new(20 << 20));
+        for (id, index) in [("a", 8), ("b", 9)] {
+            kept.at(index, |txn| {
+                txn.upsert_alloc(Allocation {
+                    id: id.into(),
+                    node_id: node_rpc::request().node.unwrap().id,
+                    desired_description: "x".repeat(17 << 20),
+                    modify_index: index,
+                    ..Allocation::default()
+                });
+            });
+        }
+        let methods = node_methods(None, nodes);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            // One session, and no other.
+            let (mut io, peer) = listener.accept().await.unwrap();
+            assert_eq!(io.read_u8().await.unwrap(), SESSION_BYTE);
+            serve_session(Box::new(io), peer, methods, session_config()).await
+        });
+        let pool = Pool::new(
+            TokioNet,
+            PoolConfig {
+                max_value: 32 << 20,
+                ..pool_config(WAIT)
+            },
+        );
+        let ask = async |ids: &[&str]| {
+            let req = encode(&node_rpc::fetch(ids, 0)).unwrap();
+            let answer = pool.call(&addr, METHOD_GET_ALLOCS, &req).await;
+            node_rpc::fetched_of(&answer.map_err(|e| e.to_string())?)
+        };
+        assert_eq!(ask(&["a"]).await, whole(8, &["a"]));
+        assert_eq!(ask(&["a", "b"]).await, Err(ERR_NO_ROOM.to_owned()));
+        assert_eq!(ask(&["b"]).await, whole(9, &["b"]));
     }
 
     // req: WIRE-004 (a leader that comes back within `leader_wait` is waited for
