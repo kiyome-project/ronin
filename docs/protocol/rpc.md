@@ -150,7 +150,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - **What the server keeps.** The node becomes what the client sends, but for `DrainStrategy`, `Drain`, `LastDrain`, `SchedulingEligibility`, `Events`, `CreateIndex`, `ModifyIndex`, `LastMissedHeartbeatIndex`, `LastAllocUpdateIndex`, `StatusUpdatedAt`, `IdentitySigningKeyID` and `ComputedClass`: what a client sends there is not looked at. A new node is `eligible` and has the event `Node registered` (subsystem `Cluster`), as recorded; a later registration adds none, also when the node was `down`. The reference then added `Node re-registered` in one of two cases ("Allocations that go wrong"; to change in M3). The request's `NodeEvent`, nil in every recording, is not looked at.
 - **`ComputedClass`** is `v1:` and a SHA-256 over the datacenter, pool, class, attributes, metadata, drivers, devices and host volumes, without keys under `unique.`. The reference's own number is unknown; only servers compare it.
 - **A repeat.** A registration that changes nothing writes nothing: it renews the heartbeat, and its answer has 0 as `Index` and `NodeModifyIndex`, as that of a heartbeat without a change. The reference writes each one. ronin keeps this deviation ("What a server refuses", below). A node that is `down` or `disconnected` is always written.
-- **Who it is.** The first registration sets the node's `SecretID`. A later one with another is `node secret ID does not match`. The `AuthToken` is not looked at.
+- **Who it is.** The first registration sets the node's `SecretID`. A later one with another is `node secret ID does not match`. The `AuthToken` is not looked at. The reference looks at it: a purged node that registers with its old secret there is `Permission denied`, and is taken with an empty one ("A client without a signed node identity"; to change in M3).
 - **The pool.** A node that names none is in `default`. One whose pool does not exist needs `CreateNodePool`, else the error is `the node's pool does not exist, and the node may not create it`; so also when the pool goes while the registration is written. The name follows the rule for pools; `all` is refused.
 - **Refused**, with these errors, and nothing is written:
 
@@ -213,7 +213,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 | stays `ready` and registers with another `ComputedClass` | as when it becomes `ready` (provisional) |
 | is made eligible again by a drain with `MarkEligible` | each with an allocation on the node that has not ended, but no other `system` job (not as the reference, below) |
 | is made eligible again by the eligibility route | none (not as the reference, below) |
-| becomes or stays `initializing`, or changes nothing of the above | none |
+| becomes or stays `initializing`, or changes nothing of the above | none (not as the reference when a `disconnected` node becomes `initializing`: then each job with an allocation on the node that has not ended gets one, `scheduler.md`; to change in M3) |
 
 - A stopped job, and a periodic or parameterized one itself, gets none as a `system` or `sysbatch` job. A job that is gone gets none at all.
 - **At most two** evaluations of one job, node and this trigger are `pending` at a time; further ones are left out (provisional). One would not do: it may be running already, on a state from before the change. Of two one has not started, since a job's evaluations run one after another, and it will see the change. So a node that flaps does not pile them up. There is one gap: an evaluation that has reached its delivery limit gives up its turn before it is written as `failed`, so for that moment both can be running, and a change then waits for the job's next evaluation.
@@ -281,7 +281,7 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 | `wait-8-min`, `wait-20-min` | after 5 minutes and up to a sixteenth more, both | after 8 and 10 minutes and up to a sixteenth more | to change in M3 |
 | `wait-ahead-stale`, `wait-ahead`: `MinQueryIndex` 1 000 000 above the state, `MaxQueryTime` 5 s, with and without `AllowStale` | after 5 s and up to a sixteenth more, without an error: what the server has, with the `Index` of its allocations, that of `read-after-updates` | the same, but with the index of its latest write of any kind, that of `register-before-the-waits` | to change in M3 (`Index`) |
 
-`Alloc.GetAllocs` and `Node.UpdateAlloc`. ronin serves neither: its answer is `unknown method <name>` to each call, so every row is to change in M3. A request has no node of its own here, so a wrong secret is one that no node has.
+`Alloc.GetAllocs` and `Node.UpdateAlloc`. ronin serves neither: its answer is `unknown method <name>` to each call, so every row is to change in M3. The wrong secret is one that no node has. What a client sends is in "Allocations that go wrong".
 
 | Case | Reference |
 |---|---|
@@ -307,6 +307,14 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 
 `devenv/scripts/alloc-interop.sh` ran a 2.0.7 server with one or two 2.0.7 clients, each behind a proxy of its own, in four runs, each made twice. ACLs and TLS off, all tasks `raw_exec`. The facts are in `fixtures/wire/rpc/nomad-2.0.7/allocs.json`, by run and job; `differs_the_second_time` there names each value in which the two times differ. The evaluations, the texts of `DesiredDescription` and what ronin does otherwise are in `scheduler.md` ("When an allocation ends or its node is away").
 
+**The request of a client** for its allocations, `Alloc.GetAllocs` (`fetches`, by run and client). There were 219 in the two passes. The server answered 195; to 20 the proxy answered with an error, and 4 got no answer (`cannot-fetch`).
+
+- **What it asks for:** `AllocIDs` has one or more, up to 10, of the allocations that the last answer to `Node.GetClientAllocs` named. `AuthToken` is the node's identity, `AllowStale` true, `Region` the client's.
+- **`MinQueryIndex`** was each time the highest `AllocModifyIndex` that this answer gave for the allocations asked for, less 1. The `Index` of that answer is not used, and can be higher.
+- **`MaxQueryTime`** is 0 in the first request of a client and 5 minutes in the later ones. It is less in one that repeats a question without an answer on a new connection: 265 s and then 230 s the first time, 266 s and 231 s the second.
+- **The answer** had each time all allocations that were asked for. In 68 of the 195 at least one of them had a `ModifyIndex` that was not above `MinQueryIndex`, since another one in the list was above it. `Index` was each time the highest `ModifyIndex` of the allocations in the answer.
+- **Not recorded:** a list in which no allocation is above `MinQueryIndex`, or in which some exist and some do not.
+
 **What a client sends in `Node.UpdateAlloc`** (`updates`). ronin does not serve the method yet.
 
 - **The request:** `Alloc`, a list with one entry for each allocation that has news, of any job; `Evals` is nil, `AuthToken` the node's identity. The answer has `Index` alone.
@@ -318,7 +326,7 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 | `pending` | `No tasks have started` | `State` `pending`, before its first start and while a restart waits; in the second case with `StartedAt`, `LastRestart` and `Restarts` of 1 and more |
 | `running` | `Tasks are running` | `running` |
 | `failed` | `Failed tasks` | `dead` with `Failed` true; `StartedAt` is the zero time if it never ran |
-| `complete` | `All tasks have completed` | `dead` with `Failed` false. Seen only for tasks that were stopped, all with exit code 130; one that ends by itself with 0 was not recorded |
+| `complete` | `All tasks have completed` | `dead` with `Failed` false. Here all were stopped, and ended with exit code 130. In a later run one was stopped while its restart waited: its last event was `Killing`, without a `Terminated` or `Killed` after it. The batch job of `client-interop.sh` ended by itself: `Terminated` with exit code 0 was the last event |
 
 - **`TaskStates`** has for each task `State`, `Failed`, `Restarts`, `StartedAt`, `FinishedAt`, `LastRestart`, `Paused` and `Events`. Each update repeats the earlier events. None had more than 10; in `waits`, which had more, the oldest were gone.
 - **An event** always has the same 24 fields, zero where they say nothing. `DisplayMessage` comes from the client. `Details` has strings, most of which repeat a field of the event; the `oom_killed` of `Terminated` is in no field. Seen (`task_event_filled`): `Received`, `Task Setup`, `Started`, `Driver Failure`, `Terminated`, `Restarting`, `Not Restarting`, `Killing`, `Killed`, `Alloc Unhealthy` and `Reconnected`.
@@ -344,13 +352,14 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 |---|---|---|
 | `down` | without `disconnect` | `down`, then `ready` with its next heartbeat |
 | `back`, `cut` | one has a `lost_after` of 1 h, so it is back in time | `disconnected`, `initializing` with its first heartbeat, `ready` with a heartbeat after the client has sent its allocations |
-| `late` | all have a `lost_after` of 10 s, so it is back too late | `disconnected`, then `down` with the next `Node heartbeat missed`, 26 s to 29 s after the first one, not when the 10 s end; then `ready` as in `down` |
+| `late` | all have a `lost_after` of 10 s, so it is back too late | `disconnected`, then `down` with the next `Node heartbeat missed`, 26 s to 29 s after the first one (20 s in a later run), not when the 10 s end; then `ready` as in `down` |
 
 - **Node events**, subsystem `Cluster`: `Node heartbeat missed` when a node goes `down` or `disconnected`. A node that stays `disconnected` gets the event, and a new `StatusUpdatedAt`, once more after 22 s to 25 s (`back`, both times; the other absences were shorter or ended in `down`). `Node reregistered by heartbeat` when a heartbeat makes a `down` node `ready`; nothing when it was `disconnected`.
 - **A registration of a `down` node** (the client sends `Status` `ready`) went in two ways; what decides was not recorded:
   - In `cannot-fetch`, both times, it made the node `ready`, with the event `Node re-registered`. The heartbeats after it changed nothing (`Index` 0).
-  - In `down` of the run `lost`, both times, the client sent it together with its first heartbeat, and it was written as `down`, without an event; its answer had a `HeartbeatTTL` of 0. The first time it was written before the heartbeat, which then made the node `ready`. The second time it came after it, so the node was `down` again until the next heartbeat, 15 s later.
-- **The client keeps its tasks running** while it is away, and says so when it is back: `running`, last event `Reconnected` (`Client reconnected`). For an allocation that the server has given up it sends `complete`, with `Killing`, `Terminated` and `Killed`. The server takes it: the `ClientStatus` goes from `lost` to `complete`.
+  - In `down` of the run `lost`, both times, the client sent it together with its first heartbeat, and it was written as `down`, without an event; its answer had a `HeartbeatTTL` of 0 (`client_1.down.registration`). The first time it was written before the heartbeat, which then made the node `ready`. The second time it came after it, so the node was `down` again until the next heartbeat, 15 s later. A later run went like the second, with 17 s.
+- **The client keeps its tasks running** while it is away, and says so when it is back: `running`, last event `Reconnected` (`Client reconnected`). For an allocation that the server has given up it sends `complete`, with `Killing`, `Terminated` and `Killed`. The server takes it: the `ClientStatus` goes from `lost` to `complete`. In a later run one went over `running`, with `Killing` as its last event; `DesiredStatus` stayed `stop`.
+- **A `Node.UpdateAlloc` from a node that is `down` is refused:** `node <ID> is not allowed to update allocs while in status down`. So it was in `down` the second time, in the 15 s above (`updates_refused`), and in the later run: three tries of one update each time. The client sent it again once the node was `ready`, and it was taken. ronin needs this in M3.
 - **ronin** makes such a node `ready` at once, without `initializing`; and it is `down` when the longest `lost_after` ends (to change in M3).
 
 **A client that cannot fetch its allocations** (run `cannot-fetch`):
@@ -374,13 +383,13 @@ A limit of the setup: the proxy of a server that is gone still takes a connectio
 
 - It has the servers that are `alive` in the members, in changing order, always with the versions 0. It was the `alive` members, as all servers that ran showed them within 1.5 s of it, in each of the 11 652 answers for which they showed the same; and in the 112 among them where the Raft peers were others, not those.
 - **A server that went,** in the 12 passes in which one did, is named until the members show it as `failed`, 35 s to 44 s after it was stopped or killed. A stopped one is `failed` too, not `left`. As a Raft peer it is gone in the same second or up to 10 s later. The client did not try the server that was gone in any of them.
-- **Two that went at once** (`no-leader`, back after 60 s): no answer carried `Servers` in that time. In the members the first was `failed` after about 40 s, both times; the second after 50 s once, and the other time still `alive` when it was started again. Both stayed Raft peers.
+- **Two that went at once** (`no-leader`, back after 60 s): no answer carried `Servers` in that time (in a later run one did, to a heartbeat sent 18 ms after the run began to kill them). In the members the first was `failed` after about 40 s, both times; the second after 50 s once, and the other time still `alive` when it was started again. Both stayed Raft peers.
 - **A server that is back** is in the list as soon as it is `alive`, within about a second of its start.
 
 **The leader goes** (`stop-leader`, `kill-leader`), and the client's server is another one:
 
-- Another server leads after 2 to 3 s. The client notices nothing: its open `Node.GetClientAllocs` (with `AllowStale`) goes on waiting at its server, and no heartbeat of it fails because of the election. No heartbeat of the client fell into the time without a leader.
-- One heartbeat of the made-up node was sent to each follower within half a second of the end of the leader, in these runs and in those where the client's server led. None was passed on to the new leader: each got an error after about 10 s, though there was a leader after 2 to 3 s: `rpc error: failed to get conn: ` and a text about the connection to the old leader. The next one, sent after that error, was taken. A heartbeat sent later, but before the new leader, was not recorded.
+- Another server leads after 2 to 3 s (once after 1 s in a later run). The client notices nothing: its open `Node.GetClientAllocs` (with `AllowStale`) goes on waiting at its server, and no heartbeat of it fails because of the election. No heartbeat of the client fell into the time without a leader.
+- One heartbeat of the made-up node was sent to each follower within half a second of the end of the leader, in these runs and in those where the client's server led. None was passed on to the new leader: each got an error after about 10 s, though there was a new leader long before: `rpc error: failed to get conn: ` and a text about the connection to the old leader. The next one, sent after that error, was taken. A heartbeat sent later, but before the new leader, was not recorded.
 
 **The client's server goes**, as a follower (`stop-own`, `kill-own`) or as the leader (`stop-own-leader`, `kill-own-leader`):
 
@@ -393,7 +402,7 @@ A limit of the setup: the proxy of a server that is gone still takes a connectio
 - **`HeartbeatTTL`** is 10 s to 20 s in every answer, before an election and after it. The first heartbeat after an election is like any other: nothing is written (`Index` 0).
 - **A new leader waits 5 minutes** (`grace`): a node that had gone silent just before the leader was stopped was `down` 5 minutes after the election, though the TTL that it had been told was 10 s to 20 s. With the same leader it was `down` after about half a minute.
 - A client also changes its server for heartbeats without any failure: it did so in 8 of the 12 passes in which one server went, while that server was away or after it was back. The read stays where it is.
-- **A client turned to the server that was back** in four of the 12. In two (`kill-own`, `kill-own-leader`) the heartbeat was taken at the first try, on a new connection; there the server had been the client's own, and the read that was open at it had ended. In the other two (`stop-leader`, `kill-leader`) the server had been another one. The client's log has a failed try there (`stream closed`; it is not on the wire), and the next try, 1 s to 2 s later at the third server, was taken. What makes the difference was not recorded.
+- **A client turned to the server that was back** in four of the 12. In two (`kill-own`, `kill-own-leader`) the heartbeat was taken at the first try, on a new connection; there the server had been the client's own, and the read that was open at it had ended. In the other two (`stop-leader`, `kill-leader`) the server had been another one. The client's log has a failed try there (`stream closed`; it is not on the wire), and the next try, 1 s to 2 s later at the third server, was taken. That is no rule: in a later run of `stop-leader` the heartbeat at the server that was back was taken at the first try. What makes the difference was not recorded.
 
 **Without a leader** (`no-leader`): the leader and the third server are killed, and are back after 60 s. The client's server is left, a follower. The calls of the made-up node there:
 
@@ -405,7 +414,7 @@ A limit of the setup: the proxy of a server that is gone still takes a connectio
 
 - The 5 s have up to a sixteenth more. The first heartbeat of the made-up node, sent within half a second of the end of the leader, got the error about the connection to it after 10 s, as above; those after it `No cluster leader` after 5 s.
 - A stale answer has `KnownLeader` false. Its `LastContact`, in nanoseconds, is that of the moment when the call came, not when it was answered: a read that waited 10 s had the same value, to 1 ms, as one that was sent with it and answered at once. So also at a follower with a leader.
-- **The client's** open read, which allows a stale answer, goes on waiting. Its heartbeats get `No cluster leader`. In between it tries the other servers of the list, which are not there, and comes back to its own: its log has 5 and 6 failed tries in the 60 s.
+- **The client's** open read, which allows a stale answer, goes on waiting. Its heartbeats get `No cluster leader`. In between it tries the other servers of the list, which are not there, and comes back to its own: its log has 5 and 6 failed tries in the 60 s (8 in a later run).
 - **When the two are back** there is a leader within about a second. A heartbeat of the made-up node that was waiting its 5 s at that moment was taken, about a second after it was sent (both times). The client's next heartbeat was taken too, 10 s and 23 s after the election, once at a server that had been away and once at its own. The client's node and the made-up one stayed `ready`, and the client did not register again.
 
 **A follower with a leader** (`follower`) answers each of these calls without an error, with `Servers` and `HeartbeatTTL` as a leader does. A read with `AllowStale` is answered from the follower's own state, with a `LastContact` that is not 0; one without it has a `LastContact` of 0 and what the leader has.
@@ -437,11 +446,11 @@ Nomad 2.0.7 signs an identity for each node (`SignedIdentity` in the answers of 
 - **Jobs run and report.** A `raw_exec` batch job ended `complete`. A service with a Nomad service and a template that reads a variable, and one with a second task identity, went to `running`. The real server signed the identities of the tasks in both runs: only the node's was withheld.
 - **A purged node.** The node was purged on the server while its client ran.
   - The next heartbeat gets the error `node not found` if it carries the identity, and `Permission denied` if it carries the secret.
-  - After either the client registers again at once, with the secret as `AuthToken`. The reference refuses that with `Permission denied`. The client tries again later with an empty `AuthToken`, and that succeeds. The node has the same ID and is `ready`. The delay varied: 9 s and 16 s with nil, 30 s in the control. Three runs do not show what it depends on.
-  - Between the two registrations `Node.UpdateAlloc` carries the secret, in the control too, and is refused each time with `Permission denied` (four times in the control).
-  - A `Node.GetClientAllocs` that was open at the purge ends without an error and without allocations. The next one gets `Permission denied` with the secret. With the identity it gets no error: it waited 30 s, until the node was registered again, and then returned the allocations.
+  - After either the client registers again at once, with the secret as `AuthToken`. The reference refuses that with `Permission denied`. The client tries again later with an empty `AuthToken`, and that succeeds. The node has the same ID and is `ready`. The delay varied: 9 s and 16 s with nil, 30 s in the control; in later runs 8 s and 9 s with nil, and 2 s, 11 s and 12 s in the control. Eight runs do not show what it depends on.
+  - Between the two registrations `Node.UpdateAlloc` carries the secret, in the control too, and is refused each time with `Permission denied` (four times in the control, once or twice in later ones).
+  - A `Node.GetClientAllocs` that was open at the purge ends without an error and without allocations. The next one gets `Permission denied` with the secret. With the identity it gets no error: it waited until the node was registered again (30 s, in a later run 2 s), and then returned the allocations.
 - **What breaks without an identity.** After the second registration, the client without an identity sends an empty `AuthToken` with `Alloc.SignIdentities`, `ServiceRegistration.Upsert` and `ServiceRegistration.DeleteByID`; its `Node.*` calls and `Alloc.GetAllocs` still carry the secret. The reference refuses the first two with `Permission denied`, so an allocation with a Nomad service or a second task identity fails in its setup, new jobs too, while a plain batch job still completes. A restart of the client ends it: these calls carry the secret again. In the control all of them run.
-  - *Observed:* in every run the client logs `re-registering node` and in the same millisecond `setting node identity token`, before any answer to the new registration. In the control a second `setting node identity token` comes with the registration that succeeds. With nil it never comes, and the token of these calls stays empty.
+  - *Observed:* in every run the client logs `re-registering node` and in the same millisecond `setting node identity token`, before any answer to the new registration. In the control a second `setting node identity token` comes with the registration that succeeds. With nil it never comes, and the token of these calls stays empty. In one later control a `ServiceRegistration.DeleteByID` was sent between the two, with an empty token.
   - *Interpretation, not tested:* the client drops its token when it decides to register again, and only a new identity fills it. Then any answer that makes a client register again probably does the same, not only the one after a purge. Only the purge was tested. The registration that a client sends because its node changed is another case: it logged no such line in any run, and the token stayed as it was.
 
 In these runs, of 6 to 8 minutes each with one server and ACLs off, a client that got no node identity stayed `ready`, and its allocations ran until its node was purged. The server did sign: the proxy took the node's identity out, and the identities of the tasks came through.
@@ -460,8 +469,8 @@ How an identity is renewed is in the next section.
 
 | The call | `SignedIdentity` | Seen in |
 |---|---|---|
-| `Node.Register` with an empty `AuthToken`: a new node | a new one, but none for a node without `nomad.version` | each run; `register-no-version` in `rpc-errors.json` |
-| `Node.Register` or `Node.UpdateStatus` with the node's `SecretID` as `AuthToken` | a new one each time | `route` `beat-with-the-secret`, `register-again-with-the-secret` |
+| `Node.Register` with an empty `AuthToken`: a new node, and a known one whose client has started again | a new one, but none for a node without `nomad.version` | each run; `client-interop.sh` for the restart; `register-no-version` in `rpc-errors.json` |
+| `Node.Register` or `Node.UpdateStatus` with the `SecretID` of a node that the server knows as `AuthToken` (for a purged one see above) | a new one each time | `route` `beat-with-the-secret`, `register-again-with-the-secret` |
 | the same with an identity that has more than a third of its time left | nil | `route` `beat`, `register-again`; `index` `register-young` |
 | `Node.UpdateStatus` with an identity that has less than a third of its time left | a new one, unasked | `short-ttl`, a TTL of 60 s from 40 s on, one of 120 s from 80 s on, to 3 s |
 | `Node.Register` with an identity that has less than a third of its time left | a new one | `index` `register-aged`, a TTL of 60 s, 43 s or more after it was signed |
@@ -494,10 +503,10 @@ How an identity is renewed is in the next section.
 - **The answer** has `SignedIdentities`: each entry of the request with `JWT` and `Expiration`, the time of `exp`, or the zero time if the identity has no `ttl`; `Rejections`, nil if there is none; and `Index`.
 - **`Index`, and when it answers** (`index`: two allocations of a made-up node, asked after each of five writes). What counts is the highest `CreateIndex` of the allocations that the request names and that exist. Their `ModifyIndex` and `AllocModifyIndex` do not count: neither a client status nor a change of the job that keeps the allocation moves `Index`.
   - *It is above `MinQueryIndex`,* or there is no `MinQueryIndex`: the answer comes at once, and that `CreateIndex` is its `Index`. It holds for the whole request: an allocation whose own `CreateIndex` is not above `MinQueryIndex` is signed too if another one in the list is.
-  - *It is not, or none of them exists:* every entry is a rejection, `allocation not found`, also one whose allocation exists. `Index` is the highest `ModifyIndex` of all allocations, not that of the latest write of another kind. The answer comes at once if that is above `MinQueryIndex`, else after `MaxQueryTime` (3 s here) and up to a sixteenth more. Nothing was written during these waits.
+  - *It is not, or none of them exists:* every entry is a rejection, `allocation not found`, also one whose allocation exists. `Index` is the highest `ModifyIndex` of the allocations, here always that of one of the asking node's own; whether it is that or the index of the whole table was not told apart. It is not that of the latest write of another kind. The answer comes at once if that is above `MinQueryIndex`, else after `MaxQueryTime` (3 s here) and up to a sixteenth more. Nothing was written during these waits. Not recorded: what ends such a wait before its time, and how long it is with a `MaxQueryTime` of 0, which is what the client sends.
   - The client's answers had the `CreateIndex` of its allocation each time, also after its own updates, after its job was changed in place, and after another node's allocation was written.
 - **The claims:** `aud`, `iat`, `nbf`, `jti`, `exp` only with a `ttl`, `sub` `<region>:<namespace>:<job>:<group>:<task>:<name>`, `nomad_allocation_id`, `nomad_job_id`, `nomad_namespace`, `nomad_task`. The key is the one that signs the nodes' identities. One audience is a string, not a list; several were not recorded.
-- **Renewal** is the client's: it asks once for all identities of the allocation, of all its tasks. Then it asks for all that have a `ttl`, together, each time when about half of the shortest `ttl` is over: 31 s to 33 s apart with 60 s, although another one had 120 s (`sign`, `rotate`), and 61 s to 65 s apart with 120 s alone (`index`).
+- **Renewal** is the client's: it asks once for all identities of the allocation, of all its tasks. Then it asks for all that have a `ttl`, together, each time when about half of the shortest `ttl` is over: 31 s to 33 s apart with 60 s, although another one had 120 s (`sign`, `rotate`), and 61 s to 65 s apart with 120 s alone (`index`; 60 s to 62 s in a later run).
 
 | Case, by the made-up node for its own allocation | Answer |
 |---|---|
@@ -518,6 +527,7 @@ A rejection has the fields of the entry and `Reason`.
 |---|---|---|
 | `SignedIdentity` in the answers to `Node.Register` and `Node.UpdateStatus` | always nil | M3: a client that has registered again needs it (above) |
 | `Node.GetClientAllocs` with an empty `AuthToken` and the right `SecretID` | taken | M3: refuse it |
+| the `AuthToken` of a `Node.Register` | not looked at | M3: refuse the old secret of a node that is not known, `Permission denied`, and take an empty token |
 | an identity as `AuthToken` or `SecretID` | not known, so `Permission denied` in `Node.UpdateStatus`, and in `Node.GetClientAllocs` unless the other field has the secret | M3, together with the signing: from then on clients send it |
 | a new identity in the last third of the time, and with `ForceIdentityRenewal` | the field is not looked at | M3, together with the signing |
 | `NodeIdentityTTL` of a pool | takes each value, 0 is 24 h, as recorded; nothing uses it | M3 |
@@ -536,9 +546,9 @@ A rejection has the fields of the entry and `Reason`.
 - **It gets and stays `ready`**, for 5 minutes with one server. Without allocations it makes about 4 calls a minute, all heartbeats but for the one read that waits. It registers twice, the second time some seconds after the first, as with a 2.0.7 server.
 - **Stopped, it is `down`** 13 to 22 s later in the runs made; the limit is 30 s, the longest TTL and the grace. Started again it is `ready` with the same ID.
 - **A drain outlives a restart** of the client, a drain that is still under way too. A client that is `down` loses its allocations, and then the drain is complete.
-- **Another leader.** With three servers the node stays `ready` when the leader is killed, and when the next one is stopped in order. The client takes the servers from the answers to its heartbeats. Its log has one error for both, `rpc error: EOF` for the read that waited at the killed server.
+- **Another leader.** With three servers the node stays `ready` when the leader is killed, and when the next one is stopped in order. The client takes the servers from the answers to its heartbeats. Its log has one error for both, `rpc error: EOF` for the read that waited at the killed server. In a later run it had none for the killed one; when the next one was stopped a heartbeat failed there (`stream closed`), and the client meant to try again after 1.7 s.
 - **It runs nothing yet.** ronin does not serve `Alloc.GetAllocs`, `Node.UpdateAlloc`, `Alloc.SignIdentities`, `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`: the answer is `unknown method <name>`. So the client is told of an allocation and cannot fetch it, and the allocation stays `pending`.
-- **A client with an allocation it cannot fetch does not rest.** It asks for its allocations again with its old `MinQueryIndex`, which is answered at once, calls `Alloc.GetAllocs` again, and sends a heartbeat each time: 90 to 370 rounds of three calls a minute in five runs, up to 81 calls in one second, with pauses of up to half a minute in between. One such client cost a debug build of ronin 1.5 to 2 % of a core instead of 0.9 to 1 %. Many of them can overload the servers, so register no jobs for such clients until ronin serves `Alloc.GetAllocs`.
+- **A client with an allocation it cannot fetch does not rest.** It asks for its allocations again with its old `MinQueryIndex`, which is answered at once, calls `Alloc.GetAllocs` again, and sends a heartbeat each time: 72 to 370 rounds of three calls a minute in six runs, up to 81 calls in one second, with pauses of up to half a minute in between. One such client cost a debug build of ronin 1.2 to 2 % of a core instead of 0.9 to 1 %. Many of them can overload the servers, so register no jobs for such clients until ronin serves `Alloc.GetAllocs`.
 
 ## 5. Open items
 
@@ -558,12 +568,17 @@ A rejection has the fields of the entry and `Reason`.
 | `Node.UpdateStatus` with another region or an odd status; `Node.Register` with the pool `all` or an ID in upper case | M3 | recording, as `rpc-errors.sh` |
 | `Node.Register` with a request over the budget of memory, with a node that has no JSON form, and with 100 000 nodes there already | not needed: limits of ronin | - |
 | `Node.GetClientAllocs` with one right token and one wrong one | M3 | recording, as `rpc-errors.sh` |
+| `Node.Register` of a known node with a wrong or altered `AuthToken`; its own secret, its identity and an empty one are taken | M3 | recording, as `rpc-errors.sh` |
+| `Alloc.GetAllocs` for a known allocation whose index is not above `MinQueryIndex`, and what ends its wait; known and unknown IDs in one list | M3 | recording, as `rpc-errors.sh` |
+| `Node.UpdateAlloc` with an odd `ClientStatus`; one that leaves a status in which the allocation has ended (seen are only the same one again and, from `lost`, `running` and `complete`); two entries of which one is wrong | M3 | recording, as `rpc-errors.sh` |
+| `Alloc.SignIdentities`: what ends its wait, and how long it is with the client's `MaxQueryTime` of 0 | M3 | recording, as `identity-interop.sh` |
+| A client whose identity ran out while it was away (a made-up node with such an identity is `Permission denied`) | M3 | recording, with a short TTL and a paused proxy |
 | Which `system` and `sysbatch` jobs are evaluated when a node becomes `ready` or gets another class; a `system` job of another pool, or whose constraints refuse the node, when it is made eligible | M3 | recording, over HTTP with made-up nodes |
 | A drain that is cancelled while it is under way; what decides between 0 and `Index` plus one as `EvalCreateIndex` without evaluations (`http-api.md`) | M3 | recording, over HTTP |
 | An `unknown` allocation whose deployment ends: does a replacement come then | M3 | recording |
 | A service without a running deployment that fails: which evaluation reschedules it | M3 | recording |
-| Whether the events of a `RescheduleTracker` add up | M3 | recording, with two attempts |
-| A task that ends by itself with 0 | M3 | recording |
+| Whether the events of a `RescheduleTracker` add up; a `LastReschedule` other than `ok` | M3 | recording, with two attempts |
+| The `DesiredDescription` for a node that no longer fits, a preemption, `alloc stop` and a canary that is cancelled | M3 | recording, over HTTP |
 | `batch` and `system` jobs on a node that is away, canaries, `max_client_disconnect`, `stop_on_client_after`, a drain that finds no place | M3; the client's side M6 | recording |
 | Why `reconnect` ends as `failed`, with a `max-plan-attempts` after it, in some cases and not in others | M3: the end is the same, so ronin can do without | older source |
 | What `best_score` compares | M3 | recording, with nodes that differ clearly; else older source |
@@ -576,7 +591,7 @@ A rejection has the fields of the entry and `Reason`.
 | An `Alloc.GetAllocs` alone that gets no answer | M3 | recording; the proxy needs a mode for it |
 | More than one client with three servers | M3 | recording, as `servers-interop.sh` |
 | A client that calls a silent or refused address; how long it stays with a server; what makes the difference when it turns to one that is back | M5: ronin's client does its own | recording without a proxy |
-| What the delay before the second registration after a purge depends on (9 s to 30 s) | M5 | older source, or more runs |
+| What the delay before the second registration after a purge depends on (2 s to 30 s) | M5 | older source, or more runs |
 | Limits of the reference above the sizes tried | not needed: ronin has its own | - |
 | A second region | Phase 4, federation | recording |
 | ACLs on | Phase 3 | recording |
