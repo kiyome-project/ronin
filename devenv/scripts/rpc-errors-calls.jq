@@ -1,5 +1,7 @@
 # The calls that rpc-errors.sh makes in one step, for `xtask fixtures rpc-call`,
-# and those of servers-interop.sh (`writes`, `reads-both`, `write`, `behind`):
+# those of servers-interop.sh (`writes`, `reads-both`, `write`, `behind`), and
+# those of identity-interop.sh (`first` to `sign`), where $on also has the
+# identities that node a got, `first` and `second`:
 #   jq -nc --arg step nodes|beats|calls|after|reads|... --argjson on '{"a": <allocation of node a>, "index": <index>}' \
 #     -f rpc-errors-calls.jq
 # Each right call is followed by the same one with one thing wrong. All nodes,
@@ -32,6 +34,11 @@ def fetch($name; change): call($name; "Alloc.GetAllocs";
   {Region: "global", AllowStale: true, AuthToken: secret(a), AllocIDs: [$on.a]} | change);
 def update($name; change): call($name; "Node.UpdateAlloc";
   {Region: "global", AuthToken: secret(a), Alloc: [{ID: $on.a, NodeID: id(a), ClientStatus: "running"}]} | change);
+# With that token alone, also where the request has a `SecretID` beside it.
+def by($token): .body.AuthToken = $token | if .body.SecretID then .body.SecretID = "" else . end;
+# Each identity that is asked for is one of the task `t`, unless the change says otherwise.
+def sign($name; $names; change): call($name; "Alloc.SignIdentities"; {Region: "global", AllowStale: true, AuthToken: $on.first,
+  Identities: ($names | map({AllocID: $on.a, WorkloadIdentifier: "t", WorkloadType: 0, IdentityName: ., InterpolatedWorkloadIdentifier: ""}))} | change);
 # Those that start together.
 def together: map(.name) as $all | .[] | .with = $all;
 def both(call): call, (call | .name += "-stale" | .body.AllowStale = true);
@@ -107,6 +114,41 @@ elif $step == "behind" then
   # The first shows how far the server's own state is, the others ask from the write on.
   [read("behind-at-once"; .AllowStale = true), waits("behind-stale"; .MaxQueryTime = 5000000000),
     waits("behind"; .AllowStale = false | .MaxQueryTime = 5000000000)] | together
+elif $step == "first" then
+  register("register"; a; .Node.Status = "ready")
+elif $step == "again" then
+  beat("beat"; a; .AuthToken = $on.first),
+  beat("beat-with-the-secret"; a; .),
+  register("register-again"; a; .Node.Status = "ready" | .AuthToken = $on.first),
+  register("register-again-with-the-secret"; a; .Node.Status = "ready" | .AuthToken = secret(a))
+elif $step == "force" then
+  beat("force"; a; .AuthToken = $on.first | .ForceIdentityRenewal = true)
+elif $step == "keep" then
+  beat("keep"; a; .AuthToken = $on.first)
+elif $step == "short" then
+  register("register-60-s"; a; .Node.Status = "ready" | .Node.NodePool = "ttl-60-s"),
+  register("register-120-s"; b; .Node.Status = "ready" | .Node.NodePool = "ttl-120-s")
+elif $step == "until" then
+  beat("beat-60-s"; a; .AuthToken = $on.first),
+  beat("beat-120-s"; b; .AuthToken = $on.other)
+elif $step == "both" then
+  (beat("beat"; a; .), read("read"; .)) | (.name += "-old" | by($on.first)), (.name += "-new" | by($on.second)), (.name += "-secret" | by(secret(a)))
+elif $step == "late" then
+  (beat("late-beat"; a; .), read("late-read"; .)) | (.name += "-old" | by($on.first)), (.name += "-secret" | by(secret(a)))
+elif $step == "sign" then
+  sign("sign"; ["extra"]; .),
+  sign("sign-with-the-secret"; ["extra"]; .AuthToken = secret(a)),
+  sign("sign-without-ttl"; ["plain"]; .),
+  sign("sign-unknown-allocation"; ["extra"]; .Identities[0].AllocID = id(98)),
+  sign("sign-unknown-task"; ["extra"]; .Identities[0].WorkloadIdentifier = "other"),
+  sign("sign-unknown-name"; ["other"]; .),
+  sign("sign-default"; ["default"]; .),
+  sign("sign-one-right-one-wrong"; ["extra", "other"]; .),
+  sign("sign-none"; []; .),
+  sign("sign-token-wrong"; ["extra"]; .AuthToken = wrong),
+  # The identity with another signature.
+  sign("sign-token-altered"; ["extra"]; .AuthToken |= (split(".") | .[2] |= .[:100] + "AAAAAAAA" + .[108:] | join("."))),
+  sign("sign-token-empty"; ["extra"]; .AuthToken = "")
 else
   [
     waits("wait-0"; .MaxQueryTime = 0),

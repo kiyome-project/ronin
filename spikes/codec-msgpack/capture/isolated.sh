@@ -4,7 +4,8 @@
 # The latter also puts ronin in the server's place: one behind the proxy, or
 # three (codec-server, -2, -3) that the client reaches without it.
 # devenv/scripts/rpc-errors.sh takes a server alone, and codec-caller, no agent,
-# that calls it as a made-up node; servers-interop.sh there three, and that caller.
+# that calls it as a made-up node; servers-interop.sh there three, and that caller;
+# identity-interop.sh a server, a client and that caller.
 # Needs ROOT (the repository) and RAW (where egress-probe.txt goes).
 #
 # RULE (fixtures/README.md, "Network isolation"): every container here sits
@@ -66,11 +67,14 @@ isolated_prepare() {
 isolated_up() {
   local dir=$1 mode=$2
   shift 2
-  start_agent codec-server --ip 10.89.77.10 \
-    -v "$HERE:/capture:ro,Z" -v "$dir:/out:Z" --entrypoint nomad "$NOMAD_IMAGE" \
-    agent -config /capture/server.hcl -encrypt "$(head -c 32 /dev/urandom | base64)"
-  proxy_up codec-proxy 10.89.77.20 10.89.77.10:4647 "$dir/conns" "$mode"
+  server_up "$dir" "$mode"
   client_up codec-client 10.89.77.30 /capture/client.hcl "$@"
+}
+server_up() { # out dir, proxy mode, as for isolated_up: the server and its proxy
+  start_agent codec-server --ip 10.89.77.10 \
+    -v "$HERE:/capture:ro,Z" -v "$1:/out:Z" --entrypoint nomad "$NOMAD_IMAGE" \
+    agent -config /capture/server.hcl -encrypt "$(head -c 32 /dev/urandom | base64)"
+  proxy_up codec-proxy 10.89.77.20 10.89.77.10:4647 "$1/conns" "$2"
 }
 
 # Three reference servers in place of the one, after isolated_prepare. Each
@@ -100,6 +104,12 @@ client_up() { # name, address, configuration file in the container, client flags
     --entrypoint /entrypoint.sh "$NOMAD_IMAGE" agent -config "$config" "$@"
 }
 
+# No agent: it makes the calls of a made-up node and asks the HTTP API. Needs
+# `cargo build -p xtask` before.
+caller_up() {
+  podman run -d --name codec-caller "${ISOLATED[@]}" -v ronin-target:/cache/target:ro -v "$RAW:/out:Z" \
+    -v "$ROOT/devenv/scripts:/scripts:ro,z" --entrypoint sleep "$DEV_IMAGE" 3600 >/dev/null
+}
 caller() { podman exec -i codec-caller "$@"; }
 # The server that `api` asks, one that runs; three servers are 0, 1 and 2.
 AT=0
@@ -112,6 +122,39 @@ holds() { api "$1" | caller jq -e "$2"; } # path, jq filter
 # As the server asked has it, also without a leader.
 node_is() { holds 'nodes?stale' ".[] | select(.Name == \"$1\") | .Status == \"$2\""; }
 
+# calls <step> <what is there> [server]: makes the calls of rpc-errors-calls.jq
+# at the server; the answers go to <step>.jsonl.
+calls() {
+  caller jq -nc --arg step "${1%%.*}" --argjson on "$2" -f /scripts/rpc-errors-calls.jq >"$RAW/$1.calls.jsonl"
+  caller /cache/target/debug/xtask --root / fixtures rpc-call --addr "10.89.77.1${3:-$AT}:4647" \
+    --calls "/out/$1.calls.jsonl" --limit 30 >"$RAW/$1.jsonl"
+  ! grep '"error":"no answer: ' "$RAW/$1.jsonl" >&2
+}
+# job_on <name of a node> [jq filter that changes the job]: the job on-<node>
+# with one allocation, on that node only.
+job_on() {
+  # shellcheck disable=SC2016 # jq expands $name, and the server the other one
+  caller jq -nc --arg name "$1" '{Job: {ID: "on-\($name)", Name: "on-\($name)", Type: "batch", Datacenters: ["dc1"],
+    Constraints: [{LTarget: "${node.unique.name}", Operand: "=", RTarget: $name}],
+    TaskGroups: [{Name: "g", Count: 1, Tasks: [{Name: "t", Driver: "raw_exec",
+      Config: {command: "/bin/sleep", args: ["3600"]}, Resources: {CPU: 50, MemoryMB: 32}}]}]}} | '"${2:-.}" |
+    api jobs -X PUT -d @- >/dev/null
+}
+# What the calls of the made-up node-1 need, in ON: its allocation, and an index.
+made_up() { # jq filter that changes its job
+  wait_for "node-1 ready" node_is node-1 ready
+  job_on node-1 "$1"
+  wait_for "an allocation on node-1" given
+}
+given() {
+  ON=$(api allocations | caller jq -c '{a: (.[] | select(.JobID == "on-node-1") | .ID), index: (map(.ModifyIndex) | max)}')
+  # `podman exec` has lost its input once.
+  [ -n "$ON" ]
+}
+
+# A line `<ms> <what>` by the clock that the proxies have too.
+at() { echo "$(caller date +%s%3N) $*" | tee -a "$RAW/marks.txt"; }
+marked() { sed -n "s/^\([0-9]*\) $1\$/\1/p" "$RAW/marks.txt"; }
 mark() { echo "$(date +%s) $*" | tee -a "$RAW/marks.txt"; }
 nomad() { podman exec codec-server nomad "$@"; }
 wait_for() { # description, command...; for WAIT seconds, or 60

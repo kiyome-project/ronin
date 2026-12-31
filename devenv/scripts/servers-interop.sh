@@ -31,9 +31,6 @@ RAW=''
 WAIT=480
 trap 'logs; cleanup' EXIT
 
-# A line `<ms> <what>` by the clock that the proxies have too.
-at() { echo "$(caller date +%s%3N) $*" | tee -a "$RAW/marks.txt"; }
-marked() { sed -n "s/^\([0-9]*\) $1\$/\1/p" "$RAW/marks.txt"; }
 logs() {
   local name
   save_logs
@@ -59,15 +56,6 @@ BEAT='while sleep 0.4; do
   /cache/target/debug/xtask --root / fixtures rpc-call --addr "10.89.77.1$0:4647" --calls /out/beat.calls.jsonl --limit 30 |
     jq -c --argjson ms "$ms" ". + {at: \$ms}"
 done'
-# calls <step> <what is there> [server]: makes the calls of rpc-errors-calls.jq
-# at the server; the answers go to <step>.jsonl.
-calls() {
-  caller jq -nc --arg step "${1%%.*}" --argjson on "$2" -f /scripts/rpc-errors-calls.jq >"$RAW/$1.calls.jsonl"
-  caller /cache/target/debug/xtask --root / fixtures rpc-call --addr "10.89.77.1${3:-$AT}:4647" \
-    --calls "/out/$1.calls.jsonl" --limit 30 >"$RAW/$1.jsonl"
-  ! grep '"error":"no answer: ' "$RAW/$1.jsonl" >&2
-}
-
 leader() { # the number of the server that leads, as the one asked sees it
   local got
   got=$(api status/leader)
@@ -93,15 +81,6 @@ taken() {
     '[.[] | select(.answered != null and .ms > $since and .error == "" and ($servers == null or .servers == $servers))] | length >= $n'
 }
 alive() { holds agent/members "[.Members[] | select(.Status == \"alive\")] | length == $1"; }
-job() { # name of the node that gets its one allocation
-  # shellcheck disable=SC2016 # jq expands $name, and the server the other one
-  caller jq -nc --arg name "$1" '{Job: {ID: "on-\($name)", Name: "on-\($name)", Type: "batch", Datacenters: ["dc1"],
-    Constraints: [{LTarget: "${node.unique.name}", Operand: "=", RTarget: $name}],
-    TaskGroups: [{Name: "g", Count: 1, Tasks: [{Name: "t", Driver: "raw_exec",
-      Config: {command: "/bin/sleep", args: ["3600"]}, Resources: {CPU: 50, MemoryMB: 32}}]}]}}' |
-    api jobs -X PUT -d @- >/dev/null
-}
-
 # Three servers with a proxy each, and the caller; in a run with a client also that.
 up() {
   local n
@@ -112,9 +91,7 @@ up() {
     proxy_up "${PROXIES[$n]}" "10.89.77.2$n" "10.89.77.1$n:4647" "$RAW/conns-$n" \
       as=10.89.77.10:4647=10.89.77.20:4647,10.89.77.11:4647=10.89.77.21:4647,10.89.77.12:4647=10.89.77.22:4647
   done
-  # No agent: it makes the calls and asks the HTTP API.
-  podman run -d --name codec-caller "${ISOLATED[@]}" -v ronin-target:/cache/target:ro -v "$RAW:/out:Z" \
-    -v "$ROOT/devenv/scripts:/scripts:ro,z" --entrypoint sleep "$DEV_IMAGE" 3600 >/dev/null
+  caller_up
   wait_for "a leader" leader
   wait_for "three voters" holds operator/raft/configuration '[.Servers[] | select(.Voter)] | length == 3'
   calls nodes null
@@ -128,7 +105,7 @@ up() {
 with_client() {
   client_up codec-client 10.89.77.30 /capture/client.hcl -log-level=DEBUG -node=client-1
   wait_for "client-1 ready" node_is client-1 ready
-  job client-1
+  job_on client-1
   wait_for "the job running" holds job/on-client-1/allocations '.[0].ClientStatus == "running"'
   wait_for "the client's server" own
   wait_for "the client's server a $1" placed "$1"
@@ -219,17 +196,6 @@ run_kill_own() { goes kill own follower; }
 run_stop_own_leader() { goes stop own leader; }
 run_kill_own_leader() { goes kill own leader; }
 
-# What the calls of the made-up node need: its allocation, and an index.
-made_up() {
-  wait_for "node-1 ready" node_is node-1 ready
-  job node-1
-  wait_for "an allocation on node-1" given
-}
-given() {
-  ON=$(api allocations | caller jq -c '{a: (.[] | select(.JobID == "on-node-1") | .ID), index: (map(.ModifyIndex) | max)}')
-  # `podman exec` has lost its input once.
-  [ -n "$ON" ]
-}
 # all_calls <server>: each call of a node there; the waits are from the index
 # that the writes left.
 all_calls() {
@@ -242,7 +208,7 @@ run_no_leader() {
   local ON
   up
   with_client follower
-  made_up
+  made_up .
   roles "$OWN" "the client's server" "$LEADER" "the leader" "$THIRD" "the third"
   AT=$OWN
   past_the_proxies 0 1 2
@@ -269,7 +235,7 @@ past() { [ $(($(caller date +%s%3N) - $(marked gone))) -ge "$1" ]; }
 run_follower() {
   local ON LEADER asked try
   up
-  made_up
+  made_up .
   LEADER=$(leader)
   asked=$(((LEADER + 1) % 3))
   AT=$LEADER
