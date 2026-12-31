@@ -4,7 +4,7 @@
 # The latter also puts ronin in the server's place: one behind the proxy, or
 # three (codec-server, -2, -3) that the client reaches without it.
 # devenv/scripts/rpc-errors.sh takes a server alone, and codec-caller, no agent,
-# that calls it as a made-up node.
+# that calls it as a made-up node; servers-interop.sh there three, and that caller.
 # Needs ROOT (the repository) and RAW (where egress-probe.txt goes).
 #
 # RULE (fixtures/README.md, "Network isolation"): every container here sits

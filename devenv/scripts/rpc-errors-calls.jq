@@ -1,5 +1,6 @@
-# The calls that rpc-errors.sh makes in one step, for `xtask fixtures rpc-call`:
-#   jq -nc --arg step nodes|beats|calls|after|reads --argjson on '{"a": <allocation of node a>, "index": <index>}' \
+# The calls that rpc-errors.sh makes in one step, for `xtask fixtures rpc-call`,
+# and those of servers-interop.sh (`writes`, `reads-both`, `write`, `behind`):
+#   jq -nc --arg step nodes|beats|calls|after|reads|... --argjson on '{"a": <allocation of node a>, "index": <index>}' \
 #     -f rpc-errors-calls.jq
 # Each right call is followed by the same one with one thing wrong. All nodes,
 # their IDs and their secrets are made up.
@@ -31,6 +32,9 @@ def fetch($name; change): call($name; "Alloc.GetAllocs";
   {Region: "global", AllowStale: true, AuthToken: secret(a), AllocIDs: [$on.a]} | change);
 def update($name; change): call($name; "Node.UpdateAlloc";
   {Region: "global", AuthToken: secret(a), Alloc: [{ID: $on.a, NodeID: id(a), ClientStatus: "running"}]} | change);
+# Those that start together.
+def together: map(.name) as $all | .[] | .with = $all;
+def both(call): call, (call | .name += "-stale" | .body.AllowStale = true);
 def waits($name; change): read($name; .AllowStale = true | .MinQueryIndex = $on.index | change);
 
 if $step == "nodes" then
@@ -89,6 +93,20 @@ elif $step == "after" then
   # The index to wait from, and then a write that touches no allocation.
   read("read-after-updates"; .),
   register("register-before-the-waits"; 26; .)
+elif $step == "writes" then
+  # Each right, without `AllowStale` and with it.
+  [both(register("register"; a; .Node.Status = "ready")), both(beat("beat"; a; .)), both(update("update"; .))] | together
+elif $step == "reads-both" then
+  [both(read("read"; .)), both(fetch("fetch"; .AllowStale = false)),
+    # Longer than a server looks for a leader.
+    both(waits("wait"; .AllowStale = false | .MaxQueryTime = 10000000000)),
+    both(waits("wait-ahead"; .AllowStale = false | .MaxQueryTime = 10000000000 | .MinQueryIndex += 1000000))] | together
+elif $step == "write" then
+  update("write"; .)
+elif $step == "behind" then
+  # The first shows how far the server's own state is, the others ask from the write on.
+  [read("behind-at-once"; .AllowStale = true), waits("behind-stale"; .MaxQueryTime = 5000000000),
+    waits("behind"; .AllowStale = false | .MaxQueryTime = 5000000000)] | together
 else
   [
     waits("wait-0"; .MaxQueryTime = 0),
@@ -99,5 +117,5 @@ else
     waits("wait-ahead-stale"; .MaxQueryTime = 5000000000 | .MinQueryIndex += 1000000),
     waits("wait-ahead"; .MaxQueryTime = 5000000000 | .MinQueryIndex += 1000000 | .AllowStale = false),
     fetch("wait-fetch-unknown"; .AllocIDs = [id(98)] | .MaxQueryTime = 5000000000 | .MinQueryIndex = $on.index)
-  ] | (map(.name)) as $all | .[] | .with = $all
+  ] | together
 end

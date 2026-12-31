@@ -18,6 +18,7 @@ Nomad source code.
 | `wire/rpc/nomad-2.0.7/null-identity.json` | What a 2.0.7 client does with and without a signed node identity, and after its node is purged (`docs/protocol/rpc.md` §4); recorded with `devenv/scripts/client-interop.sh` |
 | `wire/rpc/nomad-2.0.7/client-on-ronin.json` | What a 2.0.7 client does with one and with three ronin servers (`docs/protocol/rpc.md` §4); from `devenv/scripts/client-interop.sh ronin ronin-3` |
 | `wire/rpc/nomad-2.0.7/allocs.json` | What a 2.0.7 server and its clients do when allocations fail, a node is away and comes back, a client cannot fetch, and data moves (`docs/protocol/rpc.md` §4, `scheduler.md`); from `devenv/scripts/alloc-interop.sh` |
+| `wire/rpc/nomad-2.0.7/three-servers.json` | What three 2.0.7 servers and a client do when servers stop, are killed, have no leader and return (`docs/protocol/rpc.md` §4); from `devenv/scripts/servers-interop.sh` |
 | `wire/rpc/nomad-2.0.7/rpc-errors.json` | What a 2.0.7 server and ronin answer to right and wrong calls of made-up nodes on the RPC port (`docs/protocol/rpc.md` §4); from `devenv/scripts/rpc-errors.sh` |
 
 ## Recording
@@ -176,7 +177,7 @@ check before it starts.
 profile (`spikes/consul-vault-clients/run.sh` covers Consul, with the probe). The
 spike scripts that start agents with a plain `podman run`
 (`spikes/codec-msgpack/capture/capture.sh`, `devenv/scripts/client-interop.sh`,
-`devenv/scripts/alloc-interop.sh` and
+`devenv/scripts/alloc-interop.sh`, `devenv/scripts/servers-interop.sh` and
 `devenv/scripts/rpc-errors.sh`, all through `capture/isolated.sh`,
 `spikes/gossip-memberlist/reference.sh`,
 `spikes/consul-vault-clients/run.sh`) create their own `--internal`

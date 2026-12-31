@@ -1,0 +1,1558 @@
+{
+  "reference": "Nomad 2.0.7, three servers and a client, ACLs off, no TLS",
+  "recorded_by": "devenv/scripts/servers-interop.sh",
+  "runs": {
+    "stop-leader": {
+      "gone": "the leader",
+      "while_gone": {
+        "order": [
+          "another server leads",
+          "answers leave it out + members: failed + the last answer that names it",
+          "no peer of Raft any more"
+        ],
+        "seconds": {
+          "another server leads": 2,
+          "the last answer that names it": 37,
+          "answers leave it out": 37,
+          "members: failed": 37,
+          "no peer of Raft any more": 43
+        }
+      },
+      "back": {
+        "order": [
+          "a peer of Raft + answers name it + members: alive + started"
+        ],
+        "seconds": {
+          "started": 0,
+          "answers name it": 0,
+          "members: alive": 0,
+          "a peer of Raft": 0
+        }
+      },
+      "servers_in_the_answers": {
+        "answers": 883,
+        "as_the_members_alive": 883,
+        "where_members_and_raft_peers_differ": {
+          "answers": 17,
+          "as_the_members_alive": 17,
+          "as_the_raft_peers": 0
+        }
+      },
+      "HeartbeatTTL": {
+        "before": [
+          "10 to 20 s"
+        ],
+        "after": [
+          "10 to 20 s"
+        ]
+      },
+      "client_heartbeats": {
+        "went": [
+          "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+          "gone: at the client's server, taken, Servers: the client's server, the leader, the third",
+          "gone: at the client's server, taken, Servers: the client's server, the third",
+          "back: at the client's server, taken, Servers: the client's server, the leader, the third"
+        ],
+        "refused": {},
+        "first_taken_after_an_election": {
+          "seconds": 13,
+          "wrote": false,
+          "HeartbeatTTL": "10 to 20 s"
+        }
+      },
+      "heartbeats_that_failed_in_its_log": {},
+      "connections_that_found_no_server": {},
+      "client_reads": [
+        "before: at the client's server, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "client_reads_again_after_s": null,
+      "client_calls": {
+        "Node.UpdateStatus": 8
+      },
+      "heartbeats_at": {
+        "the client's server": [
+          "taken",
+          "rpc error: failed to get conn: rpc error: lead thread didn't get connection, after 10 s",
+          "taken"
+        ],
+        "the third": [
+          "taken",
+          "rpc error: failed to get conn: rpc error: lead thread didn't get connection, after 10 s",
+          "taken"
+        ]
+      },
+      "nodes": [
+        {
+          "client": "ready",
+          "made_up": "ready"
+        }
+      ],
+      "node_events": [
+        "Node registered"
+      ],
+      "allocation": [
+        "running"
+      ]
+    },
+    "kill-leader": {
+      "gone": "the leader",
+      "while_gone": {
+        "order": [
+          "another server leads",
+          "answers leave it out + members: failed + the last answer that names it",
+          "no peer of Raft any more"
+        ],
+        "seconds": {
+          "another server leads": 2,
+          "the last answer that names it": 38,
+          "answers leave it out": 39,
+          "members: failed": 39,
+          "no peer of Raft any more": 44
+        }
+      },
+      "back": {
+        "order": [
+          "a peer of Raft + answers name it + members: alive + started"
+        ],
+        "seconds": {
+          "started": 0,
+          "answers name it": 0,
+          "members: alive": 0,
+          "a peer of Raft": 0
+        }
+      },
+      "servers_in_the_answers": {
+        "answers": 900,
+        "as_the_members_alive": 900,
+        "where_members_and_raft_peers_differ": {
+          "answers": 10,
+          "as_the_members_alive": 10,
+          "as_the_raft_peers": 0
+        }
+      },
+      "HeartbeatTTL": {
+        "before": [
+          "10 to 20 s"
+        ],
+        "after": [
+          "10 to 20 s"
+        ]
+      },
+      "client_heartbeats": {
+        "went": [
+          "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+          "gone: at the client's server, taken, Servers: the client's server, the leader, the third",
+          "gone: at the client's server, taken, Servers: the client's server, the third",
+          "back: at the client's server, taken, Servers: the client's server, the leader, the third"
+        ],
+        "refused": {},
+        "first_taken_after_an_election": {
+          "seconds": 15,
+          "wrote": false,
+          "HeartbeatTTL": "10 to 20 s"
+        }
+      },
+      "heartbeats_that_failed_in_its_log": {},
+      "connections_that_found_no_server": {},
+      "client_reads": [
+        "before: at the client's server, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "client_reads_again_after_s": null,
+      "client_calls": {
+        "Node.UpdateStatus": 8
+      },
+      "heartbeats_at": {
+        "the client's server": [
+          "taken",
+          "rpc error: failed to get conn: rpc error: lead thread didn't get connection, after 10 s",
+          "taken"
+        ],
+        "the third": [
+          "taken",
+          "rpc error: failed to get conn: rpc error: lead thread didn't get connection, after 10 s",
+          "taken"
+        ]
+      },
+      "nodes": [
+        {
+          "client": "ready",
+          "made_up": "ready"
+        }
+      ],
+      "node_events": [
+        "Node registered"
+      ],
+      "allocation": [
+        "running"
+      ]
+    },
+    "stop-own": {
+      "gone": "the client's server",
+      "while_gone": {
+        "order": [
+          "answers leave it out + members: failed + no peer of Raft any more + the last answer that names it"
+        ],
+        "seconds": {
+          "the last answer that names it": 39,
+          "members: failed": 39,
+          "answers leave it out": 40,
+          "no peer of Raft any more": 40
+        }
+      },
+      "back": {
+        "order": [
+          "a peer of Raft + answers name it + members: alive + started"
+        ],
+        "seconds": {
+          "started": 0,
+          "answers name it": 0,
+          "members: alive": 1,
+          "a peer of Raft": 1
+        }
+      },
+      "servers_in_the_answers": {
+        "answers": 915,
+        "as_the_members_alive": 915,
+        "where_members_and_raft_peers_differ": {
+          "answers": 0,
+          "as_the_members_alive": 0,
+          "as_the_raft_peers": 0
+        }
+      },
+      "HeartbeatTTL": {
+        "before": [
+          "10 to 20 s"
+        ],
+        "after": [
+          "10 to 20 s"
+        ]
+      },
+      "client_heartbeats": {
+        "went": [
+          "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+          "gone: at the leader, taken, Servers: the client's server, the leader, the third",
+          "gone: at the leader, taken, Servers: the leader, the third",
+          "back: at the leader, taken, Servers: the client's server, the leader, the third"
+        ],
+        "refused": {},
+        "first_taken_after_an_election": null
+      },
+      "heartbeats_that_failed_in_its_log": {},
+      "connections_that_found_no_server": {},
+      "client_reads": [
+        "before: at the client's server, AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the leader, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "client_reads_again_after_s": 1,
+      "client_calls": {
+        "Node.GetClientAllocs": 1,
+        "Node.UpdateStatus": 9
+      },
+      "heartbeats_at": {
+        "the leader": [
+          "taken"
+        ],
+        "the third": [
+          "taken"
+        ]
+      },
+      "nodes": [
+        {
+          "client": "ready",
+          "made_up": "ready"
+        }
+      ],
+      "node_events": [
+        "Node registered"
+      ],
+      "allocation": [
+        "running"
+      ]
+    },
+    "kill-own": {
+      "gone": "the client's server",
+      "while_gone": {
+        "order": [
+          "answers leave it out + members: failed + no peer of Raft any more + the last answer that names it"
+        ],
+        "seconds": {
+          "the last answer that names it": 35,
+          "members: failed": 36,
+          "answers leave it out": 36,
+          "no peer of Raft any more": 37
+        }
+      },
+      "back": {
+        "order": [
+          "a peer of Raft + answers name it + members: alive + started"
+        ],
+        "seconds": {
+          "started": 0,
+          "answers name it": 0,
+          "members: alive": 0,
+          "a peer of Raft": 0
+        }
+      },
+      "servers_in_the_answers": {
+        "answers": 799,
+        "as_the_members_alive": 799,
+        "where_members_and_raft_peers_differ": {
+          "answers": 0,
+          "as_the_members_alive": 0,
+          "as_the_raft_peers": 0
+        }
+      },
+      "HeartbeatTTL": {
+        "before": [
+          "10 to 20 s"
+        ],
+        "after": [
+          "10 to 20 s"
+        ]
+      },
+      "client_heartbeats": {
+        "went": [
+          "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+          "gone: at the third, taken, Servers: the client's server, the leader, the third",
+          "gone: at the third, taken, Servers: the leader, the third",
+          "gone: at the leader, taken, Servers: the leader, the third",
+          "back: at the leader, taken, Servers: the client's server, the leader, the third",
+          "back: at the client's server, taken, Servers: the client's server, the leader, the third"
+        ],
+        "refused": {},
+        "first_taken_after_an_election": null
+      },
+      "heartbeats_that_failed_in_its_log": {},
+      "connections_that_found_no_server": {},
+      "client_reads": [
+        "before: at the client's server, AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the third, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "client_reads_again_after_s": 0,
+      "client_calls": {
+        "Node.GetClientAllocs": 1,
+        "Node.UpdateStatus": 8
+      },
+      "heartbeats_at": {
+        "the leader": [
+          "taken"
+        ],
+        "the third": [
+          "taken"
+        ]
+      },
+      "nodes": [
+        {
+          "client": "ready",
+          "made_up": "ready"
+        }
+      ],
+      "node_events": [
+        "Node registered"
+      ],
+      "allocation": [
+        "running"
+      ]
+    },
+    "stop-own-leader": {
+      "gone": "the client's server (the leader)",
+      "while_gone": {
+        "order": [
+          "another server leads",
+          "answers leave it out + members: failed + the last answer that names it",
+          "no peer of Raft any more"
+        ],
+        "seconds": {
+          "another server leads": 2,
+          "the last answer that names it": 36,
+          "answers leave it out": 36,
+          "members: failed": 36,
+          "no peer of Raft any more": 43
+        }
+      },
+      "back": {
+        "order": [
+          "a peer of Raft + answers name it + members: alive + started"
+        ],
+        "seconds": {
+          "started": 0,
+          "members: alive": 0,
+          "a peer of Raft": 0,
+          "answers name it": 0
+        }
+      },
+      "servers_in_the_answers": {
+        "answers": 797,
+        "as_the_members_alive": 797,
+        "where_members_and_raft_peers_differ": {
+          "answers": 19,
+          "as_the_members_alive": 19,
+          "as_the_raft_peers": 0
+        }
+      },
+      "HeartbeatTTL": {
+        "before": [
+          "10 to 20 s"
+        ],
+        "after": [
+          "10 to 20 s"
+        ]
+      },
+      "client_heartbeats": {
+        "went": [
+          "before: at the client's server (the leader), taken, Servers: the client's server (the leader), the next leader, the third",
+          "gone: at the third, taken, Servers: the client's server (the leader), the next leader, the third",
+          "gone: at the third, taken, Servers: the next leader, the third",
+          "back: at the third, taken, Servers: the client's server (the leader), the next leader, the third"
+        ],
+        "refused": {},
+        "first_taken_after_an_election": {
+          "seconds": 10,
+          "wrote": false,
+          "HeartbeatTTL": "10 to 20 s"
+        }
+      },
+      "heartbeats_that_failed_in_its_log": {},
+      "connections_that_found_no_server": {},
+      "client_reads": [
+        "before: at the client's server (the leader), AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the third, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "client_reads_again_after_s": 0,
+      "client_calls": {
+        "Node.GetClientAllocs": 1,
+        "Node.UpdateStatus": 8
+      },
+      "heartbeats_at": {
+        "the next leader": [
+          "taken",
+          "rpc error: failed to get conn: rpc error: lead thread didn't get connection, after 10 s",
+          "taken"
+        ],
+        "the third": [
+          "taken",
+          "rpc error: failed to get conn: rpc error: lead thread didn't get connection, after 10 s",
+          "taken"
+        ]
+      },
+      "nodes": [
+        {
+          "client": "ready",
+          "made_up": "ready"
+        }
+      ],
+      "node_events": [
+        "Node registered"
+      ],
+      "allocation": [
+        "running"
+      ]
+    },
+    "kill-own-leader": {
+      "gone": "the client's server (the leader)",
+      "while_gone": {
+        "order": [
+          "another server leads",
+          "answers leave it out + members: failed + the last answer that names it",
+          "no peer of Raft any more"
+        ],
+        "seconds": {
+          "another server leads": 2,
+          "the last answer that names it": 37,
+          "answers leave it out": 38,
+          "members: failed": 38,
+          "no peer of Raft any more": 43
+        }
+      },
+      "back": {
+        "order": [
+          "a peer of Raft + answers name it + members: alive + started"
+        ],
+        "seconds": {
+          "started": 0,
+          "answers name it": 0,
+          "members: alive": 1,
+          "a peer of Raft": 1
+        }
+      },
+      "servers_in_the_answers": {
+        "answers": 874,
+        "as_the_members_alive": 874,
+        "where_members_and_raft_peers_differ": {
+          "answers": 12,
+          "as_the_members_alive": 12,
+          "as_the_raft_peers": 0
+        }
+      },
+      "HeartbeatTTL": {
+        "before": [
+          "10 to 20 s"
+        ],
+        "after": [
+          "10 to 20 s"
+        ]
+      },
+      "client_heartbeats": {
+        "went": [
+          "before: at the client's server (the leader), taken, Servers: the client's server (the leader), the next leader, the third",
+          "gone: at the third, taken, Servers: the client's server (the leader), the next leader, the third",
+          "gone: at the third, taken, Servers: the next leader, the third",
+          "back: at the third, taken, Servers: the client's server (the leader), the next leader, the third",
+          "back: at the next leader, taken, Servers: the client's server (the leader), the next leader, the third"
+        ],
+        "refused": {},
+        "first_taken_after_an_election": {
+          "seconds": 9,
+          "wrote": false,
+          "HeartbeatTTL": "10 to 20 s"
+        }
+      },
+      "heartbeats_that_failed_in_its_log": {},
+      "connections_that_found_no_server": {},
+      "client_reads": [
+        "before: at the client's server (the leader), AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the third, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "client_reads_again_after_s": 0,
+      "client_calls": {
+        "Node.GetClientAllocs": 1,
+        "Node.UpdateStatus": 9
+      },
+      "heartbeats_at": {
+        "the next leader": [
+          "taken",
+          "rpc error: failed to get conn: rpc error: lead thread didn't get connection, after 10 s",
+          "taken"
+        ],
+        "the third": [
+          "taken",
+          "rpc error: failed to get conn: rpc error: lead thread didn't get connection, after 10 s",
+          "taken"
+        ]
+      },
+      "nodes": [
+        {
+          "client": "ready",
+          "made_up": "ready"
+        }
+      ],
+      "node_events": [
+        "Node registered"
+      ],
+      "allocation": [
+        "running"
+      ]
+    },
+    "no-leader": {
+      "gone": "the leader, the third",
+      "while_gone": {
+        "order": [],
+        "seconds": {}
+      },
+      "back": {
+        "order": [
+          "a leader + a peer of Raft + answers name it + members: alive + started"
+        ],
+        "seconds": {
+          "started": 0,
+          "a peer of Raft": 0,
+          "a leader": 0,
+          "answers name it": 1,
+          "members: alive": 1
+        }
+      },
+      "servers_in_the_answers": {
+        "answers": 529,
+        "as_the_members_alive": 529,
+        "where_members_and_raft_peers_differ": {
+          "answers": 0,
+          "as_the_members_alive": 0,
+          "as_the_raft_peers": 0
+        }
+      },
+      "HeartbeatTTL": {
+        "before": [
+          "10 to 20 s"
+        ],
+        "after": [
+          "10 to 20 s"
+        ]
+      },
+      "client_heartbeats": {
+        "went": [
+          "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+          "gone: at the client's server, No cluster leader",
+          "back: at the third, taken, Servers: the client's server, the leader, the third"
+        ],
+        "refused": {
+          "No cluster leader": 2
+        },
+        "first_taken_after_an_election": {
+          "seconds": 10,
+          "wrote": false,
+          "HeartbeatTTL": "10 to 20 s"
+        }
+      },
+      "heartbeats_that_failed_in_its_log": {
+        "gone: EOF": 2,
+        "gone: No cluster leader": 2,
+        "gone: stream closed": 1
+      },
+      "connections_that_found_no_server": {
+        "the leader": 1,
+        "the third": 1
+      },
+      "client_reads": [
+        "before: at the client's server, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "client_reads_again_after_s": null,
+      "client_calls": {
+        "Node.UpdateStatus": 5
+      },
+      "heartbeats_at": {
+        "the client's server": [
+          "taken",
+          "rpc error: failed to get conn: dial tcp <the leader>: i/o timeout, after 10 s and up to a sixteenth more",
+          "No cluster leader, after 5 s and up to a sixteenth more",
+          "taken after about 1 s",
+          "taken"
+        ]
+      },
+      "nodes": [
+        {
+          "client": "ready",
+          "made_up": "ready"
+        }
+      ],
+      "node_events": [
+        "Node registered"
+      ],
+      "allocation": [
+        "running"
+      ],
+      "calls": {
+        "register": {
+          "method": "Node.Register",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "register-stale": {
+          "method": "Node.Register",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "beat": {
+          "method": "Node.UpdateStatus",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "beat-stale": {
+          "method": "Node.UpdateStatus",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "update": {
+          "method": "Node.UpdateAlloc",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "update-stale": {
+          "method": "Node.UpdateAlloc",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "read": {
+          "method": "Node.GetClientAllocs",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "read-stale": {
+          "method": "Node.GetClientAllocs",
+          "time": "at once",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": false,
+            "LastContact": "more than 2 s",
+            "allocations": 1
+          }
+        },
+        "fetch": {
+          "method": "Alloc.GetAllocs",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "fetch-stale": {
+          "method": "Alloc.GetAllocs",
+          "time": "at once",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": false,
+            "LastContact": "more than 2 s",
+            "allocations": 1
+          }
+        },
+        "wait": {
+          "method": "Node.GetClientAllocs",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "wait-stale": {
+          "method": "Node.GetClientAllocs",
+          "time": "after 10 s and up to a sixteenth more",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": false,
+            "LastContact": "more than 2 s",
+            "allocations": 1
+          }
+        },
+        "wait-ahead": {
+          "method": "Node.GetClientAllocs",
+          "time": "after 5 s and up to a sixteenth more",
+          "error": "No cluster leader"
+        },
+        "wait-ahead-stale": {
+          "method": "Node.GetClientAllocs",
+          "time": "after 10 s and up to a sixteenth more",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": false,
+            "LastContact": "more than 2 s",
+            "allocations": 1
+          }
+        }
+      }
+    },
+    "follower": {
+      "calls": {
+        "register": {
+          "method": "Node.Register",
+          "time": "at once",
+          "answer": {
+            "Index": "below that of the last write to the allocations",
+            "KnownLeader": false,
+            "LastContact": 0,
+            "HeartbeatTTL": "10 to 20 s",
+            "Servers": "the follower, the leader, the third"
+          }
+        },
+        "register-stale": {
+          "method": "Node.Register",
+          "time": "at once",
+          "answer": {
+            "Index": "below that of the last write to the allocations",
+            "KnownLeader": false,
+            "LastContact": 0,
+            "HeartbeatTTL": "10 to 20 s",
+            "Servers": "the follower, the leader, the third"
+          }
+        },
+        "beat": {
+          "method": "Node.UpdateStatus",
+          "time": "at once",
+          "answer": {
+            "Index": 0,
+            "KnownLeader": false,
+            "LastContact": 0,
+            "HeartbeatTTL": "10 to 20 s",
+            "Servers": "the follower, the leader, the third"
+          }
+        },
+        "beat-stale": {
+          "method": "Node.UpdateStatus",
+          "time": "at once",
+          "answer": {
+            "Index": 0,
+            "KnownLeader": false,
+            "LastContact": 0,
+            "HeartbeatTTL": "10 to 20 s",
+            "Servers": "the follower, the leader, the third"
+          }
+        },
+        "update": {
+          "method": "Node.UpdateAlloc",
+          "time": "at once",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": null,
+            "LastContact": null
+          }
+        },
+        "update-stale": {
+          "method": "Node.UpdateAlloc",
+          "time": "at once",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": null,
+            "LastContact": null
+          }
+        },
+        "read": {
+          "method": "Node.GetClientAllocs",
+          "time": "at once",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": true,
+            "LastContact": 0,
+            "allocations": 1
+          }
+        },
+        "read-stale": {
+          "method": "Node.GetClientAllocs",
+          "time": "at once",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": true,
+            "LastContact": "under 2 s",
+            "allocations": 1
+          }
+        },
+        "fetch": {
+          "method": "Alloc.GetAllocs",
+          "time": "at once",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": true,
+            "LastContact": 0,
+            "allocations": 1
+          }
+        },
+        "fetch-stale": {
+          "method": "Alloc.GetAllocs",
+          "time": "at once",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": true,
+            "LastContact": "under 2 s",
+            "allocations": 1
+          }
+        },
+        "wait": {
+          "method": "Node.GetClientAllocs",
+          "time": "after 10 s and up to a sixteenth more",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": true,
+            "LastContact": 0,
+            "allocations": 1
+          }
+        },
+        "wait-stale": {
+          "method": "Node.GetClientAllocs",
+          "time": "after 10 s and up to a sixteenth more",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": true,
+            "LastContact": "under 2 s",
+            "allocations": 1
+          }
+        },
+        "wait-ahead": {
+          "method": "Node.GetClientAllocs",
+          "time": "after 10 s and up to a sixteenth more",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": true,
+            "LastContact": 0,
+            "allocations": 1
+          }
+        },
+        "wait-ahead-stale": {
+          "method": "Node.GetClientAllocs",
+          "time": "after 10 s and up to a sixteenth more",
+          "answer": {
+            "Index": "that of the last write to the allocations",
+            "KnownLeader": true,
+            "LastContact": "under 2 s",
+            "allocations": 1
+          }
+        }
+      },
+      "behind": [
+        {
+          "behind-at-once": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 1 s",
+            "answer": {
+              "Index": "below that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind-stale": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": 0,
+              "allocations": 1
+            }
+          }
+        },
+        {
+          "behind-at-once": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 1 s",
+            "answer": {
+              "Index": "below that of the last write to the allocations",
+              "KnownLeader": false,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind-stale": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": 0,
+              "allocations": 1
+            }
+          }
+        }
+      ]
+    },
+    "grace": {
+      "node_2": [
+        "ready",
+        "down",
+        "ready",
+        "down"
+      ],
+      "HeartbeatTTL": "10 to 20 s",
+      "seconds_silent_until_down": {
+        "same_leader": 27,
+        "after_an_election": 301
+      },
+      "node_1_which_went_on": [
+        "ready"
+      ]
+    }
+  },
+  "differs_the_second_time": {
+    "follower.behind": {
+      "first": [
+        {
+          "behind-at-once": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 1 s",
+            "answer": {
+              "Index": "below that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind-stale": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": 0,
+              "allocations": 1
+            }
+          }
+        },
+        {
+          "behind-at-once": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 1 s",
+            "answer": {
+              "Index": "below that of the last write to the allocations",
+              "KnownLeader": false,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind-stale": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": 0,
+              "allocations": 1
+            }
+          }
+        }
+      ],
+      "second": [
+        {
+          "behind-at-once": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 1 s",
+            "answer": {
+              "Index": "below that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind-stale": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": 0,
+              "allocations": 1
+            }
+          }
+        },
+        {
+          "behind-at-once": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 1 s",
+            "answer": {
+              "Index": "below that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind-stale": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": "under 2 s",
+              "allocations": 1
+            }
+          },
+          "behind": {
+            "method": "Node.GetClientAllocs",
+            "time": "after 6 s",
+            "answer": {
+              "Index": "that of the last write to the allocations",
+              "KnownLeader": true,
+              "LastContact": 0,
+              "allocations": 1
+            }
+          }
+        }
+      ]
+    },
+    "kill-leader.client_heartbeats.first_taken_after_an_election.seconds": {
+      "first": 15,
+      "second": 9
+    },
+    "kill-leader.client_heartbeats.went": {
+      "first": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, taken, Servers: the client's server, the third",
+        "back: at the client's server, taken, Servers: the client's server, the leader, the third"
+      ],
+      "second": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, taken, Servers: the client's server, the third",
+        "back: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "back: at the third, taken, Servers: the client's server, the leader, the third"
+      ]
+    },
+    "kill-leader.heartbeats_that_failed_in_its_log": {
+      "first": {},
+      "second": null
+    },
+    "kill-leader.heartbeats_that_failed_in_its_log.back: stream closed": {
+      "first": null,
+      "second": 1
+    },
+    "kill-leader.servers_in_the_answers.answers": {
+      "first": 900,
+      "second": 873
+    },
+    "kill-leader.servers_in_the_answers.as_the_members_alive": {
+      "first": 900,
+      "second": 873
+    },
+    "kill-leader.servers_in_the_answers.where_members_and_raft_peers_differ.answers": {
+      "first": 10,
+      "second": 16
+    },
+    "kill-leader.servers_in_the_answers.where_members_and_raft_peers_differ.as_the_members_alive": {
+      "first": 10,
+      "second": 16
+    },
+    "kill-leader.while_gone.seconds.another server leads": {
+      "first": 2,
+      "second": 3
+    },
+    "kill-leader.while_gone.seconds.answers leave it out": {
+      "first": 39,
+      "second": 37
+    },
+    "kill-leader.while_gone.seconds.members: failed": {
+      "first": 39,
+      "second": 37
+    },
+    "kill-leader.while_gone.seconds.no peer of Raft any more": {
+      "first": 44,
+      "second": 43
+    },
+    "kill-leader.while_gone.seconds.the last answer that names it": {
+      "first": 38,
+      "second": 37
+    },
+    "kill-own-leader.client_heartbeats.first_taken_after_an_election.seconds": {
+      "first": 9,
+      "second": 10
+    },
+    "kill-own-leader.client_heartbeats.went": {
+      "first": [
+        "before: at the client's server (the leader), taken, Servers: the client's server (the leader), the next leader, the third",
+        "gone: at the third, taken, Servers: the client's server (the leader), the next leader, the third",
+        "gone: at the third, taken, Servers: the next leader, the third",
+        "back: at the third, taken, Servers: the client's server (the leader), the next leader, the third",
+        "back: at the next leader, taken, Servers: the client's server (the leader), the next leader, the third"
+      ],
+      "second": [
+        "before: at the client's server (the leader), taken, Servers: the client's server (the leader), the next leader, the third",
+        "gone: at the next leader, taken, Servers: the client's server (the leader), the next leader, the third",
+        "gone: at the next leader, taken, Servers: the next leader, the third",
+        "back: at the next leader, taken, Servers: the client's server (the leader), the next leader, the third",
+        "back: at the client's server (the leader), taken, Servers: the client's server (the leader), the next leader, the third"
+      ]
+    },
+    "kill-own-leader.client_reads": {
+      "first": [
+        "before: at the client's server (the leader), AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the third, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "second": [
+        "before: at the client's server (the leader), AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the next leader, AllowStale true, MinQueryIndex set: no answer"
+      ]
+    },
+    "kill-own-leader.servers_in_the_answers.answers": {
+      "first": 874,
+      "second": 945
+    },
+    "kill-own-leader.servers_in_the_answers.as_the_members_alive": {
+      "first": 874,
+      "second": 945
+    },
+    "kill-own-leader.servers_in_the_answers.where_members_and_raft_peers_differ.answers": {
+      "first": 12,
+      "second": 0
+    },
+    "kill-own-leader.servers_in_the_answers.where_members_and_raft_peers_differ.as_the_members_alive": {
+      "first": 12,
+      "second": 0
+    },
+    "kill-own-leader.while_gone.order": {
+      "first": [
+        "another server leads",
+        "answers leave it out + members: failed + the last answer that names it",
+        "no peer of Raft any more"
+      ],
+      "second": [
+        "another server leads",
+        "answers leave it out + members: failed + no peer of Raft any more + the last answer that names it"
+      ]
+    },
+    "kill-own-leader.while_gone.seconds.another server leads": {
+      "first": 2,
+      "second": 3
+    },
+    "kill-own-leader.while_gone.seconds.answers leave it out": {
+      "first": 38,
+      "second": 44
+    },
+    "kill-own-leader.while_gone.seconds.members: failed": {
+      "first": 38,
+      "second": 44
+    },
+    "kill-own-leader.while_gone.seconds.no peer of Raft any more": {
+      "first": 43,
+      "second": 44
+    },
+    "kill-own-leader.while_gone.seconds.the last answer that names it": {
+      "first": 37,
+      "second": 43
+    },
+    "kill-own.back.seconds.a peer of Raft": {
+      "first": 0,
+      "second": 1
+    },
+    "kill-own.back.seconds.members: alive": {
+      "first": 0,
+      "second": 1
+    },
+    "kill-own.client_heartbeats.went": {
+      "first": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the third, taken, Servers: the client's server, the leader, the third",
+        "gone: at the third, taken, Servers: the leader, the third",
+        "gone: at the leader, taken, Servers: the leader, the third",
+        "back: at the leader, taken, Servers: the client's server, the leader, the third",
+        "back: at the client's server, taken, Servers: the client's server, the leader, the third"
+      ],
+      "second": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the third, taken, Servers: the client's server, the leader, the third",
+        "gone: at the third, taken, Servers: the leader, the third",
+        "gone: at the leader, taken, Servers: the leader, the third",
+        "back: at the leader, taken, Servers: the client's server, the leader, the third",
+        "back: at the third, taken, Servers: the client's server, the leader, the third"
+      ]
+    },
+    "kill-own.servers_in_the_answers.answers": {
+      "first": 799,
+      "second": 882
+    },
+    "kill-own.servers_in_the_answers.as_the_members_alive": {
+      "first": 799,
+      "second": 882
+    },
+    "kill-own.while_gone.seconds.answers leave it out": {
+      "first": 36,
+      "second": 43
+    },
+    "kill-own.while_gone.seconds.members: failed": {
+      "first": 36,
+      "second": 43
+    },
+    "kill-own.while_gone.seconds.no peer of Raft any more": {
+      "first": 37,
+      "second": 44
+    },
+    "kill-own.while_gone.seconds.the last answer that names it": {
+      "first": 35,
+      "second": 43
+    },
+    "no-leader.back.seconds.a leader": {
+      "first": 0,
+      "second": 1
+    },
+    "no-leader.client_heartbeats.first_taken_after_an_election.seconds": {
+      "first": 10,
+      "second": 23
+    },
+    "no-leader.client_heartbeats.went": {
+      "first": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, No cluster leader",
+        "back: at the third, taken, Servers: the client's server, the leader, the third"
+      ],
+      "second": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, No cluster leader",
+        "back: at the client's server, taken, Servers: the client's server, the leader, the third"
+      ]
+    },
+    "no-leader.connections_that_found_no_server.the third": {
+      "first": 1,
+      "second": 2
+    },
+    "no-leader.heartbeats_at.the client's server": {
+      "first": [
+        "taken",
+        "rpc error: failed to get conn: dial tcp <the leader>: i/o timeout, after 10 s and up to a sixteenth more",
+        "No cluster leader, after 5 s and up to a sixteenth more",
+        "taken after about 1 s",
+        "taken"
+      ],
+      "second": [
+        "taken",
+        "rpc error: failed to get conn: rpc error: lead thread didn't get connection, after 10 s",
+        "No cluster leader, after 5 s and up to a sixteenth more",
+        "taken after about 1 s",
+        "taken"
+      ]
+    },
+    "no-leader.heartbeats_that_failed_in_its_log.gone: EOF": {
+      "first": 2,
+      "second": 3
+    },
+    "no-leader.servers_in_the_answers.answers": {
+      "first": 529,
+      "second": 556
+    },
+    "no-leader.servers_in_the_answers.as_the_members_alive": {
+      "first": 529,
+      "second": 556
+    },
+    "no-leader.while_gone.order": {
+      "first": [],
+      "second": [
+        "members: failed"
+      ]
+    },
+    "no-leader.while_gone.seconds": {
+      "first": {},
+      "second": null
+    },
+    "no-leader.while_gone.seconds.members: failed": {
+      "first": null,
+      "second": 50
+    },
+    "stop-leader.back.seconds.a peer of Raft": {
+      "first": 0,
+      "second": 1
+    },
+    "stop-leader.back.seconds.members: alive": {
+      "first": 0,
+      "second": 1
+    },
+    "stop-leader.client_calls.Node.UpdateStatus": {
+      "first": 8,
+      "second": 9
+    },
+    "stop-leader.client_heartbeats.first_taken_after_an_election.seconds": {
+      "first": 13,
+      "second": 11
+    },
+    "stop-leader.client_heartbeats.went": {
+      "first": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, taken, Servers: the client's server, the third",
+        "back: at the client's server, taken, Servers: the client's server, the leader, the third"
+      ],
+      "second": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the client's server, taken, Servers: the client's server, the third",
+        "gone: at the third, taken, Servers: the client's server, the third",
+        "back: at the third, taken, Servers: the client's server, the leader, the third"
+      ]
+    },
+    "stop-leader.heartbeats_that_failed_in_its_log": {
+      "first": {},
+      "second": null
+    },
+    "stop-leader.heartbeats_that_failed_in_its_log.back: stream closed": {
+      "first": null,
+      "second": 1
+    },
+    "stop-leader.servers_in_the_answers.answers": {
+      "first": 883,
+      "second": 893
+    },
+    "stop-leader.servers_in_the_answers.as_the_members_alive": {
+      "first": 883,
+      "second": 893
+    },
+    "stop-leader.servers_in_the_answers.where_members_and_raft_peers_differ.answers": {
+      "first": 17,
+      "second": 4
+    },
+    "stop-leader.servers_in_the_answers.where_members_and_raft_peers_differ.as_the_members_alive": {
+      "first": 17,
+      "second": 4
+    },
+    "stop-leader.while_gone.seconds.another server leads": {
+      "first": 2,
+      "second": 3
+    },
+    "stop-leader.while_gone.seconds.answers leave it out": {
+      "first": 37,
+      "second": 40
+    },
+    "stop-leader.while_gone.seconds.members: failed": {
+      "first": 37,
+      "second": 40
+    },
+    "stop-leader.while_gone.seconds.no peer of Raft any more": {
+      "first": 43,
+      "second": 44
+    },
+    "stop-leader.while_gone.seconds.the last answer that names it": {
+      "first": 37,
+      "second": 40
+    },
+    "stop-own-leader.back.seconds.answers name it": {
+      "first": 0,
+      "second": 1
+    },
+    "stop-own-leader.client_calls.Node.UpdateStatus": {
+      "first": 8,
+      "second": 9
+    },
+    "stop-own-leader.client_heartbeats.first_taken_after_an_election.seconds": {
+      "first": 10,
+      "second": 12
+    },
+    "stop-own-leader.client_heartbeats.went": {
+      "first": [
+        "before: at the client's server (the leader), taken, Servers: the client's server (the leader), the next leader, the third",
+        "gone: at the third, taken, Servers: the client's server (the leader), the next leader, the third",
+        "gone: at the third, taken, Servers: the next leader, the third",
+        "back: at the third, taken, Servers: the client's server (the leader), the next leader, the third"
+      ],
+      "second": [
+        "before: at the client's server (the leader), taken, Servers: the client's server (the leader), the next leader, the third",
+        "gone: at the next leader, taken, Servers: the client's server (the leader), the next leader, the third",
+        "gone: at the next leader, taken, Servers: the next leader, the third",
+        "gone: at the third, taken, Servers: the next leader, the third",
+        "back: at the third, taken, Servers: the client's server (the leader), the next leader, the third"
+      ]
+    },
+    "stop-own-leader.client_reads": {
+      "first": [
+        "before: at the client's server (the leader), AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the third, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "second": [
+        "before: at the client's server (the leader), AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the next leader, AllowStale true, MinQueryIndex set: no answer"
+      ]
+    },
+    "stop-own-leader.servers_in_the_answers.answers": {
+      "first": 797,
+      "second": 880
+    },
+    "stop-own-leader.servers_in_the_answers.as_the_members_alive": {
+      "first": 797,
+      "second": 880
+    },
+    "stop-own-leader.servers_in_the_answers.where_members_and_raft_peers_differ.answers": {
+      "first": 19,
+      "second": 34
+    },
+    "stop-own-leader.servers_in_the_answers.where_members_and_raft_peers_differ.as_the_members_alive": {
+      "first": 19,
+      "second": 34
+    },
+    "stop-own-leader.while_gone.seconds.another server leads": {
+      "first": 2,
+      "second": 3
+    },
+    "stop-own-leader.while_gone.seconds.answers leave it out": {
+      "first": 36,
+      "second": 44
+    },
+    "stop-own-leader.while_gone.seconds.members: failed": {
+      "first": 36,
+      "second": 44
+    },
+    "stop-own-leader.while_gone.seconds.no peer of Raft any more": {
+      "first": 43,
+      "second": 54
+    },
+    "stop-own-leader.while_gone.seconds.the last answer that names it": {
+      "first": 36,
+      "second": 44
+    },
+    "stop-own.client_calls.Node.UpdateStatus": {
+      "first": 9,
+      "second": 8
+    },
+    "stop-own.client_heartbeats.went": {
+      "first": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the leader, taken, Servers: the client's server, the leader, the third",
+        "gone: at the leader, taken, Servers: the leader, the third",
+        "back: at the leader, taken, Servers: the client's server, the leader, the third"
+      ],
+      "second": [
+        "before: at the client's server, taken, Servers: the client's server, the leader, the third",
+        "gone: at the third, taken, Servers: the client's server, the leader, the third",
+        "gone: at the third, taken, Servers: the leader, the third",
+        "gone: at the leader, taken, Servers: the leader, the third",
+        "back: at the leader, taken, Servers: the client's server, the leader, the third",
+        "back: at the third, taken, Servers: the client's server, the leader, the third"
+      ]
+    },
+    "stop-own.client_reads": {
+      "first": [
+        "before: at the client's server, AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the leader, AllowStale true, MinQueryIndex set: no answer"
+      ],
+      "second": [
+        "before: at the client's server, AllowStale true, MinQueryIndex set: no answer",
+        "gone: at the third, AllowStale true, MinQueryIndex set: no answer"
+      ]
+    },
+    "stop-own.servers_in_the_answers.answers": {
+      "first": 915,
+      "second": 926
+    },
+    "stop-own.servers_in_the_answers.as_the_members_alive": {
+      "first": 915,
+      "second": 926
+    },
+    "stop-own.while_gone.order": {
+      "first": [
+        "answers leave it out + members: failed + no peer of Raft any more + the last answer that names it"
+      ],
+      "second": [
+        "answers leave it out + members: failed + the last answer that names it",
+        "no peer of Raft any more"
+      ]
+    },
+    "stop-own.while_gone.seconds.answers leave it out": {
+      "first": 40,
+      "second": 37
+    },
+    "stop-own.while_gone.seconds.members: failed": {
+      "first": 39,
+      "second": 36
+    },
+    "stop-own.while_gone.seconds.no peer of Raft any more": {
+      "first": 40,
+      "second": 38
+    },
+    "stop-own.while_gone.seconds.the last answer that names it": {
+      "first": 39,
+      "second": 36
+    }
+  }
+}
