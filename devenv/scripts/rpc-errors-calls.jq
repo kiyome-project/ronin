@@ -1,6 +1,6 @@
 # The calls that rpc-errors.sh makes in one step, for `xtask fixtures rpc-call`,
 # those of servers-interop.sh (`writes`, `reads-both`, `write`, `behind`), and
-# those of identity-interop.sh (`first` to `sign`), where $on also has the
+# those of identity-interop.sh (`first` to `index`), where $on also has the
 # identities that node a got, `first` and `second`:
 #   jq -nc --arg step nodes|beats|calls|after|reads|... --argjson on '{"a": <allocation of node a>, "index": <index>}' \
 #     -f rpc-errors-calls.jq
@@ -135,6 +135,40 @@ elif $step == "both" then
   (beat("beat"; a; .), read("read"; .)) | (.name += "-old" | by($on.first)), (.name += "-new" | by($on.second)), (.name += "-secret" | by(secret(a)))
 elif $step == "late" then
   (beat("late-beat"; a; .), read("late-read"; .)) | (.name += "-old" | by($on.first)), (.name += "-secret" | by(secret(a)))
+elif $step == "third" then
+  # A node whose identity soon has less than a third of its time left.
+  register("register-b"; b; .Node.Status = "ready" | .Node.NodePool = "ttl-60-s")
+elif $step == "young" or $step == "aged" then
+  register("register-\($step)"; b; .Node.Status = "ready" | .Node.NodePool = "ttl-60-s" | .AuthToken = $on.other)
+elif $step == "secret-id" then
+  read("read-with-the-secret-id-alone"; .AuthToken = "")
+elif $step == "node" then
+  register("register-c"; c; .Node.Status = "ready")
+elif $step == "look" then
+  beat("beat"; a; .AuthToken = $on.first),
+  read("look"; .)
+elif $step == "index" then
+  # What `Index` is: $on.known is the `AllocModifyIndex` of $on.a, $on.index
+  # the highest index of an allocation, $on.b another allocation of the node.
+  def wait: .MaxQueryTime = 3000000000;
+  def unknown: .Identities[0].AllocID = id(98);
+  def two($first; $second): .Identities = [(.Identities[0] | .AllocID = ($first, $second))];
+  [sign("own"; ["extra"]; .),
+    sign("own-min-1"; ["extra"]; .MinQueryIndex = 1),
+    sign("own-min-below"; ["extra"]; .MinQueryIndex = $on.known - 1),
+    sign("own-min-same"; ["extra"]; .MinQueryIndex = $on.known | wait),
+    sign("own-min-highest"; ["extra"]; .MinQueryIndex = $on.index | wait),
+    sign("own-min-above"; ["extra"]; .MinQueryIndex = $on.index + 1000000 | wait),
+    sign("unknown"; ["extra"]; unknown),
+    sign("unknown-min-1"; ["extra"]; unknown | .MinQueryIndex = 1),
+    sign("unknown-min-highest"; ["extra"]; unknown | .MinQueryIndex = $on.index | wait),
+    (if $on.b then
+      sign("other"; ["extra"]; .Identities[0].AllocID = $on.b),
+      sign("own-and-other"; ["extra"]; two($on.a; $on.b)),
+      sign("other-and-own"; ["extra"]; two($on.b; $on.a)),
+      sign("own-and-other-min-same"; ["extra"]; two($on.a; $on.b) | .MinQueryIndex = $on.known | wait),
+      sign("own-and-unknown"; ["extra"]; two($on.a; id(98)))
+    else empty end)] | together
 elif $step == "sign" then
   sign("sign"; ["extra"]; .),
   sign("sign-with-the-secret"; ["extra"]; .AuthToken = secret(a)),

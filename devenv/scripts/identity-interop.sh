@@ -12,10 +12,13 @@
 #              `-now -full`
 #   sign       `Alloc.SignIdentities`: by the client for a job whose identities
 #              run out, by a made-up node with one thing wrong at a time
+#   index      which `Index` the answers of `Alloc.SignIdentities` have, after
+#              each of some writes; a job whose shortest TTL is 120 s; and which
+#              tokens bring a node its allocations and a new identity
 #   devenv/scripts/identity-interop.sh [<run>[-2]] ... | facts
-# Without a name it makes each run twice, in about 20 minutes; `-2` is the
+# Without a name it makes each run twice, in about 30 minutes; `-2` is the
 # second time. Raw output in target/identity-interop/<run>/, with tokens; an
-# older one is kept beside it. Once all eight are there it writes
+# older one is kept beside it. Once all ten are there it writes
 # fixtures/wire/rpc/nomad-2.0.7/identity.json; `facts` does only that.
 set -euo pipefail
 
@@ -64,7 +67,20 @@ know() {
   # shellcheck disable=SC2016 # jq expands these
   got=$(caller jq -c --argjson on "$ON" --arg name "$1" --arg call "$3" \
     'select(.name == $call and .answer.SignedIdentity) | $on + {($name): .answer.SignedIdentity}' "/out/$2.jsonl")
-  [ -n "$got" ] && ON=$got
+  [ -n "$got" ] || { echo "$3 of the step $2 brought no identity" >&2; return 1; }
+  ON=$got
+}
+# shellcheck disable=SC2016 # jq expands these
+known() { caller jq -nr --argjson on "$ON" --arg name "$1" '$on[$name] // empty'; } # name in ON
+# old <seconds> <name in ON>: so long ago that identity was signed.
+old() {
+  # shellcheck disable=SC2016 # jq expands $name
+  [ $(($(caller date +%s) - $(caller jq -nr --argjson on "$ON" --arg name "$2" \
+    '$on[$name] | split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .iat'))) -ge "$1" ]
+}
+pool() { # seconds
+  # shellcheck disable=SC2016 # jq expands $ttl
+  caller jq -nc --argjson ttl "$1" '{Name: "ttl-\($ttl)-s", NodeIdentityTTL: ($ttl * 1000000000)}' | api node/pools -X PUT -d @-
 }
 http() { # name, path, curl flags...: the status and the body of any answer
   local name=$1 path=$2
@@ -122,7 +138,7 @@ run_short_ttl() {
     calls until "$ON"
     # shellcheck disable=SC2016 # jq expands $ms
     caller jq -c --argjson ms "$(caller date +%s%3N)" '. + {at: $ms}' /out/until.jsonl >>"$RAW/ages.jsonl"
-    if [ -z "$a" ] && know second until beat-60-s; then
+    if [ -z "$a" ] && know second until beat-60-s 2>/dev/null; then
       a=1
       calls both "$ON"
     fi
@@ -130,15 +146,12 @@ run_short_ttl() {
     sleep 0.6
   done
   # More than twice its TTL after it was signed.
-  wait_for "the first identity long over" old 135
+  wait_for "the first identity long over" old 135 first
   calls late "$ON"
   wait_for "the client's third renewal" renewed 4 0
   at watched
   wait_for "a heartbeat with it" beats 1 "$(marked watched)"
 }
-# old <seconds>: so long ago the first identity was signed.
-old() { [ $(($(caller date +%s) - $(caller jq -r 'select(.name == "register-60-s") | .answer.SignedIdentity | split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .iat' /out/short.jsonl))) -ge "$1" ]; }
-
 # rotated <case> <flags...>: what the command says, the keys after it, what the
 # client does then, and the old identity of the made-up node.
 rotated() {
@@ -166,8 +179,8 @@ run_rotate() {
   know first first register
   # It beats all the time with its first identity.
   while sleep 4; do
-    calls keep "$ON" || true
-    cat "$RAW/keep.jsonl" >>"$RAW/kept.jsonl"
+    # A line of its own for one that was not sent, which `facts` refuses.
+    calls keep "$ON" && cat "$RAW/keep.jsonl" >>"$RAW/kept.jsonl" || echo '{"error":"not sent"}' >>"$RAW/kept.jsonl"
   done &
   KEEP=$!
   rotated plain
@@ -190,6 +203,64 @@ run_sign() {
   wait_for "three more signings" signed 4 0
 }
 
+# state <name>: all calls of the step `index`, and the allocations as they are then.
+state() {
+  calls "look.$1" "$ON"
+  # shellcheck disable=SC2016 # jq expands $on
+  ON=$(caller jq -c --argjson on "$ON" 'select(.name == "look") | .answer | $on + {index: .Index, known: .Allocs[$on.a]}' "/out/look.$1.jsonl")
+  echo "$ON" >"$RAW/index.$1.on.json"
+  for name in $(known a) $(known b); do
+    api "allocation/$name" | caller jq -c '{CreateIndex, AllocModifyIndex, ModifyIndex}'
+  done >"$RAW/index.$1.allocations.json"
+  calls "index.$1" "$ON"
+}
+run_index() {
+  local name extra
+  up
+  extra=".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 3600}')"
+  pool 60
+  with_client
+  job_on client-1 ".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 120}')"
+  wait_for "the client's job" running
+  # A change that keeps the allocation, so that its indexes differ.
+  job_on client-1 ".Job.TaskGroups[0].Tasks[0].Identities = $(identities '{extra: 120}') | .Job.Priority = 60"
+
+  calls first null
+  made_up "$extra"
+  know first first register
+  calls secret-id "$ON"
+  calls third null
+  know other third register-b
+  calls young "$ON"
+  while ! old 43 other; do
+    calls beats null
+    sleep 3
+  done
+  calls aged "$ON"
+  ! old 59 other || { echo "too late for the last third" >&2; exit 1; }
+
+  state placed
+  job_on node-1 "$extra | .Job.ID = \"second\" | .Job.Name = \"second\""
+  wait_for "a second allocation" second
+  state second
+  calls write "$ON"
+  state updated
+  calls node null
+  state node
+  # The same here.
+  job_on node-1 "$extra | .Job.Priority = 60"
+  wait_for "the allocation changed" changed
+  state changed
+  wait_for "the client's third signing" signed 3 0
+}
+second() {
+  local got
+  # shellcheck disable=SC2016 # jq expands $on
+  got=$(api job/second/allocations | caller jq -c --argjson on "$ON" '.[0].ID // empty | $on + {b: .}')
+  [ -n "$got" ] && ON=$got
+}
+changed() { holds "allocation/$(known a)" ".AllocModifyIndex > $(known known) and .Job.Priority == 60"; }
+
 one_run() { # name of the run
   new_raw "$1"
   local run=${1%-2} CLIENT ON=null
@@ -209,6 +280,11 @@ facts() {
       [ "$step" != until ] && [ "$step" != keep ] || continue
       paste -d "\n" "$file" "$dir/$step.jsonl" | jq -c --arg step "$step" -n "inputs as \$sent | input + {sent: \$sent, step: \$step}"
     done >"$dir/made-up.jsonl"
+    # The allocations at each state of the run `index`.
+    for file in "$dir"/index.*.on.json; do
+      [ -f "$file" ] || continue
+      jq -c --slurpfile allocations "${file%.on.json}.allocations.json" "{step: \"$(basename "$file" .on.json)\", index, known, allocations: \$allocations}" "$file"
+    done >"$dir/states.jsonl"
     # What the keyring command said, and the state after it.
     for name in plain now full; do
       [ -f "$dir/$name.txt" ] || continue
@@ -219,12 +295,12 @@ facts() {
     touch "$dir"/{http.jsonl,ages.jsonl,kept.jsonl}
     [ -f "$dir/pools.json" ] || echo "[]" >"$dir/pools.json"
     jq -n --arg run "$run" --rawfile marks "$dir/marks.txt" --slurpfile calls "$dir/conns/calls.jsonl" --slurpfile on "$dir/on.json" \
-      --slurpfile made_up "$dir/made-up.jsonl" --slurpfile rotations "$dir/rotations.jsonl" --slurpfile http "$dir/http.jsonl" \
+      --slurpfile made_up "$dir/made-up.jsonl" --slurpfile rotations "$dir/rotations.jsonl" --slurpfile states "$dir/states.jsonl" --slurpfile http "$dir/http.jsonl" \
       --slurpfile ages "$dir/ages.jsonl" --slurpfile kept "$dir/kept.jsonl" --slurpfile pools "$dir/pools.json" \
       -f devenv/scripts/identity-interop.jq' facts "$1" "$2"
 }
 
 OUT=target/identity-interop
-RUNS=(route short-ttl rotate sign)
+RUNS=(route short-ttl rotate sign index)
 make_runs "$@"
 make_fixture identity.json "Nomad 2.0.7 server and client, ACLs off, no TLS; made-up nodes"

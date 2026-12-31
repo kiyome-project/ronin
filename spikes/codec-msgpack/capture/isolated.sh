@@ -123,12 +123,15 @@ holds() { api "$1" | caller jq -e "$2"; } # path, jq filter
 node_is() { holds 'nodes?stale' ".[] | select(.Name == \"$1\") | .Status == \"$2\""; }
 
 # calls <step> <what is there> [server]: makes the calls of rpc-errors-calls.jq
-# at the server; the answers go to <step>.jsonl.
+# at the server, each for LIMIT seconds at most, or 30; the answers go to
+# <step>.jsonl.
 calls() {
-  caller jq -nc --arg step "${1%%.*}" --argjson on "$2" -f /scripts/rpc-errors-calls.jq >"$RAW/$1.calls.jsonl"
-  caller /cache/target/debug/xtask --root / fixtures rpc-call --addr "10.89.77.1${3:-$AT}:4647" \
-    --calls "/out/$1.calls.jsonl" --limit 30 >"$RAW/$1.jsonl"
-  ! grep '"error":"no answer: ' "$RAW/$1.jsonl" >&2
+  # Joined by &&: where the exit code is asked for `set -e` does nothing here.
+  caller jq -nc --arg step "${1%%.*}" --argjson on "$2" -f /scripts/rpc-errors-calls.jq >"$RAW/$1.calls.jsonl" &&
+    caller /cache/target/debug/xtask --root / fixtures rpc-call --addr "10.89.77.1${3:-$AT}:4647" \
+      --calls "/out/$1.calls.jsonl" --limit "${LIMIT:-30}" >"$RAW/$1.jsonl" &&
+    # That is no fact about the server, but a fault of the run.
+    ! grep '"error":"no answer: ' "$RAW/$1.jsonl" >&2
 }
 # job_on <name of a node> [jq filter that changes the job]: the job on-<node>
 # with one allocation, on that node only.

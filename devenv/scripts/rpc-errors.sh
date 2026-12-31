@@ -26,35 +26,17 @@ finish() {
 }
 trap finish EXIT
 
+# Not the shared one: it keeps each answer, to be searched for a secret.
 api() { # path, curl flags...
   local path=$1
   shift
   caller curl -sS -f -m 10 "$@" "http://$SERVER:4646/v1/$path" | tee -a "$RAW/http.txt"
 }
 leads() { [[ $(api status/leader) == *:4647* ]]; }
-# calls <step> <seconds a call may take> [what is there]: makes the calls of the
-# step; the answers go to <step>.jsonl.
-calls() {
-  # Joined by &&: `beats` asks for the exit code, and then `set -e` does nothing here.
-  caller jq -nc --arg step "$1" --argjson on "${3:-null}" -f /scripts/rpc-errors-calls.jq >"$RAW/$1.calls.jsonl" &&
-    caller /cache/target/debug/xtask --root / fixtures rpc-call --addr "$SERVER:4647" \
-      --calls "/out/$1.calls.jsonl" --limit "$2" >"$RAW/$1.jsonl" &&
-    # That is no fact about the server, but a fault of the run.
-    ! grep '"error":"no answer: ' "$RAW/$1.jsonl" >&2
-}
 beats() {
   local failed=''
-  calls beats 4 || failed='{"error":"the heartbeats could not be sent"}'
+  LIMIT=4 calls beats null || failed='{"error":"the heartbeats could not be sent"}'
   { cat "$RAW/beats.jsonl"; echo "$failed"; } >>"$RAW/beats-all.jsonl"
-}
-# A job with one allocation, on the node of that name only.
-job() {
-  # shellcheck disable=SC2016 # jq expands $name, and the server the other one
-  caller jq -nc --arg name "$1" '{Job: {ID: "on-\($name)", Name: "on-\($name)", Type: "batch", Datacenters: ["dc1"],
-    Constraints: [{LTarget: "${node.unique.name}", Operand: "=", RTarget: $name}],
-    TaskGroups: [{Name: "g", Count: 1, Tasks: [{Name: "t", Driver: "raw_exec",
-      Config: {command: "/bin/sleep"}, Resources: {CPU: 50, MemoryMB: 32}}]}]}}' |
-    api jobs -X PUT -d @- >/dev/null
 }
 placed() { # job: the ID of its allocation
   local got
@@ -80,32 +62,30 @@ run() {
         -bootstrap-expect=1 -bind="$SERVER" -encrypt="$(head -c 32 /dev/urandom | base64)"
       ;;
   esac
-  # No agent: it makes the calls and asks the HTTP API.
-  podman run -d --name codec-caller "${ISOLATED[@]}" -v ronin-target:/cache/target:ro -v "$RAW:/out:Z" \
-    -v "$ROOT/devenv/scripts:/scripts:ro,z" --entrypoint sleep "$DEV_IMAGE" 1800 >/dev/null
+  caller_up
   wait_for "a leader" leads
 
-  calls nodes 30
+  calls nodes null
   # The nodes with allocations must not go down: a node has 10 s at least.
   beats
   while sleep 4; do beats; done &
   BEATS=$!
-  job node-1
-  job node-2
+  job_on node-1
+  job_on node-2
   wait_for "an allocation on node-1" placed on-node-1
   wait_for "an allocation on node-2" placed on-node-2
   on="{\"a\": \"$(placed on-node-1)\"}"
   api allocations >"$RAW/allocations-before.json"
-  calls calls 30 "$on"
+  calls calls "$on"
   api nodes >"$RAW/nodes-kept.json"
   api node/pools >"$RAW/pools-kept.json"
   api allocations >"$RAW/allocations-kept.json"
   api node/00000000-0000-4000-8000-000000000001 >/dev/null
-  calls after 30 "$on"
+  calls after "$on"
   # shellcheck disable=SC2016 # jq expands these
   on=$(caller jq -c --argjson on "$on" 'select(.name == "read-after-updates") | $on + {index: .answer.Index}' /out/after.jsonl)
   echo "$on" >"$RAW/on.json"
-  calls reads 720 "$on"
+  LIMIT=720 calls reads "$on"
   api agent/self >/dev/null || { echo "the server does not answer any more" >&2; exit 1; }
   ! grep '"error"' "$RAW/beats-all.jsonl" >&2 || { echo "a heartbeat failed" >&2; exit 1; }
   finish
