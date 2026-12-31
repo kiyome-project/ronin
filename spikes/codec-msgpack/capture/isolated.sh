@@ -34,9 +34,8 @@ cleanup() {
     ! podman container exists "$name" || echo "WARNING: $name is still there after the clean-up" >&2
   done
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# What an exit does once a run has begun; a script may have a longer one.
+finish() { cleanup; }
 
 # start_agent <name> <podman flags, image, command...>: the agent's container
 # created, checked for a way out, and only then started.
@@ -52,7 +51,12 @@ start_agent() {
 }
 
 # The proxy built, the network there and the probe passed; no agent yet.
+# From here on every exit cleans up. None does before: `facts` and a wrong name
+# would remove the containers of a run in another shell.
 isolated_prepare() {
+  trap finish EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   cleanup
   "$ROOT/dev" sh -c 'cd spikes/codec-msgpack && CARGO_TARGET_DIR=/cache/target/spike-codec cargo build -q --bin proxy'
   podman network create --internal --subnet 10.89.77.0/24 "$NET" >/dev/null
@@ -182,8 +186,9 @@ save_logs() { # to $RAW/<name without codec->.log
 }
 
 # to_fixtures <file> <its name in fixtures/wire/rpc/nomad-2.0.7>: copies a file
-# of facts there, unless it names a local egress target, which is not printed.
-# Without fixtures/cli/egress-targets.local, as in another clone, there is none.
+# of facts there, unless it names a local egress target or has the start of a
+# JWT; what it found is not printed. Without fixtures/cli/egress-targets.local,
+# as in another clone, there is no such target.
 to_fixtures() {
   local targets target
   targets=$(egress_targets) || { echo "cannot read fixtures/cli/egress-targets.local" >&2; exit 1; }
@@ -191,6 +196,7 @@ to_fixtures() {
     ! grep -qiF -- "${target%%:*}" "$1" ||
       { echo "ABORT: $2 names a local egress target; not copied" >&2; exit 1; }
   done
+  ! grep -q eyJ "$1" || { echo "ABORT: $2 has the start of a token; not copied" >&2; exit 1; }
   cp "$1" "$ROOT/fixtures/wire/rpc/nomad-2.0.7/$2"
 }
 

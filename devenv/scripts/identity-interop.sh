@@ -35,7 +35,6 @@ finish() {
   save_logs
   cleanup
 }
-trap finish EXIT
 
 up() {
   "$ROOT/dev" cargo build -q --locked -p xtask
@@ -179,7 +178,7 @@ run_rotate() {
   know first first register
   # It beats all the time with its first identity.
   while sleep 4; do
-    # A line of its own for one that was not sent, which `facts` refuses.
+    # One that was not sent has a line of its own, with which `facts` fails.
     calls keep "$ON" && cat "$RAW/keep.jsonl" >>"$RAW/kept.jsonl" || echo '{"error":"not sent"}' >>"$RAW/kept.jsonl"
   done &
   KEEP=$!

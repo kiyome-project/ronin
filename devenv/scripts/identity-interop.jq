@@ -113,7 +113,8 @@ def made_up(f): [$made_up[] | select(f)] | map({key: .name, value: one}) | from_
     client: client,
     made_up: made_up(.step == "first"),
     # The made-up node's heartbeats with its first identity, over the whole run.
-    kept: (if ($kept | length) < 20 then error("only \($kept | length) heartbeats kept") else . end | {heartbeats: "20 or more", errors: ($kept | map(.error // empty) | unique), new_identities: ([$kept[] | select(.answer.SignedIdentity)] | length)}),
+    kept: (if ($kept | length) < 20 then error("only \($kept | length) heartbeats kept")
+      elif any($kept[]; .error == "not sent") then error("a heartbeat was not sent") else . end | {heartbeats: "20 or more", errors: ($kept | map(.error // empty) | unique), new_identities: ([$kept[] | select(.answer.SignedIdentity)] | length)}),
     cases: ($rotations | map(. as $r | ($at[.name]) as $from | ([$at[$rotations[].name], $at.end] | map(select(. > $from)) | min) as $to
       | {key: .name, value: {
         exit_code: .code, said: (if $r.code == 0 then "the new key" else (.text | lines) end),

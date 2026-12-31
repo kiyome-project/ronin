@@ -24,7 +24,6 @@ finish() {
   ! podman container exists codec-server || podman logs codec-server >"$RAW/server.log" 2>&1 || true
   cleanup
 }
-trap finish EXIT
 
 # Not the shared one: it keeps each answer, to be searched for a secret.
 api() { # path, curl flags...

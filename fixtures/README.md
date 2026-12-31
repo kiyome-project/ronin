@@ -178,8 +178,8 @@ check before it starts.
 profile (`spikes/consul-vault-clients/run.sh` covers Consul, with the probe). The
 spike scripts that start agents with a plain `podman run`
 (`spikes/codec-msgpack/capture/capture.sh`, `devenv/scripts/client-interop.sh`,
-`devenv/scripts/alloc-interop.sh`, `devenv/scripts/servers-interop.sh` and
-`devenv/scripts/rpc-errors.sh`, all through `capture/isolated.sh`,
+`devenv/scripts/alloc-interop.sh`, `devenv/scripts/servers-interop.sh`,
+`devenv/scripts/identity-interop.sh` and `devenv/scripts/rpc-errors.sh`, all through `capture/isolated.sh`,
 `spikes/gossip-memberlist/reference.sh`,
 `spikes/consul-vault-clients/run.sh`) create their own `--internal`
 network, pass `--dns-search .` to every container, join by IP (the ronin

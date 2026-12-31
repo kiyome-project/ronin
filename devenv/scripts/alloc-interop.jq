@@ -75,6 +75,23 @@ def went: map("\(.is.Status) by \(.by), last event \(.is.Events[-1].Message)") |
 def gaps: . as $at | [range(1; length) | ($at[.] - $at[. - 1]) / 1000] | {smallest: min, largest: max}
   | map_values(if . < 1 then "under 1 s" elif . < 10 then "1 to 10 s" elif . <= 21 then "10 to 21 s"
     elif . >= 35 and . <= 45 then "about 40 s" else "\(round) s" end);
+# The client's requests of one method with their answers, and the allocations
+# that the last `Node.GetClientAllocs` before had told it of.
+def asked($method): (map(select(.dir == "s2c")) | INDEX("\(.conn)/\(.stream)/\(.header.Seq)")) as $answers
+  | [foreach .[] as $c ({}; if $c.dir == "s2c" and $c.header.ServiceMethod == "Node.GetClientAllocs" and $c.header.Error == "" then $c.body.Allocs // {} else . end;
+      . as $told | $c | select(.dir == "c2s" and .header.ServiceMethod == $method)
+      | {ms, body, told: $told, answer: $answers["\(.conn)/\(.stream)/\(.header.Seq)"]})];
+def fetches: asked("Alloc.GetAllocs") | {
+    requests: length, most_allocations: (map(.body.AllocIDs | length) | max),
+    filled: (map(.body | filled | del(.AllocIDs, .AuthToken, .MaxQueryTime, .MinQueryIndex)) | unique),
+    MaxQueryTime: (map(.body.MaxQueryTime | seconds) | changes),
+    MinQueryIndex: (map(.told as $told | if .body.MinQueryIndex == ([.body.AllocIDs[] | $told[.]] | max) - 1
+      then "the highest AllocModifyIndex of those asked for, less 1" else "another" end) | unique),
+    # Without those that the proxy made up.
+    answers: (map(select(.answer.header.Error == "" and .answer.failed != true)) | {number: length,
+      allocations: (map(if (.body.AllocIDs | sort) == (.answer.body.Allocs | map(.ID) | sort) then "all that were asked for" else "others" end) | unique),
+      with_one_not_above_MinQueryIndex: (map(select(.body.MinQueryIndex as $min | any(.answer.body.Allocs[]; .ModifyIndex <= $min))) | length),
+      Index: (map(if .answer.body.Index == (.answer.body.Allocs | map(.ModifyIndex) | max) then "the highest ModifyIndex of those" else "another" end) | unique)})};
 def calls_between($from; $to): $calls | map(select(.ms >= ($marks[] | select(.what == $from) | .at) and .ms < ($marks[] | select(.what == $to) | .at)));
 if $run == "updates" then {updates:
   # What a client fills in a `Node.UpdateAlloc`; a field that is not named is not there.
@@ -96,7 +113,8 @@ if $run == "updates" then {updates:
     answer: ([$calls[], $calls2[]] | map(select(.dir == "s2c" and .header.ServiceMethod == "Node.UpdateAlloc" and .header.Error == "") | .body | keys) | unique)
   })
 } else {($run): ({
-  jobs: (of("Job") | map(.is.ID) | unique | map({key: ., value: one_job(.)}) | from_entries)
+  jobs: (of("Job") | map(.is.ID) | unique | map({key: ., value: one_job(.)}) | from_entries),
+  fetches: ({"client-1": $calls, "client-2": $calls2} | map_values(select(length > 0) | fetches))
 }
 + if $run == "lost" then {
   client_1: ([$marks[] | select(.what | endswith(" gone")) | .what | split(" ")[0]] | map(. as $scenario
@@ -106,6 +124,12 @@ if $run == "updates" then {updates:
       | select((.is.StatusUpdatedAt // 0) * 1000 >= $from and (.is.StatusUpdatedAt // 0) * 1000 <= $to))) as $seen
     | {key: $scenario, value: {
         went: ($seen | went),
+        # What became of the client's registration, and of its updates.
+        registration: ([$calls | asked("Node.Register")[] | select(.ms >= $from and .ms < $to + 1000)][0] | if . then .answer.body.Index as $index | .ms as $ms | {
+          sent: .body.Node.Status, written: (first(of("Node")[] | select(.index == $index)) | .is.Status),
+          HeartbeatTTL: (.answer.body.HeartbeatTTL | seconds),
+          ready_by_a_heartbeat_sent: "\(([$calls | asked("Node.UpdateStatus")[] | select(.ms >= $ms and .answer.body.Index > $index)][0].ms - $ms) / 1000 | round) s later"} else null end),
+        updates_refused: ([$calls | asked("Node.UpdateAlloc")[] | select(.ms >= $from and .ms < $to + 1000) | .answer.header.Error // "" | select(. != "") | uuids] | group_by(.) | map({key: .[0], value: length}) | from_entries),
         missed_while_disconnected: ($seen | map(select(.is.Status == "disconnected") | .index) | unique | length
           | if . > 1 then "more than once" elif . == 1 then "once" else "never" end)}}) | from_entries)
 } else {} end

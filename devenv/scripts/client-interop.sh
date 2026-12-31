@@ -67,7 +67,7 @@ JOB
     podman exec -i codec-server nomad job run -detach - >/dev/null
 }
 
-trap 'save_logs; cleanup' EXIT
+finish() { save_logs; cleanup; }
 
 run() {
   RAW="$ROOT/target/client-interop/$1"
@@ -293,8 +293,7 @@ for mode in "$@"; do
     ronin-3) run_ronin_3 ;;
     *) echo "no run $mode" >&2; exit 2 ;;
   esac
-  save_logs
-  cleanup
+  finish
 done
 
 if [ -f target/client-interop/ronin/node.json ] && [ -f target/client-interop/ronin-3/client.log ]; then

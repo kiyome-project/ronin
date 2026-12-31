@@ -29,7 +29,7 @@ RAW=''
 . "$ROOT/spikes/codec-msgpack/capture/isolated.sh"
 # At least three times what was seen of any state.
 WAIT=480
-trap 'logs; cleanup' EXIT
+finish() { logs; cleanup; }
 
 logs() {
   local name

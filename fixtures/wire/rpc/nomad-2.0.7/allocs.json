@@ -1125,6 +1125,35 @@
             }
           ]
         }
+      },
+      "fetches": {
+        "client-1": {
+          "requests": 38,
+          "most_allocations": 6,
+          "filled": [
+            {
+              "AllowStale": true,
+              "Region": "global"
+            }
+          ],
+          "MaxQueryTime": [
+            "0 s",
+            "300 s"
+          ],
+          "MinQueryIndex": [
+            "the highest AllocModifyIndex of those asked for, less 1"
+          ],
+          "answers": {
+            "number": 38,
+            "allocations": [
+              "all that were asked for"
+            ],
+            "with_one_not_above_MinQueryIndex": 27,
+            "Index": [
+              "the highest ModifyIndex of those"
+            ]
+          }
+        }
       }
     },
     "lost": {
@@ -3583,6 +3612,62 @@
           ]
         }
       },
+      "fetches": {
+        "client-1": {
+          "requests": 32,
+          "most_allocations": 10,
+          "filled": [
+            {
+              "AllowStale": true,
+              "Region": "global"
+            }
+          ],
+          "MaxQueryTime": [
+            "0 s",
+            "300 s"
+          ],
+          "MinQueryIndex": [
+            "the highest AllocModifyIndex of those asked for, less 1"
+          ],
+          "answers": {
+            "number": 32,
+            "allocations": [
+              "all that were asked for"
+            ],
+            "with_one_not_above_MinQueryIndex": 7,
+            "Index": [
+              "the highest ModifyIndex of those"
+            ]
+          }
+        },
+        "client-2": {
+          "requests": 22,
+          "most_allocations": 1,
+          "filled": [
+            {
+              "AllowStale": true,
+              "Region": "global"
+            }
+          ],
+          "MaxQueryTime": [
+            "0 s",
+            "300 s"
+          ],
+          "MinQueryIndex": [
+            "the highest AllocModifyIndex of those asked for, less 1"
+          ],
+          "answers": {
+            "number": 22,
+            "allocations": [
+              "all that were asked for"
+            ],
+            "with_one_not_above_MinQueryIndex": 0,
+            "Index": [
+              "the highest ModifyIndex of those"
+            ]
+          }
+        }
+      },
       "client_1": {
         "down": {
           "went": [
@@ -3590,6 +3675,13 @@
             "down by NodeRegistration, last event Node heartbeat missed",
             "ready by NodeStreamEvent, last event Node reregistered by heartbeat"
           ],
+          "registration": {
+            "sent": "ready",
+            "written": "down",
+            "HeartbeatTTL": "0 s",
+            "ready_by_a_heartbeat_sent": "0 s later"
+          },
+          "updates_refused": {},
           "missed_while_disconnected": "never"
         },
         "back": {
@@ -3598,6 +3690,8 @@
             "initializing by NodeStreamEvent, last event Node heartbeat missed",
             "ready by NodeStreamEvent, last event Node heartbeat missed"
           ],
+          "registration": null,
+          "updates_refused": {},
           "missed_while_disconnected": "more than once"
         },
         "late": {
@@ -3606,6 +3700,8 @@
             "down by NodeStreamEvent, last event Node heartbeat missed",
             "ready by NodeStreamEvent, last event Node reregistered by heartbeat"
           ],
+          "registration": null,
+          "updates_refused": {},
           "missed_while_disconnected": "once"
         },
         "cut": {
@@ -3614,6 +3710,8 @@
             "initializing by NodeStreamEvent, last event Node heartbeat missed",
             "ready by NodeStreamEvent, last event Node heartbeat missed"
           ],
+          "registration": null,
+          "updates_refused": {},
           "missed_while_disconnected": "once"
         }
       }
@@ -3733,6 +3831,37 @@
               ]
             }
           ]
+        }
+      },
+      "fetches": {
+        "client-1": {
+          "requests": 14,
+          "most_allocations": 1,
+          "filled": [
+            {
+              "AllowStale": true,
+              "Region": "global"
+            }
+          ],
+          "MaxQueryTime": [
+            "0 s",
+            "265 s",
+            "230 s",
+            "300 s"
+          ],
+          "MinQueryIndex": [
+            "the highest AllocModifyIndex of those asked for, less 1"
+          ],
+          "answers": {
+            "number": 2,
+            "allocations": [
+              "all that were asked for"
+            ],
+            "with_one_not_above_MinQueryIndex": 0,
+            "Index": [
+              "the highest ModifyIndex of those"
+            ]
+          }
         }
       },
       "while_the_server_hangs": {
@@ -3893,6 +4022,61 @@
               ]
             }
           ]
+        }
+      },
+      "fetches": {
+        "client-1": {
+          "requests": 3,
+          "most_allocations": 1,
+          "filled": [
+            {
+              "AllowStale": true,
+              "Region": "global"
+            }
+          ],
+          "MaxQueryTime": [
+            "0 s",
+            "300 s"
+          ],
+          "MinQueryIndex": [
+            "the highest AllocModifyIndex of those asked for, less 1"
+          ],
+          "answers": {
+            "number": 3,
+            "allocations": [
+              "all that were asked for"
+            ],
+            "with_one_not_above_MinQueryIndex": 0,
+            "Index": [
+              "the highest ModifyIndex of those"
+            ]
+          }
+        },
+        "client-2": {
+          "requests": 1,
+          "most_allocations": 1,
+          "filled": [
+            {
+              "AllowStale": true,
+              "Region": "global"
+            }
+          ],
+          "MaxQueryTime": [
+            "0 s"
+          ],
+          "MinQueryIndex": [
+            "the highest AllocModifyIndex of those asked for, less 1"
+          ],
+          "answers": {
+            "number": 1,
+            "allocations": [
+              "all that were asked for"
+            ],
+            "with_one_not_above_MinQueryIndex": 0,
+            "Index": [
+              "the highest ModifyIndex of those"
+            ]
+          }
         }
       },
       "starts_that_the_data_has_seen": 2,
@@ -4287,6 +4471,16 @@
     }
   },
   "differs_the_second_time": {
+    "cannot-fetch.fetches.client-1.MaxQueryTime": {
+      "only_first": [
+        "265 s",
+        "230 s"
+      ],
+      "only_second": [
+        "266 s",
+        "231 s"
+      ]
+    },
     "cannot-fetch.jobs.failing.allocations.first.client_sent": {
       "only_first": [],
       "only_second": [
@@ -4308,6 +4502,14 @@
         "Status.Ping"
       ],
       "only_second": []
+    },
+    "fails.fetches.client-1.answers.number": {
+      "only_first": 38,
+      "only_second": 37
+    },
+    "fails.fetches.client-1.requests": {
+      "only_first": 38,
+      "only_second": 37
     },
     "fails.jobs.again-service.allocations.replacement.client_sent": {
       "only_first": [],
@@ -4382,6 +4584,18 @@
         "running (Tasks are running), no health, task running, restarts 0, last event Terminated"
       ],
       "only_second": []
+    },
+    "lost.client_1.down.registration.ready_by_a_heartbeat_sent": {
+      "only_first": "0 s later",
+      "only_second": "15 s later"
+    },
+    "lost.client_1.down.updates_refused": {
+      "only_first": {},
+      "only_second": null
+    },
+    "lost.client_1.down.updates_refused.node <uuid> is not allowed to update allocs while in status down": {
+      "only_first": null,
+      "only_second": 3
     },
     "lost.client_1.down.went": {
       "only_first": [

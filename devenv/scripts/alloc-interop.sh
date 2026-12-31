@@ -30,14 +30,13 @@ RAW=''
 . "$ROOT/spikes/codec-msgpack/capture/isolated.sh"
 # At least three times what was seen of any state.
 WAIT=480
-trap 'save_logs; cleanup' EXIT
+finish() { save_logs; cleanup; }
 
 # up <mode of the first client's proxy>: the server and its first client.
 up() {
   isolated_prepare
   isolated_up "$RAW" "$1" -log-level=DEBUG -node=client-1
-  # No agent: it asks the HTTP API.
-  podman run -d --name codec-caller "${ISOLATED[@]}" --entrypoint sleep "$DEV_IMAGE" 3600 >/dev/null
+  caller_up
   wait_for "a leader" holds status/leader 'length > 0'
   # Ends with the server.
   caller curl -sSN "http://10.89.77.10:4646/v1/event/stream?index=1" >"$RAW/events.jsonl" 2>/dev/null &
@@ -267,8 +266,7 @@ one_run() { # name of the run
   local run=${1%-2}
   "run_${run//-/_}"
   mark end
-  save_logs
-  cleanup
+  finish
 }
 
 facts() {
