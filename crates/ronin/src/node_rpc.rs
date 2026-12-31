@@ -326,24 +326,23 @@ impl NodeRpc {
                 return through(ids, || {
                     let own: Vec<_> = question.own(state, ids).collect();
                     let index = own.iter().map(|a| a.modify_index).max();
-                    let Some(index) = index.filter(|index| *index > question.seen) else {
-                        return self.charged(encode(&AllocsGetResponse {
-                            index: allocs_index(state),
-                            known_leader,
-                            last_contact,
-                            ..AllocsGetResponse::default()
-                        })?);
+                    let news = index.filter(|index| *index > question.seen);
+                    let answer = AllocsGetResponse {
+                        index: news.unwrap_or_else(|| allocs_index(state)),
+                        known_leader,
+                        last_contact,
+                        ..AllocsGetResponse::default()
                     };
+                    if news.is_none() {
+                        return self.charged(encode(&answer)?);
+                    }
                     // One is enough to be as large as a job.
                     blocking(|| {
                         let size = self.size(&own)?;
                         let room = self.room(size)?;
                         let answer = encode(&AllocsGetResponse {
                             allocs: Some(own.iter().map(|a| Allocation::clone(a)).collect()),
-                            index,
-                            known_leader,
-                            last_contact,
-                            ..AllocsGetResponse::default()
+                            ..answer
                         })?;
                         // For what is around the allocations.
                         let rest = self.room(answer.len() - size)?;
@@ -736,11 +735,7 @@ impl Question {
             // Whatever node comes may be the client's. Its allocations may be here
             // already: a purge leaves them.
             set.table(Table::Nodes);
-            return if state.index() < self.seen {
-                Look::Nothing(set)
-            } else {
-                Look::Gone(set)
-            };
+            return Look::Gone(set);
         };
         set.key(&WatchKey::Node(node.id.clone()));
         if state.index() < self.seen {
@@ -2159,9 +2154,15 @@ pub(crate) mod tests {
         assert_eq!(now(&mut call).await, Some(refused.clone()));
 
         // The purge alone ends it, whatever is asked for.
-        for (ids, index) in [(&["a"][..], 13), (&["nope"], 15), (&[], 17)] {
+        for (ids, index, seen) in [
+            (&["a"][..], 13, 13),
+            (&["nope"], 15, 15),
+            (&[], 17, 17),
+            // Also where the state is behind.
+            (&["a"], 19, 100),
+        ] {
             kept.register(index);
-            let mut call = pin!(fetched(&rpc, fetch(ids, index)));
+            let mut call = pin!(fetched(&rpc, fetch(ids, seen)));
             assert_eq!(now(&mut call).await, None);
             kept.purge(index + 1);
             assert_eq!(now(&mut call).await, Some(refused.clone()), "{ids:?}");
@@ -2180,6 +2181,14 @@ pub(crate) mod tests {
         assert_eq!(refused, Err(crate::rpc::ERR_NO_ROOM.to_owned()));
         assert_eq!(fetched(&rpc, fetch(&["a"], 0)).await, whole(8, &["a"]));
         assert_eq!(rpc.replies.available_permits(), len);
+        // It is known what they take before the answer is made.
+        let state = rpc.api.reader().snapshot();
+        let both = ["a", "b"].map(|id| state.alloc(id).unwrap());
+        let size = both.map(|a| encode(a.as_ref()).unwrap().len()).iter().sum();
+        rpc.replies = Arc::new(Semaphore::new(size));
+        assert_eq!(rpc.size(&both), Ok(size));
+        rpc.replies = Arc::new(Semaphore::new(size - 1));
+        assert_eq!(rpc.size(&both), Err(crate::rpc::ERR_NO_ROOM.to_owned()));
         // Room for the allocation, but not for what is around it.
         rpc.replies = Arc::new(Semaphore::new(len - 1));
         let refused = fetched(&rpc, fetch(&["a"], 0)).await;
