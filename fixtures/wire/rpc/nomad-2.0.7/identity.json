@@ -23,17 +23,22 @@
       },
       "client": {
         "node_calls": [
-          "Node.Register, empty -> identity 1, Index 8",
+          "Node.Register, empty -> identity 1, Index 8, NodeModifyIndex 8",
           "Node.UpdateStatus, identity 1 -> no identity",
           "Node.Register, identity 1 -> no identity",
           "Node.UpdateStatus, identity 1 -> no identity",
-          "Node.UpdateStatus, identity 1, ForceIdentityRenewal -> identity 2, Index 0",
+          "Node.UpdateStatus, identity 1, ForceIdentityRenewal -> identity 2, Index 0, NodeModifyIndex 0",
           "Node.UpdateStatus, identity 2 -> no identity"
         ],
         "fields_always_empty": {
           "IdentitySigningKeyID": true
         },
-        "sent_with_an_older_token": [],
+        "after_a_new_identity": {
+          "newest": [
+            "Node.GetClientAllocs",
+            "Node.UpdateStatus"
+          ]
+        },
         "same_content_each_time": true,
         "jti": "another each time"
       },
@@ -80,7 +85,8 @@
           "AuthToken": "first identity",
           "taken": true,
           "SignedIdentity": null,
-          "Index": 0
+          "Index": 0,
+          "NodeModifyIndex": "the same"
         },
         "beat-with-the-secret": {
           "method": "Node.UpdateStatus",
@@ -90,14 +96,16 @@
             "ttl_seconds": 86400,
             "key": "that of the first identity"
           },
-          "Index": 0
+          "Index": 0,
+          "NodeModifyIndex": "the same"
         },
         "register-again": {
           "method": "Node.Register",
           "AuthToken": "first identity",
           "taken": true,
           "SignedIdentity": null,
-          "Index": "of a write"
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
         },
         "register-again-with-the-secret": {
           "method": "Node.Register",
@@ -107,21 +115,24 @@
             "ttl_seconds": 86400,
             "key": "that of the first identity"
           },
-          "Index": "of a write"
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
         },
         "beat-old": {
           "method": "Node.UpdateStatus",
           "AuthToken": "first identity",
           "taken": true,
           "SignedIdentity": null,
-          "Index": 0
+          "Index": 0,
+          "NodeModifyIndex": "the same"
         },
         "beat-new": {
           "method": "Node.UpdateStatus",
           "AuthToken": "second identity",
           "taken": true,
           "SignedIdentity": null,
-          "Index": 0
+          "Index": 0,
+          "NodeModifyIndex": "the same"
         },
         "beat-secret": {
           "method": "Node.UpdateStatus",
@@ -131,7 +142,8 @@
             "ttl_seconds": 86400,
             "key": "that of the first identity"
           },
-          "Index": 0
+          "Index": 0,
+          "NodeModifyIndex": "the same"
         },
         "read-old": {
           "method": "Node.GetClientAllocs",
@@ -162,7 +174,8 @@
             "ttl_seconds": 86400,
             "key": "that of the first identity"
           },
-          "Index": "of a write"
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
         },
         "force": {
           "method": "Node.UpdateStatus",
@@ -173,7 +186,8 @@
             "ttl_seconds": 86400,
             "key": "that of the first identity"
           },
-          "Index": 0
+          "Index": 0,
+          "NodeModifyIndex": "the same"
         }
       }
     },
@@ -214,21 +228,26 @@
       },
       "client": {
         "node_calls": [
-          "Node.Register, empty -> identity 1, Index 13",
+          "Node.Register, empty -> identity 1, Index 13, NodeModifyIndex 13",
           "Node.UpdateStatus, identity 1 -> no identity",
           "Node.Register, identity 1 -> no identity",
           "Node.UpdateStatus, identity 1 -> no identity",
-          "Node.UpdateStatus, identity 1 -> identity 2, Index 0",
+          "Node.UpdateStatus, identity 1 -> identity 2, Index 0, NodeModifyIndex 0",
           "Node.UpdateStatus, identity 2 -> no identity",
-          "Node.UpdateStatus, identity 2 -> identity 3, Index 0",
+          "Node.UpdateStatus, identity 2 -> identity 3, Index 0, NodeModifyIndex 0",
           "Node.UpdateStatus, identity 3 -> no identity",
-          "Node.UpdateStatus, identity 3 -> identity 4, Index 0",
+          "Node.UpdateStatus, identity 3 -> identity 4, Index 0, NodeModifyIndex 0",
           "Node.UpdateStatus, identity 4 -> no identity"
         ],
         "fields_always_empty": {
           "IdentitySigningKeyID": true
         },
-        "sent_with_an_older_token": [],
+        "after_a_new_identity": {
+          "newest": [
+            "Node.GetClientAllocs",
+            "Node.UpdateStatus"
+          ]
+        },
         "same_content_each_time": true,
         "jti": "another each time",
         "new_identity_by_age": {
@@ -253,14 +272,16 @@
             "ttl_seconds": 60,
             "key": "that of the first identity"
           },
-          "Index": 0
+          "Index": 0,
+          "NodeModifyIndex": "the same"
         },
         "beat-new": {
           "method": "Node.UpdateStatus",
           "AuthToken": "second identity",
           "taken": true,
           "SignedIdentity": null,
-          "Index": 0
+          "Index": 0,
+          "NodeModifyIndex": "the same"
         },
         "beat-secret": {
           "method": "Node.UpdateStatus",
@@ -270,7 +291,8 @@
             "ttl_seconds": 60,
             "key": "that of the first identity"
           },
-          "Index": 0
+          "Index": 0,
+          "NodeModifyIndex": "the same"
         },
         "read-old": {
           "method": "Node.GetClientAllocs",
@@ -306,7 +328,8 @@
             "ttl_seconds": 60,
             "key": "that of the first identity"
           },
-          "Index": "of a write"
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
         },
         "late-read-old": {
           "method": "Node.GetClientAllocs",
@@ -329,7 +352,8 @@
             "ttl_seconds": 60,
             "key": "that of the first identity"
           },
-          "Index": "of a write"
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
         },
         "register-120-s": {
           "method": "Node.Register",
@@ -339,25 +363,22 @@
             "ttl_seconds": 120,
             "key": "that of the first identity"
           },
-          "Index": "of a write"
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
         }
-      },
-      "late_is_after_its_signing": "more than 135 s"
+      }
     },
     "rotate": {
       "client": {
         "node_calls": [
-          "Node.Register, empty -> identity 1, Index 8",
+          "Node.Register, empty -> identity 1, Index 8, NodeModifyIndex 8",
           "Node.UpdateStatus, identity 1 -> no identity",
           "Node.Register, identity 1 -> no identity",
           "Node.UpdateStatus, identity 1 -> no identity"
         ],
         "fields_always_empty": {
           "IdentitySigningKeyID": true
-        },
-        "sent_with_an_older_token": [],
-        "same_content_each_time": true,
-        "jti": "another each time"
+        }
       },
       "made_up": {
         "register": {
@@ -368,10 +389,12 @@
             "ttl_seconds": 86400,
             "key": "that of the first identity"
           },
-          "Index": "of a write"
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
         }
       },
       "kept": {
+        "heartbeats": "20 or more",
         "errors": [],
         "new_identities": 0
       },
@@ -401,14 +424,16 @@
               "AuthToken": "first identity",
               "taken": true,
               "SignedIdentity": null,
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             },
             "beat-new": {
               "method": "Node.UpdateStatus",
               "AuthToken": "a new identity",
               "taken": true,
               "SignedIdentity": null,
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             },
             "beat-secret": {
               "method": "Node.UpdateStatus",
@@ -418,7 +443,8 @@
                 "ttl_seconds": 86400,
                 "key": "that of the first identity"
               },
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             },
             "read-old": {
               "method": "Node.GetClientAllocs",
@@ -450,7 +476,8 @@
                 "ttl_seconds": 86400,
                 "key": "that of the first identity"
               },
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             }
           }
         },
@@ -467,7 +494,7 @@
           "task_identity": "signed by the active key",
           "node_in_the_http_api": {
             "IdentitySigningKeyID": "the active key after the forced renewal, not before",
-            "ModifyIndex": "higher"
+            "ModifyIndex": "that of the answer"
           },
           "made_up": {
             "beat-old": {
@@ -475,14 +502,16 @@
               "AuthToken": "first identity",
               "taken": true,
               "SignedIdentity": null,
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             },
             "beat-new": {
               "method": "Node.UpdateStatus",
               "AuthToken": "a new identity",
               "taken": true,
               "SignedIdentity": null,
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             },
             "beat-secret": {
               "method": "Node.UpdateStatus",
@@ -492,7 +521,8 @@
                 "ttl_seconds": 86400,
                 "key": "another"
               },
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             },
             "read-old": {
               "method": "Node.GetClientAllocs",
@@ -524,7 +554,8 @@
                 "ttl_seconds": 86400,
                 "key": "another"
               },
-              "Index": "of a write"
+              "Index": "of a write",
+              "NodeModifyIndex": "the same"
             }
           }
         },
@@ -542,7 +573,7 @@
           "task_identity": "signed by the active key",
           "node_in_the_http_api": {
             "IdentitySigningKeyID": "the active key after the forced renewal, not before",
-            "ModifyIndex": "higher"
+            "ModifyIndex": "that of the answer"
           },
           "made_up": {
             "beat-old": {
@@ -550,14 +581,16 @@
               "AuthToken": "first identity",
               "taken": true,
               "SignedIdentity": null,
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             },
             "beat-new": {
               "method": "Node.UpdateStatus",
               "AuthToken": "second identity",
               "taken": true,
               "SignedIdentity": null,
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             },
             "beat-secret": {
               "method": "Node.UpdateStatus",
@@ -567,7 +600,8 @@
                 "ttl_seconds": 86400,
                 "key": "another"
               },
-              "Index": 0
+              "Index": 0,
+              "NodeModifyIndex": "the same"
             },
             "read-old": {
               "method": "Node.GetClientAllocs",
@@ -599,7 +633,8 @@
                 "ttl_seconds": 86400,
                 "key": "another"
               },
-              "Index": "of a write"
+              "Index": "of a write",
+              "NodeModifyIndex": "the same"
             }
           }
         }
@@ -660,16 +695,21 @@
         "Rejections": [
           null
         ],
-        "Index_less_MinQueryIndex": [
-          1
-        ],
         "tokens": [
           "identity 1"
         ],
-        "gaps_seconds": {
-          "smallest": 32,
-          "largest": 32
-        }
+        "Index_is_always": [
+          "CreateIndex",
+          "AllocModifyIndex",
+          "ModifyIndex when fetched"
+        ],
+        "Index_in_the_last_one": {
+          "less_than_that_of_its_last_update": true,
+          "less_than_the_highest_of_an_allocation": true
+        },
+        "MinQueryIndex": "one below Index",
+        "shortest_ttl_seconds": 60,
+        "gaps": "from half of the shortest TTL to a tenth of that and 2 s more"
       },
       "claims": {
         "t/extra": {
@@ -792,7 +832,7 @@
           "method": "Alloc.SignIdentities",
           "AuthToken": "first identity",
           "taken": true,
-          "Index": "the highest ModifyIndex of an allocation",
+          "Index": "that of its allocation, the last one written",
           "SignedIdentities": [
             {
               "AllocID": "<uuid>",
@@ -810,7 +850,7 @@
           "method": "Alloc.SignIdentities",
           "AuthToken": "node secret",
           "taken": true,
-          "Index": "the highest ModifyIndex of an allocation",
+          "Index": "that of its allocation, the last one written",
           "SignedIdentities": [
             {
               "AllocID": "<uuid>",
@@ -828,7 +868,7 @@
           "method": "Alloc.SignIdentities",
           "AuthToken": "first identity",
           "taken": true,
-          "Index": "the highest ModifyIndex of an allocation",
+          "Index": "that of its allocation, the last one written",
           "SignedIdentities": [
             {
               "AllocID": "<uuid>",
@@ -846,7 +886,7 @@
           "method": "Alloc.SignIdentities",
           "AuthToken": "first identity",
           "taken": true,
-          "Index": "the highest ModifyIndex of an allocation",
+          "Index": "that of its allocation, the last one written",
           "SignedIdentities": null,
           "Rejections": [
             {
@@ -863,7 +903,7 @@
           "method": "Alloc.SignIdentities",
           "AuthToken": "first identity",
           "taken": true,
-          "Index": "the highest ModifyIndex of an allocation",
+          "Index": "that of its allocation, the last one written",
           "SignedIdentities": null,
           "Rejections": [
             {
@@ -880,7 +920,7 @@
           "method": "Alloc.SignIdentities",
           "AuthToken": "first identity",
           "taken": true,
-          "Index": "the highest ModifyIndex of an allocation",
+          "Index": "that of its allocation, the last one written",
           "SignedIdentities": null,
           "Rejections": [
             {
@@ -897,7 +937,7 @@
           "method": "Alloc.SignIdentities",
           "AuthToken": "first identity",
           "taken": true,
-          "Index": "the highest ModifyIndex of an allocation",
+          "Index": "that of its allocation, the last one written",
           "SignedIdentities": null,
           "Rejections": [
             {
@@ -914,7 +954,7 @@
           "method": "Alloc.SignIdentities",
           "AuthToken": "first identity",
           "taken": true,
-          "Index": "the highest ModifyIndex of an allocation",
+          "Index": "that of its allocation, the last one written",
           "SignedIdentities": [
             {
               "AllocID": "<uuid>",
@@ -958,12 +998,811 @@
           "error": "Permission denied"
         }
       }
+    },
+    "index": {
+      "client": {
+        "Index_is_always": [
+          "CreateIndex"
+        ],
+        "Index_in_the_last_one": {
+          "less_than_that_of_its_last_update": true,
+          "less_than_the_highest_of_an_allocation": true
+        },
+        "MinQueryIndex": "one below Index",
+        "shortest_ttl_seconds": 120,
+        "gaps": "from half of the shortest TTL to a tenth of that and 2 s more"
+      },
+      "made_up": {
+        "register-aged": {
+          "method": "Node.Register",
+          "AuthToken": "the first identity of node-2",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 60,
+            "key": "that of the first identity"
+          },
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
+        },
+        "register": {
+          "method": "Node.Register",
+          "AuthToken": "empty",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 86400,
+            "key": "that of the first identity"
+          },
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
+        },
+        "read-with-the-secret-id-alone": {
+          "method": "Node.GetClientAllocs",
+          "AuthToken": "empty",
+          "SecretID": "node secret",
+          "error": "Permission denied"
+        },
+        "register-b": {
+          "method": "Node.Register",
+          "AuthToken": "empty",
+          "taken": true,
+          "SignedIdentity": {
+            "ttl_seconds": 60,
+            "key": "that of the first identity"
+          },
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
+        },
+        "register-young": {
+          "method": "Node.Register",
+          "AuthToken": "the first identity of node-2",
+          "taken": true,
+          "SignedIdentity": null,
+          "Index": "of a write",
+          "NodeModifyIndex": "the same"
+        }
+      },
+      "states": {
+        "changed": {
+          "own": {
+            "Index": [
+              "own CreateIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-1": {
+            "Index": [
+              "own CreateIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-below": {
+            "Index": [
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-same": {
+            "Index": [
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-highest": {
+            "Index": [
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-above": {
+            "Index": [
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown": {
+            "Index": [
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-1": {
+            "Index": [
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-highest": {
+            "Index": [
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "other": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-and-other": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "other-and-own": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "own-and-other-min-same": {
+            "Index": [
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found",
+              "allocation not found"
+            ]
+          },
+          "own-and-unknown": {
+            "Index": [
+              "own CreateIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": [
+              "allocation not found"
+            ]
+          }
+        },
+        "node": {
+          "own": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-1": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-below": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-same": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-highest": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-above": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-1": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-highest": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "other": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-and-other": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "other-and-own": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "own-and-other-min-same": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "own-and-unknown": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": [
+              "allocation not found"
+            ]
+          }
+        },
+        "placed": {
+          "own": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-1": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-below": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-same": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-highest": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-above": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-1": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-highest": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          }
+        },
+        "second": {
+          "own": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-1": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-below": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-same": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-highest": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-above": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-1": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-highest": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "other": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-and-other": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "other-and-own": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "own-and-other-min-same": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "own-and-unknown": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex",
+              "own ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": [
+              "allocation not found"
+            ]
+          }
+        },
+        "updated": {
+          "own": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-1": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-below": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-min-same": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-highest": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "own-min-above": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-1": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations"
+            ],
+            "when": "at once",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "unknown-min-highest": {
+            "Index": [
+              "own ModifyIndex",
+              "highest of all allocations",
+              "MinQueryIndex"
+            ],
+            "when": "after MaxQueryTime",
+            "signed": 0,
+            "rejected": [
+              "allocation not found"
+            ]
+          },
+          "other": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": []
+          },
+          "own-and-other": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "other-and-own": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "own-and-other-min-same": {
+            "Index": [
+              "other CreateIndex",
+              "other AllocModifyIndex",
+              "other ModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 2,
+            "rejected": []
+          },
+          "own-and-unknown": {
+            "Index": [
+              "own CreateIndex",
+              "own AllocModifyIndex"
+            ],
+            "when": "at once",
+            "signed": 1,
+            "rejected": [
+              "allocation not found"
+            ]
+          }
+        }
+      }
     }
   },
-  "differs_the_second_time": {
-    "sign.client.gaps_seconds.smallest": {
-      "only_first": 32,
-      "only_second": 31
-    }
-  }
+  "differs_the_second_time": {}
 }
