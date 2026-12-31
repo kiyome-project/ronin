@@ -2801,6 +2801,76 @@
         "register-token-altered": "Permission denied"
       }
     },
+    "lists": {
+      "fetch-two": {
+        "asked": [
+          "d",
+          "c"
+        ],
+        "MinQueryIndex": [
+          "CreateIndex, AllocModifyIndex, ModifyIndex of d"
+        ],
+        "MaxQueryTime_s": 60,
+        "when": "with the write to c, by its client",
+        "Index": [
+          "ModifyIndex of c"
+        ],
+        "Allocs": [
+          "d",
+          "c"
+        ]
+      },
+      "fetch-own-and-unknown": {
+        "asked": [
+          "a",
+          "unknown"
+        ],
+        "MinQueryIndex": [
+          "CreateIndex, AllocModifyIndex, ModifyIndex of d"
+        ],
+        "MaxQueryTime_s": 60,
+        "when": "with the write to a, by its client",
+        "Index": [
+          "ModifyIndex of a"
+        ],
+        "Allocs": [
+          "a"
+        ]
+      },
+      "fetch-stopped": {
+        "asked": [
+          "d"
+        ],
+        "MinQueryIndex": [
+          "CreateIndex, AllocModifyIndex, ModifyIndex of d"
+        ],
+        "MaxQueryTime_s": 60,
+        "when": "with the write to d, its job stopped",
+        "Index": [
+          "AllocModifyIndex, ModifyIndex of d"
+        ],
+        "Allocs": [
+          "d"
+        ]
+      },
+      "sign-stopped": {
+        "asked": [
+          "d"
+        ],
+        "MinQueryIndex": [
+          "CreateIndex, AllocModifyIndex, ModifyIndex of d"
+        ],
+        "MaxQueryTime_s": 60,
+        "when": "with the write to d, its job stopped",
+        "Index": [
+          "AllocModifyIndex, ModifyIndex of d"
+        ],
+        "signed": 0,
+        "Rejections": [
+          "allocation not found"
+        ]
+      }
+    },
     "away": {
       "looks": {
         "disconnected": {
