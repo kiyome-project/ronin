@@ -195,7 +195,7 @@ The review found loops without a count or with one too low: the allocations read
 - [x] **Step 4:** Documents, five cluster runs, gates, commit.
 
 **As built.**
-- *A seed instead of evaluations.* The entries are `Write::NodeStatus { node_id, secret, status, seed }` and `Write::NodesExpired { expired, seed }`, at most 1000 nodes each. The evaluations are made at the apply from the state and the seed: the state can change between the leader's look and the apply, and the evaluations of many nodes would not fit in an entry. `Write::Expired` stays as it was, for old logs.
+- *A seed instead of evaluations.* The entries are `Write::NodeStatus { node_id, secret, status, seed }` and `Write::NodesExpired { expired, seed }`, at most 500 nodes each. The evaluations are made at the apply from the state and the seed: the state can change between the leader's look and the apply, and the evaluations of many nodes would not fit in an entry. `Write::Expired` stays as it was, for old logs.
 - *Two open evaluations* for a job and node, not one ("Review Focus").
 - *A leader that has lost its majority* marks no node `down` and lets no lock of a variable lapse. When it has it back, all times start over.
 - *Matching datacenters* at the apply has a limit in bytes of its own, not in the scheduler's steps, whose weights are tuned: the same entry must mean the same in every build.
