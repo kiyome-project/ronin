@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# One Nomad 2.0.7 server and one client that reaches it only through the
-# recording proxy, sourced by capture.sh and devenv/scripts/client-interop.sh.
+# Nomad 2.0.7 servers, one or three, and up to two clients that reach them only
+# through recording proxies, sourced by capture.sh and devenv/scripts/client-interop.sh.
 # The latter also puts ronin in the server's place: one behind the proxy, or
 # three (codec-server, -2, -3) that the client reaches without it.
 # devenv/scripts/rpc-errors.sh takes a server alone, and codec-caller, no agent,
@@ -19,7 +19,11 @@ ISOLATED=(--pull never --network "$NET" --dns-search .)
 # shellcheck source=fixtures/cli/egress-probe-step.sh
 . "$ROOT/fixtures/cli/egress-probe-step.sh"
 
-CONTAINERS=(codec-server codec-server-2 codec-server-3 codec-proxy codec-client codec-control codec-jq codec-caller)
+# At 10.89.77.10 to .12, .20 to .22, and .30 and .31.
+SERVERS=(codec-server codec-server-2 codec-server-3)
+PROXIES=(codec-proxy codec-proxy-2 codec-proxy-3)
+CLIENTS=(codec-client codec-client-2)
+CONTAINERS=("${SERVERS[@]}" "${PROXIES[@]}" "${CLIENTS[@]}" codec-control codec-jq codec-caller)
 
 cleanup() {
   podman rm -f "${CONTAINERS[@]}" >/dev/null 2>&1 || true
@@ -65,20 +69,33 @@ isolated_up() {
   start_agent codec-server --ip 10.89.77.10 \
     -v "$HERE:/capture:ro,Z" -v "$dir:/out:Z" --entrypoint nomad "$NOMAD_IMAGE" \
     agent -config /capture/server.hcl -encrypt "$(head -c 32 /dev/urandom | base64)"
-  proxy_up "$dir" "$mode"
-  client_up /capture/client.hcl "$@"
+  proxy_up codec-proxy 10.89.77.20 10.89.77.10:4647 "$dir/conns" "$mode"
+  client_up codec-client 10.89.77.30 /capture/client.hcl "$@"
 }
 
-proxy_up() { # out dir, proxy mode or nothing
-  podman run -d --name codec-proxy "${ISOLATED[@]}" --ip 10.89.77.20 \
-    -v ronin-target:/cache/target -v "$1:/out:Z" --entrypoint /cache/target/spike-codec/debug/proxy "$DEV_IMAGE" \
-    0.0.0.0:4647 10.89.77.10:4647 /out/conns ${2:+"$2"} >/dev/null
+# Three reference servers in place of the one, after isolated_prepare. Each
+# advertises its own address, so that their Raft goes through no proxy; the
+# proxies' mode `as` keeps the clients on the proxies.
+servers_up() {
+  local key n
+  key=$(head -c 32 /dev/urandom | base64)
+  for n in 0 1 2; do
+    start_agent "${SERVERS[$n]}" --ip "10.89.77.1$n" -v "$HERE:/capture:ro,Z" --entrypoint nomad "$NOMAD_IMAGE" \
+      agent -config /capture/server-three.hcl -node "${SERVERS[$n]}" -encrypt "$key"
+  done
 }
 
-client_up() { # configuration file in the container, client flags...
-  local config=$1
-  shift
-  start_agent codec-client --ip 10.89.77.30 --privileged \
+proxy_up() { # name, address, upstream with its port, out dir, proxy mode or nothing
+  mkdir -p "$4"
+  podman run -d --name "$1" "${ISOLATED[@]}" --ip "$2" \
+    -v ronin-target:/cache/target -v "$4:/out:Z" --entrypoint /cache/target/spike-codec/debug/proxy "$DEV_IMAGE" \
+    0.0.0.0:4647 "$3" /out ${5:+"$5"} >/dev/null
+}
+
+client_up() { # name, address, configuration file in the container, client flags...
+  local name=$1 ip=$2 config=$3
+  shift 3
+  start_agent "$name" --ip "$ip" --privileged \
     -v "$HERE:/capture:ro,Z" -v "$ROOT/devenv/reference/entrypoint.sh:/entrypoint.sh:ro,Z" \
     --entrypoint /entrypoint.sh "$NOMAD_IMAGE" agent -config "$config" "$@"
 }
@@ -91,6 +108,28 @@ wait_for() { # description, command...
     sleep 1
   done
   echo "timed out waiting for $what" >&2
-  podman logs codec-client 2>&1 | tail -20 >&2
+  local name
+  for name in "${CLIENTS[@]}"; do
+    ! podman container exists "$name" || podman logs "$name" 2>&1 | tail -20 >&2
+  done
   return 1
+}
+
+save_logs() { # to $RAW/<name without codec->.log
+  local name
+  for name in "${SERVERS[@]}" "${PROXIES[@]}" "${CLIENTS[@]}"; do
+    ! podman container exists "$name" || podman logs "$name" >"$RAW/${name#codec-}.log" 2>&1 || true
+  done
+}
+
+# to_fixtures <file> <its name in fixtures/wire/rpc/nomad-2.0.7>: copies a file
+# of facts there, unless it names a local egress target, which is not printed.
+to_fixtures() {
+  local targets target
+  targets=$(egress_targets) || { echo "cannot read fixtures/cli/egress-targets.local" >&2; exit 1; }
+  for target in $targets; do
+    ! grep -qiF -- "${target%%:*}" "$1" ||
+      { echo "ABORT: $2 names a local egress target; not copied" >&2; exit 1; }
+  done
+  cp "$1" "$ROOT/fixtures/wire/rpc/nomad-2.0.7/$2"
 }

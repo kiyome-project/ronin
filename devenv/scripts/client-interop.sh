@@ -68,11 +68,6 @@ JOB
     podman exec -i codec-server nomad job run -detach - >/dev/null
 }
 
-save_logs() {
-  for name in client server server-2 server-3 proxy; do
-    ! podman container exists "codec-$name" || podman logs "codec-$name" >"$RAW/$name.log" 2>&1 || true
-  done
-}
 trap 'save_logs; cleanup' EXIT
 
 run() {
@@ -128,7 +123,6 @@ within() {
   done
 }
 
-SERVERS=(codec-server codec-server-2 codec-server-3)
 # api <number of the server> <path> [curl flags...]: its HTTP API.
 api() {
   local n=$1 path=$2
@@ -210,8 +204,8 @@ run_ronin() {
   ronin_prepare ronin
   ronin_up 0 1
   within 30 "a leader" leads 0 >/dev/null
-  proxy_up "$RAW" as=10.89.77.20:4647
-  client_up /capture/client.hcl -log-level=DEBUG
+  proxy_up codec-proxy 10.89.77.20 10.89.77.10:4647 "$RAW/conns" as=10.89.77.10:4647=10.89.77.20:4647
+  client_up codec-client 10.89.77.30 /capture/client.hcl -log-level=DEBUG
   within 30 "the node ready" is 0 ready
   mark ready
   ID=$(node 0 | cut -d' ' -f1)
@@ -263,7 +257,7 @@ run_ronin_3() {
   ronin_prepare ronin-3
   for n in 0 1 2; do ronin_up "$n" 3; done
   within 60 "a leader" leads 0 >/dev/null
-  client_up /capture/client-three.hcl -log-level=DEBUG
+  client_up codec-client 10.89.77.30 /capture/client-three.hcl -log-level=DEBUG
   within 30 "the node ready" is 0 ready
   mark ready
   stays_ready 0 30
@@ -310,7 +304,8 @@ if [ -f target/client-interop/ronin/node.json ] && [ -f target/client-interop/ro
     --rawfile marks "$one/marks.txt" --rawfile status "$one/status.txt" --rawfile log "$one/client.log" \
     --slurpfile drained "$one/drained-after.json" --slurpfile allocations "$one/allocations.json" \
     --rawfile marks3 "$three/marks.txt" --rawfile status3 "$three/status.txt" --rawfile log3 "$three/client.log" \
-    -f devenv/scripts/client-on-ronin.jq >fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json
+    -f devenv/scripts/client-on-ronin.jq >target/client-interop/client-on-ronin.json
+  to_fixtures target/client-interop/client-on-ronin.json client-on-ronin.json
 fi
 for mode in null-identity calls; do
   dir="target/client-interop/$mode"
@@ -324,4 +319,5 @@ done
 "$ROOT/dev" jq -n --slurpfile n target/client-interop/null-identity/facts.json \
   --slurpfile c target/client-interop/calls/facts.json \
   '{reference: "Nomad 2.0.7 server and client, ACLs off, no TLS", recorded_by: "devenv/scripts/client-interop.sh",
-    null_identity: $n[0], control: $c[0]}' >fixtures/wire/rpc/nomad-2.0.7/null-identity.json
+    null_identity: $n[0], control: $c[0]}' >target/client-interop/null-identity.json
+to_fixtures target/client-interop/null-identity.json null-identity.json

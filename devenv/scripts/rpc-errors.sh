@@ -14,7 +14,6 @@ cd "$ROOT"
 RAW=''
 # shellcheck source=spikes/codec-msgpack/capture/isolated.sh
 . "$ROOT/spikes/codec-msgpack/capture/isolated.sh"
-targets=$(egress_targets) || { echo "cannot read fixtures/cli/egress-targets.local" >&2; exit 1; }
 
 SERVER=10.89.77.10
 BEATS=''
@@ -168,8 +167,4 @@ RAW="$ROOT/target/rpc-errors"
       ronin: ($r.cases[$k] | del(.method))})),
     afterwards: {reference: $f.afterwards, ronin: $r.afterwards},
     node_secret_shown: {reference: $f.node_secret_shown, ronin: $r.node_secret_shown}}' >"$RAW/rpc-errors.json"
-for target in $targets; do
-  ! grep -qiF -- "${target%%:*}" "$RAW/rpc-errors.json" ||
-    { echo "ABORT: the result names a local egress target; not copied" >&2; exit 1; }
-done
-cp "$RAW/rpc-errors.json" fixtures/wire/rpc/nomad-2.0.7/rpc-errors.json
+to_fixtures "$RAW/rpc-errors.json" rpc-errors.json
