@@ -31,7 +31,7 @@ use ronin_server::nodes::{
 };
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
-use ronin_state::{State, Table, WatchKey, WatchSet};
+use ronin_state::{Snapshot, State, Table, WatchKey, WatchSet};
 use ronin_structs::secret::Secret;
 use ronin_structs::{
     Allocation, AllocsGetRequest, AllocsGetResponse, Node, NodeClientAllocsResponse,
@@ -135,8 +135,7 @@ impl NodeRpc {
             let _turn = turn(body.len()).await;
             blocking(|| decode::<NodeSpecificRequest>(&body))?.into()
         };
-        drop(body);
-        Ok(self.read(asked, held.is_some()).await?)
+        Ok(self.read(asked, body, held.is_some()).await?)
     }
 
     /// Answers `Alloc.GetAllocs`: the allocations that a client names, if they are
@@ -151,8 +150,7 @@ impl NodeRpc {
             let _turn = turn(body.len()).await;
             blocking(|| decode::<AllocsGetRequest>(&body))?.into()
         };
-        drop(body);
-        Ok(self.read(asked, held.is_some()).await?)
+        Ok(self.read(asked, body, held.is_some()).await?)
     }
 
     /// Answers what a client `asked`; at once what a follower has `passed_on`.
@@ -162,7 +160,10 @@ impl NodeRpc {
     /// whether a node exists that is not here, or not with this secret. A
     /// follower that is behind may lack it, and a client stops what an answer
     /// lacks and registers again when it is refused.
-    async fn read(&self, asked: Asked, passed_on: bool) -> Result<Body, String> {
+    ///
+    /// What was `asked` counts to the read budget as long as `body` is held: until
+    /// it waits.
+    async fn read(&self, asked: Asked, body: Body, passed_on: bool) -> Result<Body, String> {
         let Asked {
             region,
             what,
@@ -197,13 +198,13 @@ impl NodeRpc {
         } else {
             let mut there = None;
             for question in questions.drain(..) {
-                let asks = match seen {
-                    0 => question.clone(),
-                    _ => question.who(),
+                let known = match seen {
+                    0 => self.ask(&question, 0).await.map(Some),
+                    _ => self.ask_who(&question, 0).await.map(|()| None),
                 };
-                match self.ask(&asks, 0).await {
-                    Ok(answer) if seen == 0 => return Ok(answer),
-                    Ok(_) => {
+                match known {
+                    Ok(Some(answer)) => return Ok(answer),
+                    Ok(None) => {
                         there = Some(question);
                         break;
                     }
@@ -217,20 +218,22 @@ impl NodeRpc {
         let wait = u64::try_from(wait).ok().filter(|n| *n > 0);
         let wait = wait.map_or(DEFAULT_WAIT, Duration::from_nanos);
         drop((questions, region));
-        self.answer_after(&question, stale, wait).await
+        self.answer_after(&question, body, stale, wait).await
     }
 
     /// The answer to `question` once there is news for its client, or after `wait`
-    /// and its jitter. `any_server`: the answer may be stale.
+    /// and its jitter. `any_server`: the answer may be stale. `body` is held until
+    /// the wait has room of its own.
     async fn answer_after(
         &self,
         question: &Question,
+        body: Body,
         any_server: bool,
         wait: Duration,
     ) -> Result<Body, String> {
         let reader = self.api.reader();
         let mut deadline = self.api.clock.sleep(jittered(&self.api, wait));
-        let (mut before, mut waited, mut _kept) = (None, false, None);
+        let (mut before, mut body, mut _kept) = (None, Some(body), None);
         let state = loop {
             let state = reader.snapshot();
             let index = state.index();
@@ -243,17 +246,17 @@ impl NodeRpc {
                 Look::Gone(set) => {
                     drop(state);
                     // It may have been registered again.
-                    match self.ask(&question.who(), index).await {
+                    match self.ask_who(question, index).await {
                         Err(e) if e == ERR_PERMISSION => return self.told(None, question, 0),
-                        known => drop(known?),
+                        known => known?,
                     }
                     set
                 }
             };
-            if !waited {
+            if body.is_some() {
                 _kept = self.wait(question)?;
+                body = None;
             }
-            waited = true;
             tokio::select! {
                 () = reader.watch(&set, index) => {}
                 () = &mut deadline => break None,
@@ -271,11 +274,11 @@ impl NodeRpc {
         if let What::These(_) = question.what {
             // Its index says what is news, so another question has to say how far
             // the leader must be.
-            self.ask(&question.who(), from).await?;
+            self.ask_who(question, from).await?;
             from = 0;
         }
         match self.ask(question, from).await {
-            Err(e) if e == ERR_PERMISSION && waited => self.told(None, question, 0),
+            Err(e) if e == ERR_PERMISSION && body.is_none() => self.told(None, question, 0),
             answer => answer,
         }
     }
@@ -284,22 +287,41 @@ impl NodeRpc {
     /// this server goes by: a leader's answer from before that would send the
     /// client round in a loop, so it is none.
     async fn ask(&self, question: &Question, here: u64) -> Result<Body, String> {
-        let question = &Question {
-            seen: question.seen.max(here),
-            ..question.clone()
-        };
-        if let Some(forwarder) = &self.forwarder {
-            let (method, body) = question.request()?;
-            if let Some(answer) = forwarder.node(method, &body).await? {
-                return self.charged(answer);
-            }
+        let question = question.from(here);
+        match self.pass_on(&question).await? {
+            Some(answer) => self.charged(answer),
+            None => self.as_leader(&question),
         }
-        self.as_leader(question)
     }
 
-    /// [`Self::ask`] on the leader. One whose state is behind the question's index
-    /// has no answer.
+    /// Whether the leader knows the client of `question` and is at `here`: an error
+    /// if not. What it answers goes to nobody, so it takes no room.
+    async fn ask_who(&self, question: &Question, here: u64) -> Result<(), String> {
+        let question = question.who().from(here);
+        match self.pass_on(&question).await? {
+            Some(_) => Ok(()),
+            None => self.known_to_leader(&question).map(drop),
+        }
+    }
+
+    /// The leader's answer to `question`; `None` if this server follows none.
+    async fn pass_on(&self, question: &Question) -> Result<Option<Vec<u8>>, String> {
+        let Some(forwarder) = &self.forwarder else {
+            return Ok(None);
+        };
+        let (method, body) = question.request()?;
+        forwarder.node(method, &body).await
+    }
+
+    /// [`Self::ask`] on the leader.
     fn as_leader(&self, question: &Question) -> Result<Body, String> {
+        let state = self.known_to_leader(question)?;
+        self.told(Some(&state), question, question.seen)
+    }
+
+    /// The state of this server, which leads and knows the client of `question`.
+    /// One that is behind the question's index has no answer.
+    fn known_to_leader(&self, question: &Question) -> Result<Snapshot, String> {
         self.leader()?;
         let state = self.api.reader().snapshot();
         if !question.known(&state) {
@@ -308,7 +330,7 @@ impl NodeRpc {
         if state.index() < question.seen {
             return Err(ERR_NO_LEADER.to_owned());
         }
-        self.told(Some(&state), question, question.seen)
+        Ok(state)
     }
 
     /// The answer that `state` has; without one, that the node was purged. For a
@@ -636,6 +658,14 @@ impl Question {
         };
         Self {
             what,
+            ..self.clone()
+        }
+    }
+
+    /// The question for an answer that is not from before `here` either.
+    fn from(&self, here: u64) -> Self {
+        Self {
+            seen: self.seen.max(here),
             ..self.clone()
         }
     }

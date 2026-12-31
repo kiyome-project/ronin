@@ -1362,7 +1362,7 @@ pub(crate) mod tests {
     }
 
     /// Serves `router` on `listener`.
-    async fn fake(listener: TcpListener, router: Fake) {
+    async fn fake(listener: TcpListener, router: impl Router) {
         loop {
             let (mut io, peer) = listener.accept().await.unwrap();
             assert_eq!(io.read_u8().await.unwrap(), SESSION_BYTE);
@@ -2062,7 +2062,12 @@ pub(crate) mod tests {
         assert_eq!(follower.fetch(&["nope"], 0, true).await, nil(8));
         let mut open = pin!(follower.fetch(&["a"], 7, true));
         let mut late = pin!(follower.fetch(&["a"], 7, true));
+        // What the leader says of the node goes to no client: it needs no room.
+        let replies = &follower.methods.nodes.get().unwrap().replies;
+        let all = u32::try_from(RPC_REPLY_BUDGET).unwrap();
+        let all = replies.try_acquire_many(all).unwrap();
         assert!(waits(&mut open).await);
+        drop(all);
         follower.kept.register(7);
         follower.kept.has_alloc("a", 8);
         assert_eq!(open.await, whole(8, &["a"]));
@@ -2203,6 +2208,81 @@ pub(crate) mod tests {
         follow(&forwarder, 9, NODE + 2).await;
         let answer = tokio::time::timeout(WAIT, call).await.expect("answered");
         assert_eq!(answer.unwrap(), Err(ERR_LEADERSHIP_LOST.to_owned()));
+        forwarder.log.shutdown().await;
+    }
+
+    /// Tells of each request, and answers it once it has a turn.
+    #[derive(Clone)]
+    struct Slow(UnboundedSender<String>, Arc<Semaphore>);
+
+    impl Router for Slow {
+        async fn call(&self, method: String, _: Vec<u8>, _: SocketAddr) -> Reply {
+            self.0.send(method).unwrap();
+            self.1.acquire().await.unwrap().forget();
+            Ok(encode(&()).unwrap())
+        }
+    }
+
+    // req: WIRE-001, WIRE-004 (what a client asked for counts to the read budget
+    // while the leader is asked about it, and no longer than that)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_keeps_its_charge_while_the_leader_is_asked() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (asks, mut asked) = unbounded_channel();
+        let turns = Arc::new(Semaphore::new(0));
+        tokio::spawn(fake(listener, Slow(asks, Arc::clone(&turns))));
+        let mut forwarder = followed(&dirs, addr).await;
+        forwarder.leader_wait = Duration::from_millis(50);
+        let forwarder = Arc::new(forwarder);
+        let (nodes, kept, _) = node_rpc::reading();
+        kept.purge(9);
+        let nodes = NodeRpc {
+            forwarder: Some(Arc::clone(&forwarder)),
+            ..nodes
+        };
+        let methods = node_methods(None, nodes);
+        let fetch = encode(&AllocsGetRequest {
+            allow_stale: true,
+            ..node_rpc::fetch(&["a"], 7)
+        });
+        let read = encode(&NodeSpecificRequest {
+            allow_stale: true,
+            ..node_rpc::read(7)
+        });
+        for (term, method, request) in [
+            (10, METHOD_GET_ALLOCS, fetch.unwrap()),
+            (20, METHOD_GET_CLIENT_ALLOCS, read.unwrap()),
+        ] {
+            let room = Arc::new(Semaphore::new(1));
+            let call = || {
+                let mut body = Body::new(request.clone());
+                body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
+                let methods = methods.clone();
+                tokio::spawn(async move { methods.call_charged(method.into(), body, PEER).await })
+            };
+            let waiting = call();
+            // Before it waits, and as it looks for the node first.
+            for _ in 0..2 {
+                let sent = tokio::time::timeout(WAIT, asked.recv()).await;
+                assert_eq!(sent.expect("asked").unwrap(), METHOD_NODE);
+                assert_eq!(room.available_permits(), 0, "{method}");
+                turns.add_permits(1);
+            }
+            until("it waits", &|| room.available_permits() == 1).await;
+            assert!(!waiting.is_finished());
+            waiting.abort();
+
+            let refused = call();
+            let sent = tokio::time::timeout(WAIT, asked.recv()).await;
+            assert_eq!(sent.expect("asked").unwrap(), METHOD_NODE);
+            follow(&forwarder, term, NODE + 2).await;
+            let refused = tokio::time::timeout(WAIT, refused).await.unwrap();
+            assert_eq!(refused.unwrap().unwrap_err().text, ERR_LEADERSHIP_LOST);
+            assert_eq!(room.available_permits(), 1, "after an error");
+            follow(&forwarder, term + 1, NODE).await;
+        }
         forwarder.log.shutdown().await;
     }
 
