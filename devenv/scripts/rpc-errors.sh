@@ -26,7 +26,6 @@ finish() {
 }
 trap finish EXIT
 
-caller() { podman exec -i codec-caller "$@"; }
 api() { # path, curl flags...
   local path=$1
   shift

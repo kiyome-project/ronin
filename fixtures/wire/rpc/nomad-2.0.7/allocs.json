@@ -1619,7 +1619,7 @@
                 {
                   "desired": "run",
                   "client": "unknown (alloc is unknown since its node is disconnected)",
-                  "follow_up": "max-disconnect-timeout",
+                  "follow_up": "slow max-disconnect-timeout",
                   "states": [
                     "unknown"
                   ]
@@ -1672,7 +1672,7 @@
                   "desired": "run",
                   "client": "unknown (alloc is unknown since its node is disconnected)",
                   "health": "healthy",
-                  "follow_up": "max-disconnect-timeout 2",
+                  "follow_up": "max-disconnect-timeout",
                   "states": [
                     "unknown"
                   ]
@@ -1732,7 +1732,7 @@
               "node": "client-1",
               "first": "pending",
               "last": "complete",
-              "next": "max-disconnect-timeout 2",
+              "next": "max-disconnect-timeout",
               "did": {
                 "g": {
                   "Disconnect": 1,
@@ -1745,7 +1745,7 @@
               }
             },
             {
-              "name": "max-disconnect-timeout",
+              "name": "slow max-disconnect-timeout",
               "made_with": "EvaluationUpdated",
               "previous": "node-update",
               "first": "pending (created for delayed disconnect timeout)",
@@ -1753,7 +1753,7 @@
               "last": "canceled (allocs reconnected)"
             },
             {
-              "name": "max-disconnect-timeout 2",
+              "name": "max-disconnect-timeout",
               "made_with": "EvaluationUpdated",
               "previous": "node-update",
               "first": "pending (created for delayed disconnect timeout)",
@@ -4665,49 +4665,45 @@
         }
       ]
     },
-    "lost.jobs.back-healthy.allocations.first.server_had": {
+    "lost.jobs.back-healthy.evaluations": {
       "only_first": [
         {
-          "desired": "run",
-          "client": "unknown (alloc is unknown since its node is disconnected)",
-          "health": "healthy",
-          "follow_up": "max-disconnect-timeout 2",
-          "states": [
-            "unknown"
-          ]
+          "name": "node-update",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "next": "max-disconnect-timeout",
+          "did": {
+            "g": {
+              "Disconnect": 1,
+              "Ignore": 1
+            },
+            "slow": {
+              "Disconnect": 1,
+              "Ignore": 1
+            }
+          }
         }
       ],
       "only_second": [
         {
-          "desired": "run",
-          "client": "unknown (alloc is unknown since its node is disconnected)",
-          "health": "healthy",
-          "follow_up": "max-disconnect-timeout",
-          "states": [
-            "unknown"
-          ]
-        }
-      ]
-    },
-    "lost.jobs.back-healthy.allocations.slow first.server_had": {
-      "only_first": [
-        {
-          "desired": "run",
-          "client": "unknown (alloc is unknown since its node is disconnected)",
-          "follow_up": "max-disconnect-timeout",
-          "states": [
-            "unknown"
-          ]
-        }
-      ],
-      "only_second": [
-        {
-          "desired": "run",
-          "client": "unknown (alloc is unknown since its node is disconnected)",
-          "follow_up": "max-disconnect-timeout 2",
-          "states": [
-            "unknown"
-          ]
+          "name": "node-update",
+          "made_with": "EvaluationUpdated",
+          "node": "client-1",
+          "first": "pending",
+          "last": "complete",
+          "next": "slow max-disconnect-timeout",
+          "did": {
+            "g": {
+              "Disconnect": 1,
+              "Ignore": 1
+            },
+            "slow": {
+              "Disconnect": 1,
+              "Ignore": 1
+            }
+          }
         }
       ]
     },

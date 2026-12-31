@@ -15,10 +15,11 @@
 #                 `ready`, with the same leader and after an election
 # In each run a made-up node beats at each server all the time, and the HTTP
 # API of each is asked for its members, Raft peers, leader and nodes.
-#   devenv/scripts/servers-interop.sh [<run>[-2]] ...
+#   devenv/scripts/servers-interop.sh [<run>[-2]] ... | facts
 # Without a name it makes each run twice; `-2` is the second time. Raw output in
 # target/servers-interop/<run>/, with tokens; an older one is kept beside it.
-# Once all are there it writes fixtures/wire/rpc/nomad-2.0.7/three-servers.json.
+# Once all are there it writes fixtures/wire/rpc/nomad-2.0.7/three-servers.json;
+# `facts` does only that.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -30,15 +31,6 @@ RAW=''
 WAIT=480
 trap 'logs; cleanup' EXIT
 
-caller() { podman exec -i codec-caller "$@"; }
-# The server that is asked, one that runs; servers are 0, 1 and 2.
-AT=0
-api() { # path, curl flags...
-  local path=$1
-  shift
-  caller curl -sS -f -m 10 "$@" "http://10.89.77.1$AT:4646/v1/$path"
-}
-holds() { api "$1" | caller jq -e "$2"; } # path, jq filter
 # A line `<ms> <what>` by the clock that the proxies have too.
 at() { echo "$(caller date +%s%3N) $*" | tee -a "$RAW/marks.txt"; }
 marked() { sed -n "s/^\([0-9]*\) $1\$/\1/p" "$RAW/marks.txt"; }
@@ -101,7 +93,6 @@ taken() {
     '[.[] | select(.answered != null and .ms > $since and .error == "" and ($servers == null or .servers == $servers))] | length >= $n'
 }
 alive() { holds agent/members "[.Members[] | select(.Status == \"alive\")] | length == $1"; }
-node_is() { holds 'nodes?stale' ".[] | select(.Name == \"$1\") | .Status == \"$2\""; }
 job() { # name of the node that gets its one allocation
   # shellcheck disable=SC2016 # jq expands $name, and the server the other one
   caller jq -nc --arg name "$1" '{Job: {ID: "on-\($name)", Name: "on-\($name)", Type: "batch", Datacenters: ["dc1"],
@@ -165,20 +156,26 @@ roles() { # <server> <role> pairs
   caller jq -nc '$ARGS.positional | [_nwise(2)] | map({key: "10.89.77.1\(.[0]):4647", value: .[1]}) | from_entries' \
     --args "$@" >"$RAW/roles.json"
 }
-# The client went past the proxies: a server has a connection with it, or it was
-# told of a server's own address.
+# past_the_proxies <the servers that run>: fails if the client went past the
+# proxies: a server has a connection with it, or it was told of a server's own
+# address; and if that cannot be seen.
 past_the_proxies() {
-  local n
-  for n in 0 1 2; do
-    # Its address as /proc writes it, in IPv6 or not.
-    ! podman exec "${SERVERS[$n]}" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -q '1E4D590A:' ||
-      { echo "FAULT: the client is connected to ${SERVERS[$n]}" >&2; exit 1; }
+  local n seen
+  for n in "$@"; do
+    seen=$(podman exec "${SERVERS[$n]}" cat /proc/net/tcp /proc/net/tcp6) || fault "no look at the sockets of ${SERVERS[$n]}"
+    # Port 4647, on which it listens.
+    [[ $seen = *:1227\ * ]] || fault "${SERVERS[$n]} shows no socket on its RPC port"
+    # The client's address as /proc writes it, in IPv6 or not.
+    [[ $seen != *1E4D590A:* ]] || fault "the client is connected to ${SERVERS[$n]}"
   done
-  ! grep -aqE '10\.89\.77\.1[012]:4647' "$RAW"/conns-?/*.s2c ||
-    { echo "FAULT: the client was told of a server's own address" >&2; exit 1; }
-  ! podman logs codec-client 2>&1 | grep -E '10\.89\.77\.1[012]:4647' >&2 ||
-    { echo "FAULT: the client knows a server's own address" >&2; exit 1; }
+  # 1 is no match; 2 would be a file that cannot be read.
+  seen=0
+  grep -aqE '10\.89\.77\.1[012]:4647' "$RAW"/conns-?/*.s2c || seen=$?
+  [ "$seen" = 1 ] || fault "the client was told of a server's own address, or that cannot be read"
+  seen=$(podman logs codec-client 2>&1) || fault "no look at the client's log"
+  [[ ! $seen =~ 10\.89\.77\.1[012]:4647 ]] || fault "the client knows a server's own address"
 }
+fault() { echo "FAULT: $*" >&2; exit 1; }
 
 # goes <stop|kill> <own|leader> <follower|leader>
 goes() {
@@ -188,7 +185,7 @@ goes() {
   gone=$OWN
   [ "$2" = own ] || gone=$LEADER
   AT=$(((gone + 1) % 3))
-  past_the_proxies
+  past_the_proxies 0 1 2
   at gone
   podman "$1" "${SERVERS[$gone]}" >/dev/null
   at ended
@@ -201,7 +198,7 @@ goes() {
   else
     roles "$OWN" "the client's server" "$LEADER" "the leader" "$THIRD" "the third"
   fi
-  past_the_proxies
+  past_the_proxies $(((gone + 1) % 3)) $(((gone + 2) % 3))
   at back
   podman start "${SERVERS[$gone]}" >/dev/null
   wait_for "three servers alive" alive 3
@@ -209,7 +206,7 @@ goes() {
   the_end
 }
 the_end() {
-  past_the_proxies
+  past_the_proxies 0 1 2
   api nodes | caller jq -r '.[] | select(.Name == "client-1") | .ID' >"$RAW/client-id"
   api "node/$(cat "$RAW/client-id")" >"$RAW/node.json"
   api job/on-client-1/allocations >"$RAW/allocations.json"
@@ -248,7 +245,7 @@ run_no_leader() {
   made_up
   roles "$OWN" "the client's server" "$LEADER" "the leader" "$THIRD" "the third"
   AT=$OWN
-  past_the_proxies
+  past_the_proxies 0 1 2
   at gone
   # Stopped one after the other, a second leader is elected in between.
   podman kill "${SERVERS[$LEADER]}" "${SERVERS[$THIRD]}" >/dev/null
@@ -258,7 +255,7 @@ run_no_leader() {
   all_calls "$OWN"
   # The 60 s of the plan; the calls above are over by then.
   wait_for "60 s without a leader" past 60000
-  past_the_proxies
+  past_the_proxies "$OWN"
   at back
   podman start "${SERVERS[$LEADER]}" "${SERVERS[$THIRD]}" >/dev/null
   wait_for "a leader again" leader
@@ -317,9 +314,7 @@ run_grace() {
 asking() { [ "$(caller cat /proc/net/tcp | grep -c " $(printf '%02X' $((10 + $2)))4D590A:1227 01 ")" -gt "$1" ]; }
 
 one_run() { # name of the run
-  RAW="$ROOT/target/servers-interop/$1"
-  [ ! -e "$RAW" ] || mv "$RAW" "$RAW.$(date +%s)"
-  mkdir -p "$RAW"
+  new_raw "$1"
   local run=${1%-2}
   "run_${run//-/_}"
   logs
@@ -329,17 +324,6 @@ one_run() { # name of the run
   wait
 }
 
-RUNS=(stop-leader kill-leader stop-own kill-own stop-own-leader kill-own-leader no-leader follower grace)
-[ $# -gt 0 ] || set -- "${RUNS[@]}" "${RUNS[@]/%/-2}"
-for name in "$@"; do
-  [[ " ${RUNS[*]} " = *" ${name%-2} "* ]] || { echo "no run $name" >&2; exit 2; }
-done
-for name in "$@"; do one_run "$name"; done
-
-OUT=target/servers-interop
-for name in "${RUNS[@]}" "${RUNS[@]/%/-2}"; do
-  grep -qs ' end$' "$OUT/$name/marks.txt" || { echo "no run $name yet, so no fixture"; exit 0; }
-done
 # facts <run> <directory of its raw output>
 facts() {
   # shellcheck disable=SC2016 # the shell in the container expands these
@@ -362,18 +346,8 @@ facts() {
       --slurpfile allocations "$dir/allocations.json" --rawfile unreached "$dir/unreached.txt" --rawfile log "$dir/client.log" \
       -f devenv/scripts/servers-interop.jq "$dir"/conns-?/calls.jsonl "$dir"/watch-?.jsonl "$dir"/beats-?.jsonl' facts "$1" "$2"
 }
-for time in '' -2; do
-  for name in "${RUNS[@]}"; do facts "$name" "$OUT/$name$time"; done >"$OUT/facts$time.jsonl"
-done
-# shellcheck disable=SC2016 # jq expands these
-"$ROOT/dev" jq -n --slurpfile first $OUT/facts.jsonl --slurpfile second $OUT/facts-2.jsonl \
-  '($first | add) as $f | ($second | add) as $s
-  # Each value or list with its place.
-  | def leaves: [paths as $p | select($p | all(type == "string")) | getpath($p) as $v | select(($v | type) != "object" or $v == {})
-      | {key: ($p | join(".")), value: $v}] | from_entries;
-  ($f | leaves) as $a | ($s | leaves) as $b
-  | (($a + $b) | keys | map(select($a[.] != $b[.]) | {key: ., value: {first: $a[.], second: $b[.]}}) | from_entries) as $differs
-  | if ($f == $s) != ($differs == {}) then error("the two times differ, but not where") else . end
-  | {reference: "Nomad 2.0.7, three servers and a client, ACLs off, no TLS", recorded_by: "devenv/scripts/servers-interop.sh",
-    runs: $f, differs_the_second_time: $differs}' >$OUT/three-servers.json
-to_fixtures $OUT/three-servers.json three-servers.json
+
+OUT=target/servers-interop
+RUNS=(stop-leader kill-leader stop-own kill-own stop-own-leader kill-own-leader no-leader follower grace)
+make_runs "$@"
+make_fixture three-servers.json "Nomad 2.0.7, three servers and a client, ACLs off, no TLS"

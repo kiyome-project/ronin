@@ -15,11 +15,12 @@
 #   migrates      two clients: a job with data moves off a node that drains
 # Every proxy but that one changes nothing; the second renames the server's
 # address, which is the first proxy, to its own (mode `as`).
-#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates][-2] ...
+#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates][-2] ... | facts
 # Without a name it makes each run twice, in about 20 minutes; `-2` is the
 # second time. Raw output in target/alloc-interop/<run>/, with tokens; an older
 # one is kept beside it. Once all eight are there it writes their facts, and in
-# what the two times differ, to fixtures/wire/rpc/nomad-2.0.7/allocs.json.
+# what the two times differ, to fixtures/wire/rpc/nomad-2.0.7/allocs.json;
+# `facts` does only that.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -30,14 +31,6 @@ RAW=''
 # At least three times what was seen of any state.
 WAIT=480
 trap 'save_logs; cleanup' EXIT
-
-caller() { podman exec -i codec-caller "$@"; }
-api() { # path, curl flags...
-  local path=$1
-  shift
-  caller curl -sS -f -m 10 "$@" "http://10.89.77.10:4646/v1/$path"
-}
-holds() { api "$1" | caller jq -e "$2"; } # path, jq filter
 
 # up <mode of the first client's proxy>: the server and its first client.
 up() {
@@ -55,7 +48,6 @@ second_client() {
   client_up codec-client-2 10.89.77.31 /capture/client-2.hcl -log-level=DEBUG -node=client-2
   wait_for "client-2 ready" node_is client-2 ready
 }
-node_is() { holds nodes ".[] | select(.Name == \"$1\") | .Status == \"$2\""; }
 node_id() { api nodes | caller jq -r ".[] | select(.Name == \"$1\") | .ID"; }
 # job <name> <file> <nomad flags...>
 job() {
@@ -268,9 +260,7 @@ run_migrates() {
 }
 
 one_run() { # name of the run
-  RAW="$ROOT/target/alloc-interop/$1"
-  # An older run is kept beside it.
-  [ ! -e "$RAW" ] || mv "$RAW" "$RAW.$(date +%s)"
+  new_raw "$1"
   mkdir -p "$RAW/conns-2"
   # Empty in a run with one client.
   touch "$RAW/conns-2/calls.jsonl"
@@ -281,41 +271,19 @@ one_run() { # name of the run
   cleanup
 }
 
-RUNS=(fails lost cannot-fetch migrates)
-[ $# -gt 0 ] || set -- "${RUNS[@]}" "${RUNS[@]/%/-2}"
-for name in "$@"; do
-  [[ " ${RUNS[*]} " = *" ${name%-2} "* ]] || { echo "no run $name" >&2; exit 2; }
-done
-for name in "$@"; do one_run "$name"; done
-
-OUT=target/alloc-interop
-for name in "${RUNS[@]}" "${RUNS[@]/%/-2}"; do
-  grep -qs ' end$' "$OUT/$name/marks.txt" || { echo "no run $name yet, so no fixture"; exit 0; }
-done
-# facts <run> <directory of its raw output>
 facts() {
+  # The updates that the clients sent, of all runs together.
+  if [ "$1" = updates ]; then
+    local name time=${2#"$OUT/updates"}
+    mkdir -p "$2/conns" "$2/conns-2"
+    for name in "${RUNS[@]}"; do cat "$OUT/$name$time"/conns{,-2}/calls.jsonl; done >"$2/conns/calls.jsonl"
+    for name in events.jsonl marks.txt conns-2/calls.jsonl; do : >"$2/$name"; done
+  fi
   "$ROOT/dev" jq -n --arg run "$1" --slurpfile events "$2/events.jsonl" --slurpfile calls "$2/conns/calls.jsonl" \
     --slurpfile calls2 "$2/conns-2/calls.jsonl" --rawfile marks "$2/marks.txt" -f devenv/scripts/alloc-interop.jq
 }
-for time in '' -2; do
-  # The updates that the clients sent, of all runs together.
-  all=$OUT/updates$time
-  mkdir -p "$all/conns" "$all/conns-2"
-  for name in "${RUNS[@]}"; do cat "$OUT/$name$time"/conns{,-2}/calls.jsonl; done >"$all/conns/calls.jsonl"
-  for name in events.jsonl marks.txt conns-2/calls.jsonl; do : >"$all/$name"; done
-  for name in "${RUNS[@]}" updates; do facts "$name" "$OUT/$name$time"; done >"$OUT/facts$time.jsonl"
-done
-# shellcheck disable=SC2016 # jq expands these
-"$ROOT/dev" jq -n --slurpfile first $OUT/facts.jsonl --slurpfile second $OUT/facts-2.jsonl \
-  '($first | add) as $f | ($second | add) as $s
-  # Each value or list with its place.
-  | def leaves: [paths as $p | select($p | all(type == "string")) | getpath($p) | select(type != "object" or . == {})
-      | {key: ($p | join(".")), value: .}] | from_entries;
-  def but($other): if type == "array" and ($other | type) == "array" then . - $other else . end;
-  ($f | leaves) as $a | ($s | leaves) as $b
-  | (($a + $b) | keys | map(select($a[.] != $b[.]) | {key: ., value: {
-      only_first: (. as $k | $a[$k] | but($b[$k])), only_second: (. as $k | $b[$k] | but($a[$k]))}}) | from_entries) as $differs
-  | if ($f == $s) != ($differs == {}) then error("the two times differ, but not where") else . end
-  | {reference: "Nomad 2.0.7 server and clients, ACLs off, no TLS", recorded_by: "devenv/scripts/alloc-interop.sh",
-    runs: $f, differs_the_second_time: $differs}' >$OUT/allocs.json
-to_fixtures $OUT/allocs.json allocs.json
+
+OUT=target/alloc-interop
+RUNS=(fails lost cannot-fetch migrates)
+make_runs "$@"
+make_fixture allocs.json "Nomad 2.0.7 server and clients, ACLs off, no TLS" updates

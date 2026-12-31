@@ -36,8 +36,10 @@ def one_job($job):
   | (job("Allocation"; $job) | map(.is) | unique_by(.ID) | group_by(.TaskGroup) | map(sort_by(.CreateIndex) | to_entries | map({key: .value.ID, value: (
       (if .value.TaskGroup == "g" then "" else "\(.value.TaskGroup) " end)
       + (if .key == 0 then "first" elif .key == 1 then "replacement" else "replacement \(.key)" end))})) | add // [] | from_entries) as $alloc
-  | (reduce $evals[] as $e ({n: {}, names: {}}; .n[$e.TriggeredBy] += 1
-      | .names[$e.ID] = $e.TriggeredBy + (if .n[$e.TriggeredBy] > 1 then " \(.n[$e.TriggeredBy])" else "" end)) | .names) as $eval
+  # An evaluation that an allocation of such a group waits for has it too.
+  | (job("Allocation"; $job) | map(.is | select(.TaskGroup != "g" and (.FollowupEvalID // "") != "") | {key: .FollowupEvalID, value: "\(.TaskGroup) "}) | from_entries) as $group
+  | (reduce $evals[] as $e ({n: {}, names: {}}; (($group[$e.ID] // "") + $e.TriggeredBy) as $name | .n[$name] += 1
+      | .names[$e.ID] = $name + (if .n[$name] > 1 then " \(.n[$name])" else "" end)) | .names) as $eval
   | (job("Allocation"; $job) | map(.is.TaskStates[]?.FinishedAt // empty) | unique) as $ends
   | {allocations: ($allocs | map(. as $id | {key: $alloc[$id], value: (
       ($updates | map(select(.is.ID == $id and .ms < ($stops[$job].ms // infinite)))) as $sent

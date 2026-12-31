@@ -100,6 +100,18 @@ client_up() { # name, address, configuration file in the container, client flags
     --entrypoint /entrypoint.sh "$NOMAD_IMAGE" agent -config "$config" "$@"
 }
 
+caller() { podman exec -i codec-caller "$@"; }
+# The server that `api` asks, one that runs; three servers are 0, 1 and 2.
+AT=0
+api() { # path, curl flags...
+  local path=$1
+  shift
+  caller curl -sS -f -m 10 "$@" "http://10.89.77.1$AT:4646/v1/$path"
+}
+holds() { api "$1" | caller jq -e "$2"; } # path, jq filter
+# As the server asked has it, also without a leader.
+node_is() { holds 'nodes?stale' ".[] | select(.Name == \"$1\") | .Status == \"$2\""; }
+
 mark() { echo "$(date +%s) $*" | tee -a "$RAW/marks.txt"; }
 nomad() { podman exec codec-server nomad "$@"; }
 wait_for() { # description, command...; for WAIT seconds, or 60
@@ -134,4 +146,37 @@ to_fixtures() {
       { echo "ABORT: $2 names a local egress target; not copied" >&2; exit 1; }
   done
   cp "$1" "$ROOT/fixtures/wire/rpc/nomad-2.0.7/$2"
+}
+
+# For a script that makes each of its RUNS twice, the second time as <run>-2,
+# with the raw output in OUT/<run>/. It has one_run <name>, and
+# facts <run> <raw output>, which prints the facts as {<run>: ...}.
+# make_runs <names>: these, all if there is none; none for `facts`.
+make_runs() {
+  local name
+  [ $# -gt 0 ] || set -- "${RUNS[@]}" "${RUNS[@]/%/-2}"
+  [ "$*" != facts ] || return 0
+  for name in "$@"; do
+    [[ " ${RUNS[*]} " = *" ${name%-2} "* ]] || { echo "no run $name" >&2; exit 2; }
+  done
+  for name in "$@"; do one_run "$name"; done
+}
+new_raw() { # name of the run: its empty RAW; an older one is kept beside it
+  RAW="$ROOT/$OUT/$1"
+  [ ! -e "$RAW" ] || mv "$RAW" "$RAW.$(date +%s)"
+  mkdir -p "$RAW"
+}
+# make_fixture <file> <what ran> <more to ask `facts` for...>: once all runs are there.
+make_fixture() {
+  local file=$1 reference=$2 name time
+  shift 2
+  for name in "${RUNS[@]}" "${RUNS[@]/%/-2}"; do
+    grep -qs ' end$' "$OUT/$name/marks.txt" || { echo "no run $name yet, so no fixture"; return 0; }
+  done
+  for time in '' -2; do
+    for name in "${RUNS[@]}" "$@"; do facts "$name" "$OUT/$name$time"; done >"$OUT/facts$time.jsonl"
+  done
+  "$ROOT/dev" jq -n --slurpfile first "$OUT/facts.jsonl" --slurpfile second "$OUT/facts-2.jsonl" \
+    --arg reference "$reference" --arg recorded_by "devenv/scripts/${0##*/}" -f devenv/scripts/two-passes.jq >"$OUT/$file"
+  to_fixtures "$OUT/$file" "$file"
 }

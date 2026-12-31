@@ -60,11 +60,12 @@ def ttls: map(.answer.HeartbeatTTL | ttl) | unique;
 
 # What the single calls got. $written is the index of the write before them.
 ($sent | INDEX(.name)) as $sent
-| def single($written): map(.name as $n | ($sent[$n].body.MinQueryIndex // 0) as $min | {key: $n, value: ({method: $sent[$n].method, time: (.ms | took)}
+| def single($written): (map(select(.name == "read-stale"))[0].answer.LastContact // 0) as $at_once | map(.name as $n | ($sent[$n].body.MinQueryIndex // 0) as $min | {key: $n, value: ({method: $sent[$n].method, time: (.ms | took)}
     + if .error then {error: (.error | text)} else {answer: (.answer | {
         Index: (.Index | if . == 0 then 0 elif . == $written then "that of the last write to the allocations" elif . < $written then "below that of the last write to the allocations"
           else "above that of the last write to the allocations" end),
-        KnownLeader, LastContact: (.LastContact | if . == null or . == 0 then . elif . < 2e9 then "under 2 s" else "more than 2 s" end)}
+        KnownLeader, LastContact: (.LastContact | if . == null or . == 0 then .
+          elif ($n | startswith("wait")) and (. - $at_once | fabs) < 1e6 then "within 1 ms of that of `read-stale`, sent with it and answered at once" elif . < 2e9 then "under 2 s" else "more than 2 s" end)}
         + if has("Allocs") then {allocations: (.Allocs // [] | length)} else {} end
         + if has("HeartbeatTTL") then {HeartbeatTTL: (.HeartbeatTTL | ttl), Servers: (.Servers | map(.RPCAdvertiseAddr) | names)} else {} end)} end)}) | from_entries;
 
@@ -80,7 +81,7 @@ def ttls: map(.answer.HeartbeatTTL | ttl) | unique;
 | ($while_gone | first_at(.leader != null and .leader != "" and .leader != $old_leader)) as $another
 | ($after | first_at((.leader // "") != "")) as $again
 | (if $run == "no-leader" then $again else $another end) as $elected
-| def lacks: . as $have | all($gone[]; IN($have[]) | not);
+| def lacks($one): IN(.[]; $one) | not;
 def holds: . as $have | all($gone[]; IN($have[]));
 {($run): (
 if $run == "grace" then
@@ -98,14 +99,15 @@ elif $run == "follower" then
 else
   {
     gone: ($gone | names),
-    while_gone: ([
+    # Each server that went with its own times.
+    while_gone: ($gone | map(. as $one | {key: role, value: ([
         {event: "another server leads", ms: $another},
-        {event: "members: \([$while_gone[].members | to_entries[] | select("\(.key):4647" | IN($gone[])) | .value] | unique - ["alive"] | join(", "))",
-          ms: ($while_gone | first_at(alive | lacks))},
-        {event: "no peer of Raft any more", ms: ($while_gone | first_at(.raft | lacks))},
-        {event: "answers leave it out", ms: ($lists_gone | first_at(.servers | lacks))},
-        {event: "the last answer that names it", ms: ($lists_gone | map(select(.servers | lacks | not)) | .[-1].ms)}
-      ] | in_order($at.gone)),
+        {event: "members: \([$while_gone[].members | to_entries[] | select("\(.key):4647" == $one) | .value] | unique - ["alive"] | join(", "))",
+          ms: ($while_gone | first_at(alive | lacks($one)))},
+        {event: "no peer of Raft any more", ms: ($while_gone | first_at(.raft | lacks($one)))},
+        {event: "answers leave it out", ms: ($lists_gone | first_at(.servers | lacks($one)))},
+        {event: "the last answer that names it", ms: ($lists_gone | map(select(.servers | lacks($one) | not)) | .[-1].ms)}
+      ] | in_order($at.gone))}) | from_entries),
     back: ([
         {event: "started", ms: $at.back},
         {event: "members: alive", ms: ($after | first_at(alive | holds))},

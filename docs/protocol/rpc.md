@@ -366,20 +366,21 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 
 ### Three servers
 
-`devenv/scripts/servers-interop.sh` ran three 2.0.7 servers and a 2.0.7 client, in nine runs, each made twice. ACLs and TLS off. The client reaches each server through a proxy of that server, and is told of one of them. In each run a made-up node sends a heartbeat to each server about twice a second, and the HTTP API of each server is asked for its members, Raft peers, leader and nodes as often. The facts are in `fixtures/wire/rpc/nomad-2.0.7/three-servers.json`, by run; `differs_the_second_time` there names each value in which the two times differ. "Stopped" is SIGTERM, "killed" is SIGKILL, with the default configuration for leaving.
+`devenv/scripts/servers-interop.sh` ran three 2.0.7 servers and a 2.0.7 client, in nine runs, each made twice. ACLs and TLS off. The client reaches each server through a proxy of that server, and is told of one of them. In each run a made-up node sends a heartbeat to each server about twice a second, and the HTTP API of each server is asked for its members, Raft peers, leader and nodes as often. The facts are in `fixtures/wire/rpc/nomad-2.0.7/three-servers.json`, by run; `differs_the_second_time` there names each value in which the two times differ. "Stopped" is SIGTERM, "killed" is SIGKILL, with the default configuration for leaving. To give the client the server that a run needs, leadership was moved over HTTP in three of the 18 passes (`stop-own`, `stop-own-leader` and `kill-own-leader`, once each), 17 s to 22 s before the server went.
 
 A limit of the setup: the proxy of a server that is gone still takes a connection, and closes it when it cannot reach the server. So how a client meets a refused or a silent address was not recorded.
 
 **The list `Servers`** in the answers to `Node.Register` and `Node.UpdateStatus`:
 
 - It has the servers that are `alive` in the members, in changing order, always with the versions 0. It was the `alive` members, as all servers that ran showed them within 1.5 s of it, in each of the 11 652 answers for which they showed the same; and in the 112 among them where the Raft peers were others, not those.
-- **A server that went** is named until the members show it as `failed`, 35 s to 44 s after it was stopped or killed (50 s for the second of two). A stopped one is `failed` too, not `left`. As a Raft peer it is gone in the same second or up to 10 s later. While it is named, clients are sent to a server that is not there.
+- **A server that went,** in the 12 passes in which one did, is named until the members show it as `failed`, 35 s to 44 s after it was stopped or killed. A stopped one is `failed` too, not `left`. As a Raft peer it is gone in the same second or up to 10 s later. The client did not try the server that was gone in any of them.
+- **Two that went at once** (`no-leader`, back after 60 s): no answer carried `Servers` in that time. In the members the first was `failed` after about 40 s, both times; the second after 50 s once, and the other time still `alive` when it was started again. Both stayed Raft peers.
 - **A server that is back** is in the list as soon as it is `alive`, within about a second of its start.
 
 **The leader goes** (`stop-leader`, `kill-leader`), and the client's server is another one:
 
 - Another server leads after 2 to 3 s. The client notices nothing: its open `Node.GetClientAllocs` (with `AllowStale`) goes on waiting at its server, and no heartbeat of it fails because of the election. No heartbeat of the client fell into the time without a leader.
-- A heartbeat of the made-up node that came to a follower in that time was not passed on to the new leader. It got an error after about 10 s, though there was a leader after 2 to 3 s: `rpc error: failed to get conn: ` and a text about the connection to the old leader. The next one was taken.
+- One heartbeat of the made-up node was sent to each follower within half a second of the end of the leader, in these runs and in those where the client's server led. None was passed on to the new leader: each got an error after about 10 s, though there was a leader after 2 to 3 s: `rpc error: failed to get conn: ` and a text about the connection to the old leader. The next one, sent after that error, was taken. A heartbeat sent later, but before the new leader, was not recorded.
 
 **The client's server goes**, as a follower (`stop-own`, `kill-own`) or as the leader (`stop-own-leader`, `kill-own-leader`):
 
@@ -388,10 +389,11 @@ A limit of the setup: the proxy of a server that is gone still takes a connectio
 
 **In all of these runs,** stopped or killed:
 
-- The nodes stay `ready` in every look, the allocation `running`, and the node gets no event. The client does not register again.
+- The client's node, and the made-up one that goes on with its heartbeats, are `ready` in every look. The client's node gets no event, and its allocation was `running` at the end of each run, the only look at it. The client does not register again.
 - **`HeartbeatTTL`** is 10 s to 20 s in every answer, before an election and after it. The first heartbeat after an election is like any other: nothing is written (`Index` 0).
 - **A new leader waits 5 minutes** (`grace`): a node that had gone silent just before the leader was stopped was `down` 5 minutes after the election, though the TTL that it had been told was 10 s to 20 s. With the same leader it was `down` after about half a minute.
-- A client also changes its server for heartbeats without any failure: it did so in 8 of the 12 runs in which one server went, while that server was away or after it was back. The read stays where it is. In two of them it turned to the server that was back and that it had talked to before: its log has one failed try there (`stream closed`; it is not on the wire), and the next try 1 s to 2 s later was taken.
+- A client also changes its server for heartbeats without any failure: it did so in 8 of the 12 passes in which one server went, while that server was away or after it was back. The read stays where it is.
+- **A client turned to the server that was back** in four of the 12. In two (`kill-own`, `kill-own-leader`) the heartbeat was taken at the first try, on a new connection; there the server had been the client's own, and the read that was open at it had ended. In the other two (`stop-leader`, `kill-leader`) the server had been another one. The client's log has a failed try there (`stream closed`; it is not on the wire), and the next try, 1 s to 2 s later at the third server, was taken. What makes the difference was not recorded.
 
 **Without a leader** (`no-leader`): the leader and the third server are killed, and are back after 60 s. The client's server is left, a follower. The calls of the made-up node there:
 
@@ -401,7 +403,8 @@ A limit of the setup: the proxy of a server that is gone still takes a connectio
 | `Node.GetClientAllocs` without `MinQueryIndex`, `Alloc.GetAllocs` | `No cluster leader` after 5 s | the answer at once, from the server's own state |
 | `Node.GetClientAllocs` with the current `MinQueryIndex` or one 1 000 000 above it, `MaxQueryTime` 10 s | `No cluster leader` after 5 s, not after `MaxQueryTime` | after `MaxQueryTime` and up to a sixteenth more, without an error, the server's own state with its own `Index` |
 
-- The 5 s have up to a sixteenth more. A stale answer has `KnownLeader` false, and a `LastContact` of about the time since the leader went, in nanoseconds.
+- The 5 s have up to a sixteenth more. The first heartbeat of the made-up node, sent within half a second of the end of the leader, got the error about the connection to it after 10 s, as above; those after it `No cluster leader` after 5 s.
+- A stale answer has `KnownLeader` false. Its `LastContact`, in nanoseconds, is that of the moment when the call came, not when it was answered: a read that waited 10 s had the same value, to 1 ms, as one that was sent with it and answered at once. So also at a follower with a leader.
 - **The client's** open read, which allows a stale answer, goes on waiting. Its heartbeats get `No cluster leader`. In between it tries the other servers of the list, which are not there, and comes back to its own: its log has 5 and 6 failed tries in the 60 s.
 - **When the two are back** there is a leader within about a second. A heartbeat of the made-up node that was waiting its 5 s at that moment was taken, about a second after it was sent (both times). The client's next heartbeat was taken too, 10 s and 23 s after the election, once at a server that had been away and once at its own. No node went `down` meanwhile, and the client did not register again.
 
@@ -416,9 +419,10 @@ A limit of the setup: the proxy of a server that is gone still takes a connectio
 |---|---|---|
 | `Servers` | the `alive` members of the region | as recorded |
 | 5 minutes after an election, `HeartbeatTTL` as always | the same | as recorded |
-| `No cluster leader` for the calls that need a leader | the same text, but at once: it does not wait 5 s for one | to change in M3 |
+| `No cluster leader` for `Node.Register`, `Node.UpdateStatus` and a `Node.GetClientAllocs` without `AllowStale` (ronin serves neither `Node.UpdateAlloc` nor `Alloc.GetAllocs`) | the same text, but at once: it does not wait 5 s for one | to change in M3 |
 | a call that was with the leader when it went | `leadership lost while committing log` 5 s after the follower lost it, or the text of the broken connection | deviation kept (texts) |
 | a stale read without a leader, `MinQueryIndex` 0 or not above the state | the server's own state, `KnownLeader` false | as recorded |
+| `LastContact` of a read that waited: from when it came | from when it is answered | to change in M3 |
 | a read with an index above the state, at a follower | asks the leader at the end; the error is `No cluster leader` if that one is behind the index too, or if there is none | to change in M3: at the end the reference answers with what it has. That ronin asks the leader first is a deviation kept |
 | a read without `AllowStale` and with `MinQueryIndex` at a follower | waits at the follower and then asks the leader; the answer is the leader's | as recorded in what the client sees |
 
