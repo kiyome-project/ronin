@@ -1802,6 +1802,1109 @@
           }
         }
       }
+    },
+    "cases": {
+      "quiet": {
+        "fetch-min-created-less-1": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "CreateIndex of a, less 1"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-min-created": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "CreateIndex of a"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-min-changed-less-1": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "AllocModifyIndex of a, less 1"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-min-changed": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "AllocModifyIndex of a"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-min-written-less-1": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of a, less 1"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-min-written": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of a"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of c"
+          ],
+          "Allocs": null
+        },
+        "fetch-min-highest": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "after MaxQueryTime and up to a sixteenth more",
+          "Index": [
+            "ModifyIndex of c"
+          ],
+          "Allocs": null
+        },
+        "fetch-min-highest-time-0": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 0,
+          "when": "still waiting after 20 s"
+        },
+        "fetch-known-and-unknown": {
+          "asked": [
+            "a",
+            "unknown"
+          ],
+          "MinQueryIndex": "none",
+          "MaxQueryTime_s": 0,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-unknown-and-known": {
+          "asked": [
+            "unknown",
+            "a"
+          ],
+          "MinQueryIndex": "none",
+          "MaxQueryTime_s": 0,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-known-and-unknown-min-written-less-1": {
+          "asked": [
+            "a",
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of a, less 1"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-known-and-unknown-min-written": {
+          "asked": [
+            "a",
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of a"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of c"
+          ],
+          "Allocs": null
+        },
+        "fetch-unknown-min-written": {
+          "asked": [
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of a"
+          ],
+          "MaxQueryTime_s": 3,
+          "when": "at once",
+          "Index": [
+            "ModifyIndex of c"
+          ],
+          "Allocs": null
+        },
+        "sign-min-highest-time-0": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 0,
+          "when": "still waiting after 20 s"
+        },
+        "sign-unknown-min-highest-time-0": {
+          "asked": [
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 0,
+          "when": "still waiting after 20 s"
+        }
+      },
+      "waiting": {
+        "fetch-own": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to a, by its client",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-own-and-unknown": {
+          "asked": [
+            "a",
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to b, of another node",
+          "Index": [
+            "ModifyIndex of b"
+          ],
+          "Allocs": null
+        },
+        "fetch-unknown": {
+          "asked": [
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to b, of another node",
+          "Index": [
+            "ModifyIndex of b"
+          ],
+          "Allocs": null
+        },
+        "fetch-changed-later": {
+          "asked": [
+            "d"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to d, its job changed in place",
+          "Index": [
+            "AllocModifyIndex, ModifyIndex of d"
+          ],
+          "Allocs": [
+            "d"
+          ]
+        },
+        "sign-own": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to a, by its client",
+          "Index": [
+            "ModifyIndex of a"
+          ],
+          "signed": 0,
+          "Rejections": [
+            "allocation not found"
+          ]
+        },
+        "sign-unknown": {
+          "asked": [
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "ModifyIndex of c"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to b, of another node",
+          "Index": [
+            "ModifyIndex of b"
+          ],
+          "signed": 0,
+          "Rejections": [
+            "allocation not found"
+          ]
+        }
+      },
+      "creating": {
+        "fetch-own": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "AllocModifyIndex, ModifyIndex of d"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to a and d, by their client",
+          "Index": [
+            "ModifyIndex of a",
+            "ModifyIndex of d"
+          ],
+          "Allocs": [
+            "a"
+          ]
+        },
+        "fetch-own-and-unknown": {
+          "asked": [
+            "a",
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "AllocModifyIndex, ModifyIndex of d"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to e, a new one of the node",
+          "Index": [
+            "CreateIndex, AllocModifyIndex, ModifyIndex of e"
+          ],
+          "Allocs": null
+        },
+        "fetch-unknown": {
+          "asked": [
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "AllocModifyIndex, ModifyIndex of d"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to e, a new one of the node",
+          "Index": [
+            "CreateIndex, AllocModifyIndex, ModifyIndex of e"
+          ],
+          "Allocs": null
+        },
+        "fetch-changed-later": {
+          "asked": [
+            "d"
+          ],
+          "MinQueryIndex": [
+            "AllocModifyIndex, ModifyIndex of d"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to a and d, by their client",
+          "Index": [
+            "ModifyIndex of a",
+            "ModifyIndex of d"
+          ],
+          "Allocs": [
+            "d"
+          ]
+        },
+        "sign-own": {
+          "asked": [
+            "a"
+          ],
+          "MinQueryIndex": [
+            "AllocModifyIndex, ModifyIndex of d"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to a and d, by their client",
+          "Index": [
+            "ModifyIndex of a",
+            "ModifyIndex of d"
+          ],
+          "signed": 0,
+          "Rejections": [
+            "allocation not found"
+          ]
+        },
+        "sign-unknown": {
+          "asked": [
+            "unknown"
+          ],
+          "MinQueryIndex": [
+            "AllocModifyIndex, ModifyIndex of d"
+          ],
+          "MaxQueryTime_s": 60,
+          "when": "with the write to e, a new one of the node",
+          "Index": [
+            "CreateIndex, AllocModifyIndex, ModifyIndex of e"
+          ],
+          "signed": 0,
+          "Rejections": [
+            "allocation not found"
+          ]
+        }
+      },
+      "updates": {
+        "beside-odd": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "with-odd: odd",
+              "beside-odd: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "complete-after-failed": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "complete-after-failed: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "complete-after-failed: failed"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "failed",
+            "ClientDescription": "sent with failed",
+            "DesiredStatus": "run",
+            "job": "dead",
+            "summary": {
+              "Failed": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "complete-after-failed: complete"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "complete",
+            "ClientDescription": "sent with complete",
+            "DesiredStatus": "run",
+            "job": "dead",
+            "summary": {
+              "Complete": 1,
+              "Failed": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "empty": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "empty: "
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": null,
+            "ClientDescription": "sent with ",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {},
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "failed-after-complete": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "failed-after-complete: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "failed-after-complete: complete"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "complete",
+            "ClientDescription": "sent with complete",
+            "DesiredStatus": "run",
+            "job": "dead",
+            "summary": {
+              "Complete": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "failed-after-complete: failed"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "failed",
+            "ClientDescription": "sent with failed",
+            "DesiredStatus": "run",
+            "job": "dead",
+            "summary": {
+              "Complete": 1,
+              "Failed": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "odd": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "odd: odd"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "odd",
+            "ClientDescription": "sent with odd",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {},
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "pending-after-running": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "pending-after-running: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "pending-after-running: pending"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": "sent with pending",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "running-after-complete": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "running-after-complete: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "running-after-complete: complete"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "complete",
+            "ClientDescription": "sent with complete",
+            "DesiredStatus": "run",
+            "job": "dead",
+            "summary": {
+              "Complete": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "running-after-complete: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Complete": 1,
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "running-after-failed": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "running-after-failed: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "running-after-failed: failed"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "failed",
+            "ClientDescription": "sent with failed",
+            "DesiredStatus": "run",
+            "job": "dead",
+            "summary": {
+              "Failed": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "running-after-failed: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Failed": 1,
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "same-twice": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "same-twice: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "same-twice: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "with-odd": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "with-odd: odd",
+              "beside-odd: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "odd",
+            "ClientDescription": "sent with odd",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {},
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ],
+        "with-unknown": [
+          {
+            "sent": null,
+            "answer": null,
+            "ModifyIndex": "the first",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "pending",
+            "ClientDescription": null,
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Starting": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          },
+          {
+            "sent": [
+              "unknown: running",
+              "with-unknown: running"
+            ],
+            "answer": "Index is the ModifyIndex of the allocation",
+            "ModifyIndex": "higher",
+            "AllocModifyIndex": "the first",
+            "ClientStatus": "running",
+            "ClientDescription": "sent with running",
+            "DesiredStatus": "run",
+            "job": "running",
+            "summary": {
+              "Running": 1
+            },
+            "evaluations": [
+              "job-register: complete"
+            ]
+          }
+        ]
+      },
+      "registrations": {
+        "register-token-wrong": "Permission denied",
+        "register-token-altered": "Permission denied"
+      }
+    },
+    "away": {
+      "looks": {
+        "disconnected": {
+          "node": {
+            "Status": "disconnected",
+            "Events": [
+              "Node heartbeat missed",
+              "Node registered"
+            ]
+          },
+          "plain": [
+            {
+              "ClientStatus": "lost",
+              "DesiredStatus": "stop"
+            }
+          ],
+          "kept": [
+            {
+              "ClientStatus": "unknown",
+              "DesiredStatus": "run"
+            }
+          ]
+        },
+        "before-back": {
+          "node": {
+            "Status": "disconnected",
+            "Events": [
+              "Node heartbeat missed",
+              "Node registered"
+            ]
+          },
+          "plain": [
+            {
+              "ClientStatus": "lost",
+              "DesiredStatus": "stop"
+            }
+          ],
+          "kept": [
+            {
+              "ClientStatus": "unknown",
+              "DesiredStatus": "run"
+            }
+          ]
+        },
+        "after": {
+          "node": {
+            "Status": "ready",
+            "Events": [
+              "Node heartbeat missed",
+              "Node registered"
+            ]
+          },
+          "plain": [
+            {
+              "ClientStatus": "complete",
+              "DesiredStatus": "stop"
+            },
+            {
+              "ClientStatus": "running",
+              "DesiredStatus": "run"
+            }
+          ],
+          "kept": [
+            {
+              "ClientStatus": "running",
+              "DesiredStatus": "run"
+            }
+          ]
+        }
+      },
+      "registrations": [
+        "node secret -> a new identity"
+      ],
+      "before_the_registration": [
+        "Alloc.SignIdentities, an identity that ran out -> Permission denied",
+        "Alloc.SignIdentities, an identity that ran out -> no answer",
+        "Node.GetClientAllocs, an identity that ran out -> Permission denied",
+        "Node.GetClientAllocs, an identity that ran out -> no answer",
+        "Node.UpdateStatus, an identity that ran out -> Permission denied",
+        "Node.UpdateStatus, an identity that ran out -> no answer"
+      ],
+      "after_the_registration": [
+        "Alloc.GetAllocs, an identity in its time -> taken",
+        "Alloc.GetAllocs, node secret -> taken",
+        "Alloc.SignIdentities, an identity in its time -> taken",
+        "Node.GetClientAllocs, an identity in its time -> no answer",
+        "Node.GetClientAllocs, an identity in its time -> taken",
+        "Node.GetClientAllocs, node secret -> taken",
+        "Node.UpdateAlloc, an identity in its time -> taken",
+        "Node.UpdateStatus, an identity in its time -> a new identity",
+        "Node.UpdateStatus, an identity in its time -> taken",
+        "Status.Ping, an identity in its time -> taken"
+      ],
+      "updates": [
+        "kept: running, plain: complete -> taken",
+        "another: running -> taken"
+      ],
+      "signings_of_kept": {
+        "answers": [
+          "Permission denied",
+          "taken"
+        ],
+        "seconds_from_the_refusal_to_the_next": 23
+      }
     }
   },
   "differs_the_second_time": {}

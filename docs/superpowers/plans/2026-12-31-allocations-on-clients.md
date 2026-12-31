@@ -27,7 +27,7 @@ The Global Constraints of `2026-12-28-node-registration.md` bind this plan word 
 - **Q2. An identity that ran out** is taken for 60 s more, renewal included, since clocks differ. After that: `Permission denied`.
 - **Q3. Limits of `Node.UpdateAlloc`:** 8 MiB for the request, 10 000 entries, 128 MiB decoded. Over a limit it is an error before the proposal, never a halt.
 - **Q4. An entry for an unknown allocation, or for one of another node,** is left out and the rest is written; the answer is a success, as recorded for an unknown one.
-- **Q5. A terminal client status stays.** An update may lead from `lost` or `unknown` to any status (recorded); from `complete` or `failed` to nothing else until Task 1 shows otherwise. A plan never overwrites a terminal client status.
+- **Q5. A terminal client status stays.** An update may lead from `lost` or `unknown` to any status (recorded); from `complete` or `failed` to nothing else. The second half is ronin's own, stricter rule: the reference took and wrote each status that was tried after them, `running` and the other one of the two (`rpc.md` §4, recorded in Task 1). A plan never overwrites a terminal client status.
 - **Q6. `IdentitySigningKeyID`** of a node is written with a registration or a status that is written anyway, or when a renewal uses another key; not at each heartbeat.
 - **Q7. `Alloc.GetAlloc`, `Node.GetNode`, migration of data, native services, `ACL.WhoAmI`, `Variables.Read`:** M3b or later. A job with `provider = "nomad"` or a template that reads a variable does not run yet, and `README.md` says so.
 

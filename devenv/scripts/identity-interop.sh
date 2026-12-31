@@ -450,6 +450,7 @@ facts() {
   "$ROOT/dev" bash -euc 'run=$1 dir=$2
     # The single calls of the made-up nodes, each with what was sent.
     for file in "$dir"/*.calls.jsonl; do
+      [ -f "$file" ] || continue
       step=$(basename "$file" .calls.jsonl)
       [ "$step" != until ] && [ "$step" != keep ] && [ "$step" != beats ] || continue
       paste -d "\n" "$file" "$dir/$step.jsonl" | jq -c --arg step "$step" -n "inputs as \$sent | input + {sent: \$sent, step: \$step}"
