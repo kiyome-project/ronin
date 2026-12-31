@@ -114,7 +114,7 @@ Not recorded is the reference's text for a node that no longer fits the job, a p
 
 | Trigger | Made by | What it does |
 |---|---|---|
-| `alloc-failure` | the write of a `Node.UpdateAlloc` in which an allocation has `failed` that may be rescheduled; none if it may not | for the `batch` job it makes the `alloc-reschedule`; for the services, whose deployment still ran, nothing. A service without a running deployment was not recorded |
+| `alloc-failure` | the write of a `Node.UpdateAlloc` in which an allocation has `failed` that may be rescheduled; none if it may not | for the `batch` job it makes the `alloc-reschedule`; for the services, whose deployment still ran, nothing. A service without a running deployment was not recorded. ronin makes it too, one for each job in a write, for services with a running deployment as well |
 | `deployment-watcher` | the deployment watcher: with a change of health, and with a deployment that fails, a reverted one too. None with one that succeeds, which ends with the plan of the evaluation that the change of health made, or is cancelled | for the failed services it is this one that makes the `alloc-reschedule`, after `DesiredTransition.Reschedule` was set |
 | `alloc-reschedule`, `created for delayed rescheduling` | the evaluation before it (`PreviousEval`), which names it as `NextEval`; `pending` with `WaitUntil` | places the replacement, and stops an original that has failed |
 | `node-update` | the node goes `down` or `disconnected`; it becomes `initializing` or `ready` after `disconnected`: for each job with an allocation there that has not ended | `lost` and replaced, or `unknown`; after the return it stops the one that is not kept |

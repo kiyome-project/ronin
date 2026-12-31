@@ -2,7 +2,7 @@
 
 A clean-room reimplementation of the Nomad workload orchestrator in Rust. The goal is compatibility with Nomad 2.0.x at the HTTP API, jobspec, CLI and client↔server wire level, with a server-rendered web UI built on Tabler and htmx 4.
 
-> **Status: Phase 2 (clients), in development.** ronin runs as a single server or as a cluster, takes jobs and schedules them. The first milestone of Phase 2 (M1) is done: a Nomad 2.0.7 client registers and stays `ready`. No job runs yet: ronin has no client of its own, and a Nomad client can fetch its allocations but not report on them. It is not ready for production.
+> **Status: Phase 2 (clients), in development.** ronin runs as a single server or as a cluster, takes jobs and schedules them. The first milestone of Phase 2 (M1) is done: a Nomad 2.0.7 client registers and stays `ready`. ronin has no client of its own. It serves what a Nomad client needs to fetch its allocations and to report on them, but no job was run with one yet. It is not ready for production.
 
 ronin is an independent project. It is not affiliated with or endorsed by HashiCorp or IBM. "Nomad" is a trademark of HashiCorp, used here only to describe compatibility.
 
@@ -10,7 +10,7 @@ ronin is an independent project. It is not affiliated with or endorsed by HashiC
 
 | Area | State |
 |---|---|
-| Clients | A Nomad 2.0.7 client can register, stays `ready`, can be drained, and can fetch its allocations. ronin does not take its reports yet, so an allocation stays `pending` whatever the client does with it; this was not tried with a client yet. For test networks only, until there is mTLS |
+| Clients | A Nomad 2.0.7 client can register, stays `ready`, and can be drained. ronin also hands out its allocations and takes its reports on them; that is tested with made-up calls only, not with a client yet. For test networks only, until there is mTLS |
 | Servers | Raft cluster with a persistent log, leader forwarding, gossip membership, autopilot's dead-server cleanup, snapshot save and restore (also of Nomad 2.0.7 snapshots) |
 | Scheduling | Service, batch, system and sysbatch jobs; periodic and parameterized jobs; deployments; job plans |
 | HTTP API | Jobs, evaluations, allocations, nodes, deployments, variables, search, event stream, metrics and operator routes, with blocking queries and filters. [http-api.md](docs/protocol/http-api.md) has the details and the known differences |
