@@ -51,6 +51,11 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
         "    pub secret_id: crate::secret::Secret,\n",
     ),
     (
+        "AllocsGetRequest",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
         "AllocSignIdentitiesRequest",
         "    pub auth_token: String,\n",
         "    pub auth_token: crate::secret::Secret,\n",

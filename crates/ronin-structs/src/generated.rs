@@ -1346,7 +1346,7 @@ pub struct AllocsGetRequest {
     pub allow_stale: bool,
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `Filter`, Go type `string`.
     #[serde(rename = "Filter")]
     pub filter: String,
