@@ -6,11 +6,13 @@
 //! | `gotemplate-golden` | 06 §7: Go `text/template` goldens for `ronin-gotemplate` |
 //! | `fixtures cli-proxy\|cli-plan\|cli-assemble` | 02 §3, 08 §5: record black-box CLI fixtures |
 //! | `fixtures sched-record` | 08 §5, SCH-004: record scheduler scenarios (`compat-sched`) |
+//! | `fixtures rpc-call` | 08 §5, WIRE-001: single RPC calls as a made-up node |
 //! | `structs-gen` | ADR-0014: the shared generator plus ronin's field type overrides |
 //! | everything else | [`kiyome_xtask::run`]: layers, coverage-gate, exemptions, trace, similarity, mutation-score, ui-vendor, fixtures record/diff, schema-check |
 
 pub mod cli_fixtures;
 pub mod gotemplate;
+pub mod rpc_call;
 pub mod sched_fixtures;
 pub mod structs_gen;
 
@@ -101,6 +103,18 @@ enum FixturesCommand {
         /// The scheduler scenario.
         scenario: PathBuf,
     },
+    /// Call a server's RPC port and print each answer (`devenv/scripts/rpc-errors.sh`).
+    RpcCall {
+        /// Address of the RPC port.
+        #[arg(long)]
+        addr: std::net::SocketAddr,
+        /// The calls (JSON lines): `name`, `method`, `body`, `with`.
+        #[arg(long)]
+        calls: PathBuf,
+        /// The seconds a call may take.
+        #[arg(long, default_value_t = 720)]
+        limit: u64,
+    },
 }
 
 /// Runs xtask with the given arguments. Returns the process exit code.
@@ -154,13 +168,14 @@ fn words(args: &[OsString]) -> Vec<std::borrow::Cow<'_, str>> {
     words
 }
 
-/// True for `gotemplate-golden`, `structs-gen`, `fixtures cli-*` and
-/// `fixtures sched-record`.
+/// True for `gotemplate-golden`, `structs-gen`, `fixtures cli-*`,
+/// `fixtures sched-record` and `fixtures rpc-call`.
 fn is_ronin_command(args: &[OsString]) -> bool {
     match words(args).as_slice() {
         [first, ..] if first == "gotemplate-golden" || first == "structs-gen" => true,
         [first, second] => {
-            first == "fixtures" && (second.starts_with("cli-") || second == "sched-record")
+            first == "fixtures"
+                && (second.starts_with("cli-") || second == "sched-record" || second == "rpc-call")
         }
         _ => false,
     }
@@ -179,7 +194,8 @@ fn is_top_level_help(args: &[OsString]) -> bool {
 const RONIN_HELP: &str = "\nronin's own commands (see `xtask <command> --help`):\n  \
                           gotemplate-golden                          Generate (or check) Go text/template goldens for ronin-gotemplate\n  \
                           fixtures cli-proxy|cli-plan|cli-assemble   Record black-box CLI fixtures\n  \
-                          fixtures sched-record                      Record a scheduler scenario\n";
+                          fixtures sched-record                      Record a scheduler scenario\n  \
+                          fixtures rpc-call                          Call a server's RPC port\n";
 
 /// The nearest ancestor of the current directory that holds `xtask.toml`,
 /// as in `kiyome_xtask`.
@@ -264,6 +280,13 @@ fn fixtures_command(command: FixturesCommand, root: &Path, out: &mut dyn Write) 
             writeln!(out, "recorded {} to {}", scenario.name, file.display())?;
             Ok(())
         }
+        FixturesCommand::RpcCall { addr, calls, limit } => {
+            let file = root.join(calls);
+            let context = || format!("reading {}", file.display());
+            let calls = std::fs::read_to_string(&file).with_context(context)?;
+            let limit = std::time::Duration::from_secs(limit);
+            rpc_call::run(addr, &calls, limit, out).with_context(context)
+        }
     }
 }
 
@@ -324,6 +347,7 @@ mod tests {
         ]));
         assert!(words(&["xtask", "fixtures", "--root=r", "cli-assemble"]));
         assert!(words(&["xtask", "fixtures", "sched-record", "s.toml"]));
+        assert!(words(&["xtask", "fixtures", "rpc-call"]));
         assert!(words(&["xtask", "structs-gen", "--check"]));
         assert!(!words(&["xtask", "fixtures", "sched-diff"]));
         assert!(!words(&["xtask", "trace", "--out", "d"]));
@@ -560,6 +584,21 @@ mod tests {
             run_args(&[&args[..], &["--target", "http://127.0.0.1:1", "nope.toml"]].concat());
         assert_eq!(code, 1);
         assert!(err.contains("nope.toml"), "{err}");
+    }
+
+    // What a server answers: `tests/rpc_call.rs`.
+    #[test]
+    fn rpc_call_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        std::fs::write(dir.path().join("none.jsonl"), "").unwrap();
+        let args = ["xtask", "--root", root, "fixtures", "rpc-call"];
+        let args = [&args[..], &["--addr", "127.0.0.1:1", "--calls"]].concat();
+        let (code, out, err) = run_args(&[&args[..], &["none.jsonl"]].concat());
+        assert_eq!((code, out.as_str()), (0, ""), "{err}");
+        let (code, _, err) = run_args(&[&args[..], &["nope.jsonl"]].concat());
+        assert_eq!(code, 1);
+        assert!(err.contains("nope.jsonl"), "{err}");
     }
 
     #[test]

@@ -11,10 +11,14 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+kiyome-rpc.workspace = true
 kiyome-xtask.workspace = true
 regex.workspace = true
+ronin-rpc.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# unbounded_depth: a call may be nested deeper than the parser takes by itself.
+serde_json = { workspace = true, features = ["unbounded_depth"] }
+tokio.workspace = true
 toml.workspace = true
 ureq = { version = "3.4.2", default-features = false }
 
@@ -23,6 +27,7 @@ assert_cmd.workspace = true
 flate2.workspace = true
 predicates.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "net"] }
 
 [lints]
 workspace = true
