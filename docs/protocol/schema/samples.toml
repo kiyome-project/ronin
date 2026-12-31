@@ -14,6 +14,8 @@
 "Node.UpdateAlloc response" = "GenericResponse"
 "Alloc.GetAllocs request" = "AllocsGetRequest"
 "Alloc.GetAllocs response" = "AllocsGetResponse"
+"Alloc.SignIdentities request" = "AllocSignIdentitiesRequest"
+"Alloc.SignIdentities response" = "AllocSignIdentitiesResponse"
 "ServiceRegistration.Upsert request" = "ServiceRegistrationUpsertRequest"
 "ServiceRegistration.Upsert response" = "ServiceRegistrationUpsertResponse"
 "ServiceRegistration.DeleteByID request" = "ServiceRegistrationDeleteByIDRequest"
@@ -29,9 +31,6 @@
 "Allocations.Stats response" = "-"
 "FileSystem.Stat request" = "-"
 "FileSystem.Stat response" = "-"
-# Workload identity signing for client allocations: Phase 2.
-"Alloc.SignIdentities request" = "-"
-"Alloc.SignIdentities response" = "-"
 
 # Snapshot record type -> stored type (docs/protocol/snapshot.md).
 [snapshot]

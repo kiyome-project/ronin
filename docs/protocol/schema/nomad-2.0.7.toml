@@ -375,3 +375,46 @@ fields = [
   { name = "MaxSpeed", wire = "MaxSpeed", type = "uint64" },
   { name = "GuessSpeed", wire = "GuessSpeed", type = "uint64" },
 ]
+
+# The identities of tasks that a client has signed. The type names are ronin's
+# own (ADR-0014): the wire has none.
+
+[types.AllocSignIdentitiesRequest]
+evidence = "Alloc.SignIdentities request"
+fields = [
+  { name = "Identities", wire = "Identities", type = "[]TaskIdentityRequest" },
+  { embedded = true, type = "QueryOptions" },
+]
+
+[types.TaskIdentityRequest]
+evidence = "Alloc.SignIdentities request.Identities[]; WorkloadType 0 in all captures, so whether it is signed is not known"
+fields = [
+  { name = "AllocID", wire = "AllocID", type = "string" },
+  { name = "WorkloadIdentifier", wire = "WorkloadIdentifier", type = "string", evidence = "the name of the task" },
+  { name = "WorkloadType", wire = "WorkloadType", type = "int" },
+  { name = "IdentityName", wire = "IdentityName", type = "string" },
+  { name = "InterpolatedWorkloadIdentifier", wire = "InterpolatedWorkloadIdentifier", type = "string", evidence = "empty in all captures" },
+]
+
+[types.AllocSignIdentitiesResponse]
+evidence = "Alloc.SignIdentities response"
+fields = [
+  { name = "SignedIdentities", wire = "SignedIdentities", type = "[]SignedTaskIdentity" },
+  { name = "Rejections", wire = "Rejections", type = "[]RejectedTaskIdentity", evidence = "nil if there is none; filled in fixtures/wire/rpc/nomad-2.0.7/identity.json" },
+  { embedded = true, type = "QueryMeta" },
+]
+
+[types.SignedTaskIdentity]
+evidence = "Alloc.SignIdentities response.SignedIdentities[]: the fields of the request's entry and two more"
+fields = [
+  { embedded = true, type = "TaskIdentityRequest" },
+  { name = "JWT", wire = "JWT", type = "string" },
+  { name = "Expiration", wire = "Expiration", type = "time.Time", evidence = "that of the JWT; the zero time without a ttl" },
+]
+
+[types.RejectedTaskIdentity]
+evidence = "Alloc.SignIdentities response.Rejections[]: the fields of the request's entry and Reason (fixtures/wire/rpc/nomad-2.0.7/identity.json)"
+fields = [
+  { embedded = true, type = "TaskIdentityRequest" },
+  { name = "Reason", wire = "Reason", type = "string" },
+]

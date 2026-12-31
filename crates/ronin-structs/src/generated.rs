@@ -561,6 +561,137 @@ impl GoZero for AllocNetworkStatus {
     }
 }
 
+/// Go `AllocSignIdentitiesRequest`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AllocSignIdentitiesRequest {
+    /// Wire key `AllowStale`, Go type `bool`.
+    #[serde(rename = "AllowStale")]
+    pub allow_stale: bool,
+    /// Wire key `AuthToken`, Go type `string`.
+    #[serde(rename = "AuthToken")]
+    pub auth_token: crate::secret::Secret,
+    /// Wire key `Filter`, Go type `string`.
+    #[serde(rename = "Filter")]
+    pub filter: String,
+    /// Wire key `Forwarded`, Go type `bool`.
+    #[serde(rename = "Forwarded")]
+    pub forwarded: bool,
+    /// Wire key `Identities`, Go type `[]TaskIdentityRequest`.
+    #[serde(rename = "Identities")]
+    pub identities: Option<Vec<TaskIdentityRequest>>,
+    /// Wire key `MaxQueryTime`, Go type `time.Duration`.
+    #[serde(rename = "MaxQueryTime")]
+    pub max_query_time: i64,
+    /// Wire key `MinQueryIndex`, Go type `uint64`.
+    #[serde(rename = "MinQueryIndex")]
+    pub min_query_index: u64,
+    /// Wire key `Namespace`, Go type `string`.
+    #[serde(rename = "Namespace")]
+    pub namespace: String,
+    /// Wire key `NextToken`, Go type `string`.
+    #[serde(rename = "NextToken")]
+    pub next_token: String,
+    /// Wire key `PerPage`, Go type `int32`.
+    #[serde(rename = "PerPage")]
+    pub per_page: i32,
+    /// Wire key `Prefix`, Go type `string`.
+    #[serde(rename = "Prefix")]
+    pub prefix: String,
+    /// Wire key `Region`, Go type `string`.
+    #[serde(rename = "Region")]
+    pub region: String,
+    /// Wire key `Reverse`, Go type `bool`.
+    #[serde(rename = "Reverse")]
+    pub reverse: bool,
+}
+
+impl Serialize for AllocSignIdentitiesRequest {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("AllocSignIdentitiesRequest", 13)?;
+        st.serialize_field("AllowStale", &self.allow_stale)?;
+        st.serialize_field("AuthToken", &self.auth_token)?;
+        st.serialize_field("Filter", &self.filter)?;
+        st.serialize_field("Forwarded", &self.forwarded)?;
+        st.serialize_field("Identities", &self.identities)?;
+        st.serialize_field("MaxQueryTime", &self.max_query_time)?;
+        st.serialize_field("MinQueryIndex", &self.min_query_index)?;
+        st.serialize_field("Namespace", &self.namespace)?;
+        st.serialize_field("NextToken", &self.next_token)?;
+        st.serialize_field("PerPage", &self.per_page)?;
+        st.serialize_field("Prefix", &self.prefix)?;
+        st.serialize_field("Region", &self.region)?;
+        st.serialize_field("Reverse", &self.reverse)?;
+        st.end()
+    }
+}
+
+impl GoZero for AllocSignIdentitiesRequest {
+    fn is_go_zero(&self) -> bool {
+        self.allow_stale.is_go_zero()
+            && self.auth_token.is_go_zero()
+            && self.filter.is_go_zero()
+            && self.forwarded.is_go_zero()
+            && self.identities.is_go_zero()
+            && self.max_query_time.is_go_zero()
+            && self.min_query_index.is_go_zero()
+            && self.namespace.is_go_zero()
+            && self.next_token.is_go_zero()
+            && self.per_page.is_go_zero()
+            && self.prefix.is_go_zero()
+            && self.region.is_go_zero()
+            && self.reverse.is_go_zero()
+    }
+}
+
+/// Go `AllocSignIdentitiesResponse`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AllocSignIdentitiesResponse {
+    /// Wire key `Index`, Go type `uint64`.
+    #[serde(rename = "Index")]
+    pub index: u64,
+    /// Wire key `KnownLeader`, Go type `bool`.
+    #[serde(rename = "KnownLeader")]
+    pub known_leader: bool,
+    /// Wire key `LastContact`, Go type `time.Duration`.
+    #[serde(rename = "LastContact")]
+    pub last_contact: i64,
+    /// Wire key `NextToken`, Go type `string`.
+    #[serde(rename = "NextToken")]
+    pub next_token: String,
+    /// Wire key `Rejections`, Go type `[]RejectedTaskIdentity`.
+    #[serde(rename = "Rejections")]
+    pub rejections: Option<Vec<RejectedTaskIdentity>>,
+    /// Wire key `SignedIdentities`, Go type `[]SignedTaskIdentity`.
+    #[serde(rename = "SignedIdentities")]
+    pub signed_identities: Option<Vec<SignedTaskIdentity>>,
+}
+
+impl Serialize for AllocSignIdentitiesResponse {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("AllocSignIdentitiesResponse", 6)?;
+        st.serialize_field("Index", &self.index)?;
+        st.serialize_field("KnownLeader", &self.known_leader)?;
+        st.serialize_field("LastContact", &self.last_contact)?;
+        st.serialize_field("NextToken", &self.next_token)?;
+        st.serialize_field("Rejections", &self.rejections)?;
+        st.serialize_field("SignedIdentities", &self.signed_identities)?;
+        st.end()
+    }
+}
+
+impl GoZero for AllocSignIdentitiesResponse {
+    fn is_go_zero(&self) -> bool {
+        self.index.is_go_zero()
+            && self.known_leader.is_go_zero()
+            && self.last_contact.is_go_zero()
+            && self.next_token.is_go_zero()
+            && self.rejections.is_go_zero()
+            && self.signed_identities.is_go_zero()
+    }
+}
+
 /// Go `AllocState` (`structs.go`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -6820,6 +6951,57 @@ impl GoZero for QueryOptions {
     }
 }
 
+/// Go `RejectedTaskIdentity`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct RejectedTaskIdentity {
+    /// Wire key `AllocID`, Go type `string`.
+    #[serde(rename = "AllocID")]
+    pub alloc_id: String,
+    /// Wire key `IdentityName`, Go type `string`.
+    #[serde(rename = "IdentityName")]
+    pub identity_name: String,
+    /// Wire key `InterpolatedWorkloadIdentifier`, Go type `string`.
+    #[serde(rename = "InterpolatedWorkloadIdentifier")]
+    pub interpolated_workload_identifier: String,
+    /// Wire key `Reason`, Go type `string`.
+    #[serde(rename = "Reason")]
+    pub reason: String,
+    /// Wire key `WorkloadIdentifier`, Go type `string`.
+    #[serde(rename = "WorkloadIdentifier")]
+    pub workload_identifier: String,
+    /// Wire key `WorkloadType`, Go type `int`.
+    #[serde(rename = "WorkloadType")]
+    pub workload_type: i64,
+}
+
+impl Serialize for RejectedTaskIdentity {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("RejectedTaskIdentity", 6)?;
+        st.serialize_field("AllocID", &self.alloc_id)?;
+        st.serialize_field("IdentityName", &self.identity_name)?;
+        st.serialize_field(
+            "InterpolatedWorkloadIdentifier",
+            &self.interpolated_workload_identifier,
+        )?;
+        st.serialize_field("Reason", &self.reason)?;
+        st.serialize_field("WorkloadIdentifier", &self.workload_identifier)?;
+        st.serialize_field("WorkloadType", &self.workload_type)?;
+        st.end()
+    }
+}
+
+impl GoZero for RejectedTaskIdentity {
+    fn is_go_zero(&self) -> bool {
+        self.alloc_id.is_go_zero()
+            && self.identity_name.is_go_zero()
+            && self.interpolated_workload_identifier.is_go_zero()
+            && self.reason.is_go_zero()
+            && self.workload_identifier.is_go_zero()
+            && self.workload_type.is_go_zero()
+    }
+}
+
 /// Go `RequestedDevice` (`structs.go`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -7864,6 +8046,62 @@ impl GoZero for SidecarTask {
     }
 }
 
+/// Go `SignedTaskIdentity`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct SignedTaskIdentity {
+    /// Wire key `AllocID`, Go type `string`.
+    #[serde(rename = "AllocID")]
+    pub alloc_id: String,
+    /// Wire key `Expiration`, Go type `time.Time`.
+    #[serde(rename = "Expiration")]
+    pub expiration: GoTime,
+    /// Wire key `IdentityName`, Go type `string`.
+    #[serde(rename = "IdentityName")]
+    pub identity_name: String,
+    /// Wire key `InterpolatedWorkloadIdentifier`, Go type `string`.
+    #[serde(rename = "InterpolatedWorkloadIdentifier")]
+    pub interpolated_workload_identifier: String,
+    /// Wire key `JWT`, Go type `string`.
+    #[serde(rename = "JWT")]
+    pub jwt: crate::secret::Secret,
+    /// Wire key `WorkloadIdentifier`, Go type `string`.
+    #[serde(rename = "WorkloadIdentifier")]
+    pub workload_identifier: String,
+    /// Wire key `WorkloadType`, Go type `int`.
+    #[serde(rename = "WorkloadType")]
+    pub workload_type: i64,
+}
+
+impl Serialize for SignedTaskIdentity {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("SignedTaskIdentity", 7)?;
+        st.serialize_field("AllocID", &self.alloc_id)?;
+        st.serialize_field("Expiration", &self.expiration)?;
+        st.serialize_field("IdentityName", &self.identity_name)?;
+        st.serialize_field(
+            "InterpolatedWorkloadIdentifier",
+            &self.interpolated_workload_identifier,
+        )?;
+        st.serialize_field("JWT", &self.jwt)?;
+        st.serialize_field("WorkloadIdentifier", &self.workload_identifier)?;
+        st.serialize_field("WorkloadType", &self.workload_type)?;
+        st.end()
+    }
+}
+
+impl GoZero for SignedTaskIdentity {
+    fn is_go_zero(&self) -> bool {
+        self.alloc_id.is_go_zero()
+            && self.expiration.is_go_zero()
+            && self.identity_name.is_go_zero()
+            && self.interpolated_workload_identifier.is_go_zero()
+            && self.jwt.is_go_zero()
+            && self.workload_identifier.is_go_zero()
+            && self.workload_type.is_go_zero()
+    }
+}
+
 /// Go `SnapshotIndexEntry`.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -8686,6 +8924,52 @@ impl Serialize for TaskHandle {
 impl GoZero for TaskHandle {
     fn is_go_zero(&self) -> bool {
         self.driver_state.is_go_zero() && self.version.is_go_zero()
+    }
+}
+
+/// Go `TaskIdentityRequest`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct TaskIdentityRequest {
+    /// Wire key `AllocID`, Go type `string`.
+    #[serde(rename = "AllocID")]
+    pub alloc_id: String,
+    /// Wire key `IdentityName`, Go type `string`.
+    #[serde(rename = "IdentityName")]
+    pub identity_name: String,
+    /// Wire key `InterpolatedWorkloadIdentifier`, Go type `string`.
+    #[serde(rename = "InterpolatedWorkloadIdentifier")]
+    pub interpolated_workload_identifier: String,
+    /// Wire key `WorkloadIdentifier`, Go type `string`.
+    #[serde(rename = "WorkloadIdentifier")]
+    pub workload_identifier: String,
+    /// Wire key `WorkloadType`, Go type `int`.
+    #[serde(rename = "WorkloadType")]
+    pub workload_type: i64,
+}
+
+impl Serialize for TaskIdentityRequest {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("TaskIdentityRequest", 5)?;
+        st.serialize_field("AllocID", &self.alloc_id)?;
+        st.serialize_field("IdentityName", &self.identity_name)?;
+        st.serialize_field(
+            "InterpolatedWorkloadIdentifier",
+            &self.interpolated_workload_identifier,
+        )?;
+        st.serialize_field("WorkloadIdentifier", &self.workload_identifier)?;
+        st.serialize_field("WorkloadType", &self.workload_type)?;
+        st.end()
+    }
+}
+
+impl GoZero for TaskIdentityRequest {
+    fn is_go_zero(&self) -> bool {
+        self.alloc_id.is_go_zero()
+            && self.identity_name.is_go_zero()
+            && self.interpolated_workload_identifier.is_go_zero()
+            && self.workload_identifier.is_go_zero()
+            && self.workload_type.is_go_zero()
     }
 }
 
@@ -9649,6 +9933,8 @@ pub fn reencode_msgpack(
         "AllocListStub" => go::<AllocListStub>(bytes),
         "AllocMetric" => go::<AllocMetric>(bytes),
         "AllocNetworkStatus" => go::<AllocNetworkStatus>(bytes),
+        "AllocSignIdentitiesRequest" => go::<AllocSignIdentitiesRequest>(bytes),
+        "AllocSignIdentitiesResponse" => go::<AllocSignIdentitiesResponse>(bytes),
         "AllocState" => go::<AllocState>(bytes),
         "AllocStopResponse" => go::<AllocStopResponse>(bytes),
         "AllocUpdateRequest" => go::<AllocUpdateRequest>(bytes),
@@ -9772,6 +10058,7 @@ pub fn reencode_msgpack(
         "PreemptionConfig" => go::<PreemptionConfig>(bytes),
         "QueryMeta" => go::<QueryMeta>(bytes),
         "QueryOptions" => go::<QueryOptions>(bytes),
+        "RejectedTaskIdentity" => go::<RejectedTaskIdentity>(bytes),
         "RequestedDevice" => go::<RequestedDevice>(bytes),
         "RescheduleEvent" => go::<RescheduleEvent>(bytes),
         "ReschedulePolicy" => go::<ReschedulePolicy>(bytes),
@@ -9792,6 +10079,7 @@ pub fn reencode_msgpack(
         "ServiceRegistrationUpsertRequest" => go::<ServiceRegistrationUpsertRequest>(bytes),
         "ServiceRegistrationUpsertResponse" => go::<ServiceRegistrationUpsertResponse>(bytes),
         "SidecarTask" => go::<SidecarTask>(bytes),
+        "SignedTaskIdentity" => go::<SignedTaskIdentity>(bytes),
         "SnapshotIndexEntry" => go::<SnapshotIndexEntry>(bytes),
         "Spread" => go::<Spread>(bytes),
         "SpreadTarget" => go::<SpreadTarget>(bytes),
@@ -9805,6 +10093,7 @@ pub fn reencode_msgpack(
         "TaskGroupDiff" => go::<TaskGroupDiff>(bytes),
         "TaskGroupSummary" => go::<TaskGroupSummary>(bytes),
         "TaskHandle" => go::<TaskHandle>(bytes),
+        "TaskIdentityRequest" => go::<TaskIdentityRequest>(bytes),
         "TaskLifecycleConfig" => go::<TaskLifecycleConfig>(bytes),
         "TaskState" => go::<TaskState>(bytes),
         "Template" => go::<Template>(bytes),

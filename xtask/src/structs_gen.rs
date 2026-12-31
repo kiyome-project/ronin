@@ -23,8 +23,8 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
         "    pub nodes: Option<Bytes>,\n",
         "    pub nodes: Option<crate::numa::NumaNodes>,\n",
     ),
-    // A node's secret and the tokens that a client sends for it are in no
-    // `Debug` text.
+    // A node's secret, the tokens that a client sends for it and the signed
+    // identities of its tasks are in no `Debug` text.
     (
         "Node",
         "    pub secret_id: String,\n",
@@ -49,6 +49,16 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
         "NodeSpecificRequest",
         "    pub secret_id: String,\n",
         "    pub secret_id: crate::secret::Secret,\n",
+    ),
+    (
+        "AllocSignIdentitiesRequest",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
+        "SignedTaskIdentity",
+        "    pub jwt: String,\n",
+        "    pub jwt: crate::secret::Secret,\n",
     ),
     ("JobDiff", OBJECTS, OBJECT_TEXTS),
     ("TaskGroupDiff", OBJECTS, OBJECT_TEXTS),
