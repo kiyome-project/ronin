@@ -87,7 +87,7 @@ that no recording settles stay provisional (spec 02, CR-1; scheduler plan Q1).
 
 Recorded with `devenv/scripts/alloc-interop.sh`, twice (`fixtures/wire/rpc/nomad-2.0.7/allocs.json`; what the clients send is in `rpc.md` §4, "Allocations that go wrong"). The names are those of the jobs there.
 
-**`DesiredStatus` and `DesiredDescription`** of an allocation that is not wanted any more, as far as recorded. All of ronin's texts are its own (to change in M3):
+**`DesiredStatus` and `DesiredDescription`** of an allocation that is not wanted any more, as far as recorded. All of ronin's texts are its own (to change in M3b):
 
 | Reason | Reference | ronin's text | Seen in |
 |---|---|---|---|
@@ -105,10 +105,10 @@ Recorded with `devenv/scripts/alloc-interop.sh`, twice (`fixtures/wire/rpc/nomad
 
 Not recorded is the reference's text for a node that no longer fits the job, a preemption, `alloc stop` and a canary that is cancelled.
 
-- **Links.** The replacement has `PreviousAllocation`; the one that it replaces gets `NextAllocation` in the same write, for each reason but a stop. ronin sets no `NextAllocation` (to change in M3).
+- **Links.** The replacement has `PreviousAllocation`; the one that it replaces gets `NextAllocation` in the same write, for each reason but a stop. ronin sets no `NextAllocation` (to change in M3b).
 - **`FollowupEvalID`** names the evaluation that waits: `alloc-reschedule`, or `max-disconnect-timeout` for an `unknown` allocation that is not to be replaced before. It stays when that evaluation is done, and is emptied when the client reports the allocation as `running` again.
-- **`RescheduleTracker`** of the replacement has one event, and `LastReschedule` `ok`, after a failure and after a disconnect; there is none for one that takes the place of a `lost` allocation, a migrated or an updated one. No allocation that was rescheduled had a tracker itself, so whether the events add up was not recorded. ronin writes a tracker after a failure only, not for the replacement of an `unknown` allocation, and it writes no `LastReschedule`: its type, from the 1.6.5 schema, has only `Events`, and none of the samples behind `schema/nomad-2.0.7.toml` has an allocation with a tracker. Both are to change in M3, which needs such a sample.
-- **`AllocStates`** gets `unknown` when the node is disconnected and `running` with an evaluation after the return. It is empty again once the allocation has the `DesiredStatus` `stop`. ronin writes none (to change in M3).
+- **`RescheduleTracker`** of the replacement has one event, and `LastReschedule` `ok`, after a failure and after a disconnect; there is none for one that takes the place of a `lost` allocation, a migrated or an updated one. No allocation that was rescheduled had a tracker itself, so whether the events add up was not recorded. ronin writes a tracker after a failure only, not for the replacement of an `unknown` allocation, and it writes no `LastReschedule`: its type, from the 1.6.5 schema, has only `Events`, and none of the samples behind `schema/nomad-2.0.7.toml` has an allocation with a tracker. Both are to change in M3b, which needs such a sample.
+- **`AllocStates`** gets `unknown` when the node is disconnected and `running` with an evaluation after the return. It is empty again once the allocation has the `DesiredStatus` `stop`. ronin writes none (to change in M3b).
 
 **Evaluations** by their trigger:
 
@@ -123,23 +123,23 @@ Not recorded is the reference's text for a node that no longer fits the job, a p
 | `max-plan-attempts`, status `blocked`, `created due to placement conflicts` | a `reconnect` that ended as `failed`, `maximum attempts reached (5)` | tries the same again, or ends as `canceled`, or as `failed` with another one after it: see below |
 | `node-drain` | the drainer, after it has set `DesiredTransition.Migrate` | stops the allocation and places the other one at once |
 
-- **A replacement of an `unknown` allocation is a reschedule:** it is placed after the delay of the group's `reschedule` block (5 s here), counted from the evaluation, not at once. ronin places it at once (to change in M3).
+- **A replacement of an `unknown` allocation is a reschedule:** it is placed after the delay of the group's `reschedule` block (5 s here), counted from the evaluation, not at once. ronin places it at once (to change in M3b).
 - **A failure while the deployment runs,** at the reference (`again-service`): `alloc-failure` changes nothing. The deployment watcher then sets `DesiredTransition.Reschedule`, and its evaluation still waits for the delay: it has `RescheduleLater` 1, and the replacement comes 5 s after the end of the task.
-  - ronin has two differences, and both must change together in M3. Nothing in its server sets that transition. And its scheduler replaces an allocation that has it at once (`decide` in `crates/ronin-scheduler/src/reschedule.rs`), so with the first change alone the delay would be lost.
+  - ronin has two differences, and both must change together in M3b. Nothing in its server sets that transition. And its scheduler replaces an allocation that has it at once (`decide` in `crates/ronin-scheduler/src/reschedule.rs`), so with the first change alone the delay would be lost.
 - **When it is due:** the delay counts from the `FinishedAt` of the task (`rpc.md` §4). ronin does the same: as recorded.
 - **None while a deployment runs.** Two jobs whose deployment still ran when the node went; their allocations became `unknown`, and no replacement was planned. In both the only evaluation that waits is `max-disconnect-timeout`.
   - `back-early` differs from `back-best` in two things: the deployment runs, and the allocation has no health yet.
   - `back-healthy` has the group of `back-best`, whose allocation is `healthy`, and a second group that keeps the deployment running. Neither group got a replacement, so the missing health is not what it takes. Whether a replacement comes once the deployment has ended was not recorded.
-  - ronin does not look at the deployment (to change in M3).
+  - ronin does not look at the deployment (to change in M3b).
 - **`replace = false`** (`back-alone`, `late-alone`): no replacement while it is `unknown`. When `lost_after` is over it is `lost` and replaced all the same.
-- **Each allocation has its own `lost_after`:** `back-short` is `lost` after 10 s, while the node stays `disconnected` for the others. ronin waits until the node is `down`, that is for the longest (to change in M3).
+- **Each allocation has its own `lost_after`:** `back-short` is `lost` after 10 s, while the node stays `disconnected` for the others. ronin waits until the node is `down`, that is for the longest (to change in M3b).
 - **Which one is kept** is decided by the `node-update` for `initializing`, before the client has said anything about its allocations. `keep_original` and `longest_running` kept the original, `keep_replacement` the replacement. `best_score` kept the replacement the first time and the original the second, and the replacement in a later run; why was not recorded.
 - **What the return cancels.** If the client reports the `unknown` allocation as `running`, the same write
   sets the evaluation that its `FollowupEvalID` names to `canceled`, `allocs reconnected`, also one that
   was `complete`. A `max-disconnect-timeout` beside an `alloc-reschedule` is not named there, and was
   still `pending` when the run ended, also after its job was stopped; its time, 1 h later, never came.
 - **What varies.** `reconnect` ends as `complete`, or as `failed` with a `max-plan-attempts` after it; why was not recorded. Where the original stayed it failed in 7 of 13 cases, where the replacement stayed in none of 3. (In two earlier passes, which are not in the file: 10 of 11, and none of 3.) Of the 7 `max-plan-attempts` 1 was `complete` and 6 `canceled`, `canceled after more recent eval was processed` (earlier: 6 and 4). In a later run `reconnect` failed in 2 of 6 cases where the original stayed, in none of 2 where the replacement did; of the 2 `max-plan-attempts` one was `complete`, the other `failed`, with a second one after it that was `complete`. In the end the allocations were the same.
-- **ronin's triggers:** the evaluation that waits for a reschedule has `alloc-failure`, without a description; there is no `alloc-reschedule`, `max-disconnect-timeout`, `reconnect` or `max-plan-attempts` (to change in M3).
+- **ronin's triggers:** the evaluation that waits for a reschedule has `alloc-failure`, without a description; there is no `alloc-reschedule`, `max-disconnect-timeout`, `reconnect` or `max-plan-attempts` (to change in M3b).
 - **Not recorded:** `batch` jobs on a node that is away, `system` jobs, canaries, `max_client_disconnect`, `stop_on_client_after`, and an allocation that a drain cannot place elsewhere.
 
 ### Constraint operands

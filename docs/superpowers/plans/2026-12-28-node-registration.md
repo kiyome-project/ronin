@@ -22,10 +22,11 @@
 | | Ends with | Needs |
 |---|---|---|
 | **M1** (this plan) | a Go client stays `ready` on a ronin server | - |
-| **M2** recordings (`2026-12-31-client-recordings.md`) | errors, failover, failed tasks, streams of logs/fs/exec, renewal of identities are recorded | - |
-| **M3** allocations run on Go clients | lifecycle suite; the 8 `compat-api` scenarios that wait for a client | M1; entries over 16 MiB split, `state.bin` and `/v1/node/:id/allocations` streamed |
+| **M2** recordings (`2026-12-31-client-recordings.md`), done 2027-01-01 | errors, failover, failed tasks and the renewal of identities are recorded; the streams of logs/fs/exec are left for the start of M4 | - |
+| **M3a** a job runs on a Go client (`2026-12-31-allocations-on-clients.md`), done but for its final review | a job runs on a Go client, which reports its end and has signed identities; entries over 16 MiB are split | M1, M2 |
+| **M3b** what goes wrong with it | lifecycle suite; the 8 `compat-api` scenarios that wait for a client; what `rpc.md` and `scheduler.md` mark "to change in M3b" | M3a; `Alloc.GetAlloc`, so that a replacement starts on another node; failures with their delay, lost and returning nodes, a drain without another node, the counts of a deployment, the reference's texts; `state.bin` and `/v1/node/:id/allocations` streamed; limits for each node and address |
 | **M4** logs, fs, exec through the servers | recorded HTTP and CLI against Go clients | M2; streams towards the peer that dialled, in kiyome-rpc |
-| **M5** ronin's client with `raw_exec` | the lifecycle suite against ronin and against Go servers | M3 |
+| **M5** ronin's client with `raw_exec` | the lifecycle suite against ronin and against Go servers | M3b |
 | **M6** crash and disconnect | the crash-restart suite | M5; privileged ci (OQ-08) |
 | **M7** `exec` driver | driver suite | OQ-05; libseccomp in the dev image |
 | **M8** `docker`, bridge network, host volumes | driver suite, port mapping | M6 |
