@@ -101,6 +101,10 @@ module_name_repetitions = "allow"
 # Keep link memory low inside the dev VM.
 debug = "line-tables-only"
 
+# The tests spend much of their time in dependencies.
+[profile.dev.package."*"]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
