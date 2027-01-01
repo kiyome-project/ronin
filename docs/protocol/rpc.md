@@ -69,6 +69,7 @@ Status: draft from the Phase 0 codec spike (ADR-0013). Covers the framing and ms
     - *Older entries that apply otherwise.* A plan (kinds 1 and 38) no longer writes `lost` or `unknown` over an allocation that is `complete` or `failed`, nor `unknown` over one that is `lost`. Earlier builds did. An allocation that is `complete` or `failed` was only there after a restore of a Nomad snapshot, as no earlier build let a client end one; one that is `lost` could be there in any group.
     - *The states of the servers can differ then,* also if all are restarted together: each takes its snapshots at indexes of its own, so one can have such a plan in its snapshot, applied by the earlier build, while another replays it with this one. Nothing halts and no line says so. What differs is the `ClientStatus` of these allocations, with the summary and the status of their jobs, until an allocation is written again or collected. Only a new group from a new save makes the servers equal for sure: steps 1 to 7 of "Limit: servers restored before this" above, where this build takes the save with `?stale` if it runs already; that was not tried for this case. Look first whether it is worth that: compare `GET /v1/allocations?namespace=*&stale` of all servers.
   - **Upgrades: the signing key (2027-01-01).** A leader whose state has no signing key makes one and writes it as an entry of kind 44, by itself and as soon as it leads (ADR-0018). A ronin from before it halts on the entry (`unknown log entry kind 44`), and, if it knows the record 255 (builds from 2026-12-25 on), refuses each Raft snapshot of this build, with a key or without, since it does not know the field. One from before that record takes the snapshot, and writes the key in clear into each later save (`snapshot.md` §3). So restart all servers of a group together (ADR-0017). There is no way back to an earlier build on the same data directory. The entry takes an index of its own in the log. It moves no table's index, so `X-Nomad-Index` of a list stays; what shows the index of the log or of the whole state moves by it.
+  - **Upgrades: signed identities (2027-01-01).** The entries of the kinds 40 and 42 have a field more, `signing_key_id`: the key of the identity that the answer brings, which the node notes as `IdentitySigningKeyID`. An entry without it is read as one with an empty text, and changes nothing there. An entry with a plan gives each new allocation the ID of the group's key as `SigningKeyID` while it is applied. So an older log that is replayed after a start gives the allocations that it places after the entry of the key that ID too, where the earlier build had none. The states of servers that run both builds would differ; nothing halts and no line says so. All servers of a group are restarted together anyway (kind 44, above). A leader from before it answers a follower that passes `Alloc.SignIdentities` on `unknown method Alloc.SignIdentities`, which the client is told.
   - **Upgrades: the version of a registered job.** Each server decides while it applies a registration whether the job differs from the stored one, and so gets a new version. Builds from 2026-12-27 on compare the objects in a list by their JSON text, earlier ones by value. So the two can give the same entry different versions, if such objects differ only in `-0.0` and `0.0` (a new version only in the newer builds) or in some neighbouring numbers of 17 digits (only in the earlier ones). Nothing halts and no line says so: the states of the servers differ from then on. So do not run both in one group: restart all servers together (ADR-0017), and best after each has a snapshot that covers its log so far (each takes one by itself every 8192 entries). Otherwise one server may have the entry in its snapshot, applied by the earlier build, while another replays it with the newer one.
 - **ronin: Raft timers** (RFT-002; raft liveness plan Q1, Q5, provisional).
   - **Heartbeats and elections.** A leader sends each follower a heartbeat every 90 ms, so in an idle group no contact gets older than about 95 ms. A follower calls an election 1.5 to 2.5 s after its leader's last contact: the leader's lease of 1 s, its own timeout of 500 to 1000 ms, then up to 450 ms until openraft looks at its timers. After a crash of the leader a group of three took writes again after 1.7 to 2.1 s (measured 2026-12-24).
@@ -151,11 +152,11 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 **ronin** serves `Node.Register` (node registration plan Q5 to Q8). Its texts, limits and refusals are ronin's own. Those that were compared with the reference are below ("What a server refuses"); the others are provisional.
 
-- **The answer** is as recorded: `Index` and `NodeModifyIndex` of the write, `HeartbeatTTL` in nanoseconds (10 s to 20 s with few nodes), the `SchedulingEligibility` that the node has, `NumNodes` in the state, and as `Servers` those of the server's region that gossip shows alive, with the versions 0. `KnownLeader` is false and `Features` 0, as recorded. `SignedIdentity` is nil ("A client without a signed node identity").
+- **The answer** is as recorded: `Index` and `NodeModifyIndex` of the write, `HeartbeatTTL` in nanoseconds (10 s to 20 s with few nodes), the `SchedulingEligibility` that the node has, `NumNodes` in the state, and as `Servers` those of the server's region that gossip shows alive, with the versions 0. `KnownLeader` is false and `Features` 0, as recorded. `SignedIdentity` is a new identity of the node, or nil ("The identities that ronin signs", below).
 - **What the server keeps.** The node becomes what the client sends, but for `DrainStrategy`, `Drain`, `LastDrain`, `SchedulingEligibility`, `Events`, `CreateIndex`, `ModifyIndex`, `LastMissedHeartbeatIndex`, `LastAllocUpdateIndex`, `StatusUpdatedAt`, `IdentitySigningKeyID` and `ComputedClass`: what a client sends there is not looked at. A new node is `eligible` and has the event `Node registered` (subsystem `Cluster`), as recorded; a later registration adds none, also when the node was `down`. The reference then added `Node re-registered` in one of two cases ("Allocations that go wrong"; to change in M3). The request's `NodeEvent`, nil in every recording, is not looked at.
 - **`ComputedClass`** is `v1:` and a SHA-256 over the datacenter, pool, class, attributes, metadata, drivers, devices and host volumes, without keys under `unique.`. The reference's own number is unknown; only servers compare it.
 - **A repeat.** A registration that changes nothing writes nothing: it renews the heartbeat, and its answer has 0 as `Index` and `NodeModifyIndex`, as that of a heartbeat without a change. The reference writes each one. ronin keeps this deviation ("What a server refuses", below). A node that is `down` or `disconnected` is always written.
-- **Who it is.** The first registration sets the node's `SecretID`. A later one with another is `node secret ID does not match`. The `AuthToken` is not looked at. The reference looks at it: a purged node that registers with its old secret there is `Permission denied`, and is taken with an empty one ("A client without a signed node identity"; to change in M3).
+- **Who it is.** The first registration sets the node's `SecretID`. A later one with another is `node secret ID does not match`. Then the `AuthToken` counts: a node that is not there needs an empty one, as recorded for a node that was purged; for one that is there it is empty, the node's secret or its identity. Any other is `Permission denied`. This is ronin's rule.
 - **The pool.** A node that names none is in `default`. One whose pool does not exist needs `CreateNodePool`, else the error is `the node's pool does not exist, and the node may not create it`; so also when the pool goes while the registration is written. The name follows the rule for pools; `all` is refused.
 - **Refused**, with these errors, and nothing is written:
 
@@ -182,8 +183,9 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 **ronin** serves `Node.UpdateStatus`, a client's heartbeat (node registration plan, Task 7). `Permission denied` is as recorded; its other refusals are provisional.
 
 - **The answer** has the fields of the one to `Node.Register`. With the status that the node has already nothing is written, `Index` and `NodeModifyIndex` are 0 and only the heartbeat is renewed; with another one they are the write's. Both are as recorded.
-- **What is written** is `Status`, `StatusUpdatedAt` by the leader's clock, and `ModifyIndex`. The request's `NodeEvent` and `UpdatedAt`, nil and 0 in every recording, are not looked at. The node gets no event: none was recorded for `initializing` to `ready`. The reference adds one when a heartbeat is missed and when a heartbeat makes a node that was `down` `ready` ("Allocations that go wrong"); ronin adds none (to change in M3).
-- **Who it is.** `AuthToken` must be the node's `SecretID`. An unknown node, another secret and an empty one are all `Permission denied`, as recorded (below). It is looked at again when the write is applied.
+- **What is written** is `Status`, `StatusUpdatedAt` by the leader's clock, and `ModifyIndex`; `IdentitySigningKeyID` with a new identity. The request's `NodeEvent` and `UpdatedAt`, nil and 0 in every recording, are not looked at. The node gets no event: none was recorded for `initializing` to `ready`. The reference adds one when a heartbeat is missed and when a heartbeat makes a node that was `down` `ready` ("Allocations that go wrong"); ronin adds none (to change in M3).
+  A heartbeat that brings a new identity writes the node too if another key signed the last one.
+- **Who it is.** `AuthToken` must be the node's `SecretID` or its identity. An unknown node, another secret and an empty one are all `Permission denied`, as recorded (below); the identity of a node that was purged gets `node not found`, as recorded. The node's secret is looked at again when the write is applied.
 - **Refused**, and nothing is written: another region, and a `Status` other than `initializing` or `ready`, with the errors of `Node.Register`. The limits of size, depth and memory are those of `Node.Register` too.
 - **Without a leader** the error is `No cluster leader`, as with `Node.Register`; the client tries again. A new leader gives each living node 5 minutes for its next heartbeat, as recorded ("Three servers").
 - **A leader without its majority** refuses heartbeats once no majority has answered it for 2 s, so for as long no node goes `down` or `disconnected` because of a missing one. When the majority is back, each node has the time that a new leader gives it: 5 minutes, and a disconnected one at least its `lost_after`. An entry that was proposed in those first 2 s cannot be called back: it takes effect when the majority is back (provisional). The times start over after every such gap: with a majority that is lost for 2 s or longer more often than every 5 minutes, a dead node never goes `down`, and its allocations are not replaced.
@@ -195,13 +197,13 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - **`Index`** is that of the whole table of allocations, also for a node without any, and 1 if none was ever written, as recorded. After a restore, or a start from a snapshot, it is that one's at least. So it can be below the client's `MinQueryIndex`, as recorded (`wait-ahead`). Only what a leader tells a follower is never below the index that the follower asked from: else its client would ask again at once, without end.
 - **When it answers.** At once without `MinQueryIndex`. Else once the node's own allocations changed after that index: one came, went or changed, its client status too. A purge of the node and a restore end it as well. Another node's allocations and a new status of the node do not. Without news it ends after `MaxQueryTime`, 5 minutes for 0 and less and 10 minutes at most, plus up to a sixteenth, with the same answer (as recorded, but that the reference waits 5 minutes at most, below).
 - **Which server.** The call waits at the server asked, on its own state, and never at the leader for a follower. With `AllowStale` that server answers. Without it a follower waits for the news, or for the end of the time, and then gives the answer that the leader has at that moment. The recorded client sends its first read without it and the others with it.
-- **A node that a follower lacks,** or has with another secret: it asks the leader, at once and again whenever the node goes while the call waits, since it may only be behind (provisional).
+- **A node that a follower lacks,** or has with another secret, and an identity that it cannot check since it has no signing key yet: it asks the leader, at once and again whenever the node goes while the call waits, since it may only be behind (provisional).
   - If the leader refuses, the call is refused, or ends as with a purge if it has waited already.
   - If the leader knows the node, the call waits until this server has it too, and at the end of the time it gets the leader's answer. One without `MinQueryIndex` gets that at once.
-- **The question to the leader** is a `Ronin.Node` (§1) with `Node.GetClientAllocs`, the node's ID, one of the two tokens as `SecretID`, and `MinQueryIndex`. In a `Ronin.Node` this method never waits: the answer is what the leader has. A follower asks from its own index if that is higher than the client's (that of its allocations, or of its state if it lacks the node), so that no answer is older than what made it ask (provisional).
+- **The question to the leader** is a `Ronin.Node` (§1) with `Node.GetClientAllocs`, the node's ID, the client's `AuthToken` as it came, and `MinQueryIndex`. In a `Ronin.Node` this method never waits: the answer is what the leader has. A follower asks from its own index if that is higher than the client's (that of its allocations, or of its state if it lacks the node), so that no answer is older than what made it ask (provisional).
 - **A server that is behind.** A client stops what an answer lacks. So a server whose state is older than `MinQueryIndex` waits for it, and a follower that is still behind at the end asks the leader. A leader that is behind that index itself answers a follower `No cluster leader`, and a client that asked it directly gets what it has once the time is over. A leader alone does as recorded. A follower of the reference gives no error there: it answers with what it has ("Three servers"; to change in M3).
   - After a cluster was built anew without a restore, a client that kept a high index and asks through a follower waits its full time and then gets `No cluster leader`, until the new index passes its own (provisional).
-- **Who it is.** `SecretID` or `AuthToken` must be the node's secret; the recorded client sends both. The reference refuses a call with an empty `AuthToken` and the right `SecretID` (to change in M3). An unknown node, another secret and an empty one are all `Permission denied`, as recorded (below). A purge ends an open call without an error and without allocations, as recorded; the next call is refused.
+- **Who it is.** `AuthToken` must be the node's secret or its identity; `SecretID` is not looked at, as recorded for an empty `AuthToken`. An unknown node, another secret and an empty one are all `Permission denied`, as recorded (below). A purge ends an open call without an error and without allocations, as recorded; the next call is refused if it has the secret. With the identity it waits, as recorded, until the node is registered again with the same secret, and then has its allocations. If the time is over before that, the error is `node not found` (ronin's own: no recording waited as long). An identity that runs out while a call waits does not end it.
 - **Without a leader** a read that needs one gets `No cluster leader`, at once and not after 5 s as at the reference ("Three servers"; to change in M3). A follower's question to a leader that goes away ends the call: with `leadership lost while committing log` once the follower has not followed that leader for 5 s, or, if the connection breaks first, with the text for that, such as `stream closed before the reply` (provisional: the texts are those of a write).
 - **What bounds waiting calls** (provisional). A call that waits holds neither its request nor a state, about 10 KB of memory without its stream, and it ends when its caller goes away. One write wakes only the nodes it is for, and those few whose key shares a bucket with theirs. `Alloc.GetAllocs` is the exception to both (below).
   - *At the leader* nothing waits for a follower, so waiting calls take no stream between servers, and hold up no other call and no long poll at the follower. The questions share the session of the writes.
@@ -212,11 +214,11 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 **ronin** serves `Alloc.GetAllocs`, with which a client fetches the allocations that it was told of. It is a blocking read as `Node.GetClientAllocs`: what is said there of its time, of which server answers, of one that is behind or lacks the node, of a call without a leader and of what bounds it holds here too, but for this:
 
-- **The answer** has the allocations whole, each with its job, in the order of their IDs. `SignedIdentities` of the answer is nil, as recorded; that of each allocation is nil too, and `SigningKeyID` is empty (to change in M3).
+- **The answer** has the allocations whole, each with its job, in the order of their IDs. `SignedIdentities` of the answer is nil, as recorded; that of each allocation has the identity `default` of each of its tasks, also if the allocation has ended, as recorded ("The identities that ronin signs", below).
 - **When it answers, and with which `Index`,** is below ("What a node asks and reports about its own allocations"). After a restore a waiting call goes by the rule for a new one.
 - **An allocation of another node** is as one that does not exist. This is ronin's own rule.
-- **Who it is.** The request names no node: `AuthToken` must be the secret of a node, and the allocations of that node are its own. Another secret and an empty one are `Permission denied`, as recorded, whatever is asked for. So is a call that waits while its node is purged, at once; but if two nodes have that secret, the purge of one of them may not wake it.
-- **At a follower** without `AllowStale` and with a `MinQueryIndex`, the leader is asked twice: first without IDs, whether it is as far as the follower and knows the secret, then for the allocations.
+- **Who it is.** The request names no node: `AuthToken` must be the secret or the identity of a node, and the allocations of that node are its own. Another secret and an empty one are `Permission denied`, as recorded, whatever is asked for. So is a call that waits while its node is purged, at once, and one with the identity of a node that is not there. If two nodes have one secret, it stands for the allocations of both, and the purge of one of them may not wake a call; an identity stands for one node.
+- **At a follower** without `AllowStale` and with a `MinQueryIndex`, the leader is asked twice: first without IDs, whether it is as far as the follower and knows the node, then for the allocations.
 - **Its size.** No recording shows a limit. An answer counts to the reply budget of 256 MiB (§1), and its room is taken before it is made. Without room, so also when it is larger than the whole budget, the error is `the server is short of room for answers; repeat the read`; the session goes on. It is not cut to a part of the allocations: nothing in the answer could say that some are missing. One larger than 16 MiB is sent to the client whole, but a follower takes none of that size from its leader, and its client gets `forwarded request exceeds 16 MiB`. That does not touch a client that allows a stale answer, once the follower has caught up.
 
 **ronin** serves `Node.UpdateAlloc`, with which a client reports on its node's allocations. What the reference does is below ("What a server refuses", "What a node asks and reports about its own allocations", "What a client sends in `Node.UpdateAlloc`"). What a Go client does with it is in "A client with ronin as its server".
@@ -224,7 +226,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - **What is written** of an entry is `ClientStatus`, `ClientDescription`, `TaskStates`, `NetworkStatus` and the health, with `ModifyIndex` and, by the leader's clock, `ModifyTime`. `AllocModifyIndex` stays, as recorded. Nothing else in an entry is looked at but `ID` and `NodeID`, nor are the request's `Evals`, `AllocsStopped` and `AllocsUpdated`.
 - **Health.** A `DeploymentStatus` with `Healthy` sets `Healthy` and `Timestamp`, with the write's index as its `ModifyIndex`; `Canary` stays. One without, or none, changes nothing; nor does one with the health that is there already, which a client sends with each later update, also with another `Timestamp`, as recorded (`alloc-interop.sh`).
 - **The answer** is `Index` alone, that of the write, as recorded. It is a success also if every entry was left out; the index of the allocations' table moves then too, as recorded for an unknown ID.
-- **Who it is.** `AuthToken` must be the secret of a node. Another one and an empty one are `Permission denied`, as recorded. If two nodes have that secret, only one of them is heard, until identities say which it is (to change in M3).
+- **Who it is.** `AuthToken` must be the secret or the identity of a node. Another one and an empty one are `Permission denied`, as recorded, and so is the identity of a node that is not there. If two nodes have one secret, only one of them is heard with it; an identity says which it is.
 - **What is left out,** while the other entries are written:
   - one for an ID that no allocation has, as recorded;
   - one for an allocation of another node: ronin's own rule. The entry's `NodeID` does not decide whose it is, but one that no node has refuses the whole call, as recorded;
@@ -265,11 +267,26 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 Captures contain the throwaway dev cluster's node secret as `AuthToken`; it has no meaning outside the recording.
 
+**ronin** serves `Alloc.SignIdentities`, with which a client gets the other identities of its tasks. What is signed, what is rejected and with which `Index` is as recorded ("How identities are renewed and signed", below). It is a blocking read as `Alloc.GetAllocs`, and what is said there of who calls, of an allocation of another node, of a follower, of its size and of the room for what waits holds here too, but for this:
+
+- **What waits** keeps the entries of the request. An entry counts to the 16 384 units of `Alloc.GetAllocs` with the bytes of its four texts.
+- **Its time.** With a `MaxQueryTime` of 0, as clients send it, it waits 5 minutes and up to a sixteenth more, as `Node.GetClientAllocs` does. The recordings show only that it is more than 20 s. An allocation that is asked for and made meanwhile ends the wait, and is signed.
+- **Without a signing key** that can be read the error is `no identity can be signed now`, if there is anything to sign (ronin's own).
+
+**The identities that ronin signs** (ACL-004, ADR-0018) are RS256 tokens by the one key of the group, which every server has. So each takes what another one signed. When a node gets one is as recorded ("How identities are renewed and signed", the table); never one without the attribute `nomad.version`, also in the answer to a heartbeat.
+
+- **The claims** are as recorded, and one more in that of a node, `ronin_node_secret`. It is ronin's own: the SHA-256 of the node's `SecretID` in hex. An identity stands for the node that it names only as long as that node has the secret that it was signed for. So one from before a purge counts again for a node that comes back with its secret, and not for another one that takes its ID.
+- **How long one is taken:** until 60 s after its `exp`, and from 60 s before its `iat` and `nbf`, since clocks differ (ronin's own, provisional). Then every method answers `Permission denied`. One that was replaced is taken until its end.
+- **Its time** is the `NodeIdentityTTL` of the node's pool when it is signed; 0 is 24 h. A negative one, or one of less than a second, gives an identity that has run out: it is taken in its 60 s, and renewed with each heartbeat.
+- **No key.** A group gets its key as soon as it has a leader. Until then, and if the one in the state cannot be read, no identity is signed or taken: `SignedIdentity` and `SignedIdentities` are nil, and clients go on with their secrets. A server that cannot read the key says so once on stderr. An operator's restore of a file with such a key is refused (`snapshot.md` §3).
+- **Nowhere else.** An identity is in the answer to its client alone: not in the state, a log, an event, an answer of the HTTP API or a line on stderr.
+- **What bounds it** (ronin's own, provisional). A token has at most 16 KiB; a task whose `default` identity would be longer gets none, and an entry of `Alloc.SignIdentities` is then a rejection, `identity is too long`. Four threads of a server sign at a time, and one answer has at most 4096 identities; over that the error is `too many identities for one answer; ask for fewer`. Their bytes count to the room of the answer before the first is signed. When the caller goes away, at most 16 more are signed for it. One signature takes about 0.7 ms of processor time, and an answer with 10 allocations of 10 tasks each about 53 ms, as one answer is signed by one thread at a time (release build, measured 2027-01-01). With no network in between, a leader answered about 220,000 heartbeats a second with identities and about 6,400 with secrets, each of which brings a new identity; the recorded client sends the latter only when it has no identity.
+
 ### What a server refuses
 
 `devenv/scripts/rpc-errors.sh` sends the same calls to a 2.0.7 server and to ronin: a right one, and then the same with one thing wrong. The nodes are made up, and there is no Go client. One server, ACLs and TLS off. The reference was recorded twice; the two runs gave the same facts. They are in `fixtures/wire/rpc/nomad-2.0.7/rpc-errors.json`, each under the name in the first column.
 
-The last column is *as recorded*; *limit of ronin*, a deviation that stays, since the reference has no such limit up to the size tried; *deviation kept*; or *to change in M3*. Kept is the repeated registration: each write is an entry in the log of all servers, and a 2.0.7 client registered with ronin without an error, each time it started (`fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`). An identity that the reference signs and ronin does not is left out of the rows ("A client without a signed node identity"): that is to change in M3 for every answer to `Node.Register` and `Node.UpdateStatus`, except for a node without `nomad.version`, for which the reference signs none. "Taken" means that the answer has no error.
+The last column is *as recorded*; *limit of ronin*, a deviation that stays, since the reference has no such limit up to the size tried; *deviation kept*; or *to change in M3*. Kept is the repeated registration: each write is an entry in the log of all servers, and a 2.0.7 client registered with ronin without an error, each time it started (`fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`). ronin's answers in the file are from before it signed identities; the last column is what its tests show. "Taken" means that the answer has no error.
 
 `Node.Register`:
 
@@ -321,7 +338,7 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 
 | Case | Reference | ronin | |
 |---|---|---|---|
-| `fetch`: the node's own allocation | the allocation with its job and the signed identities of its tasks; `SignedIdentities` of the answer itself is nil. `Index` is the `ModifyIndex` of the allocation, not that of `read` | the same, without the identities | to change in M3 (identities) |
+| `fetch`: the node's own allocation | the allocation with its job and the signed identities of its tasks; `SignedIdentities` of the answer itself is nil. `Index` is the `ModifyIndex` of the allocation, not that of `read` | the same | as recorded |
 | `fetch-secret-wrong`, `fetch-secret-empty` | `Permission denied` | the same | as recorded |
 | `fetch-unknown`: an ID that no allocation has, without `MinQueryIndex` | no error, at once: `Allocs` is nil, `Index` is that of `read` | the same | as recorded |
 | `wait-fetch-unknown`: the same with the current `MinQueryIndex` and `MaxQueryTime` 5 s | the same after 5 s and up to a sixteenth more; `Index` is `MinQueryIndex` | the same | as recorded |
@@ -346,7 +363,7 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 
 ### What a node asks and reports about its own allocations
 
-Runs `cases` and `lists` of `devenv/scripts/identity-interop.sh`: made-up nodes call a 2.0.7 server, each for its own allocations only. One server, ACLs and TLS off, each made twice, with the same facts. They are in `fixtures/wire/rpc/nomad-2.0.7/identity.json`, under these names; the names in the first columns are the ones there. Of the three methods ronin serves `Alloc.GetAllocs` and `Node.UpdateAlloc`; there the last column is what its tests show. `Alloc.SignIdentities` is `unknown method <name>` yet, and the last column is what it must do in M3.
+Runs `cases` and `lists` of `devenv/scripts/identity-interop.sh`: made-up nodes call a 2.0.7 server, each for its own allocations only. One server, ACLs and TLS off, each made twice, with the same facts. They are in `fixtures/wire/rpc/nomad-2.0.7/identity.json`, under these names; the names in the first columns are the ones there. The last column is what ronin's tests show.
 
 **`Alloc.GetAllocs` with a `MinQueryIndex`** (`quiet`, `waiting`, `creating`, `lists`). The rule: at the start and at each wake-up, if the highest `ModifyIndex` of the allocations asked for that exist is above `MinQueryIndex`, the answer is all of these with that index; otherwise `Allocs` is nil with the index of the last write to any allocation, at once if that is above `MinQueryIndex`, else after the wait. A write to an allocation asked for wakes it, and each write to any allocation if one asked for does not exist. What counts is the highest `ModifyIndex` of the allocations that the request names and that exist; `CreateIndex` and `AllocModifyIndex` do not. The allocation asked for had three different ones, and another one was written last.
 
@@ -371,11 +388,11 @@ What a client wrote was a `Node.UpdateAlloc` each time.
 
 **`Alloc.SignIdentities` with a `MinQueryIndex`** that is the index of the last write to any allocation, so that no `CreateIndex` is above it ("How identities are renewed and signed" has the rule for `Index`):
 
-| Case | Reference | ronin in M3 |
+| Case | Reference | ronin |
 |---|---|---|
 | `sign-own`, `sign-stopped`: an allocation that exists | waits until its client reports a status, or its job is stopped; the reports for other allocations and a new allocation do not end it. Since its `CreateIndex` is as before, the answer is still a rejection, `allocation not found`, with the `Index` of that write | the same |
 | `sign-unknown`: one that does not exist | waits until any allocation is written, also one of another node, or made: a rejection with the `Index` of that write | the same |
-| `sign-min-highest-time-0`, `sign-unknown-min-highest-time-0`: `MaxQueryTime` 0, as clients send it | no answer in the 20 s that the call was given | waits as above |
+| `sign-min-highest-time-0`, `sign-unknown-min-highest-time-0`: `MaxQueryTime` 0, as clients send it | no answer in the 20 s that the call was given | waits 5 minutes and up to a sixteenth more |
 
 Not recorded: a wait for the ID of an allocation that is made meanwhile, since the server chooses the ID; and how long the calls with a `MaxQueryTime` of 0 wait beyond the 20 s.
 
@@ -400,8 +417,8 @@ Not recorded: a wait for the ID of an allocation that is made meanwhile, since t
 
 | `AuthToken` | Reference | ronin |
 |---|---|---|
-| `register-token-wrong`: a secret that no node has | `Permission denied` | taken, the field is not looked at; to change in M3 |
-| `register-token-altered`: the node's identity with another signature | `Permission denied` | taken, the field is not looked at; to change in M3 |
+| `register-token-wrong`: a secret that no node has | `Permission denied` | the same |
+| `register-token-altered`: the node's identity with another signature | `Permission denied` | the same |
 
 Its own secret, its identity and an empty one are taken ("How identities are renewed and signed").
 
@@ -559,7 +576,7 @@ In these runs, of 6 to 8 minutes each with one server and ACLs off, a client tha
 
 How an identity is renewed is in the next section.
 
-**Not tested:** ACLs on; several servers without an identity; an empty string instead of nil; a server that cannot sign the identities of tasks either (ronin is one: "A client with ronin as its server").
+**Not tested:** ACLs on; several servers without an identity; an empty string instead of nil; a server that cannot sign the identities of tasks either. (ronin was one until 2027-01-01: clients ran their jobs there, none of which named an identity of its own.)
 
 ### How identities are renewed and signed
 
@@ -607,7 +624,7 @@ How an identity is renewed is in the next section.
 - **Its allocations:** `kept` is `running` again, with the same allocation. `plain` is stopped and `complete`, and a new allocation of it runs on the node, the only one that the job may use.
 - **The identities of its tasks:** a refused `Alloc.SignIdentities` is sent again later, for `kept` 23 s after the refusal both times (27 s in the earlier run); the client's log names that time together with the error. It was signed then, and so were the later ones.
 
-**ronin in M3** must refuse a run-out identity with exactly `Permission denied`, once 60 s more are over (its own rule, since clocks differ), take the secret as `AuthToken` of a `Node.Register` and sign an identity for it, and refuse updates of a `disconnected` node.
+**ronin** refuses a run-out identity with exactly `Permission denied`, once 60 s more are over (its own rule, since clocks differ), takes the secret as `AuthToken` of a `Node.Register` and signs an identity for it, and refuses updates of a `disconnected` node.
 
 **`Alloc.SignIdentities`** (`sign`): how a client gets the identities of its tasks other than `default`. That one comes with the allocation, in the `SignedIdentities` of each allocation in the answer to `Alloc.GetAllocs`, by the name of the task. It has no `exp`.
 
@@ -633,21 +650,12 @@ How an identity is renewed is in the next section.
 
 A rejection has the fields of the entry and `Reason`.
 
-**ronin beside it** (read from its source; it was not run here):
+**ronin beside it** (what its tests show; it was not run here). It does as the tables above say, with the rules in "The identities that ronin signs". Two things are not there yet:
 
 | What | ronin | Proposal |
 |---|---|---|
-| `SignedIdentity` in the answers to `Node.Register` and `Node.UpdateStatus` | always nil | M3: a client that has registered again needs it (above) |
-| `Node.GetClientAllocs` with an empty `AuthToken` and the right `SecretID` | taken | M3: refuse it |
-| the `AuthToken` of a `Node.Register` | not looked at | M3: refuse the old secret of a node that is not known, and a wrong token or an altered identity for one that is known, `Permission denied`; take an empty token |
-| an identity as `AuthToken` or `SecretID` | not known, so `Permission denied` in `Node.UpdateStatus`, and in `Node.GetClientAllocs` unless the other field has the secret | M3, together with the signing: from then on clients send it |
-| a new identity in the last third of the time, and with `ForceIdentityRenewal` | the field is not looked at | M3, together with the signing |
-| `NodeIdentityTTL` of a pool | takes each value, 0 is 24 h, as recorded; nothing uses it | M3 |
-| `IdentitySigningKeyID` of a node | stays empty | M3 |
-| `Alloc.SignIdentities` | `unknown method Alloc.SignIdentities` | M3: an allocation with a second identity does not start without it |
-| `default` in the answer to `Alloc.GetAllocs` | not there, `SignedIdentities` is nil | M3 |
-| `/v1/client/identity` and `/v1/client/identity/renew` | not served | M4, with the other calls from a server to a client |
-| `operator root keyring rotate` | no keyring | later, with the variables of Phase 3. M3 needs one key that all servers have and that outlives a restart |
+| `/v1/client/identity` and `/v1/client/identity/renew` | not served | M4, with the other calls from a server to a client. A heartbeat with `ForceIdentityRenewal` is answered with a new identity already |
+| `operator root keyring rotate` | no keyring: one key for the group, which no command replaces | later, with the variables of Phase 3 |
 
 **Not recorded:** `-prepublish`; a key that is removed while identities signed by it are in use; a pool whose TTL is shorter than the time between two heartbeats; ACLs on; more than one server; several audiences; which `MinQueryIndex` a client sends that has been restarted.
 
@@ -656,7 +664,7 @@ A rejection has the fields of the entry and `Reason`.
 `devenv/scripts/client-interop.sh ronin ronin-3 ronin-2 ronin-3-2` runs a 2.0.7 client against ronin: `ronin` has one server behind the recording proxy, `ronin-3` three servers without it. ACLs and TLS are off, all tasks are `raw_exec`. Each run is made twice, the second time as `-2`, all with one build of ronin, and fails if one of the checks below does. The facts are in `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`, by run; `differs_the_second_time` names each value in which the two times differ. The calls and the client's warnings in it are those of the first client. All of this was seen with ronin. What a 2.0.7 server does is in the sections above, and is named here where it is compared.
 
 - **It gets and stays `ready`**, for 5 minutes with one server: 2 without an allocation, 3 while one runs. It registers twice, the second time some seconds after the first, as with a 2.0.7 server.
-- **It runs jobs, without a signed identity.** ronin signs none yet, neither for the node nor the `default` one of a task: `SignedIdentities` of each allocation is nil. The client ran these tasks all the same. Each job below has one task and names no identity:
+- **It runs jobs.** Each job below has one task and names no identity of its own. The runs in the file are from before ronin signed identities (2027-01-01); what changed with them is under the table:
 
 | Job | What the client reported | At ronin |
 |---|---|---|
@@ -665,16 +673,21 @@ A rejection has the fields of the entry and `Reason`.
 | `fails`: a batch job that fails the first time, with one reschedule after 5 s | `failed`, then `complete` for the replacement, on the same node | an evaluation `alloc-failure`, and the one that it makes places the replacement |
 | `first` and `second`: batch jobs that each need more than half of the node | `complete`, one after the other | `second` waits with a `blocked` evaluation, and is placed when `first` has ended. The node is not written meanwhile |
 
+- **It takes the identities that ronin signs** (seen 2027-01-01, in runs that are not in the file: the two above, and one with a node pool whose `NodeIdentityTTL` is 60 s).
+  - *The node's.* The first `Node.Register` has an empty token and gets an identity, which has the further claim `ronin_node_secret`. Every later call of the client carries the identity, and none was refused. With three servers, where no proxy looks, its log has no refusal either, over both changes of the leader.
+  - *Renewed.* With 60 s, a heartbeat got a new identity 50, 46 and 48 s after the one before; the client used it from its next call on.
+  - *The tasks'.* Each allocation fetched had a signed identity for its task. A second identity of a task, with a TTL of 60 s, was signed with `Alloc.SignIdentities` at the start and again each 32 s.
+  - *After a purge* it went as recorded: the heartbeat is `node not found`, `Node.Register` and the calls after it have the secret and are `Permission denied`, and the next `Node.Register`, 29 s later, has an empty token and is taken. The task ran again at the end.
 - **With a running allocation it makes about 4 calls a minute**, nearly all heartbeats, as without one once it has registered. Most calls in one second were 11, while jobs came and went. A debug build of ronin took about 1 % of a core in both cases.
 - **Stopped, it is `down`** 13 to 28 s later in the runs made; the limit is 30 s, the longest TTL and the grace. Started again it is `ready` with the same ID.
 - **A drain** with a deadline of 1 h, of a node with a service and a batch job, while there is a second client:
-  - The service is stopped on the node and placed on the other one. The replacement was still `pending` when the run ended: ronin does not serve yet what its client asks for first (to change in M3).
+  - The service is stopped on the node and placed on the other one. The replacement was still `pending` when the run ended: ronin does not serve yet what its client asks for first, `Alloc.GetAlloc` (to change in M3).
   - The batch job runs on, and so the drain stays under way. It outlives a restart of the client, which starts the task again in the same allocation.
   - Once the batch job has ended the drain is `complete`, and the node stays `ineligible`.
   - *With no other node* for the service, ronin did not stop it, and the drain went on: it had not ended after about 60 s with a deadline of 1 h, nor after 45 s with one of 5 s. Seen once each, in runs that are not in the file.
   - *The reference* stops such an allocation on its only node (to change in M3). A healthy one went to `stop` and `complete` without the deadline having been reached: the deadline was 5 s, and the event `Node drain complete` has no `Details` (`fixtures/cli/recorded/cli-nodes.json`, `drain-monitor-alloc`; also in `cli.md`, "The drain monitor"). One whose health was not known was stopped too, and there the event has `deadline_reached` `true` (`fixtures/api/recorded/node_drain.json`, `drained`).
 - **Another leader.** With three servers the node stays `ready` when the leader is killed, and when the next one is stopped in order. A service runs on meanwhile: the same allocation, and its task is not started again. It can be stopped at the last leader. The client takes the servers from the answers to its heartbeats. Its log names a call that failed at a server that went away, not the same one each time.
-- **Not served yet:** `Alloc.SignIdentities`, `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`; the answer is `unknown method <name>`. So jobs with a Nomad service, with a template that reads a variable or with a second task identity were not run.
+- **Not served yet:** `Alloc.GetAlloc`, `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`; the answer is `unknown method <name>`. So jobs with a Nomad service or with a template that reads a variable were not run.
 - **The counts of a deployment** (`PlacedAllocs`, `HealthyAllocs`, `UnhealthyAllocs`) stay 0 at ronin, also when it is `successful`; the reference counts them (`fixtures/api/recorded/deployments.json`; to change in M3).
 - **A client with an allocation it cannot fetch does not rest.** That was seen in six earlier runs, when ronin did not serve `Alloc.GetAllocs`: 72 to 370 rounds of three calls a minute, up to 81 calls in one second. It is gone since ronin serves it.
 
@@ -691,13 +704,12 @@ A rejection has the fields of the entry and `Reason`.
 |---|---|---|
 | What makes a registration of a `down` node `ready` in one case and leave it `down` in the other | M3 | recording, with a made-up node: registration and heartbeat in both orders |
 | Identities with more than one server: which one signs, and whether a follower takes and renews them | M3 | recording, as `servers-interop.sh` |
-| A task that names an identity of its own, at a server that cannot sign it. (Without the `default` one a client runs its jobs: seen with ronin, §4, "A client with ronin as its server") | not needed once ronin signs (M3) | - |
 | An empty string as `SignedIdentity` instead of nil | M3 | recording; the proxy needs a mode |
 | Which `MinQueryIndex` a restarted client sends with `Alloc.SignIdentities`, when its allocation was changed in place | M3 | recording |
 | `Node.UpdateStatus` with another region or an odd status; `Node.Register` with the pool `all` or an ID in upper case | M3 | recording, as `rpc-errors.sh` |
 | `Node.Register` with a request over the budget of memory, with a node that has no JSON form, and with 100 000 nodes there already | not needed: limits of ronin | - |
 | `Node.GetClientAllocs` with one right token and one wrong one | M3 | recording, as `rpc-errors.sh` |
-| How long `Alloc.SignIdentities` and `Alloc.GetAllocs` wait with a `MaxQueryTime` of 0, beyond the 20 s seen; whether the first is answered when the allocation that it names is made meanwhile | M3; until then ronin waits as for `Node.GetClientAllocs` | recording, with a call of more than 5 minutes, and with a server that is behind |
+| How long `Alloc.SignIdentities` and `Alloc.GetAllocs` wait with a `MaxQueryTime` of 0, beyond the 20 s seen; whether the first is answered when the allocation that it names is made meanwhile | M3; until then ronin waits as for `Node.GetClientAllocs`, and a new allocation ends it | recording, with a call of more than 5 minutes, and with a server that is behind |
 | Which `system` and `sysbatch` jobs are evaluated when a node becomes `ready` or gets another class; a `system` job of another pool, or whose constraints refuse the node, when it is made eligible | M3 | recording, over HTTP with made-up nodes |
 | A drain that is cancelled while it is under way; what decides between 0 and `Index` plus one as `EvalCreateIndex` without evaluations (`http-api.md`) | M3 | recording, over HTTP |
 | An `unknown` allocation whose deployment ends: does a replacement come then | M3 | recording |

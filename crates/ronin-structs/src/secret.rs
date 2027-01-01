@@ -24,6 +24,12 @@ impl Secret {
         self.0.is_empty()
     }
 
+    /// The text in clear, to read a token.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// Its bytes in clear, to hash them.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
@@ -33,6 +39,12 @@ impl Secret {
 
 impl From<&str> for Secret {
     fn from(s: &str) -> Self {
+        Self(s.into())
+    }
+}
+
+impl From<String> for Secret {
+    fn from(s: String) -> Self {
         Self(s.into())
     }
 }

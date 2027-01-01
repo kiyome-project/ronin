@@ -110,6 +110,10 @@ pub const ERR_NO_JSON: &str = "node has no JSON form";
 /// was purged).
 pub const ERR_PERMISSION: &str = "Permission denied";
 
+/// An identity of a node that is not there, in a heartbeat (recorded for a node
+/// that was purged).
+pub const ERR_NODE_GONE: &str = "node not found";
+
 /// Why a node cannot register. No text quotes what the client sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -213,23 +217,6 @@ pub fn known<'a>(state: &'a State, id: &str, secret: &Secret) -> Result<&'a Node
     node.ok_or(NodeRefused(ERR_PERMISSION))
 }
 
-/// The node in `state` with this `secret`, for a request that names no node. It
-/// takes the same time for few nodes and for many.
-///
-/// shortcut: of two nodes with one secret only the first is found, until a node's
-/// identity says which it is.
-#[must_use]
-pub fn of_secret<'a>(state: &'a State, secret: &Secret) -> Option<&'a Node> {
-    let node = state.nodes_by_secret(secret).next();
-    node.filter(|_| !secret.is_empty()).map(AsRef::as_ref)
-}
-
-/// Whether a node in `state` has this `secret`.
-#[must_use]
-pub fn is_secret(state: &State, secret: &Secret) -> bool {
-    of_secret(state, secret).is_some()
-}
-
 /// Refuses what a client reports of the allocations of `node` while the node is
 /// away (recorded); its next heartbeat makes it `ready`.
 ///
@@ -320,6 +307,18 @@ pub fn check_pool(state: &State, pool: &str, create: bool) -> Result<(), NodeRef
         Ok(())
     } else {
         Err(NodeRefused(ERR_NO_POOL))
+    }
+}
+
+/// `node` with the ID of the key that signs its new identity, if it gets one.
+#[must_use]
+pub fn with_key(node: Node, signing_key_id: String) -> Node {
+    if signing_key_id.is_empty() {
+        return node;
+    }
+    Node {
+        identity_signing_key_id: signing_key_id,
+        ..node
     }
 }
 

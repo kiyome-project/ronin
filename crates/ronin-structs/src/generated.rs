@@ -1162,7 +1162,7 @@ pub struct Allocation {
     pub shared_resources: Option<Box<Resources>>,
     /// Wire key `SignedIdentities`, Go type `map[string]string`; omitted when zero.
     #[serde(rename = "SignedIdentities")]
-    pub signed_identities: Option<IndexMap<String, String>>,
+    pub signed_identities: Option<IndexMap<String, crate::secret::Secret>>,
     /// Wire key `SigningKeyID`, Go type `string`; omitted when zero.
     #[serde(rename = "SigningKeyID")]
     pub signing_key_id: String,
@@ -3604,7 +3604,7 @@ pub struct GenericRequest {
     pub allow_stale: bool,
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `Filter`, Go type `string`.
     #[serde(rename = "Filter")]
     pub filter: String,
@@ -6385,7 +6385,7 @@ pub struct NodeUpdateResponse {
     pub servers: Option<Vec<NodeServerInfo>>,
     /// Wire key `SignedIdentity`, Go type `*string`.
     #[serde(rename = "SignedIdentity")]
-    pub signed_identity: Option<String>,
+    pub signed_identity: Option<crate::secret::Secret>,
 }
 
 impl Serialize for NodeUpdateResponse {
@@ -6882,7 +6882,7 @@ pub struct QueryOptions {
     pub allow_stale: bool,
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `Filter`, Go type `string`.
     #[serde(rename = "Filter")]
     pub filter: String,
@@ -7837,7 +7837,7 @@ impl GoZero for ServiceRegistration {
 pub struct ServiceRegistrationDeleteByIDRequest {
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `Forwarded`, Go type `bool`.
     #[serde(rename = "Forwarded")]
     pub forwarded: bool,
@@ -7908,7 +7908,7 @@ impl GoZero for ServiceRegistrationDeleteByIDResponse {
 pub struct ServiceRegistrationUpsertRequest {
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `Forwarded`, Go type `bool`.
     #[serde(rename = "Forwarded")]
     pub forwarded: bool,
@@ -9485,7 +9485,7 @@ pub struct VariablesReadRequest {
     pub allow_stale: bool,
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `Filter`, Go type `string`.
     #[serde(rename = "Filter")]
     pub filter: String,
@@ -9870,7 +9870,7 @@ impl GoZero for WriteMeta {
 pub struct WriteRequest {
     /// Wire key `AuthToken`, Go type `string`.
     #[serde(rename = "AuthToken")]
-    pub auth_token: String,
+    pub auth_token: crate::secret::Secret,
     /// Wire key `Forwarded`, Go type `bool`.
     #[serde(rename = "Forwarded")]
     pub forwarded: bool,

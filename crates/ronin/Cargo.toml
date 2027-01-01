@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+indexmap.workspace = true
 ronin-cli.workspace = true
 kiyome-core.workspace = true
 kiyome-raft.workspace = true
@@ -17,10 +18,12 @@ kiyome-rpc.workspace = true
 ronin-fsm.workspace = true
 ronin-gossip.workspace = true
 ronin-http.workspace = true
+ronin-identity.workspace = true
 ronin-rpc.workspace = true
 ronin-server.workspace = true
 ronin-state.workspace = true
 ronin-structs.workspace = true
+serde.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "signal", "sync", "time"] }
 tokio-util.workspace = true
@@ -29,14 +32,11 @@ uuid.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
-indexmap.workspace = true
 jiff.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "time", "test-util"] }
 assert_cmd.workspace = true
 predicates.workspace = true
-ronin-identity.workspace = true
 kiyome-testkit.workspace = true
 
 [lints]

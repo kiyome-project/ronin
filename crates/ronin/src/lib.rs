@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod cluster;
+mod identities;
 mod node_rpc;
 mod rpc;
 mod warnings;

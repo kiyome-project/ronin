@@ -4,11 +4,11 @@
 //! waits on the server that was asked, which asks the leader only what is
 //! answered at once.
 //!
-//! A request carries the node's secret, so no error quotes one. The texts are
-//! provisional, but for [`ERR_PERMISSION`]: no recording shows a registration
-//! that is refused.
+//! A request carries the node's secret or an identity, [`who`] tells whose, and no
+//! error quotes one. The texts are provisional, but for [`ERR_PERMISSION`] and
+//! [`ERR_NODE_GONE`]: no recording shows a registration that is refused.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::poll_fn;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -20,30 +20,34 @@ use ronin_gossip::ServerTags;
 use ronin_http::blocking::{DEFAULT_WAIT, jittered};
 use ronin_http::job_routes::ERR_NO_LEADER;
 use ronin_http::{Api, Forwarder as _};
+use ronin_identity::SigningKey;
 use ronin_rpc::{
-    METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS, METHOD_REGISTER, METHOD_UPDATE_ALLOC,
-    METHOD_UPDATE_STATUS, encode, unknown_method,
+    METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS, METHOD_REGISTER, METHOD_SIGN_IDENTITIES,
+    METHOD_UPDATE_ALLOC, METHOD_UPDATE_STATUS, encode, unknown_method,
 };
 use ronin_server::commit::{Applied, Write};
+use ronin_server::identities::{Who, is_identity, key, renews, who};
 use ronin_server::log::LogError;
 use ronin_server::node_pools::POOL_DEFAULT;
 use ronin_server::nodes::{
-    ERR_BODY, ERR_NO_UPDATES, ERR_PERMISSION, ERR_UPDATES, ERR_UPDATES_BODY, MAX_BODY, MAX_UPDATES,
-    MAX_UPDATES_BODY, NodeRefused, SMALL_BODY, check, check_pool, check_reports, check_status,
-    client_updates, computed_class, decode, decode_updates, full, is_secret, known, merge,
-    of_secret,
+    ERR_BODY, ERR_NO_UPDATES, ERR_NODE_GONE, ERR_PERMISSION, ERR_UPDATES, ERR_UPDATES_BODY,
+    MAX_BODY, MAX_UPDATES, MAX_UPDATES_BODY, NodeRefused, SMALL_BODY, check, check_pool,
+    check_reports, check_status, client_updates, computed_class, decode, decode_updates, full,
+    known, merge, with_key,
 };
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
 use ronin_state::{Snapshot, State, Table, WatchKey, WatchSet};
 use ronin_structs::secret::Secret;
 use ronin_structs::{
-    Allocation, AllocsGetRequest, AllocsGetResponse, GenericResponse, Node,
-    NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
-    NodeUpdateResponse, NodeUpdateStatusRequest,
+    AllocSignIdentitiesRequest, AllocSignIdentitiesResponse, Allocation, AllocsGetRequest,
+    AllocsGetResponse, GenericResponse, Node, NodeClientAllocsResponse, NodeRegisterRequest,
+    NodeServerInfo, NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest,
+    TaskIdentityRequest,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 
+use crate::identities::{ERR_NO_ALLOC, ERR_NO_IDENTITIES, ERR_NO_KEY, Unsigned, by_name, lists};
 use crate::rpc::{ERR_NO_ROOM, PoolForwarder, room};
 
 /// A registration without a node.
@@ -53,8 +57,8 @@ const ERR_NO_NODE: &str = "the request has no node";
 /// registration takes about 50 MiB and 30 ms (measured; provisional).
 static TURNS: Semaphore = Semaphore::const_new(4);
 
-/// What the IDs of all fetches that wait may take together, in units of
-/// [`ID_LEN`] bytes and at least one for each ID (provisional).
+/// What the IDs of all fetches that wait, and the entries of requests to sign, may
+/// take together, in units of [`ID_LEN`] bytes and at least one for each (provisional).
 pub(crate) const WAITS: usize = 16_384;
 /// What those of one fetch may take.
 const MAX_WAITS: usize = WAITS / 4;
@@ -102,6 +106,8 @@ struct Judged {
     node_id: String,
     secret: Secret,
     eligibility: String,
+    /// What signs a new identity of the node, if it gets one.
+    signer: Option<Arc<SigningKey>>,
 }
 
 impl NodeRpc {
@@ -162,13 +168,31 @@ impl NodeRpc {
         Ok(self.read(asked, body, held.is_some()).await?)
     }
 
+    /// Answers `Alloc.SignIdentities`: identities of the tasks of a client's node,
+    /// each signed, or with the reason why not. Otherwise as [`Self::get_allocs`].
+    pub(crate) async fn sign_identities(&self, body: Body, held: Option<Body>) -> ChargedReply {
+        if body.len() > MAX_BODY {
+            return Err(ERR_BODY.into());
+        }
+        let asked = {
+            let _turn = turn(body.len()).await;
+            blocking(|| decode::<AllocSignIdentitiesRequest>(&body))?.into()
+        };
+        Ok(self.read(asked, body, held.is_some()).await?)
+    }
+
+    /// The time in Unix seconds.
+    fn now(&self) -> i64 {
+        self.api.clock.now().as_second()
+    }
+
     /// Answers what a client `asked`; at once what a follower has `passed_on`.
     ///
     /// A read waits here, on this server's state, and nowhere else. The leader is
     /// asked what this server cannot say: an answer that may not be stale, and
-    /// whether a node exists that is not here, or not with this secret. A
-    /// follower that is behind may lack it, and a client stops what an answer
-    /// lacks and registers again when it is refused.
+    /// whose a token is that is nobody's here. A follower that is behind may lack
+    /// the node or the key, and a client stops what an answer lacks and registers
+    /// again when it is refused.
     ///
     /// What was `asked` counts to the read budget as long as `body` is held: until
     /// it waits.
@@ -176,68 +200,57 @@ impl NodeRpc {
         let Asked {
             region,
             what,
-            mut tokens,
+            token,
             seen,
             stale,
             wait,
         } = asked;
         self.in_region(&region)?;
-        tokens.dedup();
-        let question = |secret| Question {
-            what: what.clone(),
-            secret,
+        drop(region);
+        let mut question = Question {
+            what,
+            token,
+            at: self.now(),
+            holder: None,
             seen,
         };
-        let mut questions: Vec<_> = tokens.into_iter().map(question).collect();
-        let known_here = || {
-            let state = self.api.reader().snapshot();
-            questions.iter().find(|q| q.known(&state)).cloned()
-        };
         if passed_on {
-            self.leader()?;
-            return self.as_leader(&known_here().ok_or(ERR_PERMISSION)?);
+            return self.as_leader(&question).await;
         }
         let leader = self.forwarder.as_ref().and_then(|f| f.leader());
         if !stale && leader.is_none() {
             self.leader()?;
         }
-        let known_here = (stale || seen > 0).then(known_here).flatten();
-        let question = if let Some(question) = known_here {
-            question
-        } else {
-            let mut there = None;
-            for question in questions.drain(..) {
-                let known = match seen {
-                    0 => self.ask(&question, 0).await.map(Some),
-                    _ => self.ask_who(&question, 0).await.map(|()| None),
-                };
-                match known {
-                    Ok(Some(answer)) => return Ok(answer),
-                    Ok(None) => {
-                        there = Some(question);
-                        break;
-                    }
-                    Err(e) if e == ERR_PERMISSION => {}
-                    Err(e) => return Err(e),
-                }
+        let known_here = (stale || seen > 0) && question.settle(&self.api.reader().snapshot());
+        let mut away = false;
+        if !known_here {
+            let known = match seen {
+                0 => self.ask(&question, 0).await.map(Some),
+                _ => self.ask_who(&question, 0).await.map(|()| None),
+            };
+            match known {
+                Ok(Some(answer)) => return Ok(answer),
+                Ok(None) => {}
+                // As recorded, it waits until the node is there again.
+                Err(e) if e == ERR_NODE_GONE => away = true,
+                Err(e) => return Err(e),
             }
-            there.ok_or(ERR_PERMISSION)?
-        };
+        }
         // 0 and less stand for the default.
         let wait = u64::try_from(wait).ok().filter(|n| *n > 0);
         let wait = wait.map_or(DEFAULT_WAIT, Duration::from_nanos);
-        drop((questions, region));
-        self.answer_after(&question, body, stale, wait).await
+        self.answer_after(question, body, (stale, away), wait).await
     }
 
     /// The answer to `question` once there is news for its client, or after `wait`
-    /// and its jitter. `any_server`: the answer may be stale. `body` is held until
+    /// and its jitter. `any_server`: the answer may be stale; `away`: its node was
+    /// not there when it asked, and it waits for that too. `body` is held until
     /// the wait has room of its own.
     async fn answer_after(
         &self,
-        question: &Question,
+        mut question: Question,
         body: Body,
-        any_server: bool,
+        (any_server, away): (bool, bool),
         wait: Duration,
     ) -> Result<Body, String> {
         let reader = self.api.reader();
@@ -246,6 +259,9 @@ impl NodeRpc {
         let state = loop {
             let state = reader.snapshot();
             let index = state.index();
+            if question.settle(&state) && away {
+                break Some(state);
+            }
             let set = match question.look(&state, &mut before) {
                 Look::News => break Some(state),
                 Look::Nothing(set) => {
@@ -255,15 +271,18 @@ impl NodeRpc {
                 Look::Gone(set) => {
                     drop(state);
                     // It may have been registered again.
-                    match self.ask_who(question, index).await {
-                        Err(e) if e == ERR_PERMISSION => return self.told(None, question, 0),
+                    match self.ask_who(&question, index).await {
+                        Err(e) if away && e == ERR_NODE_GONE => {}
+                        Err(e) if question.ended_by(&e) => {
+                            return self.told(None, &question, 0).await;
+                        }
                         known => known?,
                     }
                     set
                 }
             };
             if body.is_some() {
-                _kept = self.wait(question)?;
+                _kept = self.wait(&question)?;
                 body = None;
             }
             tokio::select! {
@@ -276,18 +295,23 @@ impl NodeRpc {
         let here = Some(&*state).filter(|s| question.known(s));
         let caught_up = here.is_some() && state.index() >= question.seen;
         if any_server && caught_up || self.leader().is_ok() {
-            return self.told(here, question, 0);
+            if away && here.is_none() {
+                return Err(question.refusal(&state).to_owned());
+            }
+            return self.told(here, &question, 0).await;
         }
         let mut from = allocs_index(&state);
         drop(state);
-        if let What::These(_) = question.what {
+        if !matches!(question.what, What::OfNode(_)) {
             // Its index says what is news, so another question has to say how far
             // the leader must be.
-            self.ask_who(question, from).await?;
+            self.ask_who(&question, from).await?;
             from = 0;
         }
-        match self.ask(question, from).await {
-            Err(e) if e == ERR_PERMISSION && body.is_none() => self.told(None, question, 0),
+        match self.ask(&question, from).await {
+            Err(e) if !away && body.is_none() && question.ended_by(&e) => {
+                self.told(None, &question, 0).await
+            }
             answer => answer,
         }
     }
@@ -299,14 +323,14 @@ impl NodeRpc {
         let question = question.from(here);
         match self.pass_on(&question).await? {
             Some(answer) => self.charged(answer),
-            None => self.as_leader(&question),
+            None => self.as_leader(&question).await,
         }
     }
 
     /// Whether the leader knows the client of `question` and is at `here`: an error
     /// if not. What it answers goes to nobody, so it takes no room.
     async fn ask_who(&self, question: &Question, here: u64) -> Result<(), String> {
-        let question = question.who().from(here);
+        let question = question.about_client().from(here);
         match self.pass_on(&question).await? {
             Some(_) => Ok(()),
             None => self.known_to_leader(&question).map(drop),
@@ -323,9 +347,9 @@ impl NodeRpc {
     }
 
     /// [`Self::ask`] on the leader.
-    fn as_leader(&self, question: &Question) -> Result<Body, String> {
+    async fn as_leader(&self, question: &Question) -> Result<Body, String> {
         let state = self.known_to_leader(question)?;
-        self.told(Some(&state), question, question.seen)
+        self.told(Some(&state), question, question.seen).await
     }
 
     /// The state of this server, which leads and knows the client of `question`.
@@ -334,7 +358,7 @@ impl NodeRpc {
         self.leader()?;
         let state = self.api.reader().snapshot();
         if !question.known(&state) {
-            return Err(ERR_PERMISSION.to_owned());
+            return Err(question.refusal(&state).to_owned());
         }
         if state.index() < question.seen {
             return Err(ERR_NO_LEADER.to_owned());
@@ -346,43 +370,22 @@ impl NodeRpc {
     /// read of its allocations that is none, as recorded, and the client's next
     /// call is refused; a fetch is refused itself. A list of a node's allocations
     /// has at least the index `least`.
-    fn told(&self, state: Option<&State>, question: &Question, least: u64) -> Result<Body, String> {
-        let known_leader = self.api.known_leader();
-        let last_contact = self.api.cluster.last_contact().as_nanos();
-        let last_contact = i64::try_from(last_contact).unwrap_or(i64::MAX);
+    async fn told(
+        &self,
+        state: Option<&State>,
+        question: &Question,
+        least: u64,
+    ) -> Result<Body, String> {
+        let (known_leader, last_contact) = self.stands();
         let id = match &question.what {
             What::OfNode(id) => id,
             What::These(ids) => {
                 let state = state.ok_or(ERR_PERMISSION)?;
-                return through(ids, || {
-                    let own: Vec<_> = question.own(state, ids).collect();
-                    let index = own.iter().map(|a| a.modify_index).max();
-                    let news = index.filter(|index| *index > question.seen);
-                    let answer = AllocsGetResponse {
-                        index: news.unwrap_or_else(|| allocs_index(state)),
-                        known_leader,
-                        last_contact,
-                        ..AllocsGetResponse::default()
-                    };
-                    if news.is_none() {
-                        return self.charged(encode(&answer)?);
-                    }
-                    // One is enough to be as large as a job.
-                    blocking(|| {
-                        let size = self.size(&own)?;
-                        let room = self.room(size)?;
-                        let answer = encode(&AllocsGetResponse {
-                            allocs: Some(own.iter().map(|a| Allocation::clone(a)).collect()),
-                            ..answer
-                        })?;
-                        // For what is around the allocations.
-                        let rest = self.room(answer.len() - size)?;
-                        let mut answer = Body::new(answer);
-                        answer.hold(room);
-                        answer.hold(rest);
-                        Ok(answer)
-                    })
-                });
+                return self.whole(state, question, ids).await;
+            }
+            What::Sign(ids, entries) => {
+                let state = state.ok_or(ERR_PERMISSION)?;
+                return self.identities(state, question, (ids, entries)).await;
             }
         };
         let allocs = state.into_iter().flat_map(|s| s.allocs_by_node(id));
@@ -397,6 +400,133 @@ impl NodeRpc {
             migrate_tokens: Some(<_>::default()),
             ..NodeClientAllocsResponse::default()
         })?)
+    }
+
+    /// Whether this server knows a leader, and how long ago it heard of it in
+    /// nanoseconds.
+    fn stands(&self) -> (bool, i64) {
+        let last_contact = self.api.cluster.last_contact().as_nanos();
+        let last_contact = i64::try_from(last_contact).unwrap_or(i64::MAX);
+        (self.api.known_leader(), last_contact)
+    }
+
+    /// Those of `ids` that are the client's own, each with its job and the
+    /// identities of its tasks, which are signed for this answer and kept nowhere.
+    async fn whole(
+        &self,
+        state: &State,
+        question: &Question,
+        ids: &BTreeSet<String>,
+    ) -> Result<Body, String> {
+        let (known_leader, last_contact) = self.stands();
+        let own: Vec<_> = through(ids, || question.own(state, ids).collect());
+        let index = own.iter().map(|a| a.modify_index).max();
+        let news = index.filter(|index| *index > question.seen);
+        let answer = AllocsGetResponse {
+            index: news.unwrap_or_else(|| allocs_index(state)),
+            known_leader,
+            last_contact,
+            ..AllocsGetResponse::default()
+        };
+        if news.is_none() {
+            return self.charged(encode(&answer)?);
+        }
+        // One is enough to be as large as a job.
+        let (size, room, names, tokens) = blocking(|| {
+            let mut tokens = key(state).map(Unsigned::new);
+            let mut size = self.size(&own)?;
+            let mut names = Vec::new();
+            for alloc in &own {
+                let of_it = tokens.as_mut().map(|all| self.defaults(alloc, all));
+                names.push(of_it.transpose()?.unwrap_or_default());
+            }
+            size += tokens.as_ref().map_or(0, |all| all.size);
+            Ok::<_, String>((size, self.room(size)?, names, tokens))
+        })?;
+        let tokens = match tokens {
+            Some(all) => all.signed().await?,
+            None => Vec::new(),
+        };
+        blocking(|| {
+            let mut tokens = tokens.into_iter();
+            let allocs = own.iter().zip(names).map(|(alloc, names)| Allocation {
+                signed_identities: by_name(names, &mut tokens),
+                ..Allocation::clone(alloc)
+            });
+            let answer = AllocsGetResponse {
+                allocs: Some(allocs.collect()),
+                ..answer
+            };
+            self.filled(encode(&answer)?, size, room)
+        })
+    }
+
+    /// The identities that `entries` ask for, of those of `ids` that are the
+    /// client's own. As recorded, none is found unless one of these is newer than
+    /// what the client has seen.
+    async fn identities(
+        &self,
+        state: &State,
+        question: &Question,
+        (ids, entries): (&BTreeSet<String>, &[TaskIdentityRequest]),
+    ) -> Result<Body, String> {
+        if entries.is_empty() {
+            return Err(ERR_NO_IDENTITIES.to_owned());
+        }
+        let (known_leader, last_contact) = self.stands();
+        let own = || question.own(state, ids).map(|a| (&*a.id, a));
+        let own: BTreeMap<_, _> = through(ids, || own().collect());
+        let index = own.values().map(|a| a.create_index).max();
+        let news = index.filter(|index| *index > question.seen);
+        let (judged, size, room, tokens) = blocking(|| {
+            let own = news.map(|_| own).unwrap_or_default();
+            let mut tokens = match key(state) {
+                Some(key) => Some(Unsigned::new(key)),
+                None if own.is_empty() => None,
+                None => return Err(ERR_NO_KEY.to_owned()),
+            };
+            let mut judged = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let found = own.get(&*entry.alloc_id).zip(tokens.as_mut());
+                judged.push(match found {
+                    Some((alloc, all)) => self.asked_for(entry, alloc, all)?,
+                    None => Err(ERR_NO_ALLOC),
+                });
+            }
+            let size = tokens.as_ref().map_or(0, |all| all.size);
+            Ok((judged, size, self.room(size)?, tokens))
+        })?;
+        let tokens = match tokens {
+            Some(all) => all.signed().await?,
+            None => Vec::new(),
+        };
+        blocking(|| {
+            let (signed_identities, rejections) = lists(entries, judged, tokens);
+            let answer = AllocSignIdentitiesResponse {
+                index: news.unwrap_or_else(|| allocs_index(state)),
+                known_leader,
+                last_contact,
+                rejections,
+                signed_identities,
+                ..AllocSignIdentitiesResponse::default()
+            };
+            self.filled(encode(&answer)?, size, room)
+        })
+    }
+
+    /// `answer`, which holds `room` for `size` bytes, and for the rest, until it is
+    /// sent.
+    fn filled(
+        &self,
+        answer: Vec<u8>,
+        size: usize,
+        room: OwnedSemaphorePermit,
+    ) -> Result<Body, String> {
+        let rest = self.room(answer.len().saturating_sub(size))?;
+        let mut answer = Body::new(answer);
+        answer.hold(room);
+        answer.hold(rest);
+        Ok(answer)
     }
 
     /// What `allocs` take in an answer. Thousands may share a large job, which the
@@ -429,11 +559,13 @@ impl NodeRpc {
     /// The room in [`WAITS`] for what `question` keeps while it waits, if it needs
     /// any.
     fn wait(&self, question: &Question) -> Result<Option<SemaphorePermit<'_>>, String> {
-        let What::These(ids) = &question.what else {
-            return Ok(None);
+        let units = |bytes: usize| bytes.div_ceil(ID_LEN).max(1);
+        let units: usize = match &question.what {
+            What::OfNode(_) => return Ok(None),
+            What::These(ids) => ids.iter().map(|id| units(id.len())).sum(),
+            What::Sign(_, entries) => entries.iter().map(|e| units(len_of(e))).sum(),
         };
-        let units = ids.iter().map(|id| id.len().div_ceil(ID_LEN).max(1));
-        let units = units.sum::<usize>().max(1);
+        let units = units.max(1);
         let units = u32::try_from(units).ok().filter(|_| units <= MAX_WAITS);
         let room = units.and_then(|units| self.waits.try_acquire_many(units).ok());
         room.map(Some).ok_or_else(|| ERR_WAITS.to_owned())
@@ -459,6 +591,7 @@ impl NodeRpc {
             node_id,
             secret,
             eligibility,
+            signer,
         } = {
             let _turn = turn(body.len()).await;
             blocking(|| judge(self, body))?
@@ -477,6 +610,14 @@ impl NodeRpc {
         let eligibility = written.map_or(eligibility, |n| n.scheduling_eligibility.clone());
         let evals: Vec<_> = applied.evals.iter().map(|e| e.id.clone()).collect();
         let made = (!evals.is_empty()).then_some(evals);
+        // The node may be gone, or another one: then this fails below.
+        let state = self.api.log.reader().snapshot();
+        let node = known(&state, &node_id, &secret).ok();
+        let signed_identity = match node.zip(signer) {
+            Some((node, key)) => self.node_identity(&state, node, &key).await,
+            None => None,
+        };
+        drop(state);
         let ttl = heard(false)?;
         encode(&NodeUpdateResponse {
             eval_create_index: made.as_ref().map_or(0, |_| index),
@@ -488,6 +629,7 @@ impl NodeRpc {
             num_nodes: self.num_nodes(),
             scheduling_eligibility: eligibility,
             servers: Some(self.servers()),
+            signed_identity,
             ..NodeUpdateResponse::default()
         })
     }
@@ -530,18 +672,33 @@ impl NodeRpc {
         node.computed_class = computed_class(&node);
         let state = self.api.log.reader().snapshot();
         let stored = state.node(&node.id).map(AsRef::as_ref);
+        let token = &req.auth_token;
         if stored.is_none() {
+            if !token.is_empty() {
+                return Err(ERR_PERMISSION.to_owned());
+            }
             full(state.node_count()).map_err(why)?;
         }
         check_pool(&state, &node.node_pool, req.create_node_pool).map_err(why)?;
         let merged = merge(stored, Node::clone(&node)).map_err(why)?;
+        let now = self.now();
+        let span = match who(&state, token, now, Some(&node.id)) {
+            Who::Node(_, span) => span,
+            _ if token.is_empty() => None,
+            _ => return Err(ERR_PERMISSION.to_owned()),
+        };
+        let signer = signer(&state, &merged, renews(span, now));
+        let signing_key_id = key_id(signer.as_ref());
+        let merged = with_key(merged, signing_key_id.clone());
         Ok(Judged {
             node_id: node.id.clone(),
             secret: node.secret_id.clone(),
+            signer,
             write: (stored != Some(&merged)).then(|| Write::RegisterNode {
                 node,
                 create_pool: req.create_node_pool,
                 seed: Some(self.api.ids.generate().to_string()),
+                signing_key_id,
             }),
             eligibility: merged.scheduling_eligibility,
         })
@@ -554,18 +711,31 @@ impl NodeRpc {
         self.in_region(&req.region)?;
         let why = |NodeRefused(why)| why.to_owned();
         let state = self.api.log.reader().snapshot();
-        let stored = known(&state, &req.node_id, &req.auth_token).map_err(why)?;
+        let now = self.now();
+        let (stored, span) = match who(&state, &req.auth_token, now, Some(&req.node_id)) {
+            Who::Node(node, span) => (node, span),
+            Who::Gone => return Err(ERR_NODE_GONE.to_owned()),
+            Who::Nobody => return Err(ERR_PERMISSION.to_owned()),
+        };
         check_status(&req.status).map_err(why)?;
+        let renews = req.force_identity_renewal || renews(span, now);
+        let signer = signer(&state, stored, renews);
+        let signing_key_id = key_id(signer.as_ref());
+        let secret = stored.secret_id.clone();
+        // A renewal writes nothing, unless another key signed the last one.
+        let other_key = signer.is_some() && stored.identity_signing_key_id != signing_key_id;
         Ok(Judged {
             eligibility: stored.scheduling_eligibility.clone(),
-            write: (stored.status != req.status).then(|| Write::NodeStatus {
+            write: (other_key || stored.status != req.status).then(|| Write::NodeStatus {
                 node_id: req.node_id.clone(),
-                secret: req.auth_token.clone(),
+                secret: secret.clone(),
                 status: req.status,
                 seed: self.api.ids.generate().to_string(),
+                signing_key_id,
             }),
             node_id: req.node_id,
-            secret: req.auth_token,
+            secret,
+            signer,
         })
     }
 
@@ -593,7 +763,9 @@ impl NodeRpc {
         let req = decode_updates(body)?;
         self.in_region(&req.region)?;
         let state = self.api.log.reader().snapshot();
-        let node = of_secret(&state, &req.auth_token).ok_or(ERR_PERMISSION)?;
+        let Who::Node(node, _) = who(&state, &req.auth_token, self.now(), None) else {
+            return Err(ERR_PERMISSION.to_owned());
+        };
         let sent = req.alloc.unwrap_or_default();
         if sent.is_empty() {
             return Err(ERR_NO_UPDATES.to_owned());
@@ -649,8 +821,8 @@ impl NodeRpc {
 struct Asked {
     region: String,
     what: What,
-    /// One of them must be the secret of the client's node.
-    tokens: Vec<Secret>,
+    /// The `AuthToken`, which says whose request it is.
+    token: Secret,
     seen: u64,
     stale: bool,
     /// In nanoseconds.
@@ -662,7 +834,8 @@ impl From<NodeSpecificRequest> for Asked {
         Self {
             region: req.region,
             what: What::OfNode(req.node_id),
-            tokens: vec![req.secret_id, req.auth_token],
+            // Its `SecretID` decides nothing, as recorded.
+            token: req.auth_token,
             seen: req.min_query_index,
             stale: req.allow_stale,
             wait: req.max_query_time,
@@ -676,12 +849,52 @@ impl From<AllocsGetRequest> for Asked {
         Self {
             region: req.region,
             what: What::These(Arc::new(ids)),
-            tokens: vec![req.auth_token],
+            token: req.auth_token,
             seen: req.min_query_index,
             stale: req.allow_stale,
             wait: req.max_query_time,
         }
     }
+}
+
+impl From<AllocSignIdentitiesRequest> for Asked {
+    fn from(req: AllocSignIdentitiesRequest) -> Self {
+        let entries = req.identities.unwrap_or_default();
+        let ids = entries.iter().map(|e| e.alloc_id.clone()).collect();
+        Self {
+            region: req.region,
+            what: What::Sign(Arc::new(ids), entries.into()),
+            token: req.auth_token,
+            seen: req.min_query_index,
+            stale: req.allow_stale,
+            wait: req.max_query_time,
+        }
+    }
+}
+
+/// The bytes of the texts of `entry`.
+fn len_of(entry: &TaskIdentityRequest) -> usize {
+    let texts = [
+        &entry.alloc_id,
+        &entry.identity_name,
+        &entry.interpolated_workload_identifier,
+        &entry.workload_identifier,
+    ];
+    texts.map(String::len).iter().sum()
+}
+
+/// What signs the identity that `node` gets if it `renews`: the key of `state`, if
+/// there is one and the node's version takes identities (recorded for a node that
+/// says none).
+fn signer(state: &State, node: &Node, renews: bool) -> Option<Arc<SigningKey>> {
+    let attributes = node.attributes.as_ref();
+    let takes = attributes.is_some_and(|all| all.contains_key("nomad.version"));
+    (renews && takes).then(|| key(state)).flatten()
+}
+
+/// The ID of `key`; empty without one.
+fn key_id(key: Option<&Arc<SigningKey>>) -> String {
+    key.map(|key| key.key_id().to_owned()).unwrap_or_default()
 }
 
 /// What a read is for.
@@ -691,23 +904,75 @@ enum What {
     OfNode(String),
     /// These allocations, whole.
     These(Arc<BTreeSet<String>>),
+    /// The identities in the list, of tasks of these allocations.
+    Sign(Arc<BTreeSet<String>>, Arc<[TaskIdentityRequest]>),
 }
 
 /// A read, as it waits and as the leader is asked it.
 #[derive(Clone)]
 struct Question {
     what: What,
-    secret: Secret,
+    /// As the client sent it, and so as the leader is asked.
+    token: Secret,
+    /// When it came, in Unix seconds: an identity that runs out meanwhile ends no
+    /// wait.
+    at: i64,
+    /// Whose `token` is, once an identity was found good: a node and its secret,
+    /// which are looked up from then on.
+    holder: Option<(String, Secret)>,
     /// The index that the client has seen.
     seen: u64,
 }
 
 impl Question {
-    /// The question whether the leader knows the secret, for as little as can be.
-    fn who(&self) -> Self {
+    /// Whose question it is, by `state`.
+    fn who<'a>(&self, state: &'a State) -> Who<'a> {
+        if let Some((id, secret)) = &self.holder {
+            return match known(state, id, secret) {
+                Ok(node) => Who::Node(node, None),
+                Err(_) if state.node(id).is_none() => Who::Gone,
+                Err(_) => Who::Nobody,
+            };
+        }
+        let named = match &self.what {
+            What::OfNode(id) => Some(&**id),
+            _ => None,
+        };
+        who(state, &self.token, self.at, named)
+    }
+
+    /// Whether `state` has the client's node. Its identity is good from then on.
+    fn settle(&mut self, state: &State) -> bool {
+        let Who::Node(node, _) = self.who(state) else {
+            return false;
+        };
+        if is_identity(&self.token) {
+            self.holder = Some((node.id.clone(), node.secret_id.clone()));
+        }
+        true
+    }
+
+    /// What a client is told that `state` does not know: of an identity whose node
+    /// is gone, a read of its allocations says so, as recorded.
+    fn refusal(&self, state: &State) -> &'static str {
+        match (&self.what, self.who(state)) {
+            (What::OfNode(_), Who::Gone) => ERR_NODE_GONE,
+            _ => ERR_PERMISSION,
+        }
+    }
+
+    /// Whether the refusal `why` of an open read says that its node was purged. An
+    /// identity that is refused may have run out: that is no answer without
+    /// allocations, which a client would stop.
+    fn ended_by(&self, why: &str) -> bool {
+        why == ERR_NODE_GONE || why == ERR_PERMISSION && !is_identity(&self.token)
+    }
+
+    /// The question whether the leader knows the client, for as little as can be.
+    fn about_client(&self) -> Self {
         let what = match &self.what {
             of_node @ What::OfNode(_) => of_node.clone(),
-            What::These(_) => What::These(Arc::default()),
+            _ => What::These(Arc::default()),
         };
         Self {
             what,
@@ -723,24 +988,30 @@ impl Question {
         }
     }
 
-    /// Whether `state` has the client's node with this secret.
+    /// Whether `state` has the client's node.
     fn known(&self, state: &State) -> bool {
-        match &self.what {
-            What::OfNode(id) => known(state, id, &self.secret).is_ok(),
-            What::These(_) => is_secret(state, &self.secret),
-        }
+        matches!(self.who(state), Who::Node(..))
     }
 
     /// Those of `ids` in `state` that are the client's own. One of another node is
-    /// as one that does not exist: ronin's own rule.
+    /// as one that does not exist: ronin's own rule. A secret that two nodes have
+    /// stands for both.
     fn own<'a>(
         &'a self,
         state: &'a State,
         ids: &'a BTreeSet<String>,
     ) -> impl Iterator<Item = &'a Arc<Allocation>> {
+        let node = match self.who(state) {
+            Who::Node(node, _) => Some(node),
+            _ => None,
+        };
+        let secret = Some(&self.token).filter(|token| !is_identity(token));
+        let own = move |id: &str, node: &Node| {
+            id == node.id || secret.is_some_and(|secret| known(state, id, secret).is_ok())
+        };
         ids.iter()
             .filter_map(|id| state.alloc(id))
-            .filter(|a| known(state, &a.node_id, &self.secret).is_ok())
+            .filter(move |a| node.is_some_and(|node| own(&a.node_id, node)))
     }
 
     /// The method and the request with which a follower asks the leader.
@@ -749,7 +1020,7 @@ impl Question {
             What::OfNode(id) => {
                 let req = encode(&NodeSpecificRequest {
                     node_id: id.clone(),
-                    secret_id: self.secret.clone(),
+                    auth_token: self.token.clone(),
                     min_query_index: self.seen,
                     ..NodeSpecificRequest::default()
                 });
@@ -758,11 +1029,20 @@ impl Question {
             What::These(ids) => {
                 let req = encode(&AllocsGetRequest {
                     alloc_i_ds: Some(ids.iter().cloned().collect()),
-                    auth_token: self.secret.clone(),
+                    auth_token: self.token.clone(),
                     min_query_index: self.seen,
                     ..AllocsGetRequest::default()
                 });
                 (METHOD_GET_ALLOCS, req?)
+            }
+            What::Sign(_, entries) => {
+                let req = encode(&AllocSignIdentitiesRequest {
+                    identities: Some(entries.to_vec()),
+                    auth_token: self.token.clone(),
+                    min_query_index: self.seen,
+                    ..AllocSignIdentitiesRequest::default()
+                });
+                (METHOD_SIGN_IDENTITIES, req?)
             }
         })
     }
@@ -772,7 +1052,11 @@ impl Question {
     fn look(&self, state: &State, before: &mut Option<(u64, usize, u64)>) -> Look {
         match &self.what {
             What::OfNode(id) => self.look_of_node(state, id, before),
-            What::These(ids) => through(ids, || self.look_at_these(state, ids, before)),
+            // What the client is told of that is no matter of time.
+            What::Sign(ids, _) if ids.is_empty() && self.known(state) => Look::News,
+            What::These(ids) | What::Sign(ids, _) => {
+                through(ids, || self.look_at_these(state, ids, before))
+            }
         }
     }
 
@@ -814,10 +1098,14 @@ impl Question {
         before: &mut Option<(u64, usize, u64)>,
     ) -> Look {
         let mut set = WatchSet::new();
-        let Some(node) = state.nodes_by_secret(&self.secret).next() else {
+        let Who::Node(node, _) = self.who(state) else {
             // Whatever node comes may be the client's. Its allocations may be here
             // already: a purge leaves them.
             set.table(Table::Nodes);
+            if is_identity(&self.token) {
+                // A server without the key may have the node: this comes later.
+                set.table(Table::Allocs);
+            }
             return Look::Gone(set);
         };
         set.key(&WatchKey::Node(node.id.clone()));
@@ -901,7 +1189,7 @@ pub(crate) mod tests {
 
     /// The leader's address.
     const LEADER: &str = "127.0.0.1:4647";
-    const ID: &str = "00000000-0000-4000-8000-000000000001";
+    pub(crate) const ID: &str = "00000000-0000-4000-8000-000000000001";
     /// Made up; no text may have it.
     pub(crate) const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
 
@@ -911,7 +1199,7 @@ pub(crate) mod tests {
     }
 
     /// [`leading`], from the state in `store`.
-    fn leading_over(store: StateStore) -> NodeRpc {
+    pub(crate) fn leading_over(store: StateStore) -> NodeRpc {
         leading_with(store, LeaderConfig::default())
     }
 
@@ -966,7 +1254,7 @@ pub(crate) mod tests {
         }
     }
 
-    async fn register(
+    pub(crate) async fn register(
         rpc: &NodeRpc,
         req: &NodeRegisterRequest,
     ) -> Result<NodeUpdateResponse, String> {
@@ -974,7 +1262,7 @@ pub(crate) mod tests {
     }
 
     /// A heartbeat of the node of [`request`].
-    fn heartbeat(status: &str) -> NodeUpdateStatusRequest {
+    pub(crate) fn heartbeat(status: &str) -> NodeUpdateStatusRequest {
         NodeUpdateStatusRequest {
             region: "global".into(),
             node_id: ID.into(),
@@ -984,7 +1272,7 @@ pub(crate) mod tests {
         }
     }
 
-    async fn beat(
+    pub(crate) async fn beat(
         rpc: &NodeRpc,
         req: &NodeUpdateStatusRequest,
     ) -> Result<NodeUpdateResponse, String> {
@@ -1002,7 +1290,7 @@ pub(crate) mod tests {
         Ok(ronin_rpc::decode(&answer).unwrap())
     }
 
-    fn index(rpc: &NodeRpc) -> u64 {
+    pub(crate) fn index(rpc: &NodeRpc) -> u64 {
         rpc.api.log.reader().snapshot().index()
     }
 
@@ -1544,7 +1832,7 @@ pub(crate) mod tests {
 
     /// The allocation `id` on `node`, written at `modified`; the client was told
     /// of it at 7.
-    fn alloc(id: &str, node: &str, modified: u64) -> Allocation {
+    pub(crate) fn alloc(id: &str, node: &str, modified: u64) -> Allocation {
         Allocation {
             id: id.into(),
             node_id: node.into(),
@@ -1560,14 +1848,14 @@ pub(crate) mod tests {
             region: "global".into(),
             node_id: ID.into(),
             secret_id: SECRET.into(),
-            auth_token: "eyJ".into(),
+            auth_token: SECRET.into(),
             allow_stale: seen > 0,
             min_query_index: seen,
             ..NodeSpecificRequest::default()
         }
     }
 
-    async fn allocs(
+    pub(crate) async fn allocs(
         rpc: &NodeRpc,
         req: NodeSpecificRequest,
     ) -> Result<NodeClientAllocsResponse, String> {
@@ -1579,7 +1867,7 @@ pub(crate) mod tests {
     }
 
     /// The answer with these allocations.
-    fn told(index: u64, allocs: &[&str]) -> NodeClientAllocsResponse {
+    pub(crate) fn told(index: u64, allocs: &[&str]) -> NodeClientAllocsResponse {
         let allocs = allocs.iter().map(|id| ((*id).to_owned(), 7));
         NodeClientAllocsResponse {
             allocs: Some(allocs.collect()),
@@ -1591,7 +1879,7 @@ pub(crate) mod tests {
     }
 
     /// What `call` has come to by now; `None` if it waits.
-    async fn now<T>(call: &mut Pin<&mut impl Future<Output = T>>) -> Option<T> {
+    pub(crate) async fn now<T>(call: &mut Pin<&mut impl Future<Output = T>>) -> Option<T> {
         tokio::select! {
             biased;
             answer = call => Some(answer),
@@ -1700,8 +1988,8 @@ pub(crate) mod tests {
         }
     }
 
-    // req: WIRE-001, SEC-004 (plan Q6: either token may be the node's secret; an
-    // unknown node, another secret and none get the same answer)
+    // req: WIRE-001, SEC-004 (plan Q6: an unknown node, another secret and none get
+    // the same answer; `SecretID` does not count)
     #[tokio::test]
     async fn a_read_needs_the_nodes_secret() {
         let (rpc, _, _) = reading();
@@ -1716,11 +2004,13 @@ pub(crate) mod tests {
                 };
                 allocs(&rpc, req)
             };
-            for (secret, token) in [(SECRET, ""), ("", SECRET), ("other", SECRET)] {
+            for (secret, token) in [("", SECRET), ("other", SECRET)] {
                 assert_eq!(ask(ID, secret, token).await, Ok(told(1, &[])));
             }
             for (id, secret, token) in [
                 (ID, "", ""),
+                (ID, SECRET, ""),
+                (ID, SECRET, "other"),
                 (ID, "other", "other"),
                 (SECRET, SECRET, SECRET),
                 ("", "", ""),
@@ -1896,7 +2186,7 @@ pub(crate) mod tests {
         assert_eq!(allocs(&rpc, read(1)).await, Ok(told(8, &["a"])));
         // One that is not known here is for the leader.
         let unknown = NodeSpecificRequest {
-            secret_id: "other".into(),
+            auth_token: "other".into(),
             ..read(1)
         };
         assert_eq!(allocs(&rpc, unknown).await, none);
@@ -2354,7 +2644,9 @@ pub(crate) mod tests {
         // The leader is not asked with all of them whether it knows the node.
         let question = Question {
             what: What::These(Arc::new(["a".to_owned()].into())),
-            secret: SECRET.into(),
+            token: SECRET.into(),
+            at: 0,
+            holder: None,
             seen: 10,
         };
         let asked = AllocsGetRequest {
@@ -2363,7 +2655,7 @@ pub(crate) mod tests {
             ..fetch(&[], 10)
         };
         let asked = (METHOD_GET_ALLOCS, encode(&asked).unwrap());
-        assert_eq!(question.who().request(), Ok(asked));
+        assert_eq!(question.about_client().request(), Ok(asked));
     }
 
     // req: WIRE-001 (thousands of reads wait at a time: none keeps the state that
@@ -2381,11 +2673,11 @@ pub(crate) mod tests {
     }
 
     /// Another node, with a secret of its own.
-    const OTHER: &str = "00000000-0000-4000-8000-000000000002";
+    pub(crate) const OTHER: &str = "00000000-0000-4000-8000-000000000002";
 
     /// The leader of the node of [`request`], which has `status` and the
     /// allocations `a` and `b`, and of [`OTHER`], which has `c`; all are pending.
-    fn placed(status: &str) -> NodeRpc {
+    pub(crate) fn placed(status: &str) -> NodeRpc {
         let mut store = StateStore::new();
         let mut txn = store.next_txn();
         for (id, secret, status) in [(ID, SECRET, status), (OTHER, "other", "ready")] {
@@ -2408,7 +2700,7 @@ pub(crate) mod tests {
     }
 
     /// What a client sends of the allocation `id`.
-    fn says(id: &str, status: &str) -> Allocation {
+    pub(crate) fn says(id: &str, status: &str) -> Allocation {
         Allocation {
             id: id.into(),
             node_id: ID.into(),
@@ -2427,7 +2719,7 @@ pub(crate) mod tests {
     }
 
     /// The index that the client is told, or why it is refused.
-    async fn report(rpc: &NodeRpc, req: &impl serde::Serialize) -> Result<u64, String> {
+    pub(crate) async fn report(rpc: &NodeRpc, req: &impl serde::Serialize) -> Result<u64, String> {
         report_body(rpc, &encode(req).unwrap()).await
     }
 

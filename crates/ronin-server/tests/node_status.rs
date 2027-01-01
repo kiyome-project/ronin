@@ -13,7 +13,7 @@ use kiyome_core::{Env, Supervisor};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::commit::{Applied, ClientUpdate, CommitError, Submission, VarOp, Write, apply};
 use ronin_server::log::{LocalLog, Log};
-use ronin_server::nodes::{ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_node, is_secret};
+use ronin_server::nodes::{ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_node};
 use ronin_server::scheduler::SchedulerProcessor;
 use ronin_server::{Expired, Leader, LeaderConfig, LeaderHandle, Processor};
 use ronin_state::{Snapshot, StateStore};
@@ -136,6 +136,7 @@ fn status_of(node: &str, secret: &str, status: &str) -> Write {
         secret: secret.into(),
         status: status.into(),
         seed: "seed".into(),
+        signing_key_id: String::new(),
     }
 }
 
@@ -243,21 +244,6 @@ fn a_status_needs_the_nodes_secret() {
     assert_eq!(store.snapshot().index(), 1);
 }
 
-// req: WIRE-001, SEC-004 (a token that names no node must be the secret of one;
-// an empty one never is)
-#[test]
-fn a_token_is_the_secret_of_some_node() {
-    let bare = Node {
-        secret_id: "".into(),
-        ..node("bare", "ready")
-    };
-    let store = store(vec![node("n1", "ready"), bare], vec![], vec![]);
-    let state = store.snapshot();
-    for (token, want) in [(SECRET, true), ("other", false), ("", false), ("n1", false)] {
-        assert_eq!(is_secret(&state, &token.into()), want, "{token}");
-    }
-}
-
 // req: spec 05 §3 (a node that is ready again: the jobs that it runs and each
 // system and sysbatch job that takes it, once; an ineligible one: only the jobs
 // that it runs)
@@ -295,6 +281,7 @@ fn a_registration_evaluates_when_the_node_can_do_more() {
         }),
         create_pool: false,
         seed: seed.map(Into::into),
+        signing_key_id: String::new(),
     };
     let all = vec!["sys", "sysbatch"];
     for (class, seed, want) in [

@@ -25,9 +25,9 @@ use ronin_rpc::{
     ArchiveId, ArchivePart, ArchiveRequest, BootstrapRequest, ERR_TOO_LARGE, ElectRequest,
     GROUP_LEN, HttpRequest, HttpResponse, IndexRequest, MAX_VALUE, METHOD_ARCHIVE,
     METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS, METHOD_HTTP,
-    METHOD_INDEX, METHOD_NODE, METHOD_PING, METHOD_REGISTER, METHOD_RESTORE, METHOD_STAGE,
-    METHOD_UPDATE_ALLOC, METHOD_UPDATE_STATUS, NodeRequest, RestoreRequest, StageRequest, decode,
-    encode, forward_error, pool_config, unknown_method,
+    METHOD_INDEX, METHOD_NODE, METHOD_PING, METHOD_REGISTER, METHOD_RESTORE,
+    METHOD_SIGN_IDENTITIES, METHOD_STAGE, METHOD_UPDATE_ALLOC, METHOD_UPDATE_STATUS, NodeRequest,
+    RestoreRequest, StageRequest, decode, encode, forward_error, pool_config, unknown_method,
 };
 use ronin_server::log::LogError;
 use ronin_server::raft::{RaftLog, StageError};
@@ -74,8 +74,9 @@ const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 /// before anything else, so without a leader too; [`METHOD_HTTP`], answered by this
 /// server's routes once they are built, [`METHOD_ELECT`], which starts an
 /// election on this server's Raft `log`, [`METHOD_REGISTER`],
-/// [`METHOD_UPDATE_STATUS`], [`METHOD_UPDATE_ALLOC`], [`METHOD_GET_CLIENT_ALLOCS`] and
-/// [`METHOD_GET_ALLOCS`], which a client calls for its node, and [`METHOD_NODE`], with which a follower passes it on,
+/// [`METHOD_UPDATE_STATUS`], [`METHOD_UPDATE_ALLOC`], [`METHOD_GET_CLIENT_ALLOCS`],
+/// [`METHOD_GET_ALLOCS`] and [`METHOD_SIGN_IDENTITIES`], which a client calls for its
+/// node, and [`METHOD_NODE`], with which a follower passes it on,
 /// [`METHOD_ARCHIVE`] and [`METHOD_STAGE`], with which servers hand each other
 /// the archives of restores, [`METHOD_RESTORE`] and [`METHOD_INDEX`], what a
 /// follower needs of its leader for a restore and a save (raft restore plan Q6,
@@ -138,6 +139,9 @@ impl Methods {
         if method == METHOD_GET_ALLOCS {
             return nodes.get_allocs(body, held).await;
         }
+        if method == METHOD_SIGN_IDENTITIES {
+            return nodes.sign_identities(body, held).await;
+        }
         let cluster = Arc::clone(&nodes.api.cluster);
         let call = tokio::spawn(async move {
             let answer = nodes.call(&method, &body, held.is_some()).await;
@@ -194,7 +198,8 @@ impl Router for Methods {
             | METHOD_UPDATE_STATUS
             | METHOD_UPDATE_ALLOC
             | METHOD_GET_CLIENT_ALLOCS
-            | METHOD_GET_ALLOCS => self.node(method, body, None).await,
+            | METHOD_GET_ALLOCS
+            | METHOD_SIGN_IDENTITIES => self.node(method, body, None).await,
             METHOD_NODE => {
                 let req: Result<NodeRequest, _> = decode(&body);
                 let req = req.map_err(|_| ERR_BAD_NODE_REQUEST)?;
@@ -488,6 +493,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::agent::{NODE, lone_log, test_log};
     use crate::cluster::tests::lone_cluster as raft_cluster;
+    use crate::identities::tests as identities;
     use crate::node_rpc::tests::{self as node_rpc, nil, whole};
     use kiyome_core::{RandomIdGen, SystemClock};
     use kiyome_raft::openraft::raft::AppendEntriesRequest;
@@ -1898,14 +1904,8 @@ pub(crate) mod tests {
         // The same for one that comes only now.
         let mut late = pin!(follower.read(8, true));
         assert!(waits(&mut late).await);
-        for (secret, token) in [("other", node_rpc::SECRET), (node_rpc::SECRET, "other")] {
-            let req = NodeSpecificRequest {
-                secret_id: secret.into(),
-                auth_token: token.into(),
-                ..node_rpc::read(0)
-            };
-            assert_eq!(follower.ask(&req).await.unwrap().0, 11, "the leader's");
-        }
+        let fresh = follower.read(0, true).await.unwrap();
+        assert_eq!(fresh.0, 11, "the leader's");
         follower.kept.register(10);
         follower.kept.has_alloc("b", 11);
         let both = vec!["a".to_owned(), "b".to_owned()];
@@ -2012,21 +2012,113 @@ pub(crate) mod tests {
         }
     }
 
+    // req: ACL-004, WIRE-001, WIRE-004 (an identity goes to the leader as it came:
+    // a follower that has the key takes it itself, one that has none yet asks the
+    // leader, and goes on alone once it has it. Each signs for itself)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_follower_takes_an_identity() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        let pkcs8 = identities::KEY.pkcs8().unwrap();
+        let has_key = |server: &Alone, index| {
+            let key = pkcs8.clone().into();
+            server
+                .kept
+                .at(index, |txn| txn.set_missing_signing_key(key));
+        };
+        has_key(leader, 6);
+        leader
+            .kept
+            .at(8, |txn| txn.upsert_alloc(identities::with_job("a", 8)));
+        let token = {
+            let nodes = leader.methods.nodes.get().unwrap();
+            identities::signed_by_key(nodes)
+        };
+        let read = |seen, allow_stale| NodeSpecificRequest {
+            auth_token: token.clone(),
+            allow_stale,
+            ..node_rpc::read(seen)
+        };
+        let fetch = |seen| AllocsGetRequest {
+            auth_token: token.clone(),
+            ..node_rpc::fetch(&["a"], seen)
+        };
+        let sign = |seen| {
+            identities::sign(
+                token.clone(),
+                seen,
+                vec![identities::entry("a", "t", "extra")],
+            )
+        };
+        let signed = async |server: &Alone, seen| {
+            let body = Body::new(encode(&sign(seen)).unwrap());
+            let method = METHOD_SIGN_IDENTITIES.to_owned();
+            let answer = server.methods.call_charged(method, body, PEER);
+            let answer = tokio::time::timeout(WAIT, answer).await.unwrap();
+            identities::short(answer.map_err(|e| e.text).map(|a| decode(&a).unwrap()))
+        };
+        let a = vec!["a".to_owned()];
+        let some = identities::some(8, &["a"]);
+        // Without the key, and the allocation.
+        for allow_stale in [true, false] {
+            let told = follower.ask(&read(0, allow_stale)).await;
+            assert_eq!(told, Ok((8, a.clone())));
+        }
+        assert_eq!(follower.fetch_as(&fetch(0)).await, whole(8, &["a"]));
+        assert_eq!(signed(follower, 0).await, some);
+        let (list, fetched) = (read(7, true), fetch(7));
+        let mut list = pin!(follower.ask(&list));
+        let mut whole_one = pin!(follower.fetch_as(&fetched));
+        let mut tokens = pin!(signed(follower, 7));
+        assert!(waits(&mut list).await);
+        assert!(waits(&mut whole_one).await);
+        assert!(waits(&mut tokens).await);
+        has_key(follower, 7);
+        follower
+            .kept
+            .at(8, |txn| txn.upsert_alloc(identities::with_job("a", 8)));
+        assert_eq!(list.await, Ok((8, a.clone())));
+        assert_eq!(whole_one.await, whole(8, &["a"]));
+        assert_eq!(tokens.await, some);
+        // It asks nobody now, and the leader only for what may not be stale.
+        assert_eq!(signed(follower, 7).await, some);
+        assert_eq!(follower.ask(&read(7, false)).await, Ok((8, a.clone())));
+
+        // Purged: the follower waits with the client until the node is back.
+        for server in [leader, follower] {
+            server.kept.purge(9);
+        }
+        let gone = read(8, true);
+        let mut list = pin!(follower.ask(&gone));
+        assert!(waits(&mut list).await);
+        for server in [leader, follower] {
+            server.kept.register(10);
+        }
+        assert_eq!(list.await, Ok((8, a)));
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
     impl Alone {
-        /// What a client is told that fetches `ids` and has seen `seen`.
-        async fn fetch(&self, ids: &[&str], seen: u64, allow_stale: bool) -> node_rpc::Fetched {
-            let req = AllocsGetRequest {
-                allow_stale,
-                ..node_rpc::fetch(ids, seen)
-            };
-            let body = Body::new(encode(&req).unwrap());
-            let answer = self
-                .methods
-                .call_charged(METHOD_GET_ALLOCS.into(), body, PEER);
+        /// What a client is told that asks for `req`.
+        async fn fetch_as(&self, req: &AllocsGetRequest) -> node_rpc::Fetched {
+            let body = Body::new(encode(req).unwrap());
+            let method = METHOD_GET_ALLOCS.to_owned();
+            let answer = self.methods.call_charged(method, body, PEER);
             let answer = tokio::time::timeout(WAIT, answer).await.unwrap();
             let answer = answer.map_err(|e| e.text)?;
             assert_eq!(answer.charged(), answer.len());
             node_rpc::fetched_of(&answer)
+        }
+
+        /// What a client is told that fetches `ids` and has seen `seen`.
+        async fn fetch(&self, ids: &[&str], seen: u64, allow_stale: bool) -> node_rpc::Fetched {
+            self.fetch_as(&AllocsGetRequest {
+                allow_stale,
+                ..node_rpc::fetch(ids, seen)
+            })
+            .await
         }
     }
 

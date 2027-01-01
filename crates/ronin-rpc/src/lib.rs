@@ -4,8 +4,8 @@
 //! ronin routes [`RAFT_BYTE`], its own, and [`SESSION_BYTE`], the observed
 //! multiplexed session, whose streams each start with [`STREAM_BYTE`]. It
 //! serves what a Go client calls ([`METHOD_PING`], [`METHOD_REGISTER`],
-//! [`METHOD_UPDATE_STATUS`], [`METHOD_GET_CLIENT_ALLOCS`],
-//! [`METHOD_GET_ALLOCS`]) and ronin-internal methods ([`METHOD_HTTP`], [`METHOD_NODE`], [`METHOD_ELECT`],
+//! [`METHOD_UPDATE_STATUS`], [`METHOD_UPDATE_ALLOC`], [`METHOD_GET_CLIENT_ALLOCS`],
+//! [`METHOD_GET_ALLOCS`], [`METHOD_SIGN_IDENTITIES`]) and ronin-internal methods ([`METHOD_HTTP`], [`METHOD_NODE`], [`METHOD_ELECT`],
 //! [`METHOD_ARCHIVE`], [`METHOD_STAGE`], [`METHOD_RESTORE`], [`METHOD_INDEX`],
 //! [`METHOD_BOOTSTRAP`]; WIRE-004, ADR-0017); every other byte is refused.
 
@@ -57,6 +57,10 @@ pub const METHOD_GET_CLIENT_ALLOCS: &str = "Node.GetClientAllocs";
 /// Fetches allocations of a client's node, whole: `AllocsGetRequest` →
 /// `AllocsGetResponse`.
 pub const METHOD_GET_ALLOCS: &str = "Alloc.GetAllocs";
+
+/// Signs identities of the tasks of a client's node:
+/// `AllocSignIdentitiesRequest` → `AllocSignIdentitiesResponse`.
+pub const METHOD_SIGN_IDENTITIES: &str = "Alloc.SignIdentities";
 
 /// A client reports what became of its node's allocations:
 /// `AllocUpdateRequest` → `GenericResponse`.

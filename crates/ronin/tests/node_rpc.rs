@@ -12,10 +12,11 @@ use ronin::agent::{Agent, Ports};
 use ronin_cli::AgentArgs;
 use ronin_rpc::{RAFT_BYTE, SESSION_BYTE, STREAM_BYTE, decode, encode, pool_config};
 use ronin_server::nodes::{client_updates, decode_updates};
+use ronin_structs::secret::Secret;
 use ronin_structs::{
-    AllocUpdateRequest, Allocation, AllocsGetRequest, AllocsGetResponse, GenericResponse,
-    NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
-    NodeUpdateResponse, NodeUpdateStatusRequest, TaskState,
+    AllocSignIdentitiesRequest, AllocUpdateRequest, Allocation, AllocsGetRequest,
+    AllocsGetResponse, GenericResponse, NodeClientAllocsResponse, NodeRegisterRequest,
+    NodeServerInfo, NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest, TaskState,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -117,9 +118,15 @@ async fn http(agent: &Agent, method: &str, path: &str, body: &str) -> String {
     answer
 }
 
+/// Whether `text` has a secret of a node, or an identity: each begins as `{"` does
+/// in base64.
+fn tells(text: &str) -> bool {
+    text.contains("5ec2e700") || text.contains("eyJ")
+}
+
 async fn json_at(agent: &Agent, path: &str) -> Value {
     let answer = http(agent, "GET", path, "").await;
-    assert!(!answer.contains("5ec2e700"), "{answer}");
+    assert!(!tells(&answer), "{answer}");
     serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
 }
 
@@ -137,9 +144,11 @@ async fn a_recorded_client_registers_its_node() {
     let index = answer.index;
     assert!(index > 1, "after the agent's own first writes");
     let addr = agent.rpc_addr().to_string();
+    assert!(answer.signed_identity.is_some(), "it says its version");
     let want = NodeUpdateResponse {
         heartbeat_ttl: ttl,
         index,
+        signed_identity: answer.signed_identity.clone(),
         leader_rpc_addr: addr.clone(),
         node_modify_index: index,
         num_nodes: 1,
@@ -352,6 +361,7 @@ async fn a_recorded_read_gets_the_recorded_answer() {
     let mut read = body_of("c2s", method, b"\xa8SecretID\xda\0\x24");
     read.extend(SECRET.as_bytes());
     let mut read: NodeSpecificRequest = decode(&read).unwrap();
+    read.auth_token = SECRET.into();
     assert_eq!((read.allow_stale, read.min_query_index), (false, 0));
     assert_eq!(read.node_id, req.node.as_ref().unwrap().id);
     let addr = agent.rpc_addr().to_string();
@@ -428,7 +438,7 @@ async fn a_reported_status_is_shown() {
     http(&agent, "PUT", "/v1/jobs", &job()).await;
     let read = NodeSpecificRequest {
         node_id: id.clone(),
-        secret_id: SECRET.into(),
+        auth_token: SECRET.into(),
         min_query_index: 1,
         ..NodeSpecificRequest::default()
     };
@@ -466,12 +476,12 @@ async fn a_reported_status_is_shown() {
     agent.stop().await.unwrap();
 }
 
-// req: SEC-004 (a node's secret, right or wrong, is in no answer of the HTTP API
-// but the snapshot, in no event and in nothing that the agent prints)
+// req: SEC-004 (a node's secret, right or wrong, and the identities of the node and
+// its tasks are in no answer of the HTTP API but the snapshot, in no event and in nothing that the agent prints)
 #[test]
 fn a_nodes_secret_is_shown_nowhere() {
     if let Some(shown) = stderr_of("a_nodes_secret_is_shown_nowhere") {
-        assert!(!shown.contains("5ec2e700"), "{shown}");
+        assert!(!tells(&shown), "{shown}");
         return;
     }
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -487,12 +497,14 @@ async fn show_everything() {
     node.status = "ready".into();
     runs_jobs(node);
     let id = node.id.clone();
-    let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    let registered: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    let identity = registered.signed_identity.expect("an identity");
+    assert!(tells(identity.as_str()));
     http(&agent, "PUT", "/v1/jobs", &job()).await;
     let mut read = NodeSpecificRequest {
         region: "global".into(),
         node_id: id.clone(),
-        secret_id: SECRET.into(),
+        auth_token: SECRET.into(),
         ..NodeSpecificRequest::default()
     };
     // Its first allocation, told as soon as it is there.
@@ -514,8 +526,12 @@ async fn show_everything() {
     let got = &whole.allocs.as_ref().unwrap()[0];
     assert_eq!((&got.id, whole.index), (&alloc, got.modify_index));
     assert_eq!(got.job.as_ref().unwrap().id, "j");
-    let shown = serde_json::to_string(got).unwrap();
-    assert!(!shown.contains("5ec2e700"), "{shown}");
+    let tokens = got.signed_identities.as_ref().unwrap();
+    assert!(tells(tokens["t"].as_str()), "the identity of its task");
+    let mut shown = got.clone();
+    shown.signed_identities = None;
+    let shown = serde_json::to_string(&shown).unwrap();
+    assert!(!tells(&shown), "{shown}");
     let evals = json_at(&agent, "/v1/evaluations").await;
     let eval = evals[0]["ID"].as_str().unwrap();
     let mut update = running(&id, &alloc);
@@ -523,14 +539,22 @@ async fn show_everything() {
 
     // Refused, each quoted by no answer.
     let wrong = "5ec2e700-0000-4000-8000-00000000dead";
-    read.secret_id = wrong.into();
+    read.auth_token = wrong.into();
     fetch.auth_token = wrong.into();
     update.auth_token = wrong.into();
     let mut beat = heartbeat(&id);
     beat.auth_token = wrong.into();
     let mut other = req.clone();
     other.node.as_mut().unwrap().secret_id = wrong.into();
-    let odd = json!({"AllocIDs": SECRET, "NodeID": 5, "SecretID": SECRET, "Status": [SECRET], "Node": SECRET, "Alloc": SECRET});
+    // Its identity, with more behind it.
+    let altered = Secret::from(format!("{}A", identity.as_str()));
+    let sign = AllocSignIdentitiesRequest {
+        auth_token: altered.clone(),
+        ..AllocSignIdentitiesRequest::default()
+    };
+    let mut with_altered = req.clone();
+    with_altered.auth_token = altered;
+    let odd = json!({"Identities": SECRET, "AllocIDs": SECRET, "NodeID": 5, "SecretID": SECRET, "Status": [SECRET], "Node": SECRET, "Alloc": SECRET});
     for why in [
         client.call::<_, Value>(method, &read).await,
         client.call(method, &odd).await,
@@ -541,10 +565,13 @@ async fn show_everything() {
         client.call("Node.UpdateAlloc", &update).await,
         client.call("Node.UpdateAlloc", &odd).await,
         client.call("Node.Register", &other).await,
+        client.call("Node.Register", &with_altered).await,
         client.call("Node.Register", &odd).await,
+        client.call("Alloc.SignIdentities", &odd).await,
+        client.call("Alloc.SignIdentities", &sign).await,
     ] {
         let why = why.unwrap_err();
-        assert!(!why.contains("5ec2e700"), "{why}");
+        assert!(!tells(&why), "{why}");
     }
 
     // `json_at` looks for the secret.
@@ -589,7 +616,7 @@ async fn show_everything() {
     ]);
     for path in paths {
         let answer = http(&agent, "GET", &format!("/v1/{path}"), "").await;
-        assert!(!answer.contains("5ec2e700"), "{path}: {answer}");
+        assert!(!tells(&answer), "{path}: {answer}");
         let missing = answer.starts_with("HTTP/1.1 404 ");
         let unserved =
             path.contains("client/") || path.contains("monitor") || path.contains("pprof");
@@ -625,7 +652,7 @@ async fn show_everything() {
         ("PUT", &format!("/v1/node/{id}/purge"), json!({})),
     ] {
         let answer = http(&agent, method, path, &body.to_string()).await;
-        assert!(!answer.contains("5ec2e700"), "{path}: {answer}");
+        assert!(!tells(&answer), "{path}: {answer}");
     }
 
     // Every event so far, up to the purge.
@@ -640,7 +667,7 @@ async fn show_everything() {
     };
     tokio::time::timeout(WAIT, all).await.expect("the purge");
     let seen = String::from_utf8_lossy(&seen);
-    assert!(seen.contains(&id) && !seen.contains("5ec2e700"), "{seen}");
+    assert!(seen.contains(&id) && !tells(&seen), "{seen}");
     assert!(seen.contains("\"AllocationUpdated\""), "{seen}");
     drop(stream);
     agent.stop().await.unwrap();

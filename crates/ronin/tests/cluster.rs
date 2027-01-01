@@ -476,24 +476,25 @@ async fn a_node_registers_through_a_follower() {
 }
 
 // req: WIRE-001, WIRE-005 (the leader crashes: a client that heartbeats through
-// a follower is told that there is none, then goes on with the new one; its
-// node is `ready` in every look at a living server, and is not written)
+// a follower is told that there is none, then goes on with the new one, with the
+// identity that the old one signed; its node is `ready` in every look at a living server, and is not written)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_node_outlives_its_leader() {
     let mut req = registration().await;
     let node = req.node.as_mut().unwrap();
     node.status = "ready".into();
-    let beat = NodeUpdateStatusRequest {
+    let mut beat = NodeUpdateStatusRequest {
         region: "global".into(),
         node_id: node.id.clone(),
-        auth_token: SECRET.into(),
         status: "ready".into(),
         ..NodeUpdateStatusRequest::default()
     };
     let path = format!("/v1/node/{}?stale", node.id);
     let (_dirs, mut agents) = three().await;
     let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
-    let written = register_node(&agents[leader], &req).await.unwrap().index;
+    let registered = register_node(&agents[leader], &req).await.unwrap();
+    let written = registered.index;
+    beat.auth_token = registered.signed_identity.expect("an identity");
     for agent in &agents {
         tokio::time::timeout(Duration::from_secs(10), async {
             while json_at(agent, "/v1/nodes?stale").await == serde_json::json!([]) {
@@ -532,6 +533,16 @@ async fn a_node_outlives_its_leader() {
     })
     .await
     .expect("a new leader answers");
+    beat.force_identity_renewal = true;
+    let renewed = call::<NodeUpdateResponse>(&agents[0], method, &beat).await;
+    let renewed = renewed.unwrap();
+    assert_eq!(renewed.index, 0, "signed by the same key");
+    beat.auth_token = renewed.signed_identity.expect("a new one");
+    for agent in &agents {
+        call::<NodeUpdateResponse>(agent, method, &beat)
+            .await
+            .unwrap();
+    }
     for agent in agents {
         agent.crash().await;
     }
@@ -552,7 +563,7 @@ async fn waiting_reads_hold_up_nothing_at_a_follower() {
     let read = |allow_stale| {
         let req = NodeSpecificRequest {
             node_id: id.clone(),
-            secret_id: SECRET.into(),
+            auth_token: SECRET.into(),
             min_query_index: seen,
             allow_stale,
             ..NodeSpecificRequest::default()
@@ -631,21 +642,23 @@ async fn every_server_tells_a_client_of_its_allocations() {
     let client = req.node.as_mut().unwrap();
     client.status = "ready".into();
     runs_jobs(client);
-    let read = |seen, allow_stale| NodeSpecificRequest {
-        region: "global".into(),
-        node_id: req.node.as_ref().unwrap().id.clone(),
-        secret_id: SECRET.into(),
-        min_query_index: seen,
-        allow_stale,
-        ..NodeSpecificRequest::default()
-    };
     let told = async |at: &Agent, req: NodeSpecificRequest| {
         call::<NodeClientAllocsResponse>(at, "Node.GetClientAllocs", &req).await
     };
     let (_dirs, mut agents) = three().await;
     let leader = formed(&agents.iter().collect::<Vec<_>>(), 15).await;
     let through = follower(leader);
-    register_node(&agents[through], &req).await.unwrap();
+    let registered = register_node(&agents[through], &req).await.unwrap();
+    // Every server takes the identity that the leader signed.
+    let token = registered.signed_identity.expect("an identity");
+    let read = |seen, allow_stale| NodeSpecificRequest {
+        region: "global".into(),
+        node_id: req.node.as_ref().unwrap().id.clone(),
+        auth_token: token.clone(),
+        min_query_index: seen,
+        allow_stale,
+        ..NodeSpecificRequest::default()
+    };
     // It may not have the node yet: then the leader is asked.
     let none = told(&agents[through], read(0, true)).await.unwrap();
     assert_eq!(none.allocs, Some(<_>::default()));
@@ -670,7 +683,7 @@ async fn every_server_tells_a_client_of_its_allocations() {
         assert!(told.known_leader);
         let fetch = AllocsGetRequest {
             alloc_i_ds: Some(allocs.keys().cloned().collect()),
-            auth_token: SECRET.into(),
+            auth_token: token.clone(),
             min_query_index: allocs[0] - 1,
             allow_stale: true,
             ..AllocsGetRequest::default()
@@ -684,6 +697,8 @@ async fn every_server_tells_a_client_of_its_allocations() {
             (1, allocs.keys().next().unwrap())
         );
         assert_eq!(whole[0].job.as_ref().unwrap().id, "j");
+        let tokens = whole[0].signed_identities.as_ref().unwrap();
+        assert_eq!(tokens.keys().collect::<Vec<_>>(), ["t"]);
     }
 
     let alloc = allocs.keys().next().unwrap();

@@ -49,6 +49,7 @@ use crate::eval_writes::{
 };
 use crate::gc::{GcPlan, eval_terminal};
 use crate::heartbeat::{Expired, MissedHeartbeat, missed_heartbeat};
+use crate::identities;
 use crate::leader::{EVAL_COMPLETE, EVAL_PENDING, NODE_ELIGIBLE, Outbox};
 use crate::namespaces;
 use crate::node_pools;
@@ -372,6 +373,10 @@ pub enum Write {
         /// without one it makes none.
         #[serde(default)]
         seed: Option<String>,
+        /// The ID of the key that signs the identity in the answer; empty if
+        /// there is none.
+        #[serde(default)]
+        signing_key_id: String,
     },
     /// Expired node timers: the nodes go down or disconnect, and the jobs that
     /// they run are evaluated.
@@ -381,16 +386,20 @@ pub enum Write {
         /// For the IDs of the evaluations.
         seed: String,
     },
-    /// A client's status of its node, which changes nothing else of it.
+    /// A client's status of its node, which changes nothing else of it but the
+    /// key of its identity.
     NodeStatus {
         /// The node.
         node_id: String,
-        /// Its secret, as the client sent it.
+        /// Its secret, as the leader knew it.
         secret: Secret,
         /// The status.
         status: String,
         /// For the IDs of the evaluations.
         seed: String,
+        /// As in [`Write::RegisterNode`].
+        #[serde(default)]
+        signing_key_id: String,
     },
     /// What a client reports of its node's allocations. An entry for one that is
     /// unknown, of another node, or ended otherwise, is left out.
@@ -613,9 +622,11 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             secret,
             status,
             seed,
+            signing_key_id,
         } => {
             let before = nodes::known(txn.state(), &node_id, &secret)?.clone();
             let after = with_status(before.clone(), &status, now);
+            let after = nodes::with_key(after, signing_key_id);
             let node = node(txn, after);
             node_evals(txn, Some(&before), &node, &seed, now, &mut applied);
             applied.nodes.push(node);
@@ -661,9 +672,10 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             node,
             create_pool,
             seed,
+            signing_key_id,
         } => {
             let before = txn.state().node(&node.id).cloned();
-            let node = register_node(txn, *node, create_pool, now)?;
+            let node = register_node(txn, *node, create_pool, signing_key_id, now)?;
             if let Some(seed) = seed {
                 node_evals(txn, before.as_deref(), &node, &seed, now, &mut applied);
             }
@@ -945,7 +957,13 @@ fn plan(
         allocs_written.push((a.namespace.clone(), a.job_id.clone()));
         let a = match txn.state().alloc(&a.id) {
             Some(current) => planned_onto(current, a),
-            None => a,
+            // The same on each server: it follows from the state.
+            None => Allocation {
+                signing_key_id: identities::key(txn.state())
+                    .map(|key| key.key_id().to_owned())
+                    .unwrap_or_default(),
+                ..a
+            },
         };
         alloc(txn, a, applied);
     }
@@ -1215,6 +1233,7 @@ fn register_node(
     txn: &mut Txn<'_>,
     sent: Node,
     create_pool: bool,
+    signing_key_id: String,
     now: i64,
 ) -> Result<Arc<Node>, CommitError> {
     let stored = txn.state().node(&sent.id).cloned();
@@ -1222,7 +1241,7 @@ fn register_node(
         nodes::full(txn.state().node_count())?;
     }
     nodes::check_pool(txn.state(), &sent.node_pool, create_pool)?;
-    let mut n = nodes::merge(stored.as_deref(), sent)?;
+    let mut n = nodes::with_key(nodes::merge(stored.as_deref(), sent)?, signing_key_id);
     if stored.is_none() {
         // Without an index, in whole seconds, as recorded.
         n.events = Some(vec![NodeEvent {

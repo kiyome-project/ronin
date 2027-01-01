@@ -24,7 +24,7 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
         "    pub nodes: Option<crate::numa::NumaNodes>,\n",
     ),
     // A node's secret, the tokens that a client sends for it and the signed
-    // identities of its tasks are in no `Debug` text.
+    // identities of the node and its tasks are in no `Debug` text.
     (
         "Node",
         "    pub secret_id: String,\n",
@@ -66,9 +66,49 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
         "    pub auth_token: crate::secret::Secret,\n",
     ),
     (
+        "GenericRequest",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
+        "QueryOptions",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
+        "ServiceRegistrationDeleteByIDRequest",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
+        "ServiceRegistrationUpsertRequest",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
+        "VariablesReadRequest",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
+        "WriteRequest",
+        "    pub auth_token: String,\n",
+        "    pub auth_token: crate::secret::Secret,\n",
+    ),
+    (
         "SignedTaskIdentity",
         "    pub jwt: String,\n",
         "    pub jwt: crate::secret::Secret,\n",
+    ),
+    (
+        "NodeUpdateResponse",
+        "    pub signed_identity: Option<String>,\n",
+        "    pub signed_identity: Option<crate::secret::Secret>,\n",
+    ),
+    (
+        "Allocation",
+        "    pub signed_identities: Option<IndexMap<String, String>>,\n",
+        "    pub signed_identities: Option<IndexMap<String, crate::secret::Secret>>,\n",
     ),
     ("JobDiff", OBJECTS, OBJECT_TEXTS),
     ("TaskGroupDiff", OBJECTS, OBJECT_TEXTS),

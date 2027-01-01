@@ -646,6 +646,7 @@ fn every_write() -> Vec<Write> {
             node: Box::new(node()),
             create_pool: false,
             seed: None,
+            signing_key_id: String::new(),
         },
         Write::NodesExpired {
             expired: vec![Expired::Missed(s())],
@@ -656,6 +657,7 @@ fn every_write() -> Vec<Write> {
             secret: "".into(),
             status: s(),
             seed: s(),
+            signing_key_id: String::new(),
         },
         Write::Deregister {
             namespace: s(),

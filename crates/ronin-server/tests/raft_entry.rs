@@ -360,6 +360,7 @@ fn every_write() -> Vec<Write> {
             }),
             create_pool: true,
             seed: Some(s("seed")),
+            signing_key_id: "k1".into(),
         },
         Write::NodesExpired {
             expired: vec![Expired::Missed(s("n1")), Expired::LostAfter(s("n2"))],
@@ -370,6 +371,7 @@ fn every_write() -> Vec<Write> {
             secret: "made up".into(),
             status: s("ready"),
             seed: s("seed"),
+            signing_key_id: "k1".into(),
         },
         Write::ClientUpdates {
             node_id: s("n1"),
@@ -492,6 +494,7 @@ fn a_registration_without_a_seed_is_read() {
         node: Box::new(node),
         create_pool: true,
         seed: None,
+        signing_key_id: String::new(),
     };
     assert_eq!(decode(&entry).unwrap(), Some(want));
 }

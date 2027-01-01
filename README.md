@@ -10,7 +10,7 @@ ronin is an independent project. It is not affiliated with or endorsed by HashiC
 
 | Area | State |
 |---|---|
-| Clients | A Nomad 2.0.7 client registers, stays `ready` and runs batch jobs and services, tested with `raw_exec`; ronin follows their end, health and failures. Not yet: jobs with a Nomad service (`provider = "nomad"`), a template that reads a variable or a task identity of their own; an allocation that replaces one on another node stays `pending`; and a drain did not end, also after its deadline, while a service found no other node. For test networks only, until there is mTLS |
+| Clients | A Nomad 2.0.7 client registers, stays `ready` and runs batch jobs and services, tested with `raw_exec`; ronin follows their end, health and failures. Not yet: jobs with a Nomad service (`provider = "nomad"`) or a template that reads a variable; an allocation that replaces one on another node stays `pending`; and a drain did not end, also after its deadline, while a service found no other node. For test networks only, until there is mTLS |
 | Servers | Raft cluster with a persistent log, leader forwarding, gossip membership, autopilot's dead-server cleanup, snapshot save and restore (also of Nomad 2.0.7 snapshots) |
 | Scheduling | Service, batch, system and sysbatch jobs; periodic and parameterized jobs; deployments; job plans |
 | HTTP API | Jobs, evaluations, allocations, nodes, deployments, variables, search, event stream, metrics and operator routes, with blocking queries and filters. [http-api.md](docs/protocol/http-api.md) has the details and the known differences |

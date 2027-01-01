@@ -10,6 +10,7 @@
 //! - [`events`]: the events of committed writes.
 //! - [`gc`]: core garbage collection.
 //! - [`heartbeat`]: client heartbeat timers.
+//! - [`identities`]: whose token it is, and what an identity says.
 //! - [`job_plan`]: `job plan` without writing.
 //! - [`periodic`]: the periodic dispatcher.
 //! - [`plan_request`]: allocations from the scheduler's plan.
@@ -33,6 +34,7 @@ pub mod eval_writes;
 pub mod events;
 pub mod gc;
 pub mod heartbeat;
+pub mod identities;
 pub mod job_plan;
 pub mod leader;
 pub mod log;
