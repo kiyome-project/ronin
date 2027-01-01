@@ -1,7 +1,7 @@
 {
   "crates": {
     "ronin": {
-      "line": 99.92,
+      "line": 99.89,
       "branch": 100.0
     },
     "ronin-acl": {
@@ -57,8 +57,8 @@
       "branch": 100.0
     },
     "ronin-identity": {
-      "line": null,
-      "branch": null
+      "line": 99.13,
+      "branch": 94.44
     },
     "ronin-jobspec": {
       "line": 100.0,
@@ -81,7 +81,7 @@
       "branch": 100.0
     },
     "ronin-server": {
-      "line": 99.58,
+      "line": 99.57,
       "branch": 98.63
     },
     "ronin-state": {
@@ -113,7 +113,7 @@
       "branch": null
     },
     "xtask": {
-      "line": 99.74,
+      "line": 99.75,
       "branch": 100.0
     }
   }
