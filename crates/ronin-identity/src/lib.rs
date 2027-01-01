@@ -24,7 +24,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 /// The most bytes of a token that is looked at (provisional).
-const MAX_TOKEN: usize = 16 << 10;
+pub const MAX_TOKEN: usize = 16 << 10;
 
 /// The bytes of a key's modulus: 2048 bits.
 const MODULUS: usize = 256;

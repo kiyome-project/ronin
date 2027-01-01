@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use ronin_identity::SigningKey;
+use ronin_identity::{MAX_TOKEN, SigningKey};
 use ronin_server::identities::{NodeClaims, TaskClaims};
 use ronin_state::State;
 use ronin_structs::go::GoTime;
@@ -187,6 +187,14 @@ impl NodeRpc {
         let Some(identity) = identity.filter(|_| entry.workload_type == 0) else {
             return Ok(Err(ERR_NO_IDENTITY));
         };
+        // Only the job's size bounds the audience, and each entry would copy it; the
+        // other texts are in the request, or names with a limit. In JSON each text has
+        // 3 bytes more.
+        let audience = identity.audience.iter().flatten();
+        let bytes = audience.take(MAX_TOKEN).map(|text| text.len() + 3);
+        if bytes.sum::<usize>() > MAX_TOKEN {
+            return Ok(Err(ERR_LONG));
+        }
         let (region, identity) = (&self.api.region, Some(identity));
         let claims = TaskClaims::new(region, alloc, name, identity, self.nanos(), self.jti());
         let exp = claims.exp();
@@ -264,8 +272,9 @@ pub(crate) mod tests {
     use crate::node_rpc::{NodeRpc, WAITS};
     use crate::rpc::ERR_NO_ROOM;
     use indexmap::IndexMap;
+    use kiyome_core::IdGen as _;
     use kiyome_rpc::Body;
-    use kiyome_testkit::FakeClock;
+    use kiyome_testkit::{FakeClock, SeqIdGen};
     use ronin_identity::SigningKey;
     use ronin_rpc::{METHOD_UPDATE_STATUS, encode};
     use ronin_server::commit::Write;
@@ -1277,6 +1286,37 @@ pub(crate) mod tests {
             if let Err(why) = answer {
                 assert_eq!(why, ERR_SIGNATURES);
             }
+        }
+    }
+
+    // req: ACL-004 (an audience over the limit of a token is refused by its length:
+    // 4096 entries for one of 1 MB would be 4 GB of claims)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_long_audience_makes_no_claims() {
+        let (mut rpc, kept, _) = kept_with_key();
+        for (i, audience) in [
+            vec!["a".repeat(1 << 20)],
+            vec!["a".repeat(9_000); 2],
+            vec![String::new(); 6_000],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let index = 8 + i as u64;
+            let mut alloc = with_job("a", index);
+            let job = Arc::make_mut(alloc.job.as_mut().unwrap());
+            let tasks = job.task_groups.as_mut().unwrap()[1].tasks.as_mut();
+            tasks.unwrap()[0].identities.as_mut().unwrap()[0].audience = Some(audience);
+            kept.at(index, |txn| txn.upsert_alloc(alloc));
+            rpc.api.ids = Arc::new(SeqIdGen::default());
+            let asked = sign(SECRET, 0, vec![entry("a", "t", "extra"); 2]);
+            let answer = signed(&rpc, &asked).await.unwrap();
+            assert_eq!(answer.signed_identities, None);
+            let why: Vec<_> = answer.rejections.unwrap();
+            assert!(why.iter().all(|r| r.reason == ERR_LONG), "{why:?}");
+            // Each claims would have taken one.
+            let first = SeqIdGen::default().generate().to_string();
+            assert_eq!(rpc.jti(), first, "{i}");
         }
     }
 
