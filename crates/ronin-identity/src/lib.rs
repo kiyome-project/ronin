@@ -26,6 +26,9 @@ use serde_json::{Map, Value, json};
 /// The most bytes of a token that is looked at (provisional).
 const MAX_TOKEN: usize = 16 << 10;
 
+/// The bytes of a key's modulus: 2048 bits.
+const MODULUS: usize = 256;
+
 const ALGORITHM: &str = "RS256";
 
 /// Why there is no key or no token, or why a token is refused. The texts quote
@@ -100,13 +103,16 @@ impl SigningKey {
         pair.map(Self::of).map_err(|_| Error::Generate)
     }
 
-    /// The key that [`SigningKey::pkcs8`] wrote.
+    /// The key that [`SigningKey::pkcs8`] wrote. One of another size is none.
     ///
     /// # Errors
     /// [`Error::Key`].
     pub fn from_pkcs8(pkcs8: &[u8]) -> Result<Self> {
-        let pair = KeyPair::from_pkcs8(pkcs8);
-        pair.map(Self::of).map_err(|_| Error::Key)
+        let pair = KeyPair::from_pkcs8(pkcs8).map_err(|_| Error::Key)?;
+        if pair.public_modulus_len() != MODULUS {
+            return Err(Error::Key);
+        }
+        Ok(Self::of(pair))
     }
 
     /// The private key in clear, as PKCS#8 (DER).
@@ -407,7 +413,6 @@ mod tests {
         let made = SigningKey::generate().unwrap();
         let stored = SigningKey::from_pkcs8(&made.pkcs8().unwrap()).unwrap();
         assert_eq!(stored.key_id(), made.key_id());
-        assert_eq!(made.pair.public_modulus_len(), 256);
         let token = made.sign(&claims()).unwrap();
         assert_eq!(stored.verify::<Claims>(&token).unwrap(), claims());
         // Another key has another ID.
@@ -416,6 +421,14 @@ mod tests {
         for bad in [&b""[..], b"no key", &made.pkcs8().unwrap()[1..]] {
             assert_eq!(SigningKey::from_pkcs8(bad).unwrap_err(), Error::Key);
         }
+    }
+
+    // req: ACL-004 (a good RSA key, but not of 2048 bits)
+    #[test]
+    fn a_key_of_another_size_is_refused() {
+        let larger = SigningKey::of(KeyPair::generate(KeySize::Rsa3072).unwrap());
+        let stored = larger.pkcs8().unwrap();
+        assert_eq!(SigningKey::from_pkcs8(&stored).unwrap_err(), Error::Key);
     }
 
     // req: SEC-004
