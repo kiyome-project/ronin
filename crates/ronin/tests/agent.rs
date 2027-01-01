@@ -2624,7 +2624,7 @@ fn a_lost_node_id_is_not_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let server = dir.path().join("server");
     std::fs::create_dir(&server).unwrap();
-    std::fs::write(server.join("raft.db"), b"").unwrap();
+    std::fs::write(server.join("raft.db"), b"a log").unwrap();
     let err = read_or_create_node_id(dir.path()).unwrap_err();
     assert_eq!(
         format!("{err:#}"),
