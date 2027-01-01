@@ -2428,7 +2428,7 @@ pub(crate) mod tests {
 
     // req: WIRE-001 (as recorded: a write to an allocation that is asked for ends
     // the wait, one to another does not, unless one is asked for that does not
-    // exist; one of another node is such a one)
+    // exist. One of another node is such a one: ronin's own rule)
     #[tokio::test]
     async fn a_fetch_waits_for_what_it_asks_for() {
         /// The IDs, what is written after that, and the answer to it.
