@@ -5,24 +5,25 @@
     "ronin": {
       "seconds": {
         "idle": 122,
-        "ends": 1,
-        "serves": 7,
-        "running": 180,
+        "ends": 2,
+        "serves": 6,
+        "running": 181,
         "update": 7,
-        "stop": 0,
+        "stop": 1,
         "fails": 6,
         "room": 18,
-        "down": 21,
-        "again": 25,
-        "place": 10,
-        "drain": 2,
+        "down": 25,
+        "again": 28,
+        "place": 11,
+        "drain": 1,
         "restart": 4,
         "back": 22,
-        "finish": 1
+        "finish": 2
       },
       "node_status": [
         "ready eligible",
         "down eligible",
+        "initializing eligible",
         "ready eligible",
         "initializing ineligible draining",
         "ready ineligible draining"
@@ -179,7 +180,6 @@
                 ]
               },
               "client_said": [
-                "pending",
                 "running",
                 "complete"
               ]
@@ -375,6 +375,8 @@
                 ]
               },
               "client_said": [
+                "pending",
+                "running",
                 "running",
                 "running",
                 "complete"
@@ -501,18 +503,22 @@
       ],
       "calls_per_minute": {
         "idle": {
-          "Node.Register": 0.5,
-          "Node.UpdateStatus": 4.4
+          "Node.GetClientAllocs": 1,
+          "Node.Register": 1,
+          "Node.UpdateStatus": 4.4,
+          "Status.Ping": 0.5
         },
         "running": {
-          "Node.UpdateStatus": 3.7,
+          "Node.GetClientAllocs": 0.3,
+          "Node.UpdateAlloc": 0.3,
+          "Node.UpdateStatus": 4.3,
           "Status.Ping": 0.3
         }
       },
       "most_calls_in_a_second": 10,
       "server_cpu_percent": {
-        "idle": 1,
-        "running": 0.9
+        "idle": 0.7,
+        "running": 0.7
       },
       "drain": {
         "under_way": {
@@ -529,10 +535,10 @@
     },
     "ronin-ttl": {
       "seconds": {
-        "signs": 94,
-        "restart": 28,
-        "purge": 25,
-        "after": 22
+        "signs": 108,
+        "restart": 29,
+        "purge": 19,
+        "after": 29
       },
       "node_status": [
         "ready eligible",
@@ -638,7 +644,6 @@
                 "exit_codes": []
               },
               "client_said": [
-                "pending",
                 "running",
                 "running"
               ]
@@ -710,7 +715,6 @@
         "Alloc.SignIdentities, identity -> taken",
         "Node.GetClientAllocs, identity -> no answer",
         "Node.GetClientAllocs, identity -> taken",
-        "Node.GetClientAllocs, node secret -> taken",
         "Node.Register, empty -> a new identity",
         "Node.Register, identity -> taken",
         "Node.Register, node secret -> Permission denied",
@@ -722,14 +726,14 @@
         "Status.Ping, node secret -> taken"
       ],
       "seconds_between_identities_of_the_node": [
-        49,
-        43
+        52,
+        42
       ],
       "seconds_between_signings_for_the_task": [
-        32,
         31,
         30,
-        4
+        32,
+        18
       ],
       "after_the_purge": {
         "until_it_is_taken": [
@@ -738,14 +742,13 @@
           "Node.UpdateAlloc, node secret -> Permission denied",
           "Node.Register, empty -> a new identity"
         ],
-        "seconds_until_then": 25,
+        "seconds_until_then": 19,
         "then": [
           "Alloc.GetAllocs, identity -> taken",
           "Alloc.GetAllocs, node secret -> taken",
           "Alloc.SignIdentities, identity -> taken",
           "Node.GetClientAllocs, identity -> no answer",
           "Node.GetClientAllocs, identity -> taken",
-          "Node.GetClientAllocs, node secret -> taken",
           "Node.UpdateAlloc, identity -> taken",
           "Node.UpdateStatus, identity -> taken"
         ]
@@ -758,9 +761,9 @@
         "kill": 3,
         "elected": 77,
         "stop": 5,
-        "reelected": 63,
-        "job-stop": 0,
-        "client-stop": 23
+        "reelected": 62,
+        "job-stop": 2,
+        "client-stop": 24
       },
       "node_status": [
         "ready eligible",
@@ -904,6 +907,13 @@
       },
       "client_warnings": [
         "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.11:4647",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.12:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.11:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.12:4647",
+        "[ERROR] client: error discovering nomad servers: error=\"client.consul: unable to query Consul datacenters: Get \\\"http://<itself>/v1/catalog/datacenters\\\": dial tcp <itself>: connect: connection refused\"",
+        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.100277278s",
+        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.633253491s",
         "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins",
         "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"",
         "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"",
@@ -913,395 +923,181 @@
   },
   "differs_the_second_time": {
     "ronin-3.client_warnings": {
-      "only_first": [],
+      "only_first": [
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.11:4647",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.12:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.11:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.12:4647",
+        "[ERROR] client: error discovering nomad servers: error=\"client.consul: unable to query Consul datacenters: Get \\\"http://<itself>/v1/catalog/datacenters\\\": dial tcp <itself>: connect: connection refused\"",
+        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.100277278s",
+        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.633253491s"
+      ],
       "only_second": [
         "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: EOF\" rpc=Node.GetClientAllocs server=10.89.77.12:4647",
-        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.GetClientAllocs server=10.89.77.11:4647"
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.GetClientAllocs server=10.89.77.10:4647"
       ]
     },
     "ronin-3.seconds.client-stop": {
-      "only_first": 23,
-      "only_second": 20
+      "only_first": 24,
+      "only_second": 28
     },
     "ronin-3.seconds.elected": {
       "only_first": 77,
       "only_second": 78
     },
-    "ronin-3.seconds.job-stop": {
-      "only_first": 0,
+    "ronin-3.seconds.kill": {
+      "only_first": 3,
       "only_second": 2
     },
-    "ronin-ttl.after_the_purge.then": {
-      "only_first": [
-        "Node.GetClientAllocs, node secret -> taken"
-      ],
-      "only_second": []
+    "ronin-3.seconds.running": {
+      "only_first": 30,
+      "only_second": 31
     },
-    "ronin-ttl.calls": {
-      "only_first": [
-        "Node.GetClientAllocs, node secret -> taken"
-      ],
-      "only_second": []
+    "ronin-3.seconds.serves": {
+      "only_first": 10,
+      "only_second": 9
+    },
+    "ronin-3.seconds.stop": {
+      "only_first": 5,
+      "only_second": 6
     },
     "ronin-ttl.jobs.signs.allocations": {
       "only_first": [
         {
           "node": "client-1",
-          "desired_status": "run",
-          "desired_description": "",
-          "client_status": "running",
-          "client_description": "Tasks are running",
+          "desired_status": "stop",
+          "desired_description": "node down or gone",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
           "healthy": true,
           "reschedules": 0,
           "task": {
-            "State": "running",
+            "State": "dead",
             "Failed": false,
             "Restarts": 0,
             "events": [
               "Received",
               "Task Setup",
-              "Started"
+              "Started",
+              "Received"
             ],
             "exit_codes": []
           },
           "client_said": [
-            "pending",
             "running",
-            "running"
+            "running",
+            "complete",
+            "complete",
+            "complete",
+            "complete"
           ]
         }
       ],
       "only_second": [
         {
           "node": "client-1",
-          "desired_status": "run",
-          "desired_description": "",
-          "client_status": "running",
-          "client_description": "Tasks are running",
+          "desired_status": "stop",
+          "desired_description": "node down or gone",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
           "healthy": true,
           "reschedules": 0,
           "task": {
-            "State": "running",
+            "State": "dead",
             "Failed": false,
             "Restarts": 0,
             "events": [
               "Received",
               "Task Setup",
-              "Started"
+              "Started",
+              "Received"
             ],
             "exit_codes": []
           },
           "client_said": [
             "running",
-            "running"
+            "running",
+            "running",
+            "complete",
+            "complete",
+            "complete"
           ]
         }
       ]
     },
-    "ronin-ttl.node_status": {
-      "only_first": [
-        "initializing eligible"
-      ],
-      "only_second": []
-    },
     "ronin-ttl.seconds.after": {
-      "only_first": 22,
-      "only_second": 23
-    },
-    "ronin-ttl.seconds.purge": {
-      "only_first": 25,
-      "only_second": 26
-    },
-    "ronin-ttl.seconds.restart": {
-      "only_first": 28,
+      "only_first": 29,
       "only_second": 24
     },
+    "ronin-ttl.seconds.purge": {
+      "only_first": 19,
+      "only_second": 21
+    },
     "ronin-ttl.seconds.signs": {
-      "only_first": 94,
-      "only_second": 109
+      "only_first": 108,
+      "only_second": 96
     },
     "ronin-ttl.seconds_between_identities_of_the_node": {
       "only_first": [
-        49,
-        43
+        52,
+        42
       ],
       "only_second": [
-        47,
-        47
+        51,
+        43
       ]
     },
     "ronin-ttl.seconds_between_signings_for_the_task": {
       "only_first": [
         30,
-        4
+        18
       ],
       "only_second": [
-        18
+        4
       ]
     },
-    "ronin.calls_per_minute.idle.Node.GetClientAllocs": {
-      "only_first": null,
-      "only_second": 1
-    },
-    "ronin.calls_per_minute.idle.Node.Register": {
-      "only_first": 0.5,
-      "only_second": 1
-    },
-    "ronin.calls_per_minute.idle.Status.Ping": {
-      "only_first": null,
-      "only_second": 0.5
+    "ronin.calls_per_minute.idle.Node.UpdateStatus": {
+      "only_first": 4.4,
+      "only_second": 4.9
     },
     "ronin.calls_per_minute.running.Node.UpdateStatus": {
-      "only_first": 3.7,
+      "only_first": 4.3,
       "only_second": 4
     },
-    "ronin.jobs.first.allocations": {
-      "only_first": [
-        {
-          "node": "client-1",
-          "desired_status": "run",
-          "desired_description": "",
-          "client_status": "complete",
-          "client_description": "All tasks have completed",
-          "healthy": null,
-          "reschedules": 0,
-          "task": {
-            "State": "dead",
-            "Failed": false,
-            "Restarts": 0,
-            "events": [
-              "Received",
-              "Task Setup",
-              "Started",
-              "Terminated"
-            ],
-            "exit_codes": [
-              0
-            ]
-          },
-          "client_said": [
-            "pending",
-            "running",
-            "complete"
-          ]
-        }
-      ],
-      "only_second": [
-        {
-          "node": "client-1",
-          "desired_status": "run",
-          "desired_description": "",
-          "client_status": "complete",
-          "client_description": "All tasks have completed",
-          "healthy": null,
-          "reschedules": 0,
-          "task": {
-            "State": "dead",
-            "Failed": false,
-            "Restarts": 0,
-            "events": [
-              "Received",
-              "Task Setup",
-              "Started",
-              "Terminated"
-            ],
-            "exit_codes": [
-              0
-            ]
-          },
-          "client_said": [
-            "running",
-            "complete"
-          ]
-        }
-      ]
-    },
-    "ronin.jobs.moves.allocations": {
-      "only_first": [
-        {
-          "node": "client-1",
-          "desired_status": "stop",
-          "desired_description": "migrated off a draining node",
-          "client_status": "complete",
-          "client_description": "All tasks have completed",
-          "healthy": true,
-          "reschedules": 0,
-          "task": {
-            "State": "dead",
-            "Failed": false,
-            "Restarts": 0,
-            "events": [
-              "Received",
-              "Task Setup",
-              "Started",
-              "Killing",
-              "Terminated",
-              "Killed"
-            ],
-            "exit_codes": [
-              130
-            ]
-          },
-          "client_said": [
-            "running",
-            "running",
-            "complete"
-          ]
-        }
-      ],
-      "only_second": [
-        {
-          "node": "client-1",
-          "desired_status": "stop",
-          "desired_description": "migrated off a draining node",
-          "client_status": "complete",
-          "client_description": "All tasks have completed",
-          "healthy": true,
-          "reschedules": 0,
-          "task": {
-            "State": "dead",
-            "Failed": false,
-            "Restarts": 0,
-            "events": [
-              "Received",
-              "Task Setup",
-              "Started",
-              "Killing",
-              "Terminated",
-              "Killed"
-            ],
-            "exit_codes": [
-              130
-            ]
-          },
-          "client_said": [
-            "pending",
-            "running",
-            "running",
-            "complete"
-          ]
-        }
-      ]
-    },
-    "ronin.jobs.serves.allocations": {
-      "only_first": [
-        {
-          "node": "client-1",
-          "desired_status": "stop",
-          "desired_description": "replaced by a new job version",
-          "client_status": "complete",
-          "client_description": "All tasks have completed",
-          "healthy": true,
-          "reschedules": 0,
-          "task": {
-            "State": "dead",
-            "Failed": false,
-            "Restarts": 0,
-            "events": [
-              "Received",
-              "Task Setup",
-              "Started",
-              "Killing",
-              "Terminated",
-              "Killed"
-            ],
-            "exit_codes": [
-              130
-            ]
-          },
-          "client_said": [
-            "running",
-            "running",
-            "complete"
-          ]
-        }
-      ],
-      "only_second": [
-        {
-          "node": "client-1",
-          "desired_status": "stop",
-          "desired_description": "replaced by a new job version",
-          "client_status": "complete",
-          "client_description": "All tasks have completed",
-          "healthy": true,
-          "reschedules": 0,
-          "task": {
-            "State": "dead",
-            "Failed": false,
-            "Restarts": 0,
-            "events": [
-              "Received",
-              "Task Setup",
-              "Started",
-              "Killing",
-              "Terminated",
-              "Killed"
-            ],
-            "exit_codes": [
-              130
-            ]
-          },
-          "client_said": [
-            "pending",
-            "running",
-            "running",
-            "complete"
-          ]
-        }
-      ]
-    },
-    "ronin.node_status": {
-      "only_first": [],
-      "only_second": [
-        "initializing eligible"
-      ]
-    },
     "ronin.seconds.again": {
-      "only_first": 25,
-      "only_second": 31
-    },
-    "ronin.seconds.back": {
-      "only_first": 22,
-      "only_second": 21
+      "only_first": 28,
+      "only_second": 33
     },
     "ronin.seconds.down": {
-      "only_first": 21,
-      "only_second": 25
+      "only_first": 25,
+      "only_second": 21
     },
     "ronin.seconds.ends": {
-      "only_first": 1,
-      "only_second": 2
+      "only_first": 2,
+      "only_second": 1
     },
-    "ronin.seconds.fails": {
+    "ronin.seconds.finish": {
+      "only_first": 2,
+      "only_second": 1
+    },
+    "ronin.seconds.serves": {
       "only_first": 6,
       "only_second": 7
     },
-    "ronin.seconds.finish": {
-      "only_first": 1,
-      "only_second": 3
-    },
-    "ronin.seconds.room": {
-      "only_first": 18,
-      "only_second": 17
-    },
-    "ronin.seconds.running": {
-      "only_first": 180,
-      "only_second": 181
-    },
-    "ronin.seconds.serves": {
-      "only_first": 7,
-      "only_second": 6
-    },
     "ronin.seconds.stop": {
-      "only_first": 0,
-      "only_second": 1
+      "only_first": 1,
+      "only_second": 2
     },
     "ronin.seconds.update": {
       "only_first": 7,
       "only_second": 6
     },
+    "ronin.server_cpu_percent.idle": {
+      "only_first": 0.7,
+      "only_second": 0.9
+    },
     "ronin.server_cpu_percent.running": {
-      "only_first": 0.9,
+      "only_first": 0.7,
       "only_second": 1
     }
   }
