@@ -28,6 +28,8 @@ const MAX_TOKEN: usize = 16 << 10;
 
 /// The bytes of a key's modulus: 2048 bits.
 const MODULUS: usize = 256;
+/// The bytes of a signature in a token.
+const SIGNATURE: usize = (MODULUS * 4).div_ceil(3);
 
 const ALGORITHM: &str = "RS256";
 
@@ -150,15 +152,33 @@ impl SigningKey {
             .map_err(|_| Error::Signature)
     }
 
-    /// A token with `claims`, signed with this key.
-    ///
-    /// # Errors
-    /// [`Error::Sign`].
-    pub fn sign(&self, claims: &impl Serialize) -> Result<String> {
+    /// The part of a token with `claims` that is signed.
+    fn unsigned(&self, claims: &impl Serialize) -> Result<String> {
         let header = json!({"alg": ALGORITHM, "kid": self.id, "typ": "JWT"}).to_string();
         let claims = serde_json::to_vec(claims).map_err(|_| Error::Sign)?;
         let header = URL_SAFE_NO_PAD.encode(header);
         let signed = format!("{header}.{}", URL_SAFE_NO_PAD.encode(claims));
+        if signed.len() + 1 + SIGNATURE > MAX_TOKEN {
+            return Err(Error::TooLong);
+        }
+        Ok(signed)
+    }
+
+    /// How long the token with `claims` is, without the work of signing it.
+    ///
+    /// # Errors
+    /// As [`SigningKey::sign`].
+    pub fn token_len(&self, claims: &impl Serialize) -> Result<usize> {
+        Ok(self.unsigned(claims)?.len() + 1 + SIGNATURE)
+    }
+
+    /// A token with `claims`, signed with this key.
+    ///
+    /// # Errors
+    /// [`Error::Sign`], and [`Error::TooLong`] for a token that
+    /// [`SigningKey::verify`] would not take.
+    pub fn sign(&self, claims: &impl Serialize) -> Result<String> {
+        let signed = self.unsigned(claims)?;
         let signature = self.signature(&signed)?;
         Ok(format!("{signed}.{signature}"))
     }
@@ -396,13 +416,21 @@ mod tests {
     #[test]
     fn a_long_token_is_refused() {
         let sized = |len: usize| {
-            let sub = "x".repeat(len);
-            EXAMPLE.sign(&Claims { sub, exp: 1 }).unwrap()
+            let claims = Claims {
+                sub: "x".repeat(len),
+                exp: 1,
+            };
+            let token = EXAMPLE.sign(&claims);
+            let len = token.as_ref().map(String::len).map_err(|e| *e);
+            assert_eq!(EXAMPLE.token_len(&claims), len);
+            token
         };
-        let (fits, long) = (sized(11_800), sized(12_000));
-        assert!(fits.len() <= MAX_TOKEN && long.len() > MAX_TOKEN);
-        assert!(EXAMPLE.verify::<Claims>(&fits).is_ok());
-        assert_eq!(refused(&long), Error::TooLong);
+        let most = (11_800..12_000).rev().find_map(|len| sized(len).ok());
+        let most = most.unwrap();
+        // Base64 has no length between these.
+        assert!((MAX_TOKEN - 1..=MAX_TOKEN).contains(&most.len()));
+        assert!(EXAMPLE.verify::<Claims>(&most).is_ok());
+        assert_eq!(sized(12_000), Err(Error::TooLong));
         assert_eq!(refused(&".".repeat(MAX_TOKEN)), Error::Malformed);
         assert_eq!(refused(&".".repeat(MAX_TOKEN + 1)), Error::TooLong);
     }
