@@ -292,16 +292,19 @@ impl Leader {
 
     /// Starts leading from the committed `state`: enables the broker and
     /// the tracker, and puts every pending and blocked evaluation in them,
-    /// oldest first (`CreateIndex`, then id). A blocked one from before the last
-    /// write to a node or an allocation runs again: only the leader before knew
-    /// whether that made room. Calling it while leading starts over.
+    /// the pending ones first, each oldest first (`CreateIndex`, then id). A
+    /// blocked one from before the last write to a node or an allocation runs
+    /// again: only the leader before knew whether that made room. Calling it while
+    /// leading starts over.
     pub fn establish(&mut self, state: &State) {
         self.revoke();
         self.broker.set_enabled(true);
         self.blocked.set_enabled(true);
         let changed = [Table::Nodes, Table::Allocs].map(|t| state.table_index(t));
-        self.blocked
-            .changed_before(changed.into_iter().max().unwrap_or(0));
+        let changed = changed.into_iter().max().unwrap_or(0);
+        // A save may name a higher index than the state has: what blocks later
+        // would be from before it for ever.
+        self.blocked.changed_before(changed.min(state.index()));
         self.drainer.set_enabled(true);
         self.periodic.set_enabled(true);
         self.gc.set_enabled(true);
@@ -313,7 +316,7 @@ impl Leader {
             .evals()
             .filter(|e| e.status == EVAL_PENDING || e.status == EVAL_BLOCKED)
             .collect();
-        evals.sort_by(|a, b| (a.create_index, &a.id).cmp(&(b.create_index, &b.id)));
+        evals.sort_by_key(|e| (e.status == EVAL_BLOCKED, e.create_index, &e.id));
         for eval in evals {
             self.route(Arc::clone(eval));
         }

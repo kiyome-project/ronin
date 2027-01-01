@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 use kiyome_core::{Clock, Env};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::{BrokerConfig, Leader, LeaderConfig, Outbox};
-use ronin_state::{Snapshot, StateStore};
+use ronin_state::{Snapshot, StateStore, Table};
 use ronin_structs::{Allocation, Evaluation, Node};
 
 const ALL: &[&str] = &["service", "batch"];
@@ -168,6 +168,47 @@ fn establishing_releases_what_missed_a_change() {
             assert_eq!(tracked(&l).as_deref(), Some("b"));
         }
     }
+}
+
+// req: spec 05 §3, SNAP-001 (a save may say of a table that it was written after the
+// state that it makes: no evaluation would be from after that, and each would run
+// again as often as it blocks)
+#[test]
+fn a_table_index_above_the_state_releases_nothing() {
+    for table in [Table::Nodes, Table::Allocs] {
+        let mut store = StateStore::new();
+        let mut txn = store.txn(5).unwrap();
+        txn.upsert_eval(blocked("b", "web", 5, "a"));
+        txn.set_table_index(table, 100);
+        txn.commit();
+        let (mut l, _) = leader();
+        l.establish(&store.snapshot());
+        assert_eq!(tracked(&l).as_deref(), Some("b"));
+        assert_eq!(l.broker().stats().total_ready, 0);
+    }
+}
+
+// req: spec 05 §3 (a new leader has old blocked evaluations to run again: a job
+// registered right before does not wait behind them)
+#[test]
+fn pending_evaluations_run_before_released_ones() {
+    let (mut l, _) = leader();
+    let mut store = StateStore::new();
+    let mut txn = store.txn(10).unwrap();
+    for (id, job, status, create_index) in [
+        ("old", "j1", "blocked", 2),
+        ("older", "j2", "blocked", 1),
+        ("new", "j3", "pending", 9),
+        ("newer", "j4", "pending", 10),
+    ] {
+        txn.upsert_eval(Evaluation {
+            create_index,
+            ..eval(id, job, status)
+        });
+    }
+    txn.upsert_node(node("a", "ready", "eligible"));
+    l.establish(&txn.commit());
+    assert_eq!(drain(&mut l), ["new", "newer", "older", "old"]);
 }
 
 // req: spec 03 §3 (leadership-scoped subsystems: revoke)
