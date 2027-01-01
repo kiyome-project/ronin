@@ -596,6 +596,7 @@ fn a_raft_snapshot_has_what_a_save_lacks() {
     let mut txn = store.txn(5).unwrap();
     txn.upsert_variable(variable("a", "p"));
     txn.upsert_variable(variable("b", "p"));
+    txn.set_missing_signing_key(b"the key".to_vec().into());
     txn.upsert_variable(Variable {
         items: std::collections::BTreeMap::new(),
         ..variable("b", "q")
@@ -610,8 +611,10 @@ fn a_raft_snapshot_has_what_a_save_lacks() {
     assert!(!StateStore::decode_snapshot(&save).unwrap().is_whole());
     let decoded = StateStore::decode_snapshot(&raft).unwrap();
     assert!(decoded.is_whole());
+    assert!(!save.windows(7).any(|w| w == b"the key"));
 
     let r = StateStore::new().install(9, decoded).unwrap();
+    assert_eq!(r.signing_key().unwrap().as_bytes(), b"the key");
     assert_eq!(r.autopilot_config(), s.autopilot_config());
     assert!(r.variables(None, "").eq(s.variables(None, "")));
     assert_eq!(r.variables(None, "").count(), 3);
@@ -649,6 +652,7 @@ fn a_damaged_raft_record_is_refused() {
     let mut later = config.clone();
     later["Later"] = json!(1);
     let lock = json!({"ID": "l", "TTL": "10s", "LockDelay": "0s"});
+    // One from before the signing key has no field for it.
     let good = json!({"autopilot_config": config, "variables": [{"Path": "p", "Lock": lock}]});
     assert!(matches!(decode(&[(255, good.clone())]), (Ok(true), _)));
 
@@ -658,6 +662,7 @@ fn a_damaged_raft_record_is_refused() {
         json!("text"),
         json!({"variables": 1}),
         json!({"later": 1}),
+        json!({"signing_key": 1}),
         json!({"autopilot_config": later}),
         json!({"variables": [{"Path": "p", "Later": 1}]}),
         json!({"variables": [{"Path": "p", "Lock": later_lock}]}),

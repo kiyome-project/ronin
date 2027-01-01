@@ -2291,6 +2291,7 @@ dependencies = [
  "ronin-fsm",
  "ronin-gossip",
  "ronin-http",
+ "ronin-identity",
  "ronin-rpc",
  "ronin-server",
  "ronin-state",
@@ -2438,6 +2439,14 @@ dependencies = [
 [[package]]
 name = "ronin-identity"
 version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
 
 [[package]]
 name = "ronin-jobspec"
@@ -2498,6 +2507,7 @@ dependencies = [
  "postcard",
  "proptest",
  "ronin-fsm",
+ "ronin-identity",
  "ronin-jobspec",
  "ronin-rpc",
  "ronin-scheduler",

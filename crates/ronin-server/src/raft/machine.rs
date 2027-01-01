@@ -57,7 +57,7 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fmt::Display;
+use std::fmt::{self, Display};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Cursor, Write as _};
@@ -105,8 +105,15 @@ pub(super) const UNLIMITED: Limits = Limits {
 
 /// A snapshot archive in memory, as openraft reads and writes it. A write
 /// behind its end fails, so it takes no more memory than was sent.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct ArchiveBuf(Cursor<Vec<u8>>);
+
+impl fmt::Debug for ArchiveBuf {
+    /// Only its length: it holds secrets.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ArchiveBuf({} bytes)", self.get_ref().len())
+    }
+}
 
 impl From<Vec<u8>> for ArchiveBuf {
     fn from(bytes: Vec<u8>) -> Self {

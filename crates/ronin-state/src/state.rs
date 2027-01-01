@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use imbl::{OrdMap, OrdSet};
 use ronin_structs::autopilot::AutopilotConfig;
-use ronin_structs::secret::Secret;
+use ronin_structs::secret::{Secret, SecretBytes};
 use ronin_structs::variable::Variable;
 use ronin_structs::{
     Allocation, Deployment, Evaluation, Job, JobSubmission, JobSummary, Namespace, Node, NodePool,
@@ -89,6 +89,10 @@ pub struct Data {
     /// The autopilot configuration, once written: no table index, only in
     /// Raft snapshots (plan Q104).
     pub(crate) autopilot_config: Option<Arc<AutopilotConfig>>,
+
+    /// The private key that signs the group's identities (PKCS#8): no table
+    /// index, only in Raft snapshots (ADR-0018).
+    pub(crate) signing_key: Option<SecretBytes>,
 }
 
 /// Values of `map` whose key starts with `prefix`, in key order.
@@ -190,6 +194,13 @@ impl Data {
     /// Nodes with this secret, by id: one, unless clients share it.
     pub fn nodes_by_secret(&self, secret: &Secret) -> impl Iterator<Item = &Arc<Node>> {
         lookup(&self.nodes_by_secret, digest(secret), &self.nodes)
+    }
+
+    /// The private key that signs the group's identities, as PKCS#8, once the
+    /// group has one (ADR-0018).
+    #[must_use]
+    pub fn signing_key(&self) -> Option<&SecretBytes> {
+        self.signing_key.as_ref()
     }
 
     // --- jobs ---

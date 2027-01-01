@@ -389,7 +389,7 @@ async fn a_snapshot_without_its_log_is_refused() {
     let new = single(fresh.path()).await;
     new.log.restore(Box::new(copy)).await.unwrap();
     // All of it but its index, which is the restore's.
-    let back = (state.0 + 1, state.1, state.2, state.3);
+    let back = (state.0 + 1, state.1, state.2, state.3, state.4);
     assert_eq!(new.state(), back);
 
     let mut store = RedbLogStore::<TypeConfig>::open(&db).unwrap();

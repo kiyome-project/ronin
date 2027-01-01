@@ -121,6 +121,7 @@ use kiyome_raft::openraft::{
 };
 use kiyome_rpc::{CallError, Pool, TokioNet};
 use ronin_fsm::Limits;
+use ronin_identity::SigningKey;
 use ronin_rpc::{
     ArchiveRequest, BootstrapRequest, Contacts, GROUP_LEN, Group, METHOD_BOOTSTRAP, METHOD_STAGE,
     RpcConnector, StageRequest, group_hex, group_id, pool_config, unknown_method,
@@ -214,6 +215,10 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Why a server agrees to no bootstrap for good.
 const IN_A_GROUP: &str = "it is in a Raft group already";
+
+/// How long after a failure a leader tries again to give its group a signing
+/// key (provisional).
+const KEY_PAUSE: Duration = Duration::from_secs(1);
 
 /// How often [`RaftLog::majority_lost`] looks, and a restore at the members.
 const LOST_POLL: Duration = Duration::from_millis(50);
@@ -1206,6 +1211,35 @@ impl RaftLog {
                 .map(drop)
                 .map_err(|e| unwritten(&e))
         })
+    }
+
+    /// Makes the group's signing key, if its state has none, and writes it
+    /// through the log (ADR-0018). Whether the state has one now: a server that
+    /// does not lead cannot write it.
+    pub async fn make_signing_key(&self) -> bool {
+        if self.reader().snapshot().signing_key().is_some() {
+            return true;
+        }
+        // It takes from 30 to over 100 ms.
+        let made = task::spawn_blocking(|| SigningKey::generate()?.pkcs8()).await;
+        let Ok(Ok(key)) = made else { return false };
+        self.write(Write::SigningKey(key.into())).await.is_ok()
+    }
+
+    /// Gives the group its signing key whenever this server leads by
+    /// `leadership` and finds none; a failure is tried again after
+    /// [`KEY_PAUSE`]. Two leaders after each other may both write one: the
+    /// first entry counts. A state that has a key keeps one through every
+    /// restore (`install_restored`), so a leader looks once in its term. Ends
+    /// with the log.
+    pub async fn keep_signing_key(&self, mut leadership: watch::Receiver<Leadership>) {
+        while leadership.wait_for(Option::is_some).await.is_ok() {
+            if !self.make_signing_key().await {
+                tokio::time::sleep(KEY_PAUSE).await;
+            } else if leadership.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     /// The Raft group's handle, for membership and metrics.

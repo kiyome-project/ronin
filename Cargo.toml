@@ -40,9 +40,11 @@ ronin-jobspec = { path = "crates/ronin-jobspec" }
 ronin-http = { path = "crates/ronin-http" }
 ronin-gossip = { path = "crates/ronin-gossip" }
 ronin-rpc = { path = "crates/ronin-rpc" }
+ronin-identity = { path = "crates/ronin-identity" }
 
 # runtime
 anyhow = "1.0.104"
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.22.1"
 croner = { version = "4.0.1", default-features = false, features = ["jiff"] }
 clap = { version = "4.6.7", features = ["derive"] }

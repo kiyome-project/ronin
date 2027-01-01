@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use kiyome_codec::{Budget, Options, Value};
 use ronin_structs::autopilot::AutopilotConfig;
+use ronin_structs::secret::SecretBytes;
 use ronin_structs::variable::Variable;
 use ronin_structs::{
     Allocation, Deployment, Evaluation, Job, JobSubmission, JobSummary, Namespace, Node, NodePool,
@@ -172,6 +173,7 @@ pub(crate) struct RaftPart {
     pub(crate) variables: Vec<Arc<Variable>>,
     /// Of the tables in [`Table::UNSAVED`].
     pub(crate) table_index: Vec<SnapshotIndexEntry>,
+    pub(crate) signing_key: Option<SecretBytes>,
 }
 
 /// One decoded record.
@@ -370,6 +372,7 @@ pub(crate) fn write_raft<W: Write>(state: &State, out: &mut W) -> Result<(), Sna
         autopilot_config: state.autopilot_config.clone(),
         variables: state.variables.values().cloned().collect(),
         table_index: table_index(state, &Table::UNSAVED),
+        signing_key: state.signing_key.clone(),
     };
     record(out, kind::RAFT_PART, &part)
 }
@@ -396,6 +399,7 @@ pub(crate) fn write<W: Write>(state: &State, out: &mut W) -> Result<(), Snapshot
         // Only a Raft snapshot has them (`write_raft`).
         variables: _,
         autopilot_config: _,
+        signing_key: _,
         // Built from the objects by a restore.
         nodes_by_pool: _,
         nodes_by_secret: _,

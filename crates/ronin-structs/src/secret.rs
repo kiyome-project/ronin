@@ -1,12 +1,12 @@
 //! A secret string of the protocol, such as a node's `SecretID`. It travels
 //! as any other string; `cargo xtask structs-gen` puts this type in the place
-//! of the `String` that the schema names.
+//! of the `String` that the schema names. [`SecretBytes`] is ronin's own.
 
 use std::fmt;
 use std::sync::Arc;
 
 use kiyome_gotypes::GoZero;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::Node;
 
@@ -59,6 +59,53 @@ impl GoZero for Secret {
     }
 }
 
+/// Secret bytes, such as a private key. As with [`Secret`], no `Debug` text
+/// shows them, they serialize in clear, and clones share them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretBytes(Arc<[u8]>);
+
+impl SecretBytes {
+    /// The bytes in clear.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl From<Vec<u8>> for SecretBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes.into())
+    }
+}
+
+impl fmt::Debug for SecretBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<secret>")
+    }
+}
+
+impl Serialize for SecretBytes {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for SecretBytes {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Bytes;
+        impl serde::de::Visitor<'_> for Bytes {
+            type Value = SecretBytes;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("bytes")
+            }
+            fn visit_bytes<E>(self, v: &[u8]) -> Result<SecretBytes, E> {
+                Ok(SecretBytes(v.into()))
+            }
+        }
+        d.deserialize_bytes(Bytes)
+    }
+}
+
 impl Node {
     /// The node without its secret, as answers and events show it.
     #[must_use]
@@ -87,5 +134,21 @@ mod tests {
         assert_eq!((secret.is_empty(), secret.is_go_zero()), (false, false));
         let none = Secret::default();
         assert_eq!((none.is_empty(), none.is_go_zero()), (true, true));
+    }
+
+    // req: SEC-004
+    #[test]
+    fn secret_bytes_travel_as_bytes_and_print_nothing() {
+        let secret = SecretBytes::from(vec![0xc0, 0, 1]);
+        assert_eq!(secret.as_bytes(), [0xc0, 0, 1]);
+        assert_eq!(format!("{secret:?}"), "<secret>");
+        let sent = kiyome_codec::to_vec(&secret).unwrap();
+        assert_eq!(sent, [0xa3, 0xc0, 0, 1]);
+        assert_eq!(
+            kiyome_codec::from_slice::<SecretBytes>(&sent).unwrap(),
+            secret
+        );
+        let err = kiyome_codec::from_slice::<SecretBytes>(&[0x07]).unwrap_err();
+        assert!(err.to_string().ends_with("expected bytes"), "{err}");
     }
 }

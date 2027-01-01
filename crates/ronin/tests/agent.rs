@@ -1315,6 +1315,8 @@ async fn the_dev_agent_is_its_one_raft_server() {
     assert_eq!(server["Address"], agent.rpc_addr().to_string());
     assert_eq!(server["Node"], members["Members"][0]["Name"]);
     assert_eq!(server["Leader"], true);
+    // Its group has a signing key from the start (ADR-0018).
+    signing_key(&agent);
     let r = request(agent.http_addr, "GET", "/v1/operator/autopilot/health", "").await;
     let health: serde_json::Value = serde_json::from_str(body(&r)).unwrap();
     assert_eq!(health["Leader"], server["ID"]);
@@ -2451,6 +2453,8 @@ async fn a_single_server_keeps_its_state_across_a_restart() {
         json_at(&agent, "/v1/agent/self").await["config"]["DevMode"],
         false
     );
+    // It made the signing key before it served (ADR-0018).
+    let key = signing_key(&agent);
     call(agent.http_addr, "PUT", "/v1/jobs", &register_body()).await;
     // The Raft membership keeps the address, so the restart keeps the port.
     let rpc = agent.rpc_addr().port();
@@ -2471,7 +2475,16 @@ async fn a_single_server_keeps_its_state_across_a_restart() {
     );
     let leader = request(again.http_addr, "GET", "/v1/status/leader", "").await;
     assert_eq!(body(&leader), format!("\"{}\"", again.rpc_addr()));
+    assert_eq!(signing_key(&again), key);
     again.stop().await.unwrap();
+}
+
+/// The signing key of `agent`'s group, which reads as one.
+fn signing_key(agent: &Agent) -> Vec<u8> {
+    let state = agent.log().reader().snapshot();
+    let key = state.signing_key().expect("a key").as_bytes().to_vec();
+    ronin_identity::SigningKey::from_pkcs8(&key).unwrap();
+    key
 }
 
 /// The register request of job `id` whose task's `Config` holds `lists` lists

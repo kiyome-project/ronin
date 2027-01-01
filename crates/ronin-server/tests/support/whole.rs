@@ -6,11 +6,18 @@ use std::time::Duration;
 use ronin_server::commit::{VarOp, Write};
 use ronin_state::{Snapshot, Table};
 use ronin_structs::autopilot::AutopilotConfig;
+use ronin_structs::secret::SecretBytes;
 use ronin_structs::variable::{Items, Variable, VariableLock};
 
 /// All of a state: its index, its tables' indexes, its data, and the
-/// variables again, as `Debug` hides what their items hold.
-pub type Whole = (u64, Vec<(Table, u64)>, String, Vec<Arc<Variable>>);
+/// variables and the signing key again, as `Debug` hides what they hold.
+pub type Whole = (
+    u64,
+    Vec<(Table, u64)>,
+    String,
+    Vec<Arc<Variable>>,
+    Option<SecretBytes>,
+);
 
 pub fn whole(state: &Snapshot) -> Whole {
     (
@@ -18,6 +25,7 @@ pub fn whole(state: &Snapshot) -> Whole {
         state.table_indexes().collect(),
         format!("{:?}", ***state),
         state.variables(None, "").cloned().collect(),
+        state.signing_key().cloned(),
     )
 }
 

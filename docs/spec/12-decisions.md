@@ -23,6 +23,7 @@ ADRs live in `docs/adr/NNNN-title.md` (MADR format).
 | 015 | Project and binary renamed from `rsmad` to `ronin` (D-07) | Accepted |
 | 016 | Protocol-neutral crates, `xtask`, dev image and `./dev` shared with unsu in kiyome-crates (adopts unsu ADR-0006) | Accepted |
 | 017 | The Raft log layout and FSM message type IDs are ronin-internal; only snapshot records match Nomad (D-03) | Accepted |
+| 018 | One RSA key for the group signs identities; it travels in the Raft log, in clear until the keyring of Phase 3 | Accepted |
 
 ## Open questions
 

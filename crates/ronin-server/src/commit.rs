@@ -29,7 +29,7 @@ use ronin_scheduler::diff::same_job;
 use ronin_scheduler::reschedule::{Policy, Reschedule, decide};
 use ronin_state::{State, Table, Txn};
 use ronin_structs::go::{Bytes, GoTime};
-use ronin_structs::secret::Secret;
+use ronin_structs::secret::{Secret, SecretBytes};
 use ronin_structs::{
     AllocDeploymentStatus, AllocNetworkStatus, Allocation, Deployment, DrainMetadata, DrainSpec,
     DrainStrategy, Evaluation, Job, JobSubmission, Namespace, Node, NodeEvent, NodePool,
@@ -402,6 +402,9 @@ pub enum Write {
         /// For the IDs of the evaluations.
         seed: String,
     },
+    /// The private key that signs the group's identities, as PKCS#8. The first
+    /// one applied counts; a later one changes nothing (ADR-0018).
+    SigningKey(SecretBytes),
 }
 
 /// What a client says of one allocation: all that a report changes of it.
@@ -629,6 +632,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             &mut applied,
             &mut allocs_written,
         )?,
+        Write::SigningKey(key) => txn.set_missing_signing_key(key),
         Write::Drain(drain) => drains(txn, drain, now, &mut applied, &mut allocs_written),
         Write::Launches(launches) => {
             for (launch, eval_id) in launches {

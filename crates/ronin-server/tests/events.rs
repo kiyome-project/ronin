@@ -598,7 +598,8 @@ fn expected(write: &Write) -> (Option<&'static str>, Option<&'static str>, bool)
         | Write::Stability { .. }
         | Write::ReconcileSummaries
         | Write::ScalingEvent { .. }
-        | Write::DeleteEvals { .. } => (None, None, false),
+        | Write::DeleteEvals { .. }
+        | Write::SigningKey(_) => (None, None, false),
         Write::ClientUpdates { .. } => (Some("AllocationUpdated"), None, false),
         Write::Deployments(_) => (Some("DeploymentStatusUpdate"), None, false),
         Write::SetVariable { .. } | Write::DeleteVariable { .. } | Write::LapseLocks(_) => {
@@ -767,6 +768,7 @@ fn every_write() -> Vec<Write> {
             updates: vec![],
             seed: s(),
         },
+        Write::SigningKey(vec![].into()),
     ]
 }
 
@@ -776,7 +778,7 @@ fn every_write() -> Vec<Write> {
 fn every_write_has_a_tag() {
     let writes = every_write();
     let variants: HashSet<_> = writes.iter().map(std::mem::discriminant).collect();
-    assert_eq!(variants.len(), 41, "one write per variant");
+    assert_eq!(variants.len(), 42, "one write per variant");
     for write in &writes {
         let (kind, node, split) = expected(write);
         let jobs_only = matches!(write, Write::Gc(_));

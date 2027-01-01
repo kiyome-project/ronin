@@ -1,6 +1,10 @@
 [files]
 extend-exclude = ["devenv/image.lock", "*.lock", "fixtures/**", "ui/vendor/**", "ui/package-lock.json"]
 
+[default]
+# Encoded bytes in a source file.
+extend-ignore-re = ["(?s)// typos:off.*?// typos:on"]
+
 [default.extend-words]
 # "ronin" and Nomad domain terms
 alloc = "alloc"

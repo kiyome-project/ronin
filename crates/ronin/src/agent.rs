@@ -211,20 +211,21 @@ async fn open_log(
 
 /// With `bootstrap`, waits until a log that is its group's only voter
 /// leads, so the first request finds a leader; one voter of several only
-/// serves its peers.
+/// serves its peers. Whether it leads alone.
 async fn lead_alone(
     log: &RaftLog,
     leadership: &watch::Receiver<Leadership>,
     bootstrap: bool,
-) -> anyhow::Result<()> {
-    if bootstrap && log.sole_voter().await {
+) -> anyhow::Result<bool> {
+    let alone = bootstrap && log.sole_voter().await;
+    if alone {
         leadership
             .clone()
             .wait_for(Option::is_some)
             .await
             .context("the Raft log stopped before it led")?;
     }
-    Ok(())
+    Ok(alone)
 }
 
 /// A dev agent's log in `dir`, leading alone.
@@ -496,8 +497,19 @@ impl Agent {
         let serve_on = if server { serve_rpc } else { serve_sessions };
         let listening = serve_on(rpc_listener, &log, methods.clone(), stop_rpc.clone());
         let rpc = (stop_rpc.drop_guard(), listening);
-        lead_alone(&log, &leadership, expect == 1).await?;
+        if lead_alone(&log, &leadership, expect == 1).await? {
+            // Before anyone can write, so that the first request finds the
+            // index after it. If it fails, the task below tries again.
+            log.make_signing_key().await;
+        }
         let supervisor = Supervisor::new("agent");
+        drop(supervisor.spawn({
+            let (log, leadership) = (Arc::clone(&log), leadership.clone());
+            move |stop| async move {
+                let kept = log.keep_signing_key(leadership);
+                stop.run_until_cancelled(kept).await
+            }
+        }));
         let following = leadership.clone();
         let membership: Arc<dyn Membership> = Arc::new(PoolMembership(Arc::downgrade(&pool)));
         let cluster = Arc::new(RaftCluster::new(

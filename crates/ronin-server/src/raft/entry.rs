@@ -35,7 +35,7 @@
 //! | 18 | `LapseLocks` | 36 | `Stability` |
 //! | 38 | `PlanJobOnce` | 40 | `RegisterNode` |
 //! | 41 | `NodesExpired` | 42 | `NodeStatus` |
-//! | 43 | `ClientUpdates` | | |
+//! | 43 | `ClientUpdates` | 44 | `SigningKey` |
 //!
 //! Kind 38 is the `Plan` that leaders write now, with its job once (raft
 //! liveness plan Q5). A server that does not know it halts. Kind 1 has every
@@ -61,6 +61,11 @@
 //!
 //! Kind 43 is what a client reports of its allocations. A server that does not
 //! know it halts.
+//!
+//! Kind 44 is the group's signing key, in clear as variables are (ADR-0018). A
+//! server that does not know it halts.
+
+use std::fmt;
 
 use kiyome_raft::openraft::{Entry as RaftEntry, EntryPayload};
 pub use ronin_rpc::ArchiveId;
@@ -87,7 +92,7 @@ pub(crate) fn named(entry: &RaftEntry<TypeConfig>) -> Option<ArchiveId> {
 }
 
 /// One Raft log entry: a write, with what every server applies it with.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     /// The write's kind (module docs).
     pub kind: u8,
@@ -103,6 +108,19 @@ pub struct Entry {
     /// docs.
     #[serde(with = "ronin_rpc::raw")]
     pub payload: Vec<u8>,
+}
+
+impl fmt::Debug for Entry {
+    /// Without the payload, which may hold a secret: only its length.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Entry")
+            .field("kind", &self.kind)
+            .field("ignore_unknown", &self.ignore_unknown)
+            .field("now", &self.now)
+            .field("proposer", &self.proposer)
+            .field("payload_len", &self.payload.len())
+            .finish()
+    }
 }
 
 /// A proposing server and its writer's number.
@@ -205,6 +223,7 @@ kinds! {
     NodesExpired = 41,
     NodeStatus = 42,
     ClientUpdates = 43,
+    SigningKey = 44,
 }
 
 /// `write` as an entry the leader proposes at `now`.

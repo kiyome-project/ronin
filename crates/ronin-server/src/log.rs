@@ -308,6 +308,14 @@ pub(crate) fn set_defaults(decoded: &mut Decoded, index: u64) {
 /// snapshot lacks at the same index ([`set_defaults`]): the autopilot
 /// configuration unless it is a Raft snapshot's file.
 ///
+/// The signing key is the one of the file, which only a Raft snapshot's has:
+/// its nodes come with it, and their clients hold identities signed with it.
+/// Without one in the file the store keeps its own (ADR-0018). So a log from
+/// before the key, which has none, gives the same state as it always did.
+///
+/// This is for restores alone: a snapshot that a server loads at its start, or
+/// gets from its leader, is installed as it is.
+///
 /// These defaults are part of what a restore's Raft entry means: a build that
 /// changes them applies the same entry to another state than the servers
 /// before it. That needs a new entry kind.
@@ -317,6 +325,7 @@ pub(crate) fn install_restored(
     mut decoded: Decoded,
 ) -> Result<Snapshot, SnapshotError> {
     set_defaults(&mut decoded, index);
+    decoded.set_missing_signing_key(store.snapshot().signing_key());
     store.install(index, decoded)
 }
 

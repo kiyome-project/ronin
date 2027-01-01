@@ -21,3 +21,4 @@ MADR format. Index and status: [spec 12](../spec/12-decisions.md).
 | [0015](0015-project-name-ronin.md) | Project and binary name ronin | Accepted |
 | [0016](0016-shared-crates.md) | Shared crates in kiyome-crates | Accepted |
 | [0017](0017-internal-raft-log.md) | Raft log and FSM message type IDs are ronin-internal | Accepted |
+| [0018](0018-signing-key.md) | One signing key for the group, in the Raft log | Accepted |

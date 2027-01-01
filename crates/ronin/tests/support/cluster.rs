@@ -130,7 +130,9 @@ pub async fn view(agent: &Agent) -> (String, Vec<String>) {
 }
 
 /// Waits up to `secs` until every one of `agents` names one leader among
-/// them and lists exactly their RPC addresses as peers; the leader's index.
+/// them, lists exactly their RPC addresses as peers, and has the group's signing
+/// key, whose entry would else come between two indexes of a test; the leader's
+/// index.
 pub async fn formed(agents: &[&Agent], secs: u64) -> usize {
     let mut want: Vec<String> = agents.iter().map(|a| a.rpc_addr().to_string()).collect();
     want.sort();
@@ -141,7 +143,9 @@ pub async fn formed(agents: &[&Agent], secs: u64) -> usize {
                 views.push(view(agent).await);
             }
             let leader = &views[0].0;
-            let same = views.iter().all(|(l, p)| l == leader && *p == want);
+            let keyed = |a: &&Agent| a.log().reader().snapshot().signing_key().is_some();
+            let same =
+                views.iter().all(|(l, p)| l == leader && *p == want) && agents.iter().all(keyed);
             if let Some(i) = agents
                 .iter()
                 .position(|a| a.rpc_addr().to_string() == *leader)

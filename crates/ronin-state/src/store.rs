@@ -11,6 +11,7 @@ use ronin_structs::{
 };
 
 use ronin_structs::autopilot::AutopilotConfig;
+use ronin_structs::secret::SecretBytes;
 use ronin_structs::variable::Variable;
 
 use crate::snapshot::{MIN_RECORD_BYTES, RaftPart, Record, Records, SnapshotError, restore_budget};
@@ -134,6 +135,15 @@ impl Decoded {
                 modify_index: index,
                 ..autopilot
             }));
+        }
+    }
+
+    /// Gives the state the signing key `running` of the group it replaces the
+    /// state of, if it has none itself: an operator's save never does
+    /// (ADR-0018).
+    pub fn set_missing_signing_key(&mut self, running: Option<&SecretBytes>) {
+        if self.data.signing_key.is_none() {
+            self.data.signing_key = running.cloned();
         }
     }
 }
@@ -437,6 +447,7 @@ impl Txn<'_> {
     fn apply_raft_part(&mut self, part: RaftPart) {
         let data = self.data();
         data.autopilot_config = part.autopilot_config;
+        data.signing_key = part.signing_key;
         let variables = part.variables.into_iter();
         data.variables = variables
             .map(|v| (ns_key(&v.namespace, &v.path), v))
@@ -889,6 +900,15 @@ impl Txn<'_> {
         self.journal
             .record(Object::NodePool(Arc::clone(&old)), true);
         Some(old)
+    }
+
+    // --- the signing key ---
+
+    /// Gives the group its signing key (PKCS#8), if it has none. No table
+    /// index moves and no change is journaled: nothing that an answer or an
+    /// event shows has changed.
+    pub fn set_missing_signing_key(&mut self, key: SecretBytes) {
+        self.data().signing_key.get_or_insert(key);
     }
 
     // --- the scheduler configuration ---

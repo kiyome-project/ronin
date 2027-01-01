@@ -502,6 +502,7 @@ fn writes_of_keeps_the_outbox_order() {
             Write::Deployments(_) => "deployments",
             Write::UpsertNode(_)
             | Write::RegisterNode { .. }
+            | Write::SigningKey(_)
             | Write::ClientUpdates { .. }
             | Write::NodeStatus { .. } => "node",
             Write::Register { .. }

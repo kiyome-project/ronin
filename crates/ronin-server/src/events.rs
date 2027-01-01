@@ -185,7 +185,8 @@ pub fn tag(write: &Write) -> Tag {
         | Write::Stability { .. }
         | Write::ReconcileSummaries
         | Write::ScalingEvent { .. }
-        | Write::DeleteEvals { .. } => Tag::NONE,
+        | Write::DeleteEvals { .. }
+        | Write::SigningKey(_) => Tag::NONE,
     }
 }
 

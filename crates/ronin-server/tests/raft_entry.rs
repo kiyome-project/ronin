@@ -16,7 +16,9 @@ use ronin_server::commit::{
 use ronin_server::dispatch::DispatchRequest;
 use ronin_server::eval_writes::EvalWrites;
 use ronin_server::plan_request::PlanRequest;
-use ronin_server::raft::{ArchiveId, Entry, GROUP_KIND, Proposal, RESTORE_KIND, decode, encode};
+use ronin_server::raft::{
+    ArchiveBuf, ArchiveId, Entry, GROUP_KIND, Proposal, RESTORE_KIND, decode, encode,
+};
 use ronin_server::variables::LockLapse;
 use ronin_server::{
     AllocHealth, DeploymentUpdate, DeploymentWrites, DrainCompletion, DrainWrites, Expired, GcPlan,
@@ -400,7 +402,67 @@ fn every_write() -> Vec<Write> {
             }],
             seed: s("seed"),
         },
+        Write::SigningKey(KEY.to_vec().into()),
     ]
+}
+
+/// What stands for a private key.
+const KEY: &[u8] = b"a private key";
+
+/// Asserts that `text` has [`KEY`] in no form: not as it is, nor as numbers, in
+/// hex or in base64.
+fn assert_hidden(text: &str) {
+    for form in [
+        "private",
+        "97, 32, 112",
+        "61, 20, 70",
+        "0x61",
+        "612070",
+        "YSBwcml2",
+    ] {
+        assert!(!text.contains(form), "{form} in {text}");
+    }
+}
+
+// req: SEC-004, FSM-2 (ADR-0018: what prints a write, an entry, a state or why
+// an entry is refused does not show the signing key)
+#[test]
+fn a_signing_key_is_printed_nowhere() {
+    let write = Write::SigningKey(KEY.to_vec().into());
+    assert_hidden(&format!("{write:?} {write:#?}"));
+    let entry = encode(&write, 7, None).unwrap();
+    assert!(entry.payload.windows(KEY.len()).any(|w| w == KEY));
+    assert_hidden(&format!("{entry:?} {entry:#?}"));
+    let mut store = StateStore::new();
+    let mut txn = store.next_txn();
+    apply(&mut txn, write, 7).unwrap();
+    let state = txn.commit();
+    assert_eq!(state.signing_key().unwrap().as_bytes(), KEY);
+    assert_hidden(&format!("{state:?} {state:#?}"));
+    let mut saved = Vec::new();
+    state.write_raft_snapshot(&mut saved).unwrap();
+    let decoded = StateStore::decode_snapshot(&saved).unwrap();
+    assert_hidden(&format!("{decoded:?}"));
+    assert_hidden(&format!("{:?}", ArchiveBuf::from(saved)));
+
+    let damaged = |payload: Vec<u8>| {
+        let err = decode(&Entry {
+            payload,
+            ..entry.clone()
+        });
+        let err = err.unwrap_err();
+        assert_hidden(&format!("{err} {err:?}"));
+    };
+    let text = String::from_utf8(KEY.to_vec()).unwrap();
+    for other in ["Cancel", &text] {
+        damaged(kiyome_codec::to_vec(&IndexMap::from([(other, &text)])).unwrap());
+    }
+    damaged(kiyome_codec::to_vec(&IndexMap::from([("SigningKey", [&text])])).unwrap());
+    damaged(kiyome_codec::to_vec(&text).unwrap());
+    damaged([entry.payload.as_slice(), KEY].concat());
+    for len in 0..entry.payload.len() {
+        damaged(entry.payload[..len].to_vec());
+    }
 }
 
 // req: FSM-1 (an entry of kind 40 from before its seed is still read, and has
@@ -546,7 +608,9 @@ fn kind_table_is_pinned() {
     let kinds: Vec<u8> = every_write().iter().map(Write::kind).collect();
     assert_eq!(
         kinds,
-        (1..=36).chain([38, 40, 41, 42, 43]).collect::<Vec<u8>>()
+        (1..=36)
+            .chain([38, 40, 41, 42, 43, 44])
+            .collect::<Vec<u8>>()
     );
     // req: RFT-002 (the group entry's kind is no write's)
     assert!(!kinds.contains(&GROUP_KIND));

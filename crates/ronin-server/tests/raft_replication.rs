@@ -8,6 +8,7 @@
     clippy::indexing_slicing
 )] // test-only
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -496,6 +497,100 @@ async fn a_restore_that_cannot_be_kept_fails() {
         "{failed:?}"
     );
     assert_eq!(s.index(), index);
+}
+
+// --- The signing key (ADR-0018) ---
+
+/// The bytes of the signing key that `s` has.
+fn key_of(s: &Server) -> Option<Vec<u8>> {
+    let state = s.log.reader().snapshot();
+    state.signing_key().map(|key| key.as_bytes().to_vec())
+}
+
+// req: ACL-004, RFT-003 (every server has the one key that the leader made,
+// also after a change of leader, a restart, and at one that gets a snapshot)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_has_one_signing_key() {
+    let dirs = dirs();
+    let mut servers = group(&dirs, (1000, 0)).await;
+    // As in the agent: each looks whether it leads.
+    let keep = |s: &Server| {
+        let (log, leadership) = (Arc::clone(&s.log), s.leadership.clone());
+        tokio::spawn(async move { log.keep_signing_key(leadership).await })
+    };
+    let keeping: Vec<_> = servers.iter().map(keep).collect();
+    let all = async {
+        while servers.iter().any(|s| key_of(s).is_none()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, all).await.unwrap();
+    let key = key_of(&servers[0]);
+    settle(&servers, &[0, 1, 2]).await;
+    assert_identical(&servers, &[0, 1, 2]);
+    let l = leader(&servers, &[0, 1, 2]).await;
+    let index = servers[l].index();
+
+    // The next leader finds it, and writes none.
+    servers[l].stop().await;
+    let rest = [(l + 1) % 3, (l + 2) % 3];
+    let next = leader(&servers, &rest).await;
+    let mut leads = servers[next].leadership.clone();
+    leads.wait_for(Option::is_some).await.unwrap();
+    assert!(servers[next].log.make_signing_key().await);
+    assert_eq!(servers[next].index(), index);
+    servers[next].log.write(eval_write("e")).await.unwrap();
+
+    // One whose log is purged beyond what this server has.
+    let raft = servers[next].raft();
+    raft.trigger().snapshot().await.unwrap();
+    raft.wait(Some(WAIT))
+        .metrics(|m| m.purged == m.last_applied, "purged")
+        .await
+        .unwrap();
+    servers[l].reopen().await;
+    servers[next].log.write(eval_write("last")).await.unwrap();
+    // The others first: this one led when it stopped.
+    let all = [rest[0], rest[1], l];
+    settle(&servers, &all).await;
+    assert_identical(&servers, &all);
+    assert_eq!(key_of(&servers[l]), key);
+    for s in &servers {
+        s.stop().await;
+    }
+    // Each ends with its log.
+    for kept in keeping {
+        tokio::time::timeout(WAIT, kept).await.unwrap().unwrap();
+    }
+}
+
+// req: ACL-004, RFT-003 (a server that cannot write the key yet is no worse for
+// it, and tries again; after a restart it is read from the log)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leader_tries_again_to_write_the_signing_key() {
+    let dir = tempfile::tempdir().unwrap();
+    // Node 2 starts no group by itself.
+    let mut s = Server::start(2, dir.path(), default_policy()).await;
+    assert!(!s.log.make_signing_key().await);
+    let (lead, leadership) = watch::channel(Some(1));
+    let log = Arc::clone(&s.log);
+    let kept = tokio::spawn(async move { log.keep_signing_key(leadership).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let halted = tokio::time::timeout(Duration::ZERO, s.log.halted()).await;
+    assert_eq!((key_of(&s), halted.ok()), (None, None));
+    s.raft().initialize(BTreeSet::from([2])).await.unwrap();
+    let written = async {
+        while key_of(&s).is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(WAIT, written).await.unwrap();
+    drop(lead);
+    tokio::time::timeout(WAIT, kept).await.unwrap().unwrap();
+    let key = key_of(&s);
+    s.reopen().await;
+    settle(std::slice::from_ref(&s), &[0]).await;
+    assert_eq!(key_of(&s), key);
 }
 
 // --- Servers that lack a restore's archive (raft restore plan Q5) ---

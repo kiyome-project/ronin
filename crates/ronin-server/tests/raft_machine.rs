@@ -1007,6 +1007,141 @@ async fn a_restored_raft_snapshot_gives_all_it_has() {
     assert_eq!(is.opaque_records().count(), 0);
 }
 
+// --- The signing key (ADR-0018) ---
+
+/// The write of a signing key that holds `key`.
+fn key_write(key: &str) -> Write {
+    Write::SigningKey(key.as_bytes().to_vec().into())
+}
+
+/// The signing key in `m`'s state, as text.
+fn key_of(m: &Machine) -> Option<String> {
+    let state = m.reader().snapshot();
+    let key = state.signing_key()?;
+    Some(String::from_utf8(key.as_bytes().to_vec()).unwrap())
+}
+
+// req: ACL-004, API-007 (the first key that is applied counts, a later one is
+// no error; neither shows in an event, an evaluation or a table's index)
+#[tokio::test]
+async fn the_first_signing_key_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut f = open(dir.path());
+    f.machine
+        .apply([write_at(1, &eval_write("e1"), 0, None)])
+        .await
+        .unwrap();
+    let before = f.machine.reader().snapshot();
+    let mut events = f.events.subscribe(0);
+    assert_eq!(events.next().await.unwrap().index, 1);
+    for (index, key) in [(2, "first"), (3, "second")] {
+        let (seq, mut rx) = f.waiters.register();
+        let entry = write_at(index, &key_write(key), 0, Some(mine(seq)));
+        f.machine.apply([entry]).await.unwrap();
+        assert_eq!(received(&mut rx), Ok((index, Applied::default())));
+        assert_eq!(key_of(&f.machine).as_deref(), Some("first"));
+    }
+    let after = f.machine.reader().snapshot();
+    assert_eq!(after.index(), 3);
+    assert!(after.table_indexes().eq(before.table_indexes()));
+    assert!(after.evals().eq(before.evals()));
+    f.machine
+        .apply([write_at(4, &eval_write("e4"), 0, None)])
+        .await
+        .unwrap();
+    assert_eq!(events.next().await.unwrap().index, 4);
+}
+
+// req: ACL-004, RFT-003, SNAP-002 (a start from a Raft snapshot and an install
+// of the leader's give what the file has, a key or none; a save has none)
+#[tokio::test]
+async fn a_raft_snapshot_brings_its_signing_key() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let [mut with, mut without, mut to] = [0, 1, 2].map(|n: usize| open(dirs[n].path()).machine);
+    let eval = write_at(1, &eval_write("e1"), 0, None);
+    without.apply([eval.clone()]).await.unwrap();
+    with.apply([eval]).await.unwrap();
+    with.apply([write_at(2, &key_write("the key"), 0, None)])
+        .await
+        .unwrap();
+    assert_eq!(saved(&with), saved(&without));
+    let snapshot = snapshot_of(&mut with).await;
+    let reopened = open(dirs[0].path()).machine;
+    assert_eq!(key_of(&reopened).as_deref(), Some("the key"));
+
+    to.apply([write_at(1, &key_write("another"), 0, None)])
+        .await
+        .unwrap();
+    to.install_snapshot(&snapshot.meta, snapshot.snapshot)
+        .await
+        .unwrap();
+    assert_eq!(key_of(&to).as_deref(), Some("the key"));
+    let bare = snapshot_of(&mut without).await;
+    to.install_snapshot(&bare.meta, bare.snapshot)
+        .await
+        .unwrap();
+    assert_eq!(key_of(&to), None);
+}
+
+// req: ACL-004, SNAP-001 (an operator's restore: of a save, or of a Raft
+// snapshot without a key, the running key stays; of one with a key, whose nodes
+// have identities signed with it, that one counts)
+#[tokio::test]
+async fn a_restore_keeps_the_signing_key_or_brings_its_own() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let [mut keyed, mut older] = [0, 1].map(|n: usize| open(dirs[n].path()).machine);
+    keyed
+        .apply([write_at(1, &key_write("of the file"), 0, None)])
+        .await
+        .unwrap();
+    older
+        .apply([write_at(1, &eval_write("e1"), 0, None)])
+        .await
+        .unwrap();
+    let keyed = snapshot_of(&mut keyed).await.snapshot.into_inner();
+    let older = snapshot_of(&mut older).await.snapshot.into_inner();
+    let (mut f, ids) = restoring(dirs[2].path(), &[&archive(1), &older, &keyed]);
+    let mut restored = Vec::new();
+    // Without a key on either side there is none.
+    f.machine
+        .apply([restore_at(1, &ids[0], None)])
+        .await
+        .unwrap();
+    restored.push(key_of(&f.machine));
+    f.machine
+        .apply([write_at(2, &key_write("running"), 0, None)])
+        .await
+        .unwrap();
+    for (index, id) in (3..).zip(&ids) {
+        f.machine
+            .apply([restore_at(index, id, None)])
+            .await
+            .unwrap();
+        restored.push(key_of(&f.machine));
+    }
+    let restored: Vec<_> = restored.iter().map(Option::as_deref).collect();
+    let (running, file) = (Some("running"), Some("of the file"));
+    assert_eq!(restored, [None, running, running, file]);
+}
+
+// req: SEC-004, FSM-2 (why a damaged entry of a key halts the log, which goes
+// to stderr and to every writer, shows none of it)
+#[tokio::test]
+async fn a_halt_at_a_signing_key_does_not_show_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut f = open(dir.path());
+    let mut entry = encode(&key_write("unused"), 0, None).unwrap();
+    let damaged = std::collections::BTreeMap::from([("Cancel", "a private key")]);
+    entry.payload = kiyome_codec::to_vec(&damaged).unwrap();
+    f.machine
+        .apply([at(1, EntryPayload::Normal(entry))])
+        .await
+        .unwrap();
+    let reason = f.machine.halted().unwrap();
+    assert!(reason.starts_with("log entry 1: decoding a log entry: "));
+    assert!(!reason.contains("private"), "{reason}");
+}
+
 /// Applies a write, the restore of `id` and a write on `f`, which must halt
 /// at the restore with nothing of it or after it applied; the reason.
 async fn halts_at_the_restore(f: &mut Fixture, id: &ArchiveId) -> String {
