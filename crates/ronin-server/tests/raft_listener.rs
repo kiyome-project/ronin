@@ -15,10 +15,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use kiyome_raft::network::{Envelope, MAX_FRAME, Request, frame_len};
 use kiyome_raft::openraft::network::{RPCOption, RaftNetwork};
 use kiyome_raft::openraft::raft::{AppendEntriesRequest, AppendEntriesResponse};
 use kiyome_raft::openraft::{
-    BasicNode, Entry as RaftEntry, EntryPayload, LogId, ServerState, Vote,
+    BasicNode, Entry as RaftEntry, EntryPayload, LogId, RaftMetrics, ServerState, Vote,
 };
 use kiyome_rpc::{CallError, Pool, Reply, Router, TokioNet};
 use ronin_rpc::{
@@ -740,6 +741,43 @@ fn count(lines: &Mutex<Vec<String>>, reason: &str) -> usize {
     lines.iter().filter(|l| l.ends_with(reason)).count()
 }
 
+/// Waits until `n` of `lines` end with `reason`.
+async fn counted(lines: &Mutex<Vec<String>>, reason: &str, n: usize) {
+    tokio::time::timeout(WAIT, async {
+        while count(lines, reason) < n {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("not {n} lines ending {reason:?}: {lines:?}"));
+}
+
+/// Leader 9's first two entries, the second with 32 KiB.
+fn large_entries() -> Vec<RaftEntry<TypeConfig>> {
+    let large = Entry {
+        kind: 250,
+        ignore_unknown: true,
+        now: 0,
+        proposer: None,
+        payload: vec![0; 32 << 10],
+    };
+    let large = RaftEntry {
+        log_id: log_id(1),
+        payload: EntryPayload::Normal(large),
+    };
+    vec![first_entry(), large]
+}
+
+/// Waits until `s` has leader 9, at 127.0.0.1, in its membership.
+async fn knows_leader(s: &Server) {
+    let knows = |m: &RaftMetrics<_, _>| {
+        let members = m.membership_config.membership();
+        members.get_node(&9).is_some()
+    };
+    let wait = s.raft().wait(Some(WAIT));
+    wait.metrics(knows, "it knows the leader").await.unwrap();
+}
+
 /// How a request ends that [`requests_waiting_for_raft_share_one_budget`]'s
 /// listener cuts.
 const CUT: &str = ": no Raft request within 300ms";
@@ -754,40 +792,35 @@ const NO_ROOM: &str = ": no room for a Raft request: others wait for Raft here";
 async fn requests_waiting_for_raft_share_one_budget() {
     let dir = tempfile::tempdir().unwrap();
     let s = Server::start(2, dir.path(), default_policy()).await;
+    let request = Request::<TypeConfig>::Append(AppendEntriesRequest {
+        vote: Vote::new_committed(1, 9),
+        prev_log_id: None,
+        entries: large_entries(),
+        leader_commit: None,
+    });
     let limits = RpcLimits {
         deadline: Duration::from_millis(300),
-        // Two of the requests below, not three.
-        raft_budget: 80 << 10,
+        // Two of the large requests below, and not a byte for a heartbeat.
+        raft_budget: 2 * frame_len(&Envelope { target: 2, request }).unwrap(),
         ..RpcLimits::default()
     };
     let (addr, lines, _serving) = bounded(&s, limits).await;
-    let large = || {
-        let entry = RaftEntry {
-            log_id: log_id(1),
-            payload: EntryPayload::Normal(Entry {
-                kind: 250,
-                ignore_unknown: true,
-                now: 0,
-                proposer: None,
-                payload: vec![0; 32 << 10],
-            }),
-        };
-        append_as(&addr, None, 1, (None, vec![first_entry(), entry]))
-    };
+    let large = || append_as(&addr, None, 1, (None, large_entries()));
     let beat = || append_as(&addr, None, 1, (None, vec![]));
-    // The listener serves once Raft has answered it.
-    beat().await.expect("a heartbeat is served");
+    // All below are a member's.
+    large().await.expect("there is room");
+    knows_leader(&s).await;
     let held = hold_raft(&s);
     let (one, two) = tokio::join!(large(), large());
     assert!(one.is_err() && two.is_err(), "{one:?}, {two:?}");
-    assert_eq!(count(&lines, CUT), 2, "{lines:?}");
+    counted(&lines, CUT, 2).await;
     for _ in 0..2 {
         assert!(large().await.is_err());
     }
     assert_eq!(count(&lines, NO_ROOM), 1, "{lines:?}");
     // The heartbeat waits for Raft until it is cut.
     assert!(beat().await.is_err());
-    assert_eq!(count(&lines, CUT), 3, "{lines:?}");
+    counted(&lines, CUT, 3).await;
     assert_eq!(lines.lock().unwrap().len(), 4, "{lines:?}");
 
     drop(held);
@@ -799,6 +832,28 @@ async fn requests_waiting_for_raft_share_one_budget() {
     })
     .await
     .expect("there is room again");
+}
+
+// req: RFT-002, WIRE-005 (strangers that announce the largest requests and send
+// no more take no room from a server of the group)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stalled_strangers_take_no_room_from_a_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(2, dir.path(), default_policy()).await;
+    let (addr, lines, _serving) = bounded(&s, RpcLimits::default()).await;
+    let first = append_as(&addr, None, 1, (None, vec![first_entry()])).await;
+    first.expect("a leader it does not know yet is served");
+    knows_leader(&s).await;
+    let announced = [&[RAFT_BYTE][..], &[0; GROUP_LEN], &MAX_FRAME.to_be_bytes()].concat();
+    let mut held = [stranger(&addr).await, stranger(&addr).await];
+    for conn in &mut held {
+        conn.write_all(&announced).await.unwrap();
+    }
+    // One has the room of all strangers, so the other is refused.
+    let line = reported(&lines, NO_ROOM).await;
+    assert!(line.starts_with("rpc: refused 127.0.0.2:"), "{line}");
+    let large = append_as(&addr, None, 1, (None, large_entries())).await;
+    large.expect("a member has room");
 }
 
 // req: RFT-002 (a leader whose request had no room sends it again: the

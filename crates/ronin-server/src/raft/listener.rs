@@ -47,7 +47,13 @@
 //! [`SMALL`] bytes takes room in [`RAFT_BUDGET`] before it is read, and holds it
 //! until Raft is done with it, also once its connection is cut. Without room it
 //! is closed unanswered, and the leader tries again; that is reported once per
-//! peer IP. A heartbeat and a vote are small, and need no room.
+//! peer IP. A heartbeat and a vote are small, and need no room. But a leader
+//! sends no heartbeats while it has entries to send, so a follower that refuses
+//! them for long calls an election. The room is taken by the announced length,
+//! so the addresses of the present membership have a budget of their own, which
+//! strangers that stall cannot take: 128 MiB at the worst. A leader that is not
+//! in it yet uses the strangers'. **Limit:** a large entry that an old leader
+//! left half sent holds its room until the deadline, up to 30 s.
 //!
 //! **Gate (raft restore plan Q5).** No server takes a restore's entry into its
 //! log before it holds the archive the entry names: then a majority holds the
@@ -113,9 +119,10 @@ pub const REPLY_WRITE_DEADLINE: Duration = Duration::from_secs(30);
 pub const RPC_READ_BUDGET: usize = 256 << 20;
 
 /// The bytes of the Raft requests that were read and that Raft is not done
-/// with (provisional): four of the largest a leader sends, so a healthy group,
-/// whose leader has one on its way to a server, never meets it. One of
-/// [`network::MAX_FRAME`] bytes, with an entry of an older log, fits alone.
+/// with (provisional), for the group's servers and as many for all others: four
+/// of the largest a leader sends, so a healthy group, whose leader has one on
+/// its way to a server, never meets it. One of [`network::MAX_FRAME`] bytes,
+/// with an entry of an older log, fits alone.
 pub const RAFT_BUDGET: usize = 4 * MAX_FRAME as usize;
 
 const _: () = assert!(RAFT_BUDGET >= network::MAX_FRAME as usize);
@@ -138,7 +145,8 @@ pub struct RpcLimits {
     pub write: Duration,
     /// Shared by every session.
     pub read_budget: usize,
-    /// Shared by every Raft request.
+    /// Shared by the Raft requests of the group's servers; as much again by
+    /// those of all others.
     pub raft_budget: usize,
     /// Open connections in all, but for those of the group's own servers.
     pub max_conns: NonZeroUsize,
@@ -292,7 +300,7 @@ pub fn serve_rpc_with(
             router,
             limits,
             reads: Arc::new(Semaphore::new(limits.read_budget)),
-            requests: Arc::new(Semaphore::new(limits.raft_budget)),
+            requests: [(); 2].map(|()| Arc::new(Semaphore::new(limits.raft_budget))),
             lines,
         },
         move |r| {
@@ -362,8 +370,9 @@ struct Serve<R> {
     limits: RpcLimits,
     /// The read budget every session shares.
     reads: Arc<Semaphore>,
-    /// The room for Raft requests (module docs).
-    requests: Arc<Semaphore>,
+    /// The room for Raft requests of strangers, and of the group's servers
+    /// (module docs).
+    requests: [Arc<Semaphore>; 2],
     lines: Lines,
 }
 
@@ -454,7 +463,10 @@ impl<R> Serve<R> {
         let head = io.read_u32().await?;
         // A longer one is refused by its length, in `read_frame`.
         let room = if (SMALL + 1..=network::MAX_FRAME).contains(&head) {
-            let Ok(room) = Arc::clone(&self.requests).try_acquire_many_owned(head) else {
+            let [strangers, servers] = &self.requests;
+            let known = own_servers(&self.raft)(peer.ip().to_canonical());
+            let requests = if known { servers } else { strangers };
+            let Ok(room) = Arc::clone(requests).try_acquire_many_owned(head) else {
                 if self.first(peer, "room") {
                     let reason = "no room for a Raft request: others wait for Raft here";
                     (self.lines)(line(peer, reason));
