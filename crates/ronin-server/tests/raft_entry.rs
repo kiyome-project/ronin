@@ -432,7 +432,9 @@ fn a_signing_key_is_printed_nowhere() {
     assert_hidden(&format!("{write:?} {write:#?}"));
     let entry = encode(&write, 7, None).unwrap();
     assert!(entry.payload.windows(KEY.len()).any(|w| w == KEY));
-    assert_hidden(&format!("{entry:?} {entry:#?}"));
+    let shown = format!("{entry:?}");
+    assert!(shown.starts_with("Entry { kind: 44, "), "{shown}");
+    assert_hidden(&format!("{shown} {entry:#?}"));
     let mut store = StateStore::new();
     let mut txn = store.next_txn();
     apply(&mut txn, write, 7).unwrap();
@@ -443,7 +445,8 @@ fn a_signing_key_is_printed_nowhere() {
     state.write_raft_snapshot(&mut saved).unwrap();
     let decoded = StateStore::decode_snapshot(&saved).unwrap();
     assert_hidden(&format!("{decoded:?}"));
-    assert_hidden(&format!("{:?}", ArchiveBuf::from(saved)));
+    let shown = format!("ArchiveBuf({} bytes)", saved.len());
+    assert_eq!(format!("{:?}", ArchiveBuf::from(saved)), shown);
 
     let damaged = |payload: Vec<u8>| {
         let err = decode(&Entry {
