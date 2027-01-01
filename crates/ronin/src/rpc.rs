@@ -34,6 +34,7 @@ use ronin_server::raft::{RaftLog, StageError};
 use ronin_server::snapshot::RestoreError;
 use ronin_server::worker::BoxFuture;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 use crate::node_rpc::NodeRpc;
 
@@ -128,7 +129,8 @@ impl Methods {
 impl Methods {
     /// Answers `method`, which a client called for its node; `held` is the
     /// request that a follower passed it on in. A write runs to its end when
-    /// its caller goes away, and keeps the charge of its request until then. As
+    /// its caller goes away, and keeps the charge of its request until then, but
+    /// nothing is signed any more for a caller that left. As
     /// with a write over HTTP, the answer does not wait for a majority that is
     /// lost. The read ends with this future.
     async fn node(&self, method: String, body: Body, held: Option<Body>) -> ChargedReply {
@@ -143,8 +145,11 @@ impl Methods {
             return nodes.sign_identities(body, held).await;
         }
         let cluster = Arc::clone(&nodes.api.cluster);
+        let left = CancellationToken::new();
+        let _here = left.clone().drop_guard();
         let call = tokio::spawn(async move {
-            let answer = nodes.call(&method, &body, held.is_some()).await;
+            let passed_on = held.is_some();
+            let answer = nodes.call(&method, &body, passed_on, &left).await;
             drop((body, held));
             answer
         });
@@ -517,7 +522,6 @@ pub(crate) mod tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-    use tokio_util::sync::CancellationToken;
 
     const PEER: SocketAddr =
         SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 1);
@@ -1679,7 +1683,9 @@ pub(crate) mod tests {
             let follower = follower.clone();
             async move {
                 let body = registration();
-                let answer = follower.call(METHOD_REGISTER, &body, passed_on).await;
+                let answer = follower
+                    .call(METHOD_REGISTER, &body, passed_on, &CancellationToken::new())
+                    .await;
                 answer.map_err(|e| e.text)
             }
         };
@@ -1716,17 +1722,36 @@ pub(crate) mod tests {
         assert_eq!(read(false).await, encode(&"done").unwrap());
         assert_eq!(asked.try_recv().unwrap(), METHOD_NODE);
         let huge = follower
-            .call(METHOD_REGISTER, &vec![0; 2 << 20], false)
+            .call(
+                METHOD_REGISTER,
+                &vec![0; 2 << 20],
+                false,
+                &CancellationToken::new(),
+            )
             .await;
         assert_eq!(huge.unwrap_err().text, ronin_server::nodes::ERR_BODY);
         assert!(asked.is_empty(), "neither is sent");
         // The largest report crosses to the leader, which alone looks into it.
         let mut report = vec![0; MAX_UPDATES_BODY];
-        let sent = follower.call(METHOD_UPDATE_ALLOC, &report, false).await;
+        let sent = follower
+            .call(
+                METHOD_UPDATE_ALLOC,
+                &report,
+                false,
+                &CancellationToken::new(),
+            )
+            .await;
         assert_eq!(sent.map_err(|e| e.text), Ok(encode(&"done").unwrap()));
         assert_eq!(asked.try_recv().unwrap(), METHOD_NODE);
         report.push(0);
-        let huge = follower.call(METHOD_UPDATE_ALLOC, &report, false).await;
+        let huge = follower
+            .call(
+                METHOD_UPDATE_ALLOC,
+                &report,
+                false,
+                &CancellationToken::new(),
+            )
+            .await;
         assert_eq!(huge.unwrap_err().text, ERR_UPDATES_BODY);
         assert!(asked.is_empty());
         forwarder.log.shutdown().await;
@@ -2294,6 +2319,24 @@ pub(crate) mod tests {
         }
         drop(pool);
         until("its IDs are gone", &|| free() == all).await;
+    }
+
+    // req: ACL-004, WIRE-001 (a heartbeat whose caller left waits for no signer)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_heartbeat_whose_caller_left_signs_nothing() {
+        let (nodes, _) = identities::signing(|txn| txn.upsert_node(identities::the_node()));
+        let signers = Arc::clone(&nodes.node_signers);
+        let methods = node_methods(None, nodes);
+        let idle = Arc::strong_count(&signers);
+        let _all = signers.acquire_many(4).await.unwrap();
+        // The call has one, and its place in the queue another.
+        let waiting = || Arc::strong_count(&signers) == idle + 2;
+        let body = Body::new(encode(&node_rpc::heartbeat("ready")).unwrap());
+        tokio::select! {
+            _ = methods.call_charged(METHOD_UPDATE_STATUS.into(), body, PEER) => panic!("signed"),
+            () = until("it waits", &waiting) => {}
+        }
+        until("it is gone", &|| Arc::strong_count(&signers) == idle).await;
     }
 
     // req: WIRE-004 (a leader that comes back within `leader_wait` is waited for

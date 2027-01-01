@@ -46,8 +46,12 @@ use ronin_structs::{
     TaskIdentityRequest,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
+use tokio_util::sync::CancellationToken;
 
-use crate::identities::{ERR_NO_ALLOC, ERR_NO_IDENTITIES, ERR_NO_KEY, Unsigned, by_name, lists};
+use crate::identities::{
+    ERR_NO_ALLOC, ERR_NO_IDENTITIES, ERR_NO_KEY, ERR_SIGNATURES, MAX_SIGNATURES, Unsigned, by_name,
+    lists,
+};
 use crate::rpc::{ERR_NO_ROOM, PoolForwarder, room};
 
 /// A registration without a node.
@@ -97,8 +101,10 @@ pub(crate) struct NodeRpc {
     pub(crate) replies: Arc<Semaphore>,
     /// [`WAITS`].
     pub(crate) waits: Arc<Semaphore>,
-    /// [`SIGNERS`](crate::identities::SIGNERS).
+    /// [`SIGNERS`](crate::identities::SIGNERS), for the identities of tasks.
     pub(crate) signers: Arc<Semaphore>,
+    /// As many for those of nodes: no read may hold up a heartbeat.
+    pub(crate) node_signers: Arc<Semaphore>,
 }
 
 /// What a request comes to on the state that the leader has.
@@ -114,8 +120,15 @@ struct Judged {
 
 impl NodeRpc {
     /// Answers `method`, on the leader if this server follows one. A call that
-    /// was `passed_on` goes no further.
-    pub(crate) async fn call(&self, method: &str, body: &[u8], passed_on: bool) -> Reply {
+    /// was `passed_on` goes no further. Once its caller has `left`, it ends as
+    /// without, but signs nothing.
+    pub(crate) async fn call(
+        &self,
+        method: &str,
+        body: &[u8],
+        passed_on: bool,
+        left: &CancellationToken,
+    ) -> Reply {
         let (most, larger) = match method {
             METHOD_UPDATE_ALLOC => (MAX_UPDATES_BODY, ERR_UPDATES_BODY),
             _ => (MAX_BODY, ERR_BODY),
@@ -130,8 +143,8 @@ impl NodeRpc {
             return Ok(answer);
         }
         match method {
-            METHOD_REGISTER => Ok(self.answer(body, Self::judged).await?),
-            METHOD_UPDATE_STATUS => Ok(self.answer(body, Self::judged_status).await?),
+            METHOD_REGISTER => Ok(self.answer(body, Self::judged, left).await?),
+            METHOD_UPDATE_STATUS => Ok(self.answer(body, Self::judged_status, left).await?),
             METHOD_UPDATE_ALLOC => Ok(self.update_allocs(body).await?),
             _ => Err(unknown_method(method)),
         }
@@ -433,7 +446,8 @@ impl NodeRpc {
         if news.is_none() {
             return self.charged(encode(&answer)?);
         }
-        // One is enough to be as large as a job.
+        // One is enough to be as large as a job. The size comes first: it has the name
+        // of each task, also of one whose identity is too long and counts nowhere else.
         let (size, room, names, tokens) = blocking(|| {
             let mut tokens = key(state).map(Unsigned::new);
             let mut size = self.size(&own)?;
@@ -474,6 +488,10 @@ impl NodeRpc {
     ) -> Result<Body, String> {
         if entries.is_empty() {
             return Err(ERR_NO_IDENTITIES.to_owned());
+        }
+        // Also those that are not signed in the end are work.
+        if entries.len() > MAX_SIGNATURES {
+            return Err(ERR_SIGNATURES.to_owned());
         }
         let (known_leader, last_contact) = self.stands();
         let own = || question.own(state, ids).map(|a| (&*a.id, a));
@@ -586,6 +604,7 @@ impl NodeRpc {
         &self,
         body: &[u8],
         judge: impl FnOnce(&Self, &[u8]) -> Result<Judged, String>,
+        left: &CancellationToken,
     ) -> Result<Vec<u8>, String> {
         let leader = self.leader()?;
         let Judged {
@@ -612,15 +631,16 @@ impl NodeRpc {
         let eligibility = written.map_or(eligibility, |n| n.scheduling_eligibility.clone());
         let evals: Vec<_> = applied.evals.iter().map(|e| e.id.clone()).collect();
         let made = (!evals.is_empty()).then_some(evals);
-        // The node may be gone, or another one: then this fails below.
         let state = self.api.log.reader().snapshot();
+        // The node may be gone, or another one: then this fails. It was heard from,
+        // however long it waits for its identity.
+        let ttl = heard(false)?;
         let node = known(&state, &node_id, &secret).ok();
         let signed_identity = match node.zip(signer) {
-            Some((node, key)) => self.node_identity(&state, node, &key).await,
+            Some((node, key)) => self.node_identity(&state, node, &key, left).await,
             None => None,
         };
         drop(state);
-        let ttl = heard(false)?;
         encode(&NodeUpdateResponse {
             eval_create_index: made.as_ref().map_or(0, |_| index),
             eval_i_ds: made,
@@ -1236,6 +1256,7 @@ pub(crate) mod tests {
             replies: Arc::new(Semaphore::new(crate::rpc::RPC_REPLY_BUDGET)),
             waits: Arc::new(Semaphore::new(WAITS)),
             signers: Arc::new(Semaphore::new(crate::identities::SIGNERS)),
+            node_signers: Arc::new(Semaphore::new(crate::identities::SIGNERS)),
         }
     }
 
@@ -1288,7 +1309,9 @@ pub(crate) mod tests {
         req: &impl serde::Serialize,
     ) -> Result<NodeUpdateResponse, String> {
         let body = encode(req).unwrap();
-        let answer = rpc.call(method, &body, false).await;
+        let answer = rpc
+            .call(method, &body, false, &CancellationToken::new())
+            .await;
         let answer = answer.map_err(|e| e.text)?;
         Ok(ronin_rpc::decode(&answer).unwrap())
     }
@@ -1455,11 +1478,15 @@ pub(crate) mod tests {
             ),
             (vec![0; MAX_BODY + 1], ERR_BODY.into()),
         ] {
-            let refused = rpc.call(METHOD_REGISTER, &body, false).await;
+            let refused = rpc
+                .call(METHOD_REGISTER, &body, false, &CancellationToken::new())
+                .await;
             assert_eq!(refused.unwrap_err().text, want);
         }
         for body in [encode(&odd).unwrap(), vec![0xc1], vec![0; MAX_BODY]] {
-            let refused = rpc.call(METHOD_REGISTER, &body, false).await;
+            let refused = rpc
+                .call(METHOD_REGISTER, &body, false, &CancellationToken::new())
+                .await;
             let text = refused.unwrap_err().text;
             assert!(!text.contains("5ec2e700"), "{text}");
             assert_ne!(text, ERR_BODY, "it was decoded");
@@ -1767,7 +1794,10 @@ pub(crate) mod tests {
     async fn no_other_method_is_passed_on() {
         let rpc = leading();
         for method in [METHOD_NODE, "Ronin.Http", "Status.Ping", "Node.Nope"] {
-            let refused = rpc.call(method, &[0xc0], true).await.unwrap_err();
+            let refused = rpc
+                .call(method, &[0xc0], true, &CancellationToken::new())
+                .await
+                .unwrap_err();
             assert_eq!(refused.text, unknown_method(method).text);
         }
     }
@@ -2729,7 +2759,9 @@ pub(crate) mod tests {
     }
 
     async fn report_body(rpc: &NodeRpc, body: &[u8]) -> Result<u64, String> {
-        let answer = rpc.call(METHOD_UPDATE_ALLOC, body, false).await;
+        let answer = rpc
+            .call(METHOD_UPDATE_ALLOC, body, false, &CancellationToken::new())
+            .await;
         let answer = answer.map_err(|e| e.text)?;
         let told: GenericResponse = ronin_rpc::decode(&answer).unwrap();
         assert_eq!(answer, encode(&told).unwrap(), "the index alone");

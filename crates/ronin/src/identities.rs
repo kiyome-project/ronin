@@ -19,10 +19,12 @@ use ronin_structs::{
 };
 use serde::Serialize;
 use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
 
 use crate::node_rpc::NodeRpc;
 
-/// How many threads of this server sign at once (provisional).
+/// How many threads of this server sign at once for tasks, and as many again for
+/// nodes (provisional).
 pub(crate) const SIGNERS: usize = 4;
 
 /// How many tokens a thread signs before it is looked whether anybody still wants
@@ -131,17 +133,23 @@ impl NodeRpc {
         self.api.ids.generate().to_string()
     }
 
-    /// A new identity of `node`, signed with `key`; `None` if it cannot be.
+    /// A new identity of `node`, signed with `key`; `None` if it cannot be, or if the
+    /// caller `left` before its turn.
     pub(crate) async fn node_identity(
         &self,
         state: &State,
         node: &Node,
         key: &Arc<SigningKey>,
+        left: &CancellationToken,
     ) -> Option<Secret> {
         let region = &self.api.region;
         let claims = NodeClaims::new(state, region, node, self.nanos(), self.jti());
-        let tokens = signed(&self.signers, key, vec![claims]).await;
-        tokens.ok()?.pop()
+        tokio::select! {
+            // Looked at each time, so also when a thread is free.
+            biased;
+            () = left.cancelled() => None,
+            tokens = signed(&self.node_signers, key, vec![claims]) => tokens.ok()?.pop(),
+        }
     }
 
     /// Adds the identity `default` of each task of `alloc` to `all`; the names of
@@ -259,7 +267,7 @@ pub(crate) mod tests {
     use kiyome_rpc::Body;
     use kiyome_testkit::FakeClock;
     use ronin_identity::SigningKey;
-    use ronin_rpc::encode;
+    use ronin_rpc::{METHOD_UPDATE_STATUS, encode};
     use ronin_server::commit::Write;
     use ronin_server::nodes::{ERR_NODE_GONE, ERR_PERMISSION, ERR_SECRET};
     use ronin_state::{StateStore, Txn};
@@ -271,8 +279,10 @@ pub(crate) mod tests {
         NodeUpdateResponse, NodeUpdateStatusRequest, RejectedTaskIdentity, Task, TaskGroup,
         TaskIdentityRequest, WorkloadIdentity,
     };
+    use serde::Serializer;
     use serde_json::{Value, json};
     use std::pin::pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, LazyLock};
     use std::time::Duration;
 
@@ -285,7 +295,7 @@ pub(crate) mod tests {
     static ANOTHER: LazyLock<SigningKey> = LazyLock::new(|| SigningKey::generate().unwrap());
 
     /// A leader that writes, with [`KEY`] and what `before` writes.
-    fn signing(before: impl FnOnce(&mut Txn<'_>)) -> (NodeRpc, FakeClock) {
+    pub(crate) fn signing(before: impl FnOnce(&mut Txn<'_>)) -> (NodeRpc, FakeClock) {
         with_key(KEY.pkcs8().ok(), before)
     }
 
@@ -324,7 +334,7 @@ pub(crate) mod tests {
     }
 
     /// The node of [`versioned`], as a state has it.
-    fn the_node() -> Node {
+    pub(crate) fn the_node() -> Node {
         Node {
             node_pool: "default".into(),
             ..*versioned("").node.unwrap()
@@ -1253,23 +1263,91 @@ pub(crate) mod tests {
         let answer = answer.unwrap();
         assert_eq!(answer.signed_identities, None);
         assert_eq!(answer.rejections.unwrap()[0].reason, ERR_LONG);
+
+        // They count as the others do.
+        let mut alloc = with_job("b", 9);
+        let job = Arc::make_mut(alloc.job.as_mut().unwrap());
+        let tasks = job.task_groups.as_mut().unwrap()[1].tasks.as_mut();
+        tasks.unwrap()[0].identities.as_mut().unwrap()[0].audience = Some(vec![long]);
+        kept.at(9, |txn| txn.upsert_alloc(alloc));
+        for (n, refused) in [(MAX_SIGNATURES, false), (MAX_SIGNATURES + 1, true)] {
+            let asked = sign(SECRET, 0, vec![entry("b", "t", "extra"); n]);
+            let answer = signed(&rpc, &asked).await;
+            assert_eq!(answer.is_err(), refused, "{n}");
+            if let Err(why) = answer {
+                assert_eq!(why, ERR_SIGNATURES);
+            }
+        }
+    }
+
+    // req: ACL-004, WIRE-001 (signatures hold up no heartbeat: nodes have signers of
+    // their own, and a node's timer starts anew before its identity is signed)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn signing_holds_up_no_heartbeat() {
+        let (rpc, _) = signing(|txn| {
+            txn.upsert_node(Node {
+                identity_signing_key_id: KEY.key_id().into(),
+                ..the_node()
+            });
+        });
+        let leader = rpc.api.leader.as_ref().unwrap();
+        let due = || leader.read(|l| l.heartbeats().next_deadline()).unwrap();
+        let heartbeat = says_ready(&SECRET.into());
+        let _tasks = rpc.signers.acquire_many(4).await.unwrap();
+        // A new leader gives it 5 minutes, and a heartbeat at most 30 s.
+        let before = due();
+        let nodes = rpc.node_signers.acquire_many(4).await.unwrap();
+        let mut call = pin!(beat(&rpc, &heartbeat));
+        assert!(now(&mut call).await.is_none(), "it waits for a signer");
+        assert!(due() < before, "the timer does not");
+        drop(nodes);
+        let answer = tokio::time::timeout(Duration::from_secs(20), call).await;
+        let answer = answer.expect("a signer for nodes is free");
+        assert_eq!(answer.as_ref().unwrap().index, 0, "nothing was written");
+        identity(answer);
+    }
+
+    // req: ACL-004, WIRE-001 (what a client sent is written also when it left, but
+    // nothing is signed for it)
+    #[tokio::test]
+    async fn a_client_that_left_gets_no_identity() {
+        let (rpc, _) = signing(|txn| txn.upsert_node(the_node()));
+        let left = CancellationToken::new();
+        left.cancel();
+        let body = encode(&heartbeat("initializing")).unwrap();
+        let answer = rpc.call(METHOD_UPDATE_STATUS, &body, false, &left).await;
+        let answer: NodeUpdateResponse = ronin_rpc::decode(&answer.unwrap()).unwrap();
+        assert_eq!(answer.signed_identity, None);
+        let state = rpc.api.log.reader().snapshot();
+        assert_eq!(state.node(ID).unwrap().status, "initializing");
     }
 
     // req: ACL-004, WIRE-001 (a client that goes away: what is being signed for it
     // ends, and no more is begun)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn nothing_is_signed_for_nobody() {
-        let (rpc, kept, _) = kept_with_key();
-        kept.at(8, |txn| txn.upsert_alloc(with_job("a", 8)));
-        let asked = sign(SECRET, 0, vec![entry("a", "t", "extra"); MAX_SIGNATURES]);
-        {
-            let mut call = pin!(signed(&rpc, &asked));
-            assert!(now(&mut call).await.is_none());
-            assert_eq!(rpc.signers.available_permits(), 3, "it has begun");
+        /// Counts how often it is signed.
+        struct Counted(Arc<AtomicUsize>);
+        impl Serialize for Counted {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                s.serialize_unit()
+            }
         }
-        // All of them take two seconds in a release build.
-        let all = tokio::time::timeout(Duration::from_secs(1), rpc.signers.acquire_many(4));
-        assert!(all.await.is_ok());
+        let signers = Arc::new(Semaphore::new(4));
+        let count = Arc::new(AtomicUsize::new(0));
+        let claims = (0..MAX_SIGNATURES).map(|_| Counted(Arc::clone(&count)));
+        let key = Arc::new(SigningKey::from_pkcs8(&KEY.pkcs8().unwrap()).unwrap());
+        {
+            let mut call = pin!(super::signed(&signers, &key, claims.collect()));
+            assert!(now(&mut call).await.is_none());
+            assert_eq!(signers.available_permits(), 3, "it has begun");
+        }
+        // Whoever waits for a permit gets it before the next round does.
+        for _ in 0..3 {
+            drop(signers.acquire_many(4).await.unwrap());
+        }
+        assert_eq!(count.load(Ordering::SeqCst), AT_ONCE);
     }
 
     // req: ACL-004, WIRE-001 (a request to sign that waits keeps its entries, which
