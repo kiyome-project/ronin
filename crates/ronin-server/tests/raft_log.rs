@@ -1033,8 +1033,8 @@ async fn a_drain_over_the_limit_is_written_in_parts() {
     })))
     .await;
     // Long IDs: as many bytes as the marks of some 450,000 allocations have.
-    let pad = "x".repeat(1_600);
-    let allocs: Vec<_> = (0..10_500)
+    let pad = "x".repeat(3_200);
+    let allocs: Vec<_> = (0..5_300)
         .map(|i| Allocation {
             id: format!("{i:05}{pad}"),
             namespace: "default".into(),
@@ -1045,7 +1045,7 @@ async fn a_drain_over_the_limit_is_written_in_parts() {
             ..Default::default()
         })
         .collect();
-    for some in allocs.chunks(5_250) {
+    for some in allocs.chunks(2_650) {
         let plan = PlanResult {
             committed: PlanRequest {
                 upsert: IndexMap::from([("n1".to_owned(), some.to_vec())]),

@@ -2244,8 +2244,13 @@ fn with_its_jobs(state: &State, mut result: PlanResult) -> PlanResult {
 }
 
 /// The most evaluations in one write. One of 50 task groups that found no node
-/// among 1000 classes encodes to 146 kB, and an entry has at most 16 MiB.
+/// among 1000 classes encodes to 146 kB.
 const EVALS_PER_WRITE: usize = 100;
+
+/// The most bytes of encoded evaluations in one write (provisional), half of
+/// what an entry may have. A larger one has a write of its own, and fits: the
+/// entry that brought it into the state held it too, unless a restore did.
+const EVAL_BYTES_PER_WRITE: usize = 8 << 20;
 
 /// The most expired timers in one write: its apply evaluates the jobs of each
 /// node, 64 ms for 50 jobs each and 150 ms for twice as many nodes (measured).
@@ -2293,10 +2298,15 @@ pub(crate) fn packed<T>(
 #[must_use]
 pub fn writes_of(outbox: Outbox, ids: &dyn IdGen) -> Vec<Write> {
     let mut writes = Vec::new();
-    let cancel = outbox.cancel.chunks(EVALS_PER_WRITE);
-    writes.extend(cancel.map(|c| Write::Cancel(c.to_vec())));
-    let failed = outbox.failed.chunks(EVALS_PER_WRITE);
-    writes.extend(failed.map(|c| Write::Failed(c.to_vec())));
+    // Each counts for its share of the number at least.
+    let size = |e: &Arc<Evaluation>| {
+        let bytes = kiyome_codec::to_vec(e).map_or(usize::MAX, |b| b.len());
+        bytes.max(EVAL_BYTES_PER_WRITE / EVALS_PER_WRITE)
+    };
+    let cancel = packed(outbox.cancel, EVAL_BYTES_PER_WRITE, size);
+    writes.extend(cancel.into_iter().map(Write::Cancel));
+    let failed = packed(outbox.failed, EVAL_BYTES_PER_WRITE, size);
+    writes.extend(failed.into_iter().map(Write::Failed));
     let expired = outbox.expired.chunks(EXPIRED_PER_WRITE);
     writes.extend(expired.map(|c| Write::NodesExpired {
         expired: c.to_vec(),

@@ -1453,14 +1453,62 @@ mod outbox_parts {
                 Write::LapseLocks(_) => 2,
                 other => panic!("{other:?}"),
             };
-            // As the log measures it, but that takes seconds for these in a
-            // test build: the length of the payload takes 5 bytes at most.
-            let mut entry = encode(&write, NOW, None).unwrap();
-            let payload = std::mem::take(&mut entry.payload).len();
-            let bytes = frame_len(&entry).unwrap() + 4 + payload;
+            let bytes = frame_len(&encode(&write, NOW, None).unwrap()).unwrap();
             largest[kind] = largest[kind].max(bytes);
         }
         assert!(largest.iter().all(|n| *n <= MAX_ENTRY), "{largest:?}");
+    }
+
+    // req: STS-4, RFT-002 (evaluations of jobs as large as one may be, which are
+    // cancelled or failed together, go in several entries, each under the limit)
+    #[test]
+    fn writes_of_splits_ended_evaluations_by_their_size() {
+        use kiyome_raft::network::frame_len;
+        use ronin_server::raft::{encode, log::MAX_ENTRY};
+        use ronin_structs::AllocMetric;
+
+        // 1000 groups without a place, on nodes of two classes, with the longest
+        // names: 3.3 MB.
+        let classes = || (0..2).map(|c| (format!("{c:01024}"), 1)).collect();
+        let failed = (0..1000).map(|g| {
+            let metric = AllocMetric {
+                class_filtered: Some(classes()),
+                ..Default::default()
+            };
+            (format!("{g:01024}"), Some(metric))
+        });
+        let large = Evaluation {
+            failed_tg_allocs: Some(failed.collect()),
+            ..eval("", "blocked", 1)
+        };
+        let evals = |of: &str| -> Vec<Arc<Evaluation>> {
+            let named = |i: usize| format!("{of}{i}");
+            let large = (0..6).map(|i| Evaluation {
+                id: named(i),
+                ..large.clone()
+            });
+            let small = (6..256).map(|i| eval(&named(i), "blocked", 1));
+            large.chain(small).map(Arc::new).collect()
+        };
+        let outbox = Outbox {
+            cancel: evals("c"),
+            failed: evals("f"),
+            ..Default::default()
+        };
+        let want = [outbox.cancel.clone(), outbox.failed.clone()];
+        let mut got = [Vec::new(), Vec::new()];
+        for write in writes_of(outbox, &SeqIdGen::default()) {
+            let bytes = frame_len(&encode(&write, NOW, None).unwrap()).unwrap();
+            assert!(bytes <= MAX_ENTRY, "{bytes}");
+            let (of, evals) = match write {
+                Write::Cancel(l) => (0, l),
+                Write::Failed(l) => (1, l),
+                other => panic!("{other:?}"),
+            };
+            assert!(evals.len() <= 100, "{}", evals.len());
+            got[of].extend(evals);
+        }
+        assert!(got == want, "each once, in order");
     }
 
     // req: STS-4, VAR-001 (many lapsed locks go in several writes, in order)
