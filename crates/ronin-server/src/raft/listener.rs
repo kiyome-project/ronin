@@ -92,7 +92,7 @@ use ronin_rpc::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -284,6 +284,13 @@ pub fn serve_rpc_with(
     };
     let report = Arc::clone(&lines);
     let raft = log.raft().clone();
+    let refused = Arc::default();
+    let rooms = Rooms {
+        budgets: [(); 2].map(|()| Arc::new(Semaphore::new(limits.raft_budget))),
+        raft: raft.clone(),
+        refused: Arc::clone(&refused),
+        lines: Arc::clone(&lines),
+    };
     let serving = kiyome_rpc::serve(
         TokioNet,
         listener,
@@ -296,11 +303,11 @@ pub fn serve_rpc_with(
             pulls: log.pulls().clone(),
             held: Arc::default(),
             node: log.node(),
-            refused: Arc::default(),
+            refused,
             router,
             limits,
             reads: Arc::new(Semaphore::new(limits.read_budget)),
-            requests: [(); 2].map(|()| Arc::new(Semaphore::new(limits.raft_budget))),
+            rooms,
             lines,
         },
         move |r| {
@@ -352,6 +359,42 @@ fn line(peer: SocketAddr, reason: impl Display) -> String {
     format!("rpc: refused {peer}: {reason}")
 }
 
+/// The room for Raft requests (module docs).
+#[derive(Clone)]
+struct Rooms {
+    /// Of strangers, and of the group's servers.
+    budgets: [Arc<Semaphore>; 2],
+    raft: Raft<TypeConfig>,
+    /// [`Serve::refused`].
+    refused: Arc<Mutex<HashSet<Refusal>>>,
+    lines: Lines,
+}
+
+impl Rooms {
+    /// Takes the room that a request of `peer` with `len` bytes needs, `None`
+    /// for a small one; without room reports it and fails.
+    fn take(&self, peer: SocketAddr, len: u32) -> Result<Option<OwnedSemaphorePermit>, NoRoom> {
+        // A longer one is refused by its length, in `read_frame`.
+        if !(SMALL + 1..=network::MAX_FRAME).contains(&len) {
+            return Ok(None);
+        }
+        let [strangers, servers] = &self.budgets;
+        let known = own_servers(&self.raft)(peer.ip().to_canonical());
+        let budget = if known { servers } else { strangers };
+        if let Ok(room) = Arc::clone(budget).try_acquire_many_owned(len) {
+            return Ok(Some(room));
+        }
+        if first(&self.refused, peer, "room") {
+            let reason = "no room for a Raft request: others wait for Raft here";
+            (self.lines)(line(peer, reason));
+        }
+        Err(NoRoom)
+    }
+}
+
+/// A Raft request was refused for want of room.
+struct NoRoom;
+
 /// Hands each routed connection to its Raft or its session router.
 #[derive(Clone)]
 struct Serve<R> {
@@ -370,9 +413,7 @@ struct Serve<R> {
     limits: RpcLimits,
     /// The read budget every session shares.
     reads: Arc<Semaphore>,
-    /// The room for Raft requests of strangers, and of the group's servers
-    /// (module docs).
-    requests: [Arc<Semaphore>; 2],
+    rooms: Rooms,
     lines: Lines,
 }
 
@@ -423,8 +464,7 @@ impl<R: Router> Handler<Route> for Serve<R> {
 impl<R> Serve<R> {
     /// Whether `peer`'s IP is refused for `why` for the first time.
     fn first(&self, peer: SocketAddr, why: &'static str) -> bool {
-        let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
-        note(&mut refused, (peer.ip(), why))
+        first(&self.refused, peer, why)
     }
 
     /// Reports a stream that did not start with [`STREAM_BYTE`] (module docs).
@@ -461,21 +501,8 @@ impl<R> Serve<R> {
             return Ok(());
         }
         let head = io.read_u32().await?;
-        // A longer one is refused by its length, in `read_frame`.
-        let room = if (SMALL + 1..=network::MAX_FRAME).contains(&head) {
-            let [strangers, servers] = &self.requests;
-            let known = own_servers(&self.raft)(peer.ip().to_canonical());
-            let requests = if known { servers } else { strangers };
-            let Ok(room) = Arc::clone(requests).try_acquire_many_owned(head) else {
-                if self.first(peer, "room") {
-                    let reason = "no room for a Raft request: others wait for Raft here";
-                    (self.lines)(line(peer, reason));
-                }
-                return Ok(());
-            };
-            Some(room)
-        } else {
-            None
+        let Ok(room) = self.rooms.take(peer, head) else {
+            return Ok(());
         };
         let head = head.to_be_bytes();
         let mut frame = head.as_slice().chain(&mut io);
@@ -623,6 +650,12 @@ fn cut(
         leader: rpc.vote.leader_id.node_id,
         kept,
     })
+}
+
+/// Whether `peer`'s IP is refused for `why` for the first time.
+fn first(refused: &Mutex<HashSet<Refusal>>, peer: SocketAddr, why: &'static str) -> bool {
+    let mut refused = refused.lock().unwrap_or_else(PoisonError::into_inner);
+    note(&mut refused, (peer.ip(), why))
 }
 
 /// Notes `refusal` in `refused`, forgetting all others when that is full;
