@@ -136,7 +136,8 @@ mod tests {
     // req: SEC-004
     #[test]
     fn secrets_compare_whole_and_print_nothing() {
-        let secret = Secret::from("abc");
+        let secret = Secret::from("abc".to_owned());
+        assert_eq!((secret.as_str(), &secret), ("abc", &"abc".into()));
         assert_eq!(secret, secret.clone());
         for other in ["", "ab", "abcd", "xbc", "axc", "abx", "ab\u{0}"] {
             assert_ne!(secret, other.into(), "{other:?}");

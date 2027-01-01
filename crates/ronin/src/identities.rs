@@ -23,7 +23,7 @@ use tokio::sync::Semaphore;
 use crate::node_rpc::NodeRpc;
 
 /// How many threads of this server sign at once (provisional).
-static SIGNERS: Semaphore = Semaphore::const_new(4);
+pub(crate) const SIGNERS: usize = 4;
 
 /// How many tokens a thread signs before it is looked whether anybody still wants
 /// them.
@@ -46,7 +46,11 @@ const ERR_LONG: &str = "identity is too long";
 
 /// The tokens with `claims`, in their order. Drop the future when nobody wants
 /// them any more: what is being signed is finished, and no more begun.
-async fn signed<C>(key: &Arc<SigningKey>, claims: Vec<C>) -> Result<Vec<Secret>, String>
+async fn signed<C>(
+    signers: &Arc<Semaphore>,
+    key: &Arc<SigningKey>,
+    claims: Vec<C>,
+) -> Result<Vec<Secret>, String>
 where
     C: Serialize + Send + 'static,
 {
@@ -57,7 +61,8 @@ where
         if some.is_empty() {
             return Ok(tokens);
         }
-        let turn = SIGNERS.acquire().await.map_err(|_| ERR_NO_KEY)?;
+        let turn = Arc::clone(signers).acquire_owned().await;
+        let turn = turn.map_err(|_| ERR_NO_KEY)?;
         let key = Arc::clone(key);
         let signing = tokio::task::spawn_blocking(move || {
             let _turn = turn;
@@ -106,8 +111,8 @@ impl Unsigned {
         Ok(true)
     }
 
-    pub(crate) async fn signed(self) -> Result<Vec<Secret>, String> {
-        signed(&self.key, self.claims).await
+    pub(crate) async fn signed(self, signers: &Arc<Semaphore>) -> Result<Vec<Secret>, String> {
+        signed(signers, &self.key, self.claims).await
     }
 }
 
@@ -135,7 +140,8 @@ impl NodeRpc {
     ) -> Option<Secret> {
         let region = &self.api.region;
         let claims = NodeClaims::new(state, region, node, self.nanos(), self.jti());
-        signed(key, vec![claims]).await.ok()?.pop()
+        let tokens = signed(&self.signers, key, vec![claims]).await;
+        tokens.ok()?.pop()
     }
 
     /// Adds the identity `default` of each task of `alloc` to `all`; the names of
@@ -1178,7 +1184,8 @@ pub(crate) mod tests {
             txn.upsert_alloc(many("rest", MAX_SIGNATURES / 2, 8));
         });
         // All threads are taken, so whatever waits has passed the bounds.
-        let threads = SIGNERS.acquire_many(4).await.unwrap();
+        let signers = Arc::clone(&rpc.signers);
+        let threads = signers.acquire_many(4).await.unwrap();
         let over = Err(ERR_SIGNATURES.to_owned());
         let refused = fetched(&rpc, &fetch(&["half", "rest"], 0)).await;
         assert_eq!(refused, over);
@@ -1196,7 +1203,7 @@ pub(crate) mod tests {
         let free = rpc.replies.available_permits();
         assert_eq!(free, crate::rpc::RPC_REPLY_BUDGET, "they went away");
         drop(threads);
-        assert_eq!(SIGNERS.available_permits(), 4, "and nothing signs for them");
+        assert_eq!(signers.available_permits(), 4, "and nothing signs for them");
 
         // The bytes: an answer that has room, and one byte less.
         let body = Body::new(encode(&fetch_one).unwrap());
@@ -1206,7 +1213,7 @@ pub(crate) mod tests {
         rpc.replies = Arc::new(tokio::sync::Semaphore::new(len - 1));
         let no_room = Err(ERR_NO_ROOM.to_owned());
         assert_eq!(fetched(&rpc, &fetch_one).await, no_room);
-        let _threads = SIGNERS.acquire_many(4).await.unwrap();
+        let _threads = signers.acquire_many(4).await.unwrap();
         // Known before the first is signed.
         rpc.replies = Arc::new(tokio::sync::Semaphore::new(len / 2));
         assert_eq!(fetched(&rpc, &fetch_one).await, no_room);
@@ -1225,10 +1232,10 @@ pub(crate) mod tests {
         {
             let mut call = pin!(signed(&rpc, &asked));
             assert!(now(&mut call).await.is_none());
-            assert_eq!(SIGNERS.available_permits(), 3, "it has begun");
+            assert_eq!(rpc.signers.available_permits(), 3, "it has begun");
         }
         // All of them take two seconds in a release build.
-        let all = tokio::time::timeout(Duration::from_secs(1), SIGNERS.acquire_many(4));
+        let all = tokio::time::timeout(Duration::from_secs(1), rpc.signers.acquire_many(4));
         assert!(all.await.is_ok());
     }
 

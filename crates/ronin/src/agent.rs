@@ -70,6 +70,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
 use crate::cluster::{RaftControl, run_cluster};
+use crate::identities::SIGNERS;
 use crate::node_rpc::{NodeRpc, WAITS};
 use crate::rpc::{Methods, PoolForwarder, blocking_pool, forward_pool};
 use crate::warnings;
@@ -622,6 +623,7 @@ impl Agent {
             forwarder,
             replies: Arc::clone(&methods.replies),
             waits: Arc::new(Semaphore::new(WAITS)),
+            signers: Arc::new(Semaphore::new(SIGNERS)),
         });
         let _ = methods.http.set(Local::new(api.clone()));
         let (stop, stopped) = oneshot::channel::<()>();

@@ -158,7 +158,8 @@ impl SigningKey {
         let claims = serde_json::to_vec(claims).map_err(|_| Error::Sign)?;
         let header = URL_SAFE_NO_PAD.encode(header);
         let signed = format!("{header}.{}", URL_SAFE_NO_PAD.encode(claims));
-        if signed.len() + 1 + SIGNATURE > MAX_TOKEN {
+        // There is a dot between them.
+        if signed.len() + SIGNATURE >= MAX_TOKEN {
             return Err(Error::TooLong);
         }
         Ok(signed)

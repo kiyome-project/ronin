@@ -97,6 +97,8 @@ pub(crate) struct NodeRpc {
     pub(crate) replies: Arc<Semaphore>,
     /// [`WAITS`].
     pub(crate) waits: Arc<Semaphore>,
+    /// [`SIGNERS`](crate::identities::SIGNERS).
+    pub(crate) signers: Arc<Semaphore>,
 }
 
 /// What a request comes to on the state that the leader has.
@@ -444,7 +446,7 @@ impl NodeRpc {
             Ok::<_, String>((size, self.room(size)?, names, tokens))
         })?;
         let tokens = match tokens {
-            Some(all) => all.signed().await?,
+            Some(all) => all.signed(&self.signers).await?,
             None => Vec::new(),
         };
         blocking(|| {
@@ -497,7 +499,7 @@ impl NodeRpc {
             Ok((judged, size, self.room(size)?, tokens))
         })?;
         let tokens = match tokens {
-            Some(all) => all.signed().await?,
+            Some(all) => all.signed(&self.signers).await?,
             None => Vec::new(),
         };
         blocking(|| {
@@ -1233,6 +1235,7 @@ pub(crate) mod tests {
             forwarder: None,
             replies: Arc::new(Semaphore::new(crate::rpc::RPC_REPLY_BUDGET)),
             waits: Arc::new(Semaphore::new(WAITS)),
+            signers: Arc::new(Semaphore::new(crate::identities::SIGNERS)),
         }
     }
 
