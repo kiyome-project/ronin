@@ -86,12 +86,14 @@
 //! deployment changes, and the writer applies it only if the deployment is
 //! still at that index, applying updates in order. A successful update
 //! marks the job version stable in the same write, so a stale one does
-//! not. Each write is asked for once; the writer retries a failed write.
+//! not. Each write is asked for once; the writer retries a failed write. Many
+//! go in several log entries ([`DeploymentWrites::parts`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use indexmap::IndexMap;
 use jiff::Timestamp;
 use kiyome_core::{Clock, IdGen};
 use ronin_scheduler::alloc::is_live;
@@ -100,6 +102,7 @@ use ronin_structs::go::GoTime;
 use ronin_structs::{Allocation, Deployment, DeploymentState, Evaluation, Job};
 use serde::{Deserialize, Serialize};
 
+use crate::commit::packed;
 use crate::leader::{EVAL_PENDING, wall_deadline};
 
 /// Deployment status: rolling out.
@@ -171,6 +174,16 @@ pub struct AllocHealth {
     pub at: Timestamp,
 }
 
+/// The most reports of health in one write (provisional): 0.5 MB, and an entry
+/// has at most 16 MiB. The apply of one takes 25 to 60 ms in a state of 200,000
+/// allocations (measured).
+const HEALTH_PER_WRITE: usize = 5_000;
+
+/// The most changes, evaluations and groups named in changes in one write
+/// (provisional). With names of 1024 bytes they encode to 1.5 MB. A change of more
+/// groups stays whole: a job has at most 1000.
+const CHANGES_PER_WRITE: usize = 1_000;
+
 /// Raft writes the watcher wants applied.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DeploymentWrites {
@@ -187,6 +200,71 @@ impl DeploymentWrites {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.updates.is_empty() && self.alloc_health.is_empty() && self.evals.is_empty()
+    }
+
+    /// The writes split into parts for one log entry each, at least one, even if
+    /// it is empty: the health first, then each deployment's changes together
+    /// with its evaluations, then the other evaluations. What fits stays in one
+    /// part.
+    ///
+    /// The writing may end after any part. The health moves no `ModifyIndex` of a
+    /// deployment, so the changes that come after it still apply, and a watcher
+    /// that starts from the state decides on the health that is there.
+    #[must_use]
+    pub fn parts(self) -> Vec<Self> {
+        let mut by_deployment: IndexMap<String, Self> = IndexMap::new();
+        for u in self.updates {
+            let own = by_deployment.entry(u.id.clone()).or_default();
+            own.updates.push(u);
+        }
+        let mut others = Vec::new();
+        for e in self.evals {
+            if let Some(own) = by_deployment.get_mut(&e.deployment_id) {
+                own.evals.push(e);
+            } else {
+                others.push(Self {
+                    evals: vec![e],
+                    ..Self::default()
+                });
+            }
+        }
+        let units = by_deployment.into_values().chain(others);
+        let mut changes = packed(units, CHANGES_PER_WRITE, Self::items).into_iter();
+        let mut health = self.alloc_health.chunks(HEALTH_PER_WRITE);
+        // The last of the health goes with the first changes.
+        let mut shared = Self {
+            alloc_health: health.next_back().unwrap_or_default().to_vec(),
+            ..Self::default()
+        };
+        for unit in changes.next().unwrap_or_default() {
+            shared.append(unit);
+        }
+        let health = health.map(|c| Self {
+            alloc_health: c.to_vec(),
+            ..Self::default()
+        });
+        let changes = changes.map(|units| {
+            let mut part = Self::default();
+            for unit in units {
+                part.append(unit);
+            }
+            part
+        });
+        health.chain([shared]).chain(changes).collect()
+    }
+
+    /// What counts for [`CHANGES_PER_WRITE`].
+    fn items(&self) -> usize {
+        let groups = self.updates.iter();
+        let groups = groups.map(|u| u.promote.len() + u.restarted.len());
+        self.updates.len() + self.evals.len() + groups.sum::<usize>()
+    }
+
+    /// Adds `later` behind these.
+    fn append(&mut self, later: Self) {
+        self.updates.extend(later.updates);
+        self.alloc_health.extend(later.alloc_health);
+        self.evals.extend(later.evals);
     }
 }
 
@@ -431,10 +509,7 @@ impl DeploymentWatcher {
     /// Puts taken writes back, ahead of any collected since: a writer
     /// that could not write them (the watcher does not ask again).
     pub fn requeue(&mut self, mut writes: DeploymentWrites) {
-        let later = std::mem::take(&mut self.writes);
-        writes.updates.extend(later.updates);
-        writes.alloc_health.extend(later.alloc_health);
-        writes.evals.extend(later.evals);
+        writes.append(std::mem::take(&mut self.writes));
         self.writes = writes;
     }
 
@@ -658,7 +733,8 @@ impl DeploymentWatcher {
         unhealthy: &[String],
     ) -> Result<Option<DeploymentUpdate>, DeploymentError> {
         let d = self.active(state, id, "set health of")?;
-        if let Some(both) = healthy.iter().find(|a| unhealthy.contains(a)) {
+        let bad: HashSet<&String> = unhealthy.iter().collect();
+        if let Some(both) = healthy.iter().find(|a| bad.contains(a)) {
             return Err(DeploymentError::Conflict(both.clone()));
         }
         let marks = healthy

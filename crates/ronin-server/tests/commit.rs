@@ -1269,10 +1269,10 @@ mod outbox_parts {
         let ids = SeqIdGen::default();
         let outbox = Outbox {
             expired: vec![Expired::Missed("n1".into())],
-            drain: DrainWrites {
+            drain: vec![DrainWrites {
                 complete: vec![done("n1")],
                 ..Default::default()
-            },
+            }],
             launches: vec![Launch {
                 child: Arc::new(job()),
                 launch_time: jiff::Timestamp::UNIX_EPOCH,
@@ -1349,6 +1349,147 @@ mod outbox_parts {
             .collect();
         assert_eq!([launched[0].0, launched[1].0], ["a", "b"]);
         assert_ne!(launched[0].1, launched[1].1, "an evaluation each");
+    }
+
+    // req: STS-4, RFT-002 (what a large cluster makes of a drain, of deployments
+    // and of lapsed locks fits in the log: no entry is over its limit, with the
+    // longest names that a job, a group and a namespace may have)
+    #[test]
+    fn a_large_cluster_makes_entries_under_the_limit() {
+        use kiyome_raft::network::frame_len;
+        use ronin_server::Drainer;
+        use ronin_server::raft::{encode, log::MAX_ENTRY};
+        use ronin_server::variables::LockLapse;
+
+        let at = jiff::Timestamp::from_second(1_767_225_600).unwrap();
+        let uuid = |i: usize| format!("{i:08}-0000-4000-8000-000000000000");
+        let (namespace, name) = ("n".repeat(128), |i: usize| format!("{i:01024}"));
+        // A drain with a job for each allocation: 17 MB.
+        let mut store = StateStore::new();
+        with(&mut store, |t| {
+            t.upsert_node(Node {
+                drain_strategy: Some(Box::new(DrainStrategy {
+                    deadline: -1,
+                    ..Default::default()
+                })),
+                ..node("n1")
+            });
+            for i in 0..13_000 {
+                let job = Job {
+                    id: name(i),
+                    namespace: namespace.clone(),
+                    ..job()
+                };
+                t.upsert_alloc(Allocation {
+                    namespace: namespace.clone(),
+                    job_id: job.id.clone(),
+                    job: None,
+                    ..alloc(&uuid(i), 3)
+                });
+                t.upsert_job(job);
+            }
+        });
+        let ids = Arc::new(kiyome_core::RandomIdGen);
+        let mut drainer = Drainer::new(Arc::new(FakeClock::default()), ids.clone());
+        drainer.set_enabled(true);
+        drainer.update(&store.reader().snapshot());
+
+        // As many reports of health as the plan asks for, and promotions of
+        // every group of the largest jobs, each with its evaluation.
+        let promotion = |d: usize| DeploymentUpdate {
+            id: uuid(d),
+            modify_index: u64::MAX,
+            status: "running".into(),
+            status_description: "Deployment is running".into(),
+            promote: (0..1000)
+                .map(|g| Promotion {
+                    group: name(g),
+                    require_progress_by: Some(at),
+                })
+                .collect(),
+            restarted: vec![],
+            revert_to: None,
+            stable: false,
+        };
+        let of_deployment = |d: usize| {
+            Arc::new(Evaluation {
+                id: uuid(d),
+                namespace: namespace.clone(),
+                job_id: name(d),
+                deployment_id: uuid(d),
+                triggered_by: "deployment-watcher".into(),
+                ..eval("", "pending", 0)
+            })
+        };
+        let deployments = DeploymentWrites {
+            updates: (0..16).map(promotion).collect(),
+            alloc_health: (0..200_000)
+                .map(|i| AllocHealth {
+                    alloc_id: uuid(i),
+                    healthy: true,
+                    at,
+                })
+                .collect(),
+            evals: (0..3_000).map(of_deployment).collect(),
+        };
+        // A variable's namespace is only bounded by the body that names it.
+        let lapse = |i: usize| LockLapse {
+            namespace: "n".repeat(1 << 20),
+            path: format!("{i}{}", "p".repeat(60_000)),
+            id: uuid(i),
+            modify_index: u64::MAX,
+        };
+        let outbox = Outbox {
+            drain: drainer.take(),
+            deployments,
+            lapses: (0..16).map(lapse).collect(),
+            ..Default::default()
+        };
+        let mut largest = [0; 3];
+        for write in writes_of(outbox, &*ids) {
+            let kind = match &write {
+                Write::Drain(_) => 0,
+                Write::Deployments(_) => 1,
+                Write::LapseLocks(_) => 2,
+                other => panic!("{other:?}"),
+            };
+            // As the log measures it, but that takes seconds for these in a
+            // test build: the length of the payload takes 5 bytes at most.
+            let mut entry = encode(&write, NOW, None).unwrap();
+            let payload = std::mem::take(&mut entry.payload).len();
+            let bytes = frame_len(&entry).unwrap() + 4 + payload;
+            largest[kind] = largest[kind].max(bytes);
+        }
+        assert!(largest.iter().all(|n| *n <= MAX_ENTRY), "{largest:?}");
+    }
+
+    // req: STS-4, VAR-001 (many lapsed locks go in several writes, in order)
+    #[test]
+    fn writes_of_splits_lapsed_locks_by_their_size() {
+        use ronin_server::variables::LockLapse;
+        let lapse = |i: usize, path: usize| LockLapse {
+            namespace: "default".into(),
+            path: "p".repeat(path),
+            id: i.to_string(),
+            modify_index: 1,
+        };
+        let many = (0..1_100).map(|i| lapse(i, 1));
+        let large = (1_100..1_103).map(|i| lapse(i, 1_000_000));
+        let lapses: Vec<_> = many.chain(large).collect();
+        let outbox = Outbox {
+            lapses: lapses.clone(),
+            ..Default::default()
+        };
+        let parts: Vec<_> = writes_of(outbox, &SeqIdGen::default())
+            .into_iter()
+            .map(|w| match w {
+                Write::LapseLocks(l) => l,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(parts.concat(), lapses);
+        let lens: Vec<_> = parts.iter().map(Vec::len).collect();
+        assert_eq!(lens, [510, 510, 80, 1, 1, 1]);
     }
 
     // req: STS-4 (a deployment that ends on its own write refreshes its

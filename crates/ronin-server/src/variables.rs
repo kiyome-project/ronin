@@ -328,9 +328,10 @@ pub struct LockTimers {
     held: BTreeMap<(String, String), Tracked>,
     /// Lapsed locks not yet taken.
     due: Vec<LockLapse>,
-    /// The lapses proposed last: they can commit still, so these locks are
-    /// not held any more. Only one entry of them is under way at a time, and
-    /// once it is applied none matches a lock of the state.
+    /// The lapses of the entry proposed last: they can commit still, so these
+    /// locks are not held any more. Only one entry of them is under way at a
+    /// time, also when many locks lapse at once: the next one is proposed when it
+    /// is applied, and then none of its lapses matches a lock of the state.
     proposed: BTreeMap<(String, String), LockLapse>,
 }
 

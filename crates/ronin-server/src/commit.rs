@@ -2251,6 +2251,40 @@ const EVALS_PER_WRITE: usize = 100;
 /// node, 64 ms for 50 jobs each and 150 ms for twice as many nodes (measured).
 const EXPIRED_PER_WRITE: usize = 500;
 
+/// The most bytes of lapsed locks in one write (provisional), each counted with
+/// [`LAPSE`] and its names: some 500 locks, or one whose namespace has 1 MiB, as
+/// a request may name it.
+const LAPSES_PER_WRITE: usize = 1 << 20;
+
+/// What a lapsed lock counts beside its names: more than it encodes to, since
+/// its apply copies the variable, which may have 64 KiB.
+const LAPSE: usize = 2 << 10;
+
+/// `items` in order, in lists of at most `most` in `size` each; one that is
+/// larger by itself has its own.
+pub(crate) fn packed<T>(
+    items: impl IntoIterator<Item = T>,
+    most: usize,
+    size: impl Fn(&T) -> usize,
+) -> Vec<Vec<T>> {
+    let mut lists: Vec<Vec<T>> = Vec::new();
+    let mut left = 0;
+    for item in items {
+        let needs = size(&item);
+        match lists.last_mut() {
+            Some(list) if needs <= left => {
+                list.push(item);
+                left -= needs;
+            }
+            _ => {
+                lists.push(vec![item]);
+                left = most.saturating_sub(needs);
+            }
+        }
+    }
+    lists
+}
+
 /// The writes of `outbox`, in the order of its fields; each expiry gets its
 /// seed and each periodic launch's evaluation its ID from `ids`, and each plan
 /// carries its job once. What grows with the cluster goes in several writes,
@@ -2268,9 +2302,7 @@ pub fn writes_of(outbox: Outbox, ids: &dyn IdGen) -> Vec<Write> {
         expired: c.to_vec(),
         seed: ids.generate().to_string(),
     }));
-    if !outbox.drain.is_empty() {
-        writes.push(Write::Drain(outbox.drain));
-    }
+    writes.extend(outbox.drain.into_iter().map(Write::Drain));
     // One each: a launch holds its whole job.
     writes.extend(outbox.launches.into_iter().map(|l| {
         let eval_id = ids.generate().to_string();
@@ -2279,11 +2311,12 @@ pub fn writes_of(outbox: Outbox, ids: &dyn IdGen) -> Vec<Write> {
     // A collection is written in its parts, one write each (plan Q126).
     writes.extend(outbox.gc.parts().into_iter().map(Write::Gc));
     if !outbox.deployments.is_empty() {
-        writes.push(Write::Deployments(outbox.deployments));
+        let parts = outbox.deployments.parts();
+        writes.extend(parts.into_iter().map(Write::Deployments));
     }
-    if !outbox.lapses.is_empty() {
-        writes.push(Write::LapseLocks(outbox.lapses));
-    }
+    let size = |l: &variables::LockLapse| LAPSE + l.namespace.len() + l.path.len();
+    let lapses = packed(outbox.lapses, LAPSES_PER_WRITE, size);
+    writes.extend(lapses.into_iter().map(Write::LapseLocks));
     writes.extend(outbox.plans.into_iter().map(|(t, r)| plan_write(t, r)));
     writes.extend(outbox.evals.into_iter().map(|(t, w)| Write::Evals(t, w)));
     writes

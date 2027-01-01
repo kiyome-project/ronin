@@ -435,7 +435,7 @@ async fn a_drain_deadline_reaches_the_outbox() {
     until("armed", || clock.pending_sleepers() == 1).await;
     clock.advance(Duration::from_secs(60));
     let out = outbox.await.unwrap();
-    assert_eq!(out.drain.migrate, ["b1"]);
+    assert_eq!(out.drain[0].migrate, ["b1"]);
     // A passed deadline is not waited for again (garbage collection keeps
     // one timer).
     until("idle", || {

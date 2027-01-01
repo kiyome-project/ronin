@@ -989,6 +989,94 @@ async fn a_collection_over_the_limit_is_written_in_parts() {
     l.s.log.write(eval_write("later")).await.unwrap();
 }
 
+// req: RFT-002, STS-4 (raft liveness Q5: a tick of deployments over the limit is
+// written in parts; the log goes on)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deployments_over_the_limit_are_written_in_parts() {
+    let l = leading().await;
+    // Long IDs: as many bytes as the reports of some 200,000 allocations have.
+    let pad = "x".repeat(800);
+    let at = l.s.clock.now();
+    let report = |i| ronin_server::AllocHealth {
+        alloc_id: format!("{i:05}{pad}"),
+        healthy: true,
+        at,
+    };
+    let writes = DeploymentWrites {
+        alloc_health: (0..20_000).map(report).collect(),
+        evals: vec![Arc::new(eval("o1"))],
+        ..Default::default()
+    };
+    let before = l.s.log.reader().snapshot().index();
+    l.s.handle
+        .with(|leader| leader.requeue_deployment_writes(writes));
+    until("the last part is written", || {
+        assert!(!l.outbox.is_finished(), "the log halted");
+        l.s.log.reader().snapshot().eval("o1").is_some()
+    })
+    .await;
+    let (index, _) = l.s.log.write(eval_write("later")).await.unwrap();
+    assert_eq!(index, before + 5);
+}
+
+// req: RFT-002, STS-4 (raft liveness Q5: a drain over the limit is written in
+// parts; the log goes on)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_drain_over_the_limit_is_written_in_parts() {
+    use ronin_structs::{Allocation, DrainSpec};
+    let l = leading().await;
+    let write = async |w| l.s.log.write(w).await.unwrap();
+    write(Write::UpsertNode(Box::new(Node {
+        id: "n1".into(),
+        status: "ready".into(),
+        ..Default::default()
+    })))
+    .await;
+    // Long IDs: as many bytes as the marks of some 450,000 allocations have.
+    let pad = "x".repeat(1_600);
+    let allocs: Vec<_> = (0..10_500)
+        .map(|i| Allocation {
+            id: format!("{i:05}{pad}"),
+            namespace: "default".into(),
+            job_id: "web".into(),
+            node_id: "n1".into(),
+            desired_status: "run".into(),
+            client_status: "running".into(),
+            ..Default::default()
+        })
+        .collect();
+    for some in allocs.chunks(5_250) {
+        let plan = PlanResult {
+            committed: PlanRequest {
+                upsert: IndexMap::from([("n1".to_owned(), some.to_vec())]),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let ticket = ronin_server::applier::PlanQueue::default().ticket();
+        write(Write::Plan(ticket, plan)).await;
+    }
+    write(Write::NodeDrain {
+        node_id: "n1".into(),
+        strategy: Some(DrainSpec {
+            deadline: -1,
+            ..Default::default()
+        }),
+        mark_eligible: false,
+        meta: None,
+    })
+    .await;
+    until("every allocation is marked", || {
+        assert!(!l.outbox.is_finished(), "the log halted");
+        let state = l.s.log.reader().snapshot();
+        assert_eq!(state.allocs().count(), allocs.len());
+        let marked = |a: &Arc<Allocation>| a.desired_transition.migrate == Some(true);
+        state.allocs().all(marked)
+    })
+    .await;
+    write(eval_write("later")).await;
+}
+
 // req: FSM-2, RFT-002 (raft liveness Q5: any other outbox write over the
 // limit still halts the log)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

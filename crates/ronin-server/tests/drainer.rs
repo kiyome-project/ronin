@@ -31,6 +31,17 @@ fn drainer() -> (Drainer, FakeClock) {
     (d, clock)
 }
 
+/// What `d` asks for, its parts put together again.
+fn taken(d: &mut Drainer) -> DrainWrites {
+    let mut all = DrainWrites::default();
+    for part in d.take() {
+        all.migrate.extend(part.migrate);
+        all.evals.extend(part.evals);
+        all.complete.extend(part.complete);
+    }
+    all
+}
+
 fn go_time(t: jiff::Timestamp) -> GoTime {
     GoTime::from_unix(t.as_second(), u32::try_from(t.subsec_nanosecond()).unwrap())
 }
@@ -167,7 +178,7 @@ fn a_disabled_drainer_writes_nothing() {
         vec![],
     );
     d.update(&s);
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     assert_eq!(d.next_deadline(), None);
 }
 
@@ -180,7 +191,7 @@ fn service_allocations_migrate_one_at_a_time_until_the_replacement_is_healthy() 
     let a = |id| alloc(id, "n1", &web);
 
     d.update(&state(vec![n1()], vec![a("a1"), a("a2"), a("a3")], vec![]));
-    let w = d.take();
+    let w = taken(&mut d);
     assert_eq!(w.migrate, ["a1"]);
     assert_eq!(ids(&w.complete), Vec::<String>::new());
     assert_eq!(w.evals.len(), 1);
@@ -201,14 +212,14 @@ fn service_allocations_migrate_one_at_a_time_until_the_replacement_is_healthy() 
 
     // Not asked again while the write is on its way...
     d.update(&state(vec![n1()], vec![a("a1"), a("a2"), a("a3")], vec![]));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     // ...nor once it is committed and the allocation still runs.
     d.update(&state(
         vec![n1()],
         vec![marked(a("a1")), a("a2"), a("a3")],
         vec![],
     ));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
 
     // Stopped, but its replacement is not healthy yet.
     let replaced = |healthy| {
@@ -220,10 +231,10 @@ fn service_allocations_migrate_one_at_a_time_until_the_replacement_is_healthy() 
         ]
     };
     d.update(&state(vec![n1()], replaced(None), vec![]));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
 
     d.update(&state(vec![n1()], replaced(Some(true)), vec![]));
-    assert_eq!(d.take().migrate, ["a2"]);
+    assert_eq!(taken(&mut d).migrate, ["a2"]);
 }
 
 // req: spec 05 §3 (drainer: migrate stanza pacing)
@@ -253,7 +264,7 @@ fn an_unhealthy_or_lost_replacement_lets_the_drain_go_on() {
         let mut allocs = vec![stopped(marked(a("a1"))), a("a2")];
         allocs.extend(rest);
         d.update(&state(vec![node("n1", Some(strategy(0)))], allocs, vec![]));
-        assert_eq!(d.take().migrate, ["a2"], "{name}");
+        assert_eq!(taken(&mut d).migrate, ["a2"], "{name}");
     }
 }
 
@@ -279,7 +290,7 @@ fn max_parallel_is_shared_by_every_draining_node() {
         ],
         vec![],
     ));
-    let w = d.take();
+    let w = taken(&mut d);
     assert_eq!(sorted(w.migrate), ["w1", "w2", "x1", "x2"]);
     // One evaluation per job.
     let mut jobs: Vec<_> = w.evals.iter().map(|e| e.job_id.clone()).collect();
@@ -308,7 +319,7 @@ fn a_migration_already_in_flight_uses_up_max_parallel() {
         ],
         vec![],
     ));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
 }
 
 // req: spec 05 §3 (drainer: migrate stanza pacing)
@@ -338,7 +349,7 @@ fn not_positive_max_parallel_and_unknown_groups_migrate_one_at_a_time() {
             vec![alloc("a1", "n1", &web), alloc("a2", "n1", &web)],
             vec![],
         ));
-        assert_eq!(d.take().migrate.len(), 1, "{name}");
+        assert_eq!(taken(&mut d).migrate.len(), 1, "{name}");
     }
 }
 
@@ -357,7 +368,7 @@ fn batch_allocations_finish_unless_the_deadline_passes() {
         )
     };
     d.update(&s());
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     // The wall clock is read again after a minute at the latest.
     assert_eq!(
         d.next_deadline(),
@@ -366,7 +377,7 @@ fn batch_allocations_finish_unless_the_deadline_passes() {
 
     clock.advance(Duration::from_secs(3599));
     d.update(&s());
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     assert_eq!(
         d.next_deadline(),
         Some(clock.monotonic() + Duration::from_secs(1))
@@ -374,7 +385,7 @@ fn batch_allocations_finish_unless_the_deadline_passes() {
 
     clock.advance(Duration::from_secs(1));
     d.update(&s());
-    let w = d.take();
+    let w = taken(&mut d);
     assert_eq!(sorted(w.migrate), ["b1", "b2"]);
     assert_eq!(w.evals.len(), 2);
     // A passed deadline is not waited for again.
@@ -403,7 +414,7 @@ fn the_deadline_marks_every_remaining_allocation_at_once() {
         vec![],
     );
     d.update(&s);
-    assert_eq!(sorted(d.take().migrate), ["a1", "a2", "s1"]);
+    assert_eq!(sorted(taken(&mut d).migrate), ["a1", "a2", "s1"]);
 }
 
 // req: spec 05 §3 (drainer: deadline)
@@ -424,7 +435,7 @@ fn the_deadline_is_force_deadline_when_set_and_the_earliest_wins() {
         vec![alloc("b1", "n1", &report), alloc("b2", "n2", &report)],
         vec![],
     ));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     assert_eq!(
         d.next_deadline(),
         Some(clock.monotonic() + Duration::from_secs(30))
@@ -441,7 +452,7 @@ fn force_drains_at_once_and_no_deadline_waits_forever() {
         vec![alloc("b1", "n1", &report)],
         vec![],
     ));
-    assert_eq!(d.take().migrate, ["b1"]);
+    assert_eq!(taken(&mut d).migrate, ["b1"]);
     assert_eq!(d.next_deadline(), None);
 
     let (mut d, clock) = drainer();
@@ -451,7 +462,7 @@ fn force_drains_at_once_and_no_deadline_waits_forever() {
         vec![],
     ));
     clock.advance(Duration::from_hours(100));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     assert_eq!(d.next_deadline(), None);
 }
 
@@ -473,7 +484,7 @@ fn system_allocations_drain_last() {
         ],
         vec![],
     ));
-    assert_eq!(d.take().migrate, ["a1"]);
+    assert_eq!(taken(&mut d).migrate, ["a1"]);
 
     // The service allocation is gone; the batch one still runs.
     d.update(&state(
@@ -485,7 +496,7 @@ fn system_allocations_drain_last() {
         ],
         vec![],
     ));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
 
     d.update(&state(
         vec![n1()],
@@ -497,7 +508,7 @@ fn system_allocations_drain_last() {
         ],
         vec![],
     ));
-    let w = d.take();
+    let w = taken(&mut d);
     assert_eq!(sorted(w.migrate), ["s1", "s2"]);
     assert_eq!(ids(&w.complete), Vec::<String>::new());
 }
@@ -518,7 +529,7 @@ fn ignore_system_jobs_leaves_them_running_and_completes() {
         vec![alloc("s1", "n1", &sys)],
         vec![],
     ));
-    let w = d.take();
+    let w = taken(&mut d);
     assert_eq!(w.migrate, [] as [std::string::String; 0]);
     assert_eq!(ids(&w.complete), ["n1"]);
 }
@@ -535,7 +546,7 @@ fn a_new_drain_completes_after_a_stale_completion() {
         vec![],
         vec![],
     ));
-    let w = d.take();
+    let w = taken(&mut d);
     assert_eq!(w.complete.len(), 1);
     assert_eq!(w.complete[0].started_at, first.started_at);
     // A new drain lands before that completion is written.
@@ -546,7 +557,7 @@ fn a_new_drain_completes_after_a_stale_completion() {
         vec![],
         vec![],
     ));
-    let w = d.take();
+    let w = taken(&mut d);
     assert_eq!(
         w.complete.iter().map(|c| c.started_at).collect::<Vec<_>>(),
         [second.started_at],
@@ -572,8 +583,7 @@ fn a_drain_completes_once_when_nothing_is_left() {
         vec![],
     );
     d.update(&draining);
-    let w = d.take();
-    assert!(!w.is_empty());
+    let w = taken(&mut d);
     assert_eq!(
         w,
         DrainWrites {
@@ -582,13 +592,13 @@ fn a_drain_completes_once_when_nothing_is_left() {
         }
     );
     d.update(&draining);
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
 
     // Committed: the node no longer drains. A new drain completes again.
     d.update(&state(vec![node("n1", None)], vec![], vec![]));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     d.update(&draining);
-    assert_eq!(ids(&d.take().complete), ["n1"]);
+    assert_eq!(ids(&taken(&mut d).complete), ["n1"]);
 }
 
 // req: spec 05 §3 (drainer: migrate stanza pacing)
@@ -611,7 +621,7 @@ fn allocations_use_the_job_in_the_state_and_jobless_ones_drain_like_services() {
         ],
         vec![report],
     ));
-    let w = d.take();
+    let w = taken(&mut d);
     // The batch allocation waits (its job is in the state); the jobless one
     // migrates, without an evaluation since there is no job to schedule.
     assert_eq!(w.migrate, ["g1"]);
@@ -632,11 +642,11 @@ fn a_dropped_write_is_asked_for_again_only_after_a_new_leadership() {
         vec![],
     );
     d.update(&s);
-    assert_eq!(d.take().migrate, ["a1"]);
+    assert_eq!(taken(&mut d).migrate, ["a1"]);
     d.set_enabled(false);
     d.set_enabled(true);
     d.update(&s);
-    assert_eq!(d.take().migrate, ["a1"]);
+    assert_eq!(taken(&mut d).migrate, ["a1"]);
 }
 
 // --- the leader ---
@@ -664,7 +674,7 @@ fn the_leader_picks_up_drains_on_establish_and_drops_them_on_revoke() {
         vec![],
     );
     l.establish(&s);
-    assert_eq!(l.take_outbox().drain.migrate, ["a1"]);
+    assert_eq!(l.take_outbox().drain[0].migrate, ["a1"]);
     assert_eq!(
         l.drainer().next_deadline(),
         Some(clock.monotonic() + WALL_CLOCK_RECHECK)
@@ -720,12 +730,12 @@ fn start_times_out_of_range_clamp_to_the_end_of_time() {
     };
     let (mut d, _) = drainer();
     d.update(&s(GoTime::from_unix(i64::MAX / 2, 0)));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     assert!(d.next_deadline().is_some());
 
     let (mut d, _) = drainer();
     d.update(&s(GoTime::from_unix(i64::MIN / 2, 0)));
-    assert_eq!(d.take().migrate, ["b1"]);
+    assert_eq!(taken(&mut d).migrate, ["b1"]);
 }
 
 // req: spec 05 §3 (drainer: migrate stanza pacing)
@@ -744,7 +754,7 @@ fn max_parallel_counts_each_group_on_its_own() {
         ],
         vec![],
     ));
-    assert_eq!(d.take().migrate, ["a1"]);
+    assert_eq!(taken(&mut d).migrate, ["a1"]);
 }
 
 // req: spec 05 §3 (drainer: leader failover)
@@ -754,16 +764,16 @@ fn a_committed_mark_is_forgotten_so_a_cleared_one_is_marked_again() {
     let web = job("web", "service", None);
     let n1 = || node("n1", Some(strategy(0)));
     d.update(&state(vec![n1()], vec![alloc("a1", "n1", &web)], vec![]));
-    assert_eq!(d.take().migrate, ["a1"]);
+    assert_eq!(taken(&mut d).migrate, ["a1"]);
     d.update(&state(
         vec![n1()],
         vec![marked(alloc("a1", "n1", &web))],
         vec![],
     ));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     // The mark was cleared (say, the drain was cancelled and started again).
     d.update(&state(vec![n1()], vec![alloc("a1", "n1", &web)], vec![]));
-    assert_eq!(d.take().migrate, ["a1"]);
+    assert_eq!(taken(&mut d).migrate, ["a1"]);
 }
 
 /// Told to stop, tasks still shutting down.
@@ -790,7 +800,7 @@ fn allocations_still_shutting_down_hold_up_system_jobs_and_completion() {
         ],
         vec![],
     ));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
 
     d.update(&state(
         vec![n1()],
@@ -800,7 +810,7 @@ fn allocations_still_shutting_down_hold_up_system_jobs_and_completion() {
         ],
         vec![],
     ));
-    assert_eq!(d.take().migrate, ["s1"]);
+    assert_eq!(taken(&mut d).migrate, ["s1"]);
 
     d.update(&state(
         vec![n1()],
@@ -810,14 +820,14 @@ fn allocations_still_shutting_down_hold_up_system_jobs_and_completion() {
         ],
         vec![],
     ));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
 
     d.update(&state(
         vec![n1()],
         vec![stopped(marked(alloc("s1", "n1", &sys)))],
         vec![],
     ));
-    assert_eq!(ids(&d.take().complete), ["n1"]);
+    assert_eq!(ids(&taken(&mut d).complete), ["n1"]);
 }
 
 // req: spec 05 §3 (drainer: migrate stanza pacing)
@@ -840,13 +850,13 @@ fn a_marked_allocation_shutting_down_is_still_in_flight() {
         allocs(stopping(marked(alloc("a1", "n1", &web)))),
         vec![],
     ));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     d.update(&state(
         vec![n1()],
         allocs(stopped(marked(alloc("a1", "n1", &web)))),
         vec![],
     ));
-    assert_eq!(d.take().migrate, ["a2"]);
+    assert_eq!(taken(&mut d).migrate, ["a2"]);
 }
 
 // req: spec 05 §3 (drainer: migrate stanza pacing)
@@ -867,7 +877,7 @@ fn the_current_job_sets_the_evaluation_and_max_parallel() {
         vec![alloc("a1", "n1", &old), alloc("a2", "n1", &old)],
         vec![current],
     ));
-    let w = d.take();
+    let w = taken(&mut d);
     assert_eq!(sorted(w.migrate), ["a1", "a2"]);
     assert_eq!((w.evals[0].priority, w.evals[0].job_modify_index), (80, 9));
 }
@@ -885,7 +895,7 @@ fn forced_marks_count_against_max_parallel_in_the_same_pass() {
         vec![alloc("w1", "n1", &web), alloc("w2", "n2", &web)],
         vec![],
     ));
-    assert_eq!(d.take().migrate, ["w1"]);
+    assert_eq!(taken(&mut d).migrate, ["w1"]);
 }
 
 // req: spec 05 §3 (drainer: deadline)
@@ -912,14 +922,14 @@ fn force_and_no_deadline_ignore_force_deadline() {
         force_deadline: at(3600),
         ..strategy(-1)
     }));
-    assert_eq!(d.take().migrate, ["b1"]);
+    assert_eq!(taken(&mut d).migrate, ["b1"]);
 
     let (mut d, _) = drainer();
     d.update(&s(DrainStrategy {
         force_deadline: at(-3600),
         ..strategy(0)
     }));
-    assert!(d.take().is_empty());
+    assert_eq!(d.take(), []);
     assert_eq!(d.next_deadline(), None);
 }
 
@@ -934,31 +944,9 @@ fn establishing_again_asks_for_unconfirmed_writes_again() {
         vec![],
     );
     l.establish(&s);
-    assert_eq!(l.take_outbox().drain.migrate, ["a1"]);
+    assert_eq!(l.take_outbox().drain[0].migrate, ["a1"]);
     l.establish(&s);
-    assert_eq!(l.take_outbox().drain.migrate, ["a1"]);
-}
-
-// req: spec 05 §3 (drainer: completion)
-#[test]
-fn any_write_makes_the_writes_not_empty() {
-    assert!(DrainWrites::default().is_empty());
-    for w in [
-        DrainWrites {
-            migrate: vec!["a".into()],
-            ..DrainWrites::default()
-        },
-        DrainWrites {
-            evals: vec![Arc::new(ronin_structs::Evaluation::default())],
-            ..DrainWrites::default()
-        },
-        DrainWrites {
-            complete: vec![done("n")],
-            ..DrainWrites::default()
-        },
-    ] {
-        assert!(!w.is_empty(), "{w:?}");
-    }
+    assert_eq!(l.take_outbox().drain[0].migrate, ["a1"]);
 }
 
 /// A completion of the drain of `id` that started at the zero time.
@@ -973,4 +961,68 @@ fn done(id: &str) -> ronin_server::DrainCompletion {
 /// The nodes of `completions`.
 fn ids(completions: &[ronin_server::DrainCompletion]) -> Vec<String> {
     completions.iter().map(|c| c.node_id.clone()).collect()
+}
+
+// req: spec 05 §3, RFT-002 (drainer: a large drain goes in several writes, each
+// right by itself: the marks of a job with an evaluation of it in each, and the
+// completed drains after all marks)
+#[test]
+fn a_large_drain_is_taken_in_parts() {
+    const PART: usize = 5_000;
+    let (mut d, _) = drainer();
+    // More at once than a part has: the parts do not change how many migrate.
+    let paced = job("b", "service", Some(6_000));
+    let (few, gone) = (job("a", "service", Some(9)), job("c", "service", Some(9)));
+    let mut allocs = Vec::new();
+    for i in 0..6_010 {
+        // The jobs take turns, on two nodes.
+        let on = ["n1", "n2"][i % 2];
+        allocs.push(alloc(&format!("b{i:04}"), on, &paced));
+        if i < 3 {
+            allocs.push(alloc(&format!("a{i}"), on, &few));
+            let gone = alloc(&format!("c{i}"), on, &gone);
+            allocs.push(Allocation { job: None, ..gone });
+        }
+    }
+    let mut nodes = vec![node("n1", Some(strategy(0))), node("n2", Some(strategy(0)))];
+    nodes.extend((0..501).map(|i| node(&format!("empty{i}"), Some(strategy(0)))));
+    let s = state(nodes, allocs, vec![]);
+    d.update(&s);
+    let parts = d.take();
+
+    let marks: Vec<usize> = parts.iter().map(|p| p.migrate.len()).collect();
+    // `c` has no job any more, so one of its allocations moves at a time.
+    assert_eq!(marks, [PART, 3 + 6_000 + 1 - PART, 0, 0]);
+    let jobs = |i: usize| -> Vec<&str> {
+        let evals = parts[i].evals.iter();
+        evals.map(|e| e.job_id.as_str()).collect()
+    };
+    assert_eq!([jobs(0), jobs(1)], [vec!["a", "b"], vec!["b"]]);
+    assert_ne!(parts[0].evals[1].id, parts[1].evals[0].id, "one each");
+    assert!(parts[0].migrate[..3].iter().all(|id| id.starts_with('a')));
+    assert!(parts[1].migrate.last().unwrap().starts_with('c'));
+    let mut all: Vec<_> = parts.iter().flat_map(|p| &p.migrate).collect();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 6_004, "each mark once");
+    let complete: Vec<usize> = parts.iter().map(|p| p.complete.len()).collect();
+    assert_eq!(complete, [0, 0, 500, 1]);
+
+    // All of them are on their way, whatever part they are in.
+    d.update(&s);
+    assert_eq!(d.take(), []);
+
+    // Only the first part was written: a new leader's drainer asks for the
+    // rest, with an evaluation of the job that was cut.
+    let first: std::collections::HashSet<_> = parts[0].migrate.iter().collect();
+    let written = s.allocs().map(|a| {
+        let a = a.as_ref().clone();
+        if first.contains(&a.id) { marked(a) } else { a }
+    });
+    let nodes = s.nodes().map(|n| n.as_ref().clone()).collect();
+    let (mut next, _) = drainer();
+    next.update(&state(nodes, written.collect(), vec![]));
+    let rest = next.take();
+    assert_eq!(rest[0].migrate, parts[1].migrate);
+    assert_eq!(rest[0].evals[0].job_id, "b");
 }

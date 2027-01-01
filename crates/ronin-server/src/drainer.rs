@@ -26,6 +26,9 @@
 //! copy. An allocation without either is marked but gets no evaluation:
 //! its job is gone and the schedulers stop such allocations anyway.
 //!
+//! Many marks go in several log entries ([`Drainer::take`]). What a group may
+//! have in flight is counted before, over all of them.
+//!
 //! The docs do not define the API's `Deadline` encoding beyond "how long to
 //! wait". ronin reads it as the CLI's three modes: negative is `-force`
 //! (the deadline has passed), zero is `-no-deadline`, positive is a
@@ -62,13 +65,12 @@ pub const TRIGGER_NODE_DRAIN: &str = "node-drain";
 const JOB_SYSTEM: &str = "system";
 const JOB_BATCH: [&str; 2] = ["batch", "sysbatch"];
 
-/// Raft writes the drainer wants applied.
+/// What the drainer wants applied in one log entry.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DrainWrites {
     /// Allocations to mark with `DesiredTransition.Migrate = true`.
     pub migrate: Vec<String>,
-    /// Evaluations for the jobs of those allocations, written in the same
-    /// Raft entry as the marks.
+    /// An evaluation for each job of those allocations.
     pub evals: Vec<Arc<Evaluation>>,
     /// Nodes whose drain is complete: their `DrainStrategy` is cleared and
     /// `LastDrain` set to complete. They stay ineligible.
@@ -87,12 +89,21 @@ pub struct DrainCompletion {
     pub deadline_reached: bool,
 }
 
-impl DrainWrites {
-    /// Whether there is nothing to write.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.migrate.is_empty() && self.evals.is_empty() && self.complete.is_empty()
-    }
+/// The most marks in one write (provisional). With as many jobs, whose IDs have
+/// 1024 bytes, they encode to 6.7 MB, and an entry has at most 16 MiB. The apply of
+/// one takes 30 to 60 ms in a state of 200,000 allocations (measured).
+const MARKS_PER_WRITE: usize = 5_000;
+
+/// The most completed drains in one write (provisional): 50 kB, and each writes
+/// its node.
+const COMPLETE_PER_WRITE: usize = 500;
+
+/// An allocation to mark, and its job when that was decided; `None`: it is gone.
+type Mark = (Arc<Allocation>, Option<Arc<Job>>);
+
+/// The job of `alloc`, by name.
+fn job_key(alloc: &Allocation) -> (&str, &str) {
+    (&alloc.namespace, &alloc.job_id)
 }
 
 /// The leader's node drainer. See the module docs.
@@ -107,7 +118,10 @@ pub struct Drainer {
     /// kept while that drain is still the node's (a drain set since is
     /// judged afresh).
     completing: HashMap<String, GoTime>,
-    writes: DrainWrites,
+    /// Allocations to mark that nobody took yet.
+    marks: Vec<Mark>,
+    /// Drains found complete that nobody took yet.
+    complete: Vec<DrainCompletion>,
     /// The next drain deadline still ahead.
     deadline: Option<jiff::Timestamp>,
 }
@@ -130,7 +144,8 @@ impl Drainer {
             enabled: false,
             marking: HashSet::new(),
             completing: HashMap::new(),
-            writes: DrainWrites::default(),
+            marks: Vec::new(),
+            complete: Vec::new(),
             deadline: None,
         }
     }
@@ -141,7 +156,8 @@ impl Drainer {
         if !enabled {
             self.marking.clear();
             self.completing.clear();
-            self.writes = DrainWrites::default();
+            self.marks.clear();
+            self.complete.clear();
             self.deadline = None;
         }
     }
@@ -160,9 +176,45 @@ impl Drainer {
             .map(|at| wall_deadline(self.clock.as_ref(), at))
     }
 
-    /// Takes the writes collected so far.
-    pub fn take(&mut self) -> DrainWrites {
-        std::mem::take(&mut self.writes)
+    /// Takes the writes collected so far, in parts for one log entry each. The
+    /// writing may end after any of them, and a marked allocation is not looked
+    /// at again: so each part has the evaluations for its own marks. The marks
+    /// of a job are side by side, so few jobs are in two parts. The completed
+    /// drains come after all marks.
+    pub fn take(&mut self) -> Vec<DrainWrites> {
+        let mut marks = std::mem::take(&mut self.marks);
+        marks.sort_by(|(a, _), (b, _)| job_key(a).cmp(&job_key(b)));
+        let complete = std::mem::take(&mut self.complete);
+        let marks = marks.chunks(MARKS_PER_WRITE).map(|part| DrainWrites {
+            migrate: part.iter().map(|(a, _)| a.id.clone()).collect(),
+            evals: self.evals(part),
+            complete: Vec::new(),
+        });
+        let complete = complete.chunks(COMPLETE_PER_WRITE).map(|c| DrainWrites {
+            complete: c.to_vec(),
+            ..DrainWrites::default()
+        });
+        marks.chain(complete).collect()
+    }
+
+    /// An evaluation for each job of `marks`, but those that are gone.
+    fn evals(&self, marks: &[Mark]) -> Vec<Arc<Evaluation>> {
+        let jobs: BTreeMap<_, _> = marks.iter().map(|(a, job)| (job_key(a), job)).collect();
+        let evals = jobs.into_iter().filter_map(|((namespace, job_id), job)| {
+            let job = job.as_ref()?;
+            Some(Arc::new(Evaluation {
+                id: self.ids.generate().to_string(),
+                namespace: namespace.to_owned(),
+                job_id: job_id.to_owned(),
+                priority: job.priority,
+                r#type: job.r#type.clone(),
+                triggered_by: TRIGGER_NODE_DRAIN.to_owned(),
+                job_modify_index: job.job_modify_index,
+                status: crate::leader::EVAL_PENDING.to_owned(),
+                ..Default::default()
+            }))
+        });
+        evals.collect()
     }
 
     /// Recomputes the drains from the committed `state` and collects the
@@ -252,7 +304,7 @@ impl Drainer {
                 && self.completing.get(&node.id) != Some(&started_at)
             {
                 self.completing.insert(node.id.clone(), started_at);
-                self.writes.complete.push(DrainCompletion {
+                self.complete.push(DrainCompletion {
                     node_id: node.id.clone(),
                     started_at,
                     deadline_reached: forced,
@@ -269,7 +321,12 @@ impl Drainer {
             mark.extend(allocs.into_iter().take(free));
         }
 
-        self.mark(state, &mark);
+        // None of them is marked yet: marked ones are passed over above.
+        for alloc in mark {
+            self.marking.insert(alloc.id.clone());
+            let job = job_of(state, alloc).cloned();
+            self.marks.push((Arc::clone(alloc), job));
+        }
         self.deadline = deadline;
     }
 
@@ -305,30 +362,6 @@ impl Drainer {
                             .is_some_and(|p| self.is_marked(p)))
             })
             .count()
-    }
-
-    fn mark(&mut self, state: &State, allocs: &[&Arc<Allocation>]) {
-        let mut jobs: BTreeMap<(&str, &str), Option<&Job>> = BTreeMap::new();
-        // None of them is marked yet: callers skip marked allocations.
-        for alloc in allocs {
-            self.marking.insert(alloc.id.clone());
-            self.writes.migrate.push(alloc.id.clone());
-            jobs.insert((&alloc.namespace, &alloc.job_id), job_of(state, alloc));
-        }
-        for ((namespace, job_id), job) in jobs {
-            let Some(job) = job else { continue };
-            self.writes.evals.push(Arc::new(Evaluation {
-                id: self.ids.generate().to_string(),
-                namespace: namespace.to_owned(),
-                job_id: job_id.to_owned(),
-                priority: job.priority,
-                r#type: job.r#type.clone(),
-                triggered_by: TRIGGER_NODE_DRAIN.to_owned(),
-                job_modify_index: job.job_modify_index,
-                status: crate::leader::EVAL_PENDING.to_owned(),
-                ..Default::default()
-            }));
-        }
     }
 }
 
@@ -378,11 +411,10 @@ fn marked_in_state(alloc: &Allocation) -> bool {
 }
 
 /// The job as it is now in the state, else the allocation's own copy.
-fn job_of<'a>(state: &'a State, alloc: &'a Allocation) -> Option<&'a Job> {
+fn job_of<'a>(state: &'a State, alloc: &'a Allocation) -> Option<&'a Arc<Job>> {
     state
         .job(&alloc.namespace, &alloc.job_id)
-        .map(AsRef::as_ref)
-        .or(alloc.job.as_deref())
+        .or(alloc.job.as_ref())
 }
 
 /// Unknown job types (and allocations without a job) drain like services.

@@ -15,7 +15,8 @@
 //! watcher. The watcher's writes still queued from earlier commits are
 //! written first, so the request is decided on the state they leave; the
 //! request's own writes then go in one write, whose index the answer
-//! carries.
+//! carries. Many go in several ([`DeploymentWrites::parts`]); the answer then
+//! carries the index of the last one, which has the deployment's change.
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -292,22 +293,32 @@ fn refusal(e: &DeploymentError) -> ApiError {
     }
 }
 
-/// Writes `writes` through the API's log; its index and evaluation. Writes
-/// the log refuses go back to the leader's watcher, which does not ask for
-/// them again.
+/// Writes `writes` through the API's log, in their parts; the index and the
+/// evaluation of the last one, which has the change of a request. What the log
+/// refuses goes back to the leader's watcher, which does not ask for it again:
+/// that part and those after it, in their order.
 async fn write(
     api: &Api,
     leader: &LeaderHandle,
     writes: DeploymentWrites,
 ) -> Result<(u64, Option<String>), ApiError> {
-    let eval = writes.evals.first().map(|e| e.id.clone());
-    match api.log.write(Write::Deployments(writes.clone())).await {
-        Ok((index, _)) => Ok((index, eval)),
-        Err(e) => {
-            leader.with(|l| l.requeue_deployment_writes(writes));
-            Err(refused(api, &e))
+    let mut written = (0, None);
+    let mut parts = writes.parts().into_iter();
+    while let Some(part) = parts.next() {
+        let eval = part.evals.first().map(|e| e.id.clone());
+        match api.log.write(Write::Deployments(part.clone())).await {
+            Ok((index, _)) => written = (index, eval),
+            Err(e) => {
+                leader.with(|l| {
+                    for left in std::iter::once(part).chain(parts).rev() {
+                        l.requeue_deployment_writes(left);
+                    }
+                });
+                return Err(refused(api, &e));
+            }
         }
     }
+    Ok(written)
 }
 
 /// Writes `writes` unless there are none.

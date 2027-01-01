@@ -14,13 +14,15 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use kiyome_core::{Clock, Env};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
+use ronin_server::commit::{Write, apply};
 use ronin_server::{
-    DeploymentError, DeploymentUpdate, DeploymentWatcher, Leader, LeaderConfig, Promotion,
+    AllocHealth, DeploymentError, DeploymentUpdate, DeploymentWatcher, DeploymentWrites, Leader,
+    LeaderConfig, Promotion,
 };
 use ronin_state::{Snapshot, StateStore};
 use ronin_structs::go::GoTime;
 use ronin_structs::{
-    AllocDeploymentStatus, Allocation, Deployment, DeploymentState, Job, TaskGroup,
+    AllocDeploymentStatus, Allocation, Deployment, DeploymentState, Evaluation, Job, TaskGroup,
 };
 
 const MIN: i64 = 60_000_000_000;
@@ -721,7 +723,6 @@ fn healthy_canaries_alone_do_not_finish_a_deployment_before_promotion() {
 // req: spec 05 §3 (deployment watcher: runs on the leader)
 #[test]
 fn any_write_makes_the_writes_not_empty() {
-    use ronin_server::{AllocHealth, DeploymentWrites};
     assert!(DeploymentWrites::default().is_empty());
     let now = FakeClock::default().now();
     for w in [
@@ -1203,4 +1204,194 @@ fn a_pause_sets_the_progress_deadline() {
         }]
     );
     assert_eq!(u.promote, []);
+}
+
+// --- in parts ---
+
+/// An update of the deployment `id` that promotes `groups` groups.
+fn promoting(id: &str, groups: usize) -> DeploymentUpdate {
+    DeploymentUpdate {
+        id: id.into(),
+        modify_index: 1,
+        status: "running".into(),
+        status_description: String::new(),
+        promote: (0..groups)
+            .map(|g| Promotion {
+                group: g.to_string(),
+                require_progress_by: None,
+            })
+            .collect(),
+        restarted: vec![],
+        revert_to: None,
+        stable: false,
+    }
+}
+
+fn eval_of(id: &str, deployment: &str) -> Arc<Evaluation> {
+    Arc::new(Evaluation {
+        id: id.into(),
+        deployment_id: deployment.into(),
+        ..Default::default()
+    })
+}
+
+fn reports(n: usize) -> Vec<AllocHealth> {
+    let at = FakeClock::default().now();
+    let one = |i: usize| AllocHealth {
+        alloc_id: i.to_string(),
+        healthy: true,
+        at,
+    };
+    (0..n).map(one).collect()
+}
+
+// req: spec 05 §3 (deployment watcher: what fits in one write stays in one, so
+// a request by hand has one index)
+#[test]
+fn small_writes_stay_whole() {
+    let small = DeploymentWrites {
+        updates: vec![promoting("d1", 1), promoting("d2", 1)],
+        alloc_health: reports(3),
+        evals: vec![eval_of("e2", "d2"), eval_of("e3", "d3")],
+    };
+    for writes in [small, DeploymentWrites::default()] {
+        assert_eq!(writes.clone().parts(), [writes]);
+    }
+}
+
+// req: spec 05 §3, RFT-002 (deployment watcher: the health goes first, and an
+// evaluation with the change that it is for, never before it)
+#[test]
+fn large_writes_are_split_into_parts() {
+    let id = |i: usize| format!("d{i}");
+    let mut updates: Vec<_> = (0..600).map(|i| promoting(&id(i), 0)).collect();
+    // The same deployment again: its changes and evaluations stay together.
+    updates.push(promoting("d0", 2));
+    updates.push(promoting("large", 1_500));
+    updates.push(DeploymentUpdate {
+        promote: vec![],
+        restarted: promoting("", 999).promote,
+        ..promoting("resumed", 0)
+    });
+    let mut evals = vec![eval_of("health", "other"), eval_of("again", "d0")];
+    evals.extend((0..600).map(|i| eval_of(&format!("e{i}"), &id(i))));
+    let writes = DeploymentWrites {
+        updates,
+        alloc_health: reports(10_001),
+        evals,
+    };
+    let parts = writes.clone().parts();
+    let sizes: Vec<_> = parts
+        .iter()
+        .map(|p| (p.alloc_health.len(), p.updates.len(), p.evals.len()))
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            (5_000, 0, 0),
+            (5_000, 0, 0),
+            // 2 each, and 4 more for `d0`.
+            (1, 499, 499),
+            (0, 102, 102),
+            (0, 1, 0),
+            (0, 1, 0),
+            (0, 0, 1),
+        ]
+    );
+    let health: Vec<_> = parts.iter().flat_map(|p| p.alloc_health.clone()).collect();
+    assert_eq!(health, writes.alloc_health);
+    let first = &parts[2];
+    assert_eq!([&first.updates[0].id, &first.updates[1].id], ["d0", "d0"]);
+    for part in &parts[2..6] {
+        for e in &part.evals {
+            assert!(part.updates.iter().any(|u| u.id == e.deployment_id));
+        }
+    }
+    assert_eq!(parts[6].evals, [eval_of("health", "other")]);
+}
+
+// req: spec 05 §3, RFT-002 (deployment watcher: the log may take only the first
+// of the parts. What is left is decided again from the state)
+#[test]
+fn a_new_watcher_goes_on_after_each_part() {
+    const LARGE: usize = 5_001;
+    const FAILING: usize = 600;
+    let failing = |i: usize| format!("f{i:03}");
+    let setup = || {
+        let mut store = StateStore::new();
+        let mut txn = store.txn(20).unwrap();
+        txn.upsert_job(job(2, false, 1));
+        txn.upsert_deployment(deployment(vec![("web", group(5_001))]));
+        for i in 0..LARGE {
+            txn.upsert_alloc(alloc(&format!("a{i:04}"), "web", None));
+        }
+        for i in 0..FAILING {
+            let without_deadline = DeploymentState {
+                progress_deadline: 0,
+                ..group(1)
+            };
+            txn.upsert_deployment(Deployment {
+                id: failing(i),
+                ..deployment(vec![("web", without_deadline)])
+            });
+            txn.upsert_alloc(Allocation {
+                deployment_id: failing(i),
+                ..alloc(&format!("x{i:03}"), "web", None)
+            });
+        }
+        txn.commit();
+        store
+    };
+    let write = |store: &mut StateStore, part: DeploymentWrites| {
+        let mut txn = store.next_txn();
+        apply(&mut txn, Write::Deployments(part), at(1)).unwrap();
+        txn.commit()
+    };
+    let asked = || {
+        let (mut w, _) = watcher();
+        let s = setup().reader().snapshot();
+        let all: Vec<_> = (0..LARGE).map(|i| format!("a{i:04}")).collect();
+        w.set_alloc_health(&s, "d1", &all, &[]).unwrap();
+        for i in 0..FAILING {
+            let bad = [format!("x{i:03}")];
+            w.set_alloc_health(&s, &failing(i), &[], &bad).unwrap();
+        }
+        w.take().parts()
+    };
+    let parts = asked();
+    let sizes: Vec<_> = parts
+        .iter()
+        .map(|p| (p.alloc_health.len(), p.updates.len(), p.evals.len()))
+        .collect();
+    assert_eq!(sizes, [(5_000, 0, 0), (601, 500, 500), (0, 100, 100)]);
+
+    for (written, large, small) in [
+        (0, "running", "running"),
+        // One report of `d1` is missing, and every other deployment's.
+        (1, "running", "running"),
+        (2, "successful", "failed"),
+        (3, "successful", "failed"),
+    ] {
+        let mut store = setup();
+        for part in parts.iter().take(written) {
+            write(&mut store, part.clone());
+        }
+        let (mut w, _) = watcher();
+        let mut s = store.reader().snapshot();
+        loop {
+            w.update(&s);
+            let next = w.take();
+            if next.is_empty() {
+                break;
+            }
+            for part in next.parts() {
+                s = write(&mut store, part);
+            }
+        }
+        assert_eq!(s.deployment("d1").unwrap().status, large, "{written}");
+        for i in 0..FAILING {
+            let d = s.deployment(&failing(i)).unwrap();
+            assert_eq!(d.status, small, "{written}: {i}");
+        }
+    }
 }

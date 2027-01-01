@@ -94,14 +94,13 @@
 //!   leader would compute it again. Its ticket fails, the worker nacks, and
 //!   the broker's delivery limit ends the evaluation as failed. A periodic
 //!   launch over it is skipped, since a child is a little larger than its
-//!   parent, and the schedule goes on (request limits plan, Task 3). Launches,
-//!   collections and ended evaluations go in several entries
-//!   ([`commit::writes_of`]); drains and deployment writes are one each, and
-//!   halt the log over the limit. A Raft that ends, unless it is shut down,
-//!   halts the log too. A halted machine refuses writes before they are
-//!   proposed, and [`RaftLog::halted`] reports it as well. A snapshot install
-//!   could bring the machine back; nothing sends one to a single server, so
-//!   its agent stops.
+//!   parent, and the schedule goes on (request limits plan, Task 3). What grows
+//!   with the cluster goes in several entries ([`commit::writes_of`]); one of
+//!   them that is over the limit all the same halts the log. A Raft that ends,
+//!   unless it is shut down, halts the log too. A halted machine refuses writes
+//!   before they are proposed, and [`RaftLog::halted`] reports it as well. A
+//!   snapshot install could bring the machine back; nothing sends one to a
+//!   single server, so its agent stops.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Debug};

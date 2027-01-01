@@ -179,8 +179,9 @@ pub struct Outbox {
     /// `disconnected`, report it with [`Leader::node_disconnected`]. An
     /// expired `lost_after` is written as `down`.
     pub expired: Vec<Expired>,
-    /// Drain migrations and completed drains (see [`crate::drainer`]).
-    pub drain: DrainWrites,
+    /// Drain migrations and completed drains, one log entry each (see
+    /// [`Drainer::take`]).
+    pub drain: Vec<DrainWrites>,
     /// Periodic child jobs to register (see [`crate::periodic`]).
     pub launches: Vec<Launch>,
     /// Objects to delete (see [`crate::gc`]).

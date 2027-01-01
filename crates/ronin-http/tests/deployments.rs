@@ -828,4 +828,100 @@ mod writes {
         let queued = leader.with(ronin_server::Leader::take_deployment_writes);
         assert!(queued.is_empty(), "{queued:?}");
     }
+
+    /// [`seeded`] with `more` allocations of `d1`, whose IDs it returns, and
+    /// nothing left in the watcher's queue.
+    async fn with_many(more: usize) -> (ronin_http::Api, Arc<LocalLog>, Vec<String>) {
+        let (api, log) = seeded(deployment("running", MANUAL, false)).await;
+        let ids: Vec<String> = (0..more).map(|i| format!("a{i:05}")).collect();
+        let one = |id: &String| Allocation {
+            id: id.clone(),
+            deployment_status: None,
+            ..canary()
+        };
+        let allocs = ids.iter().map(one).collect();
+        let result = PlanResult {
+            committed: PlanRequest {
+                upsert: indexmap::IndexMap::from([("n1".to_owned(), allocs)]),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let ticket = PlanQueue::default().ticket();
+        log.write(Write::Plan(ticket, result)).await.unwrap();
+        let leader = api.leader.as_ref().unwrap();
+        leader.with(ronin_server::Leader::take_deployment_writes);
+        (api, log, ids)
+    }
+
+    fn unhealthy(ids: &[String]) -> String {
+        serde_json::json!({"DeploymentID": "d1", "UnhealthyAllocationIDs": ids}).to_string()
+    }
+
+    // req: API-002, RFT-002 (the health of many allocations by hand is written
+    // in parts; the answer is that of the part with the deployment's change)
+    #[tokio::test]
+    async fn many_allocations_by_hand_are_written_in_parts() {
+        let (api, log, ids) = with_many(5_001).await;
+        let before = log.reader().snapshot().index();
+        let uri = "/v1/deployment/allocation-health/d1";
+        let r = post(&api, uri, &unhealthy(&ids)).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let answer = json_of(r).await;
+        let s = log.reader().snapshot();
+        assert_eq!(answer["Index"], before + 2);
+        assert_eq!(answer["DeploymentModifyIndex"], dep(&log).modify_index);
+        assert_eq!(dep(&log).modify_index, before + 2);
+        assert_eq!(dep(&log).status, "failed");
+        let e = s.eval(answer["EvalID"].as_str().unwrap()).unwrap();
+        assert_eq!(answer["EvalCreateIndex"], e.create_index);
+        let health = |id: &String| {
+            let status = s.alloc(id).unwrap().deployment_status.clone();
+            status.unwrap().healthy
+        };
+        assert!(ids.iter().all(|id| health(id) == Some(false)));
+    }
+
+    /// A log that takes as many writes as it says, then none.
+    #[derive(Debug)]
+    struct Ends(Arc<LocalLog>, std::sync::atomic::AtomicUsize);
+
+    impl Log for Ends {
+        fn write(
+            &self,
+            write: Write,
+        ) -> ronin_server::worker::BoxFuture<
+            '_,
+            Result<(u64, ronin_server::commit::Applied), ronin_server::log::LogError>,
+        > {
+            use std::sync::atomic::Ordering::SeqCst;
+            if self.1.load(SeqCst) == 0 {
+                self.0.halt("stopped");
+            } else {
+                self.1.fetch_sub(1, SeqCst);
+            }
+            self.0.write(write)
+        }
+
+        fn reader(&self) -> ronin_state::StateReader {
+            self.0.reader()
+        }
+    }
+
+    // req: API-003, RFT-002 (after a part that the log refuses, what is left
+    // waits for the next writer, in order; what was written does not)
+    #[tokio::test]
+    async fn what_is_left_after_a_refused_part_is_queued_again() {
+        let (mut api, log, ids) = with_many(10_001).await;
+        api.log = Arc::new(Ends(Arc::clone(&log), 1.into()));
+        let uri = "/v1/deployment/allocation-health/d1";
+        let r = post(&api, uri, &unhealthy(&ids)).await;
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(dep(&log).status, "running");
+        let leader = api.leader.as_ref().unwrap();
+        let left = leader.with(ronin_server::Leader::take_deployment_writes);
+        let queued: Vec<_> = left.alloc_health.iter().map(|h| &h.alloc_id).collect();
+        assert_eq!(queued, ids[5_000..].iter().collect::<Vec<_>>());
+        assert_eq!((left.updates.len(), left.evals.len()), (1, 1));
+    }
 }

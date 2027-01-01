@@ -1082,6 +1082,64 @@ async fn a_proposed_lapse_is_not_renewed() {
     assert!(server.renews("a"), "taken anew with the same ID");
 }
 
+// req: VAR-001 (of lapses in several entries only the one under way counts as
+// proposed: a lock of a later one that is held anew meanwhile is not cleared)
+#[tokio::test]
+async fn a_lapse_in_a_later_entry_is_looked_at_by_itself() {
+    let (server, first) = lapsed().await;
+    let Write::LapseLocks(lapses) = &first else {
+        panic!("not a lapse");
+    };
+    let mut second = lapses.clone();
+    second[0].path = "m".into();
+    let Write::SetVariable {
+        namespace,
+        items,
+        cas,
+        op,
+        ..
+    } = acquire("a")
+    else {
+        panic!("not a variable");
+    };
+    let path = "m".into();
+    let (index, _) = server
+        .log
+        .write(Write::SetVariable {
+            namespace,
+            path,
+            items,
+            cas,
+            op,
+        })
+        .await
+        .unwrap();
+    second[0].modify_index = index;
+    server.clock.advance(Duration::from_secs(21));
+    server.handle.with(|l| l.tick_with(&server.state()));
+    server.handle.with(Leader::take_outbox);
+    let second = Write::LapseLocks(second);
+    let renews = |path| server.handle.with(|l| l.renew_lock("default", path, "a"));
+
+    assert!(server.handle.still_due(first.clone()).is_some());
+    // The majority went and came back while the first one is under way.
+    server.restart();
+    assert!(!renews("l"), "it can commit still");
+    assert!(renews("m"));
+    server.write(first.clone()).await;
+    assert_eq!(server.handle.still_due(second.clone()), None);
+
+    // Without that the second one is proposed, and the first one is done.
+    server.clock.advance(Duration::from_secs(21));
+    server.handle.with(|l| l.tick_with(&server.state()));
+    assert!(server.handle.still_due(second.clone()).is_some());
+    server.write(second).await;
+    server.write(acquire("a")).await;
+    server.restart();
+    assert!(renews("l"), "taken anew");
+    assert!(!renews("m"), "cleared");
+}
+
 // req: VAR-001 (a lapse that waits behind another write until its leader lost its
 // lead is not proposed: it would clear a lock that has its time again)
 #[tokio::test]
