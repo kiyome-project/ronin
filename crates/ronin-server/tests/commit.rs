@@ -1473,7 +1473,7 @@ mod outbox_parts {
             id: i.to_string(),
             modify_index: 1,
         };
-        let many = (0..1_100).map(|i| lapse(i, 1));
+        let many = (0..1_100).map(|i| lapse(i, 10));
         let large = (1_100..1_103).map(|i| lapse(i, 1_000_000));
         let lapses: Vec<_> = many.chain(large).collect();
         let outbox = Outbox {
@@ -1489,7 +1489,7 @@ mod outbox_parts {
             .collect();
         assert_eq!(parts.concat(), lapses);
         let lens: Vec<_> = parts.iter().map(Vec::len).collect();
-        assert_eq!(lens, [510, 510, 80, 1, 1, 1]);
+        assert_eq!(lens, [507, 507, 86, 1, 1, 1]);
     }
 
     // req: STS-4 (a deployment that ends on its own write refreshes its
