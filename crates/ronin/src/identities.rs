@@ -1010,9 +1010,9 @@ pub(crate) mod tests {
         for token in [SECRET.to_owned(), signed_by_key(&rpc).as_str().to_owned()] {
             let answer = ask(&token, both.clone()).await.unwrap();
             assert_eq!((answer.index, &answer.rejections), (8, &None));
-            let [extra, plain] = &answer.signed_identities.unwrap()[..] else {
-                panic!("two");
-            };
+            let two = answer.signed_identities.unwrap();
+            assert_eq!(two.len(), 2);
+            let (extra, plain) = (&two[0], &two[1]);
             assert_eq!(extra.expiration, GoTime::from_unix(START + 60, 0));
             assert_eq!(plain.expiration, GoTime::default());
             assert_eq!((&*extra.identity_name, extra.workload_type), ("extra", 0));
@@ -1233,6 +1233,26 @@ pub(crate) mod tests {
         let refused = signed(&rpc, &sign(SECRET, 0, entries(10))).await;
         assert_eq!(short(refused), Err(ERR_NO_ROOM.to_owned()));
         assert_eq!(rpc.replies.available_permits(), len / 2);
+    }
+
+    // req: ACL-004 (ronin's own: a task whose identity no server would take, for its
+    // length, gets none, and the others get theirs)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_identity_that_is_too_long_is_not_signed() {
+        let (rpc, kept, _) = kept_with_key();
+        let long = "t".repeat(12_000);
+        let mut alloc = with_job("a", 8);
+        let job = Arc::make_mut(alloc.job.as_mut().unwrap());
+        let tasks = job.task_groups.as_mut().unwrap()[1].tasks.as_mut();
+        tasks.unwrap()[0].name.clone_from(&long);
+        kept.at(8, |txn| txn.upsert_alloc(alloc));
+        let whole = fetched(&rpc, &fetch(&["a"], 0)).await.unwrap();
+        let tokens = whole.allocs.unwrap()[0].signed_identities.clone().unwrap();
+        assert_eq!(tokens.keys().collect::<Vec<_>>(), ["u"]);
+        let answer = signed(&rpc, &sign(SECRET, 0, vec![entry("a", &long, "extra")])).await;
+        let answer = answer.unwrap();
+        assert_eq!(answer.signed_identities, None);
+        assert_eq!(answer.rejections.unwrap()[0].reason, ERR_LONG);
     }
 
     // req: ACL-004, WIRE-001 (a client that goes away: what is being signed for it

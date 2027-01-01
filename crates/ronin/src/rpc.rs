@@ -2074,6 +2074,9 @@ pub(crate) mod tests {
         assert!(waits(&mut list).await);
         assert!(waits(&mut whole_one).await);
         assert!(waits(&mut tokens).await);
+        let empty = identities::sign(token.clone(), 7, vec![]);
+        let mut of_none = pin!(signed(follower, empty));
+        assert!(waits(&mut of_none).await);
         has_key(follower, 7);
         follower
             .kept
@@ -2081,6 +2084,8 @@ pub(crate) mod tests {
         assert_eq!(list.await, Ok((8, a.clone())));
         assert_eq!(whole_one.await, whole(8, &["a"]));
         assert_eq!(tokens.await, some);
+        let why = crate::identities::ERR_NO_IDENTITIES.to_owned();
+        assert_eq!(of_none.await, Err(why));
         // It asks nobody now, and the leader only for what may not be stale.
         assert_eq!(signed(follower, sign(7)).await, some);
         assert_eq!(follower.ask(&read(7, false)).await, Ok((8, a.clone())));
@@ -2098,6 +2103,14 @@ pub(crate) mod tests {
         for server in [leader, follower] {
             server.kept.purge(9);
         }
+        let strict = read(8, false);
+        let mut refused = pin!(follower.ask(&strict));
+        assert!(waits(&mut refused).await);
+        follower.clock.advance(Duration::from_mins(6));
+        assert_eq!(
+            refused.await,
+            Err(ronin_server::nodes::ERR_NODE_GONE.to_owned())
+        );
         let gone = read(8, true);
         let mut list = pin!(follower.ask(&gone));
         assert!(waits(&mut list).await);
