@@ -18,7 +18,7 @@ use kiyome_core::{Clock, Env};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::{BrokerConfig, Leader, LeaderConfig, Outbox};
 use ronin_state::{Snapshot, StateStore};
-use ronin_structs::{Evaluation, Node};
+use ronin_structs::{Allocation, Evaluation, Node};
 
 const ALL: &[&str] = &["service", "batch"];
 
@@ -127,6 +127,47 @@ fn establishing_restores_pending_and_blocked_evaluations() {
     l.establish(&s);
     assert_eq!(l.broker().stats().total_ready, 3);
     assert_eq!(l.blocked().stats().total_blocked, 1);
+}
+
+// req: spec 05 §3, SCH-001 (no unblock is lost with its leader: what was blocked
+// before the last write to a node or an allocation runs again, once)
+#[test]
+fn establishing_releases_what_missed_a_change() {
+    for (alloc, node_at) in [(Some(6), None), (None, Some(6)), (None, None)] {
+        let mut store = StateStore::new();
+        let mut txn = store.txn(5).unwrap();
+        txn.upsert_eval(blocked("b", "web", 5, "a"));
+        txn.commit();
+        let changed = alloc.max(node_at);
+        if let Some(6) = changed {
+            let mut txn = store.txn(6).unwrap();
+            if alloc.is_some() {
+                txn.upsert_alloc(Allocation {
+                    client_status: "complete".into(),
+                    ..Allocation::default()
+                });
+            } else {
+                txn.upsert_node(node("a", "ready", "eligible"));
+            }
+            txn.commit();
+        }
+        let (mut l, _) = leader();
+        l.establish(&store.snapshot());
+        let missed = changed == Some(6);
+        assert_eq!(l.blocked().stats().total_blocked, usize::from(!missed));
+        let released = drain(&mut l);
+        assert_eq!(released.len(), usize::from(missed), "{changed:?}");
+        if missed {
+            // It found no room: it waits, here and at the next leader.
+            let mut txn = store.txn(7).unwrap();
+            txn.upsert_eval(blocked("b", "web", 6, "a"));
+            let state = txn.commit();
+            l.eval_committed(blocked("b", "web", 6, "a"), 7);
+            assert_eq!(tracked(&l).as_deref(), Some("b"));
+            l.establish(&state);
+            assert_eq!(tracked(&l).as_deref(), Some("b"));
+        }
+    }
 }
 
 // req: spec 03 §3 (leadership-scoped subsystems: revoke)

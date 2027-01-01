@@ -3705,7 +3705,10 @@ fn delete_evals_is_all_or_nothing() {
     use ronin_server::commit::CommitError;
     let mut store = store();
     let mut txn = store.txn(4).unwrap();
-    txn.upsert_eval(eval("e2", "blocked", 4));
+    txn.upsert_eval(Evaluation {
+        snapshot_index: 3,
+        ..eval("e2", "blocked", 4)
+    });
     txn.commit();
     let before = store.reader().snapshot();
     let mut txn = store.txn(10).unwrap();
@@ -4759,6 +4762,43 @@ mod client_updates {
             let job = state.job("default", "sum").unwrap();
             assert_eq!((&*job.status, g.running, g.complete), want);
             assert_eq!(applied.jobs.len(), 1, "its status changed");
+        }
+    }
+
+    // req: STS-4 (the last allocation of a dispatched or periodic child ends: the
+    // child is dead, and its parent counts it so and stays what it was)
+    #[test]
+    fn a_parent_follows_a_report_for_its_child() {
+        for periodic in [true, false] {
+            let parent = Job {
+                periodic: periodic.then(Box::default),
+                parameterized_job: (!periodic).then(Box::default),
+                status: "running".into(),
+                ..job_of("web", "batch", 0)
+            };
+            let child = Job {
+                parent_id: "web".into(),
+                status: "running".into(),
+                ..job_of("web/child", "batch", 0)
+            };
+            let mut store = with(
+                vec![parent, child],
+                vec![of("a", "web/child", "n1", "pending")],
+            );
+            for (index, says_it, want) in [(4, "running", (0, 1, 0)), (5, "complete", (0, 0, 1))] {
+                try_at(&mut store, index, report_of(vec![says("a", says_it)])).unwrap();
+                let state = store.snapshot();
+                let summary = state.job_summary("default", "web").unwrap();
+                let c = summary.children.as_ref().unwrap();
+                assert_eq!(
+                    (c.pending, c.running, c.dead),
+                    want,
+                    "{periodic}, {says_it}"
+                );
+            }
+            let state = store.snapshot();
+            assert_eq!(state.job("default", "web/child").unwrap().status, "dead");
+            assert_eq!(state.job("default", "web").unwrap().status, "running");
         }
     }
 

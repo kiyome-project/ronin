@@ -943,6 +943,32 @@ async fn a_waiting_job_takes_the_room_that_is_freed() {
     assert!(server.is_idle().await);
 }
 
+// req: SCH-001, spec 03 §3 (the leader changes after an allocation ended and before
+// the job that waits is placed: the new one places it. A second change, with nothing
+// freed since, runs nothing)
+#[tokio::test]
+async fn freed_room_outlives_its_leader() {
+    let server = Leading::new(store(vec![node("n", "ready")], vec![], vec![]));
+    server.run();
+    for id in ["first", "second", "third"] {
+        server.write(registered(id, "service", 800)).await;
+        server.work(async || ()).await;
+    }
+    server.reports("first", "complete").await;
+    let changes = || server.handle.with(|l| l.establish(&server.state()));
+    changes();
+    for _ in 0..2 {
+        server.work(async || ()).await;
+    }
+    let placed = server.placed();
+    assert_eq!(placed.len(), 2, "one of those that waited: {placed:?}");
+    assert!(server.is_idle().await);
+    let index = server.state().index();
+    changes();
+    assert!(server.is_idle().await, "nothing was freed since");
+    assert_eq!(server.state().index(), index);
+}
+
 // req: SCH-001 (as recorded: a batch allocation that fails and may be rescheduled
 // is evaluated with the write of the report, and replaced; its replacement is not)
 #[tokio::test]

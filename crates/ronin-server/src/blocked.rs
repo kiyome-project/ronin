@@ -14,7 +14,9 @@
 //!
 //! No unblock is lost: the tracker remembers the Raft index of the last
 //! change per class. An evaluation computed against a state older than a
-//! relevant change (`SnapshotIndex`) is released as soon as it is blocked.
+//! relevant change (`SnapshotIndex`) is released as soon as it is blocked. What
+//! changed before this server led it does not know by class: an evaluation from
+//! before the last of it is released whatever its classes.
 //!
 //! Each job has at most one blocked evaluation. A newer one (higher
 //! `SnapshotIndex`, or the later one on a tie) replaces the older, which goes
@@ -47,6 +49,8 @@ pub struct BlockedEvals {
     class_changed: BTreeMap<String, u64>,
     /// Raft index of the last change to any class.
     any_changed: u64,
+    /// Raft index of the last change before this server led.
+    changed_before: u64,
     duplicates: Vec<Arc<Evaluation>>,
 }
 
@@ -84,6 +88,11 @@ impl BlockedEvals {
         if !enabled {
             *self = Self::default();
         }
+    }
+
+    /// Something changed at Raft `index`, before this server led.
+    pub fn changed_before(&mut self, index: u64) {
+        self.changed_before = index;
     }
 
     /// Blocks `eval`. Returns it right away, to go back to the broker, if a
@@ -134,6 +143,9 @@ impl BlockedEvals {
     /// Whether something `eval` could use changed after its snapshot.
     fn missed_change(&self, eval: &Evaluation) -> bool {
         let after = |index: u64| index > eval.snapshot_index;
+        if after(self.changed_before) {
+            return true;
+        }
         if eval.escaped_computed_class {
             return after(self.any_changed);
         }

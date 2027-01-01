@@ -91,7 +91,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kiyome_core::{Clock, Env};
-use ronin_state::State;
+use ronin_state::{State, Table};
 use ronin_structs::variable::Variable;
 use ronin_structs::{Evaluation, Job, Node};
 
@@ -292,12 +292,16 @@ impl Leader {
 
     /// Starts leading from the committed `state`: enables the broker and
     /// the tracker, and puts every pending and blocked evaluation in them,
-    /// oldest first (`CreateIndex`, then id). Calling it while leading
-    /// starts over.
+    /// oldest first (`CreateIndex`, then id). A blocked one from before the last
+    /// write to a node or an allocation runs again: only the leader before knew
+    /// whether that made room. Calling it while leading starts over.
     pub fn establish(&mut self, state: &State) {
         self.revoke();
         self.broker.set_enabled(true);
         self.blocked.set_enabled(true);
+        let changed = [Table::Nodes, Table::Allocs].map(|t| state.table_index(t));
+        self.blocked
+            .changed_before(changed.into_iter().max().unwrap_or(0));
         self.drainer.set_enabled(true);
         self.periodic.set_enabled(true);
         self.gc.set_enabled(true);
