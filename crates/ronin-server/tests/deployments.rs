@@ -1316,6 +1316,10 @@ fn large_writes_are_split_into_parts() {
 fn a_new_watcher_goes_on_after_each_part() {
     const LARGE: usize = 5_001;
     const FAILING: usize = 600;
+    let without_deadline = |total| DeploymentState {
+        progress_deadline: 0,
+        ..group(total)
+    };
     let failing = |i: usize| format!("f{i:03}");
     let setup = || {
         let mut store = StateStore::new();
@@ -1324,15 +1328,20 @@ fn a_new_watcher_goes_on_after_each_part() {
         txn.upsert_deployment(deployment(vec![("web", group(5_001))]));
         for i in 0..LARGE {
             txn.upsert_alloc(alloc(&format!("a{i:04}"), "web", None));
+            txn.upsert_alloc(Allocation {
+                deployment_id: "mixed".into(),
+                ..alloc(&format!("m{i:04}"), "web", None)
+            });
         }
+        // Healthy, if the bad one of its allocations is not known.
+        txn.upsert_deployment(Deployment {
+            id: "mixed".into(),
+            ..deployment(vec![("web", without_deadline(5_000))])
+        });
         for i in 0..FAILING {
-            let without_deadline = DeploymentState {
-                progress_deadline: 0,
-                ..group(1)
-            };
             txn.upsert_deployment(Deployment {
                 id: failing(i),
-                ..deployment(vec![("web", without_deadline)])
+                ..deployment(vec![("web", without_deadline(1))])
             });
             txn.upsert_alloc(Allocation {
                 deployment_id: failing(i),
@@ -1350,6 +1359,9 @@ fn a_new_watcher_goes_on_after_each_part() {
     let asked = || {
         let (mut w, _) = watcher();
         let s = setup().reader().snapshot();
+        let good: Vec<_> = (1..LARGE).map(|i| format!("m{i:04}")).collect();
+        w.set_alloc_health(&s, "mixed", &good, &["m0000".into()])
+            .unwrap();
         let all: Vec<_> = (0..LARGE).map(|i| format!("a{i:04}")).collect();
         w.set_alloc_health(&s, "d1", &all, &[]).unwrap();
         for i in 0..FAILING {
@@ -1363,14 +1375,19 @@ fn a_new_watcher_goes_on_after_each_part() {
         .iter()
         .map(|p| (p.alloc_health.len(), p.updates.len(), p.evals.len()))
         .collect();
-    assert_eq!(sizes, [(5_000, 0, 0), (601, 500, 500), (0, 100, 100)]);
+    assert_eq!(
+        sizes,
+        [(5_000, 0, 0), (5_000, 0, 0), (602, 500, 500), (0, 101, 101)]
+    );
 
-    for (written, large, small) in [
-        (0, "running", "running"),
-        // One report of `d1` is missing, and every other deployment's.
-        (1, "running", "running"),
-        (2, "successful", "failed"),
-        (3, "successful", "failed"),
+    for (written, mixed, large, small) in [
+        (0, "running", "running", "running"),
+        // The bad report of `mixed` is there, and one good one is missing.
+        (1, "failed", "running", "running"),
+        // Two reports of `d1` are missing, and every other deployment's.
+        (2, "failed", "running", "running"),
+        (3, "failed", "successful", "failed"),
+        (4, "failed", "successful", "failed"),
     ] {
         let mut store = setup();
         for part in parts.iter().take(written) {
@@ -1388,6 +1405,7 @@ fn a_new_watcher_goes_on_after_each_part() {
                 s = write(&mut store, part);
             }
         }
+        assert_eq!(s.deployment("mixed").unwrap().status, mixed, "{written}");
         assert_eq!(s.deployment("d1").unwrap().status, large, "{written}");
         for i in 0..FAILING {
             let d = s.deployment(&failing(i)).unwrap();

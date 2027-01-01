@@ -180,7 +180,7 @@ pub struct AllocHealth {
 const HEALTH_PER_WRITE: usize = 5_000;
 
 /// The most changes, evaluations and groups named in changes in one write
-/// (provisional). With names of 1024 bytes they encode to 1.5 MB. A change of more
+/// (provisional). With the longest names they encode to 2 MB. A change of more
 /// groups stays whole: a job has at most 1000.
 const CHANGES_PER_WRITE: usize = 1_000;
 
@@ -229,26 +229,23 @@ impl DeploymentWrites {
             }
         }
         let units = by_deployment.into_values().chain(others);
-        let mut changes = packed(units, CHANGES_PER_WRITE, Self::items).into_iter();
-        let mut health = self.alloc_health.chunks(HEALTH_PER_WRITE);
-        // The last of the health goes with the first changes.
-        let mut shared = Self {
-            alloc_health: health.next_back().unwrap_or_default().to_vec(),
-            ..Self::default()
-        };
-        for unit in changes.next().unwrap_or_default() {
-            shared.append(unit);
-        }
-        let health = health.map(|c| Self {
-            alloc_health: c.to_vec(),
-            ..Self::default()
-        });
-        let changes = changes.map(|units| {
+        let changes = packed(units, CHANGES_PER_WRITE, Self::items);
+        let mut changes = changes.into_iter().map(|units| {
             let mut part = Self::default();
             for unit in units {
                 part.append(unit);
             }
             part
+        });
+        let mut health = self.alloc_health.chunks(HEALTH_PER_WRITE);
+        // The last of the health goes with the first changes.
+        let shared = Self {
+            alloc_health: health.next_back().unwrap_or_default().to_vec(),
+            ..changes.next().unwrap_or_default()
+        };
+        let health = health.map(|c| Self {
+            alloc_health: c.to_vec(),
+            ..Self::default()
         });
         health.chain([shared]).chain(changes).collect()
     }
@@ -756,6 +753,9 @@ impl DeploymentWatcher {
                 at: now,
             });
         }
+        // The unhealthy ones first: the log may take only the first part, and good
+        // health alone could end the deployment as successful.
+        out.rotate_left(healthy.len());
         self.writes.alloc_health.extend(out);
         if unhealthy.is_empty() {
             return Ok(None);
