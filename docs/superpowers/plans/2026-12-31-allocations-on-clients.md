@@ -121,6 +121,6 @@ The Global Constraints of `2026-12-28-node-registration.md` bind this plan word 
 ## Done when
 
 - All tasks and the final review are clean, and ci and the nightly are green; `cargo mutants` on the diff leaves no surviving mutant without a reason.
-- `client-interop.sh ronin ronin-3 null-identity` exits 0 with the checks of Task 8.
+- `client-interop.sh ronin ronin-3 ronin-2 ronin-3-2` and `client-interop.sh null-identity calls` exit 0 with the checks of Task 8.
 - No row "to change in M3" of `rpc.md` that belongs to `Alloc.GetAllocs`, `Node.UpdateAlloc`, `Alloc.SignIdentities` or the identity of a node is left, but for those that name M3b.
 - The coverage baseline is updated in a commit of its own.

@@ -236,12 +236,14 @@ new_raw() { # name of the run: its empty RAW; an older one is kept beside it
   mkdir -p "$RAW"
 }
 # make_fixture <file> <what ran> <more to ask `facts` for...>: once all runs are
-# there. It refuses one that failed, and runs of different builds of ronin: those
-# have a file `revision`. Runs without it count as of one build, as those of the
-# reference alone, and those with ronin from before it was written (2027-01-01).
+# there, and none is being made. It refuses one that failed, and runs of different
+# builds of ronin: those have a file `revision`. Runs without it count as of one
+# build, as those of the reference alone, and those with ronin from before it was
+# written (2027-01-01).
 make_fixture() {
   local file=$1 reference=$2 name time revisions
   shift 2
+  lock
   for name in "${RUNS[@]}" "${RUNS[@]/%/-2}"; do
     ! grep -qs '^[0-9]* FAIL ' "$OUT/$name/marks.txt" || { echo "REFUSED: the run $name failed; no $file" >&2; exit 1; }
   done

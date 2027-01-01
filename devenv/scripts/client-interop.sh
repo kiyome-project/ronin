@@ -428,20 +428,26 @@ for mode in "$@"; do
   finish
 done
 
+# The facts of the two runs without ronin.
+null_identity() {
+  local mode dir
+  for mode in null-identity calls; do
+    dir="$OUT/$mode"
+    [ -f "$dir/client.log" ] || { echo "no run $mode yet, so no fixture"; return 0; }
+    "$ROOT/dev" jq -n --slurpfile calls "$dir/conns/calls.jsonl" --rawfile marks "$dir/marks.txt" \
+      --rawfile status "$dir/status.txt" --rawfile log "$dir/client.log" \
+      --slurpfile before "$dir/allocations-before.json" --slurpfile purged "$dir/allocations-purged.json" \
+      --slurpfile restarted "$dir/allocations-restarted.json" -f devenv/scripts/client-interop.jq >"$dir/facts.json"
+  done
+  # shellcheck disable=SC2016 # jq expands these
+  "$ROOT/dev" jq -n --slurpfile n "$OUT/null-identity/facts.json" --slurpfile c "$OUT/calls/facts.json" \
+    '{reference: "Nomad 2.0.7 server and client, ACLs off, no TLS", recorded_by: "devenv/scripts/client-interop.sh",
+      null_identity: $n[0], control: $c[0]}' >"$OUT/null-identity.json"
+  to_fixtures "$OUT/null-identity.json" null-identity.json
+}
+
+lock
+# A fixture of an older pass than the raw output is not changed unasked. This one
+# is first: make_fixture may refuse the runs with ronin.
+[[ " $* " != *" null-identity "* && " $* " != *" calls "* ]] || null_identity
 make_fixture client-on-ronin.json "Nomad 2.0.7 clients, ronin as the server, ACLs off, no TLS"
-# A fixture of an older pass than the raw output is not changed unasked.
-[[ " $* " = *" null-identity "* || " $* " = *" calls "* ]] || exit 0
-for mode in null-identity calls; do
-  dir="target/client-interop/$mode"
-  [ -f "$dir/client.log" ] || { echo "no run $mode yet, so no fixture"; exit 0; }
-  "$ROOT/dev" jq -n --slurpfile calls "$dir/conns/calls.jsonl" --rawfile marks "$dir/marks.txt" \
-    --rawfile status "$dir/status.txt" --rawfile log "$dir/client.log" \
-    --slurpfile before "$dir/allocations-before.json" --slurpfile purged "$dir/allocations-purged.json" \
-    --slurpfile restarted "$dir/allocations-restarted.json" -f devenv/scripts/client-interop.jq >"$dir/facts.json"
-done
-# shellcheck disable=SC2016 # jq expands these
-"$ROOT/dev" jq -n --slurpfile n target/client-interop/null-identity/facts.json \
-  --slurpfile c target/client-interop/calls/facts.json \
-  '{reference: "Nomad 2.0.7 server and client, ACLs off, no TLS", recorded_by: "devenv/scripts/client-interop.sh",
-    null_identity: $n[0], control: $c[0]}' >target/client-interop/null-identity.json
-to_fixtures target/client-interop/null-identity.json null-identity.json
