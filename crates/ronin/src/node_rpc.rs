@@ -448,6 +448,8 @@ impl NodeRpc {
         }
         // One is enough to be as large as a job. The size comes first: it has the name
         // of each task, also of one whose identity is too long and counts nowhere else.
+        // A token repeats more than that: the job's ID, the namespace and the group's
+        // name. Those of a submitted job are bounded (`ronin_jobspec::limits`).
         let (size, room, names, tokens) = blocking(|| {
             let mut tokens = key(state).map(Unsigned::new);
             let mut size = self.size(&own)?;

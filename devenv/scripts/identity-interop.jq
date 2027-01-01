@@ -94,7 +94,8 @@ def stage($name; $before): $stages[0][$name] as $after | $stages[0][$before] as 
         | if . == "another" then $min + 1 | index_of($before) | if . == "another" then . else map("\(.), less 1") end else . end end),
       MaxQueryTime_s: (($b.MaxQueryTime // 0) / 1e9),
       when: ((($b.MaxQueryTime // 0) / 1e6) as $max | if .error then .error elif .ms < 1000 then "at once"
-        elif .ms >= $max then (if .ms <= $max * 1.0625 + 1000 then "after MaxQueryTime and up to a sixteenth more" else "after \(.ms) ms" end)
+        # 100 ms are for the call itself.
+        elif .ms >= $max then (if .ms <= $max * 1.0625 + 100 then "after MaxQueryTime and up to a sixteenth more" else "after \(.ms) ms" end)
         # A mark is made shortly before its write.
         else "with the write to \($at | to_entries | map(select(.value < $end + 2000)) | max_by(.value).key)" end)}
       + (if .error then {} else .answer | {Index: (.Index | index_of($after))}
