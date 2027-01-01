@@ -15,7 +15,8 @@ The keyring (root keys, their rotation, the public keys over HTTP) is work of Ph
 
 - **One RSA key of 2048 bits for the group.** The leader makes it when it leads and its state has none, and proposes it as a log entry of kind 44. An entry is applied only if the state has no key. So two leaders after each other can both propose one, and every server ends with the first.
 - **It lives in the state,** so in the Raft log (`raft.db`) and, in ronin's own record, in Raft snapshots (`protocol/snapshot.md` §3). It is there in clear, as variables and the secrets of nodes are today.
-- **It is nowhere else:** not in an operator's save, an event, an answer of the HTTP API, a log line or a `Debug` text. No record of Nomad's stands for it: a Nomad server that reads a save would look for key material that is not there.
+- **It crosses between servers in clear,** in the entries of the log and in snapshots: there is no TLS between them yet.
+- **It is not shown:** not in an operator's save, an event, an answer of the HTTP API, a log line or a `Debug` text.
 - **Its ID follows from it:** the first half of the SHA-256 of the public key, as a UUID. Nothing stores an ID of its own, so none can disagree with its key.
 - **Restores.** An operator's save has no key, and the running group keeps its own. A Raft snapshot with a key, which an operator restores after a lost Raft state, brings it along: its nodes come from the same file, and their clients hold identities signed with that key. One without a key leaves the running one.
 - **`aws-lc-rs` signs, and ronin reads and writes the tokens itself** (`ronin-identity`): one algorithm, one key, three parts of base64url.
@@ -24,9 +25,10 @@ The keyring (root keys, their rotation, the public keys over HTTP) is work of Ph
 
 - Any server signs and checks with the key of its own state, without a call to another.
 - Who can read `raft.db` or a Raft snapshot can sign identities for every node and task of the group. They are files to keep secret already; the directory is closed to other users.
+- Until mTLS (WIRE-006, SEC-001), so can who reads the traffic between the servers, or joins the group as a server. Let only trusted networks reach the RPC port.
 - **No rotation until Phase 3.** The way to another key is a new group from an operator's save. Identities that the old key signed are refused there.
 - A server that has no key yet gives no identity. That is no error: the leader tries again each second.
-- Servers from before this halt on the entry and refuse the snapshots (`protocol/rpc.md` §1, "Upgrades: the signing key").
+- Servers from before this halt on the entry and, from 2026-12-25 on, refuse the snapshots (`protocol/rpc.md` §1, "Upgrades: the signing key"). Older ones keep the key and write it into each later save.
 - **Phase 3 replaces this** by the keyring: several keys, active and retired ones, encrypted where they are stored, with rotation and the public keys over HTTP. The key of this ADR can become its first one; the keyring may name keys in another way.
 
 ## Alternatives considered
