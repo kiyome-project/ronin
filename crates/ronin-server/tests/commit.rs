@@ -4291,9 +4291,10 @@ fn a_deleted_eval_is_not_written_back() {
 mod jobs_once {
     //! A plan's entry carries its job once (raft liveness plan Q5).
 
+    use ronin_server::raft::log::MAX_ENTRY;
     use ronin_server::raft::{decode, encode};
     use ronin_state::StateExt as _;
-    use ronin_structs::{Task, Template};
+    use ronin_structs::{AllocMetric, AllocNetworkStatus, Task, TaskEvent, TaskState, Template};
 
     use super::*;
 
@@ -4322,6 +4323,34 @@ mod jobs_once {
         Allocation {
             job: Some(Arc::new(job.clone())),
             ..alloc(id, create)
+        }
+    }
+
+    /// `a` as its client reported it, with 10 events of its task, some 3.7 KB,
+    /// and with the metrics of its placement.
+    fn reported(a: Allocation) -> Allocation {
+        let event = TaskEvent {
+            r#type: "Restarting".into(),
+            display_message: "m".repeat(200),
+            ..Default::default()
+        };
+        let state = TaskState {
+            state: "running".into(),
+            events: Some(vec![event; 10]),
+            ..Default::default()
+        };
+        Allocation {
+            client_description: "Tasks are running".into(),
+            task_states: Some(IndexMap::from([("t".to_owned(), Some(state))])),
+            network_status: Some(Box::new(AllocNetworkStatus {
+                address: "127.0.0.1".into(),
+                ..Default::default()
+            })),
+            metrics: Some(Box::new(AllocMetric {
+                nodes_evaluated: 3,
+                ..Default::default()
+            })),
+            ..a
         }
     }
 
@@ -4381,13 +4410,18 @@ mod jobs_once {
         out
     }
 
-    /// `plan` leaves the same state over `allocs` as before Q5; its bytes
-    /// then and now.
+    /// `plan` leaves the same state over `allocs` as before Q5, and as in an
+    /// entry of the same kind with whole allocations; its bytes before Q5 and now.
     fn same_state(allocs: &[Allocation], plan: &PlanRequest) -> (usize, usize) {
-        let [mut then, mut now] = [store_with(allocs), store_with(allocs)];
-        let before = replay(&mut then, &as_before(plan.clone()));
-        let after = replay(&mut now, &from_outbox(plan.clone()));
-        assert!(bytes(&then) == bytes(&now), "{before} bytes");
+        let [mut then, mut whole, mut now] = [(); 3].map(|()| store_with(allocs));
+        let (old, new) = (as_before(plan.clone()), from_outbox(plan.clone()));
+        let [before, after] = [replay(&mut then, &old), replay(&mut now, &new)];
+        let now = bytes(&now);
+        assert!(bytes(&then) == now, "{before} bytes");
+        if let (Write::Plan(ticket, result), Write::PlanJobOnce(..)) = (old, new) {
+            replay(&mut whole, &Write::PlanJobOnce(ticket, result));
+            assert!(bytes(&whole) == now, "{before} bytes");
+        }
         (before, after)
     }
 
@@ -4452,6 +4486,7 @@ mod jobs_once {
                 job_id: "other".into(),
                 ..of_job("victim", 4, &other)
             }])
+            .map(reported)
             .collect();
         let at = |id: &str| running.iter().find(|a| a.id == id).unwrap().clone();
         let plan = PlanRequest {
@@ -4504,7 +4539,36 @@ mod jobs_once {
             ..Default::default()
         };
         let (_, after) = same_state(&running, &purged);
-        assert!(after < 50 << 10, "{after}");
+        assert!(after < 1 << 10, "{after}");
+        // Not only equal: what the clients reported is there.
+        let mut store = store_with(&running);
+        replay(&mut store, &from_outbox(plan));
+        let state = store.reader().snapshot();
+        for was in &running {
+            let now = state.alloc(&was.id).unwrap();
+            assert_eq!(now.task_states, was.task_states);
+            assert_eq!(now.network_status, was.network_status);
+            assert_eq!(now.metrics, was.metrics);
+            assert_eq!(now.node_id, was.node_id);
+        }
+    }
+
+    // req: RFT-002, STS-4 (a job can be stopped whatever its clients reported: a
+    // plan carries its changes to an allocation, not the allocation)
+    #[test]
+    fn a_stop_does_not_carry_what_clients_reported() {
+        let uuid = |i: usize| format!("{i:08}-0000-4000-8000-000000000000");
+        let running: Vec<_> = (0..5000).map(|i| reported(alloc(&uuid(i), 4))).collect();
+        let plan = PlanRequest {
+            eval_id: "e1".into(),
+            job: Some(Arc::new(job())),
+            stop: by_node(running.iter().cloned().map(stopped).collect()),
+            ..Default::default()
+        };
+        let (before, after) = same_state(&running, &plan);
+        assert!(before > MAX_ENTRY, "{before}");
+        assert!(after < 4 << 20, "{after}");
+        println!("{before} bytes before, {after} now");
     }
 
     // req: STS-4, FSM-1 (raft liveness Q5: an allocation deleted after the

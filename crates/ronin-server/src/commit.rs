@@ -361,7 +361,9 @@ pub enum Write {
         stable: bool,
     },
     /// An applied plan as the outbox writes it: an update without a job has
-    /// the plan's, a stop the one in the state (raft liveness plan Q5).
+    /// the plan's, a stop the one in the state (raft liveness plan Q5). Those in
+    /// the state have only what the plan changes of them, and all else from it;
+    /// until 2027-01-01 they were whole.
     PlanJobOnce(Ticket, PlanResult),
     /// A client registers its node ([`nodes::merge`]).
     RegisterNode {
@@ -919,7 +921,8 @@ fn refresh_all(txn: &mut Txn<'_>, keys: &[(String, String)], applied: &mut Appli
 /// The allocation as it stands now with a plan's changes to it: those the
 /// applier rebased it with (its desired status and description, a lost or
 /// unknown client status, its preemption, job and follow-up). What was
-/// written since the plan was applied stays, the end on its client too.
+/// written since the plan was applied stays, the end on its client too. A field
+/// that it reads of `planned` has to be in [`changes`].
 fn planned_onto(current: &Allocation, planned: Allocation) -> Allocation {
     let mut a = current.clone();
     a.desired_status = planned.desired_status;
@@ -2200,9 +2203,13 @@ pub fn report(leader: &mut Leader, applied: &Applied, index: u64) {
 /// The write of a worker's plan `result`, with its job once (raft liveness plan
 /// Q5): without the job of a stop, which [`planned_onto`] keeps as the state has
 /// it, and without the plan's own in the other allocations, which
-/// [`with_its_jobs`] puts back. Any other job stays. A plan that updates an
-/// allocation stored without a job, as a restored archive may hold, keeps every
-/// job: that one would get the plan's.
+/// [`with_its_jobs`] puts back. Any other job stays. Of an allocation that is in
+/// the state it has only the [`changes`].
+///
+/// A plan that updates an allocation stored without a job, as a restored archive
+/// may hold, stays whole: that one would get the plan's job. So its size grows
+/// with all its jobs and with what clients reported, and it can be too large for
+/// the log.
 fn plan_write(ticket: Ticket, mut result: PlanResult) -> Write {
     let request = &mut result.committed;
     let mut updates = request.upsert.values().flatten();
@@ -2221,7 +2228,30 @@ fn plan_write(ticket: Ticket, mut result: PlanResult) -> Write {
             a.job = None;
         }
     }
+    let lists = request.upsert.values_mut().chain(request.stop.values_mut());
+    for a in lists.flatten().filter(|a| a.create_index != 0) {
+        *a = changes(std::mem::take(a));
+    }
     Write::PlanJobOnce(ticket, result)
+}
+
+/// Of a planned allocation that is in the state: what [`with_its_jobs`], [`plan`]
+/// and [`planned_onto`] read. What its client reported can have megabytes.
+fn changes(planned: Allocation) -> Allocation {
+    Allocation {
+        id: planned.id,
+        namespace: planned.namespace,
+        job_id: planned.job_id,
+        create_index: planned.create_index,
+        desired_status: planned.desired_status,
+        desired_description: planned.desired_description,
+        preempted_by_allocation: planned.preempted_by_allocation,
+        client_status: planned.client_status,
+        job: planned.job,
+        followup_eval_id: planned.followup_eval_id,
+        modify_time: planned.modify_time,
+        ..Allocation::default()
+    }
 }
 
 /// The plan of a [`Write::PlanJobOnce`] for [`plan`]: with the job the updates

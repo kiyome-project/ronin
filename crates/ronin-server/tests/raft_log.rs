@@ -25,7 +25,7 @@ use kiyome_raft::openraft::{BasicNode, EntryPayload, ServerState, Vote};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_fsm::Limits;
 use ronin_server::applier::PlanResult;
-use ronin_server::commit::{Submission, Write};
+use ronin_server::commit::{ClientUpdate, Submission, Write};
 use ronin_server::deployments::DeploymentWrites;
 use ronin_server::eval_writes::EvalWrites;
 use ronin_server::log::{Log, LogError};
@@ -43,7 +43,7 @@ use ronin_server::{
 use ronin_state::Table;
 use ronin_structs::{
     DriverInfo, Evaluation, Job, Node, NodeCpuResources, NodeDiskResources, NodeMemoryResources,
-    NodeResources, PeriodicConfig, Resources, Task, TaskGroup,
+    NodeResources, PeriodicConfig, Resources, Task, TaskEvent, TaskGroup, TaskState,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -749,13 +749,9 @@ impl PlanSink for Counted {
     }
 }
 
-// req: RFT-002, STS-4 (raft liveness Q5: a plan over the limit does not halt
-// the log. Its evaluation is delivered again after 1 s and 20 s, then ends as
-// failed; the next job is placed)
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_plan_that_is_too_large_fails_its_evaluation() {
-    let l = leading().await;
-    let (log, clock) = (Arc::clone(&l.s.log), Arc::clone(&l.s.clock));
+/// A worker for `l`, and what it submits.
+fn workers(l: &Leading) -> (Arc<Counted>, WorkerPool) {
+    let (log, clock) = (&l.s.log, &l.s.clock);
     let sink = Arc::new(Counted {
         to: l.s.handle.clone(),
         plans: Mutex::default(),
@@ -768,7 +764,7 @@ async fn a_plan_that_is_too_large_fails_its_evaluation() {
         Arc::new(SeededRng::new(1)),
         "global".into(),
     );
-    let _workers = WorkerPool::start(
+    let pool = WorkerPool::start(
         &WorkerConfig {
             num_schedulers: 1,
             ..WorkerConfig::default()
@@ -782,6 +778,17 @@ async fn a_plan_that_is_too_large_fails_its_evaluation() {
         },
         l.sup.child("workers"),
     );
+    (sink, pool)
+}
+
+// req: RFT-002, STS-4 (raft liveness Q5: a plan over the limit does not halt
+// the log. Its evaluation is delivered again after 1 s and 20 s, then ends as
+// failed; the next job is placed)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_that_is_too_large_fails_its_evaluation() {
+    let l = leading().await;
+    let (log, clock) = (Arc::clone(&l.s.log), Arc::clone(&l.s.clock));
+    let (sink, _workers) = workers(&l);
     log.write(ready_node()).await.unwrap();
     let start = l.s.now();
     log.write(wide_job("large", 20)).await.unwrap();
@@ -819,6 +826,85 @@ async fn a_plan_that_is_too_large_fails_its_evaluation() {
     assert_eq!(state.allocs_by_job("default", "small").count(), 1);
     l.sup.shutdown(&*clock, WAIT).await.unwrap();
     assert_eq!(l.outbox.await.unwrap(), Ok(()));
+}
+
+// req: RFT-002, STS-4 (what one node reports of one allocation, as much as an
+// entry holds, does not keep the job's allocations from being stopped)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_large_report_does_not_keep_a_job_from_being_stopped() {
+    let l = leading().await;
+    let (log, clock) = (Arc::clone(&l.s.log), Arc::clone(&l.s.clock));
+    let (sink, _workers) = workers(&l);
+    log.write(ready_node()).await.unwrap();
+    let Write::Register { mut job, .. } = wide_job("web", 2) else {
+        panic!("not a job");
+    };
+    let groups = job.task_groups.iter_mut().flatten();
+    groups
+        .flat_map(|g| g.tasks.iter_mut().flatten())
+        .for_each(|t| t.name = "t".into());
+    let placed = Write::Register {
+        job,
+        eval_id: Some("placed".into()),
+        submission: Submission::Discarded,
+    };
+    log.write(placed).await.unwrap();
+    let ends = async |id: &str| {
+        let ended = async {
+            loop {
+                let status = log.reader().snapshot().eval(id).unwrap().status.clone();
+                if status != "pending" {
+                    return status;
+                }
+                l.s.handle.with(|l| l.node_heartbeat("n1"));
+                clock.advance(Duration::from_millis(500));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(WAIT, ended).await.expect("it ends")
+    };
+    assert_eq!(ends("placed").await, "complete");
+    let allocs = || {
+        let state = log.reader().snapshot();
+        let of_job = state.allocs_by_job("default", "web").cloned();
+        of_job.collect::<Vec<_>>()
+    };
+    let large = allocs()[0].id.clone();
+    let event = TaskEvent {
+        message: "m".repeat(MAX_ENTRY - 1024),
+        ..Default::default()
+    };
+    let state = TaskState {
+        events: Some(vec![event]),
+        ..Default::default()
+    };
+    let report = Write::ClientUpdates {
+        node_id: "n1".into(),
+        updates: vec![ClientUpdate {
+            id: large.clone(),
+            client_status: "running".into(),
+            task_states: Some(IndexMap::from([("t".to_owned(), Some(state))])),
+            ..Default::default()
+        }],
+        seed: "seed".into(),
+    };
+    log.write(report).await.unwrap();
+    let stop = Write::Deregister {
+        namespace: "default".into(),
+        job_id: "web".into(),
+        purge: false,
+        eval_id: "stopped".into(),
+    };
+    log.write(stop).await.unwrap();
+    assert_eq!(ends("stopped").await, "complete");
+    assert_eq!(*sink.plans.lock().unwrap(), ["placed", "stopped"]);
+    let stopped = allocs();
+    assert_eq!(stopped.len(), 2);
+    assert!(stopped.iter().all(|a| a.desired_status == "stop"));
+    let reported = stopped.iter().find(|a| a.id == large).unwrap();
+    let states = reported.task_states.as_ref().unwrap();
+    let events = states["t"].as_ref().unwrap().events.as_ref().unwrap();
+    assert_eq!(events[0].message.len(), MAX_ENTRY - 1024);
 }
 
 // req: RFT-002, STS-4 (raft liveness Q5: a worker's evaluation write over the
