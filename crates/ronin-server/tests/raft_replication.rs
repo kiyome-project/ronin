@@ -566,7 +566,7 @@ async fn a_group_has_one_signing_key() {
 
 // req: ACL-004, RFT-003 (a server that cannot write the key yet is no worse for
 // it, and tries again; after a restart it is read from the log)
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn a_leader_tries_again_to_write_the_signing_key() {
     let dir = tempfile::tempdir().unwrap();
     // Node 2 starts no group by itself.
@@ -574,8 +574,13 @@ async fn a_leader_tries_again_to_write_the_signing_key() {
     assert!(!s.log.make_signing_key().await);
     let (lead, leadership) = watch::channel(Some(1));
     let log = Arc::clone(&s.log);
+    // A paused clock moves on only once nothing runs, no key is being made and
+    // no task has work: so the first try has failed when this sleep ends, and
+    // the pause after it, which is longer, has not.
+    tokio::time::pause();
     let kept = tokio::spawn(async move { log.keep_signing_key(leadership).await });
     tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::resume();
     let halted = tokio::time::timeout(Duration::ZERO, s.log.halted()).await;
     assert_eq!((key_of(&s), halted.ok()), (None, None));
     s.raft().initialize(BTreeSet::from([2])).await.unwrap();

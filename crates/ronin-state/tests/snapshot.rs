@@ -8,12 +8,14 @@
     clippy::indexing_slicing
 )] // test-only
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Waker};
 
 use ronin_state::{SnapshotError, StateExt, StateStore, Table, Watch, WatchKey, WatchSet};
+use ronin_structs::secret::SecretBytes;
 use ronin_structs::{Allocation, Job, Node, SnapshotIndexEntry};
 
 fn ready(w: &mut Watch) -> bool {
@@ -655,6 +657,13 @@ fn a_damaged_raft_record_is_refused() {
     // One from before the signing key has no field for it.
     let good = json!({"autopilot_config": config, "variables": [{"Path": "p", "Lock": lock}]});
     assert!(matches!(decode(&[(255, good.clone())]), (Ok(true), _)));
+
+    // With the key as bytes it is read, so the refusal below is for its value.
+    let mut keyed = vec![];
+    let key = BTreeMap::from([("signing_key", SecretBytes::from(b"key".to_vec()))]);
+    rec(&mut keyed, 255, &key);
+    let decoded = StateStore::decode_snapshot(&[&save[..], &keyed].concat());
+    assert!(decoded.unwrap().is_whole());
 
     let mut later_lock = lock;
     later_lock["Later"] = json!(1);
