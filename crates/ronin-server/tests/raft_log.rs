@@ -412,6 +412,43 @@ async fn a_group_file_without_raft_db_is_refused() {
     assert_lost(&s, false).await;
 }
 
+// req: RFT-003 (what a start left that was cut off while it created raft.db,
+// also with 0 bytes, is begun anew, and the server joins its group)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_log_cut_off_at_its_creation_is_begun_anew() {
+    let leader_dir = tempfile::tempdir().unwrap();
+    let x = single(leader_dir.path()).await;
+    let theirs = x.log.group().get().unwrap();
+    for (node, left) in [(2, vec![]), (3, vec![0xa5; 4096])] {
+        let dir = tempfile::tempdir().unwrap();
+        let unfinished = dir.path().join("server/raft.db.new");
+        std::fs::create_dir(dir.path().join("server")).unwrap();
+        std::fs::write(&unfinished, left).unwrap();
+        let s = Server::start(node, dir.path(), default_policy()).await;
+        assert!(!unfinished.exists());
+        let member = BasicNode::new(&s.addr);
+        x.raft().add_learner(node, member, true).await.unwrap();
+        stored(dir.path(), &theirs).await;
+        s.stop().await;
+    }
+}
+
+// req: RFT-003 (a log that was emptied forgot its vote and entries: refused
+// and kept, not begun anew)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_emptied_log_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = single(dir.path()).await;
+    s.log.write(eval_write("e1")).await.unwrap();
+    s.stop().await;
+    let db = dir.path().join("server/raft.db");
+    std::fs::write(&db, []).unwrap();
+    let why = s.refused().await.to_string();
+    let start = format!("raft log store {}: ", db.display());
+    assert!(why.starts_with(&start) && why.contains("is empty"), "{why}");
+    assert_eq!(std::fs::metadata(&db).unwrap().len(), 0);
+}
+
 // req: RFT-002, RFT-004 (raft safety Q1: beside a raft.db without a log the
 // group file is a bootstrap's that stored no membership: a bootstrapper founds
 // another group; any other server knows none, also with a vote stored, and the

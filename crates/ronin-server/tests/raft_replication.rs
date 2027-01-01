@@ -748,6 +748,12 @@ struct Small {
 impl Small {
     /// Server `node` over `dir` on `addr`; node 1 bootstraps.
     async fn start(node: u64, dir: &Path, addr: &str) -> Self {
+        let timers = RaftLogConfig::default().election_timeout_ms;
+        Self::start_with(node, dir, addr, timers).await
+    }
+
+    /// As [`Small::start`], with these election timers.
+    async fn start_with(node: u64, dir: &Path, addr: &str, election: (u64, u64)) -> Self {
         let listener = bind_again(addr).await;
         let addr = listener.local_addr().unwrap().to_string();
         let clock = Arc::new(FakeClock::new(jiff::Timestamp::UNIX_EPOCH));
@@ -759,6 +765,7 @@ impl Small {
                 bootstrap: node == 1,
                 trailing_logs: 0,
                 snapshot_chunk: 120,
+                election_timeout_ms: election,
                 ..RaftLogConfig::default()
             };
             RaftLog::open(cfg, deps(node, Limits::DEFAULT, &clock).0)
@@ -1270,8 +1277,8 @@ async fn a_lapse_proposed_without_a_majority_is_not_renewed() {
 
 // --- Large entries (raft liveness plan Q5) ---
 
-/// The lengths of the requests a [`slow_link`] carried.
-type Lengths = Arc<Mutex<Vec<usize>>>;
+/// When each request a [`slow_link`] carried began, and its length.
+type Lengths = Arc<Mutex<Vec<(Instant, usize)>>>;
 
 /// An address that hands Raft requests on to `to` as a link does that needs
 /// 250 ms for [`MAX_ENTRY`] bytes.
@@ -1289,7 +1296,7 @@ async fn slow_link(to: String) -> (String, Lengths) {
                 let mut head = [0; 1 + GROUP_LEN + 4];
                 from.read_exact(&mut head).await?;
                 let len = u32::from_be_bytes(*head.last_chunk().unwrap());
-                carried.lock().unwrap().push(len as usize);
+                carried.lock().unwrap().push((Instant::now(), len as usize));
                 server.write_all(&head).await?;
                 let started = tokio::time::Instant::now();
                 let (mut left, mut sent) = (len as usize, 0);
@@ -1315,8 +1322,11 @@ async fn slow_link(to: String) -> (String, Lengths) {
 /// Servers 1, the leader, and 2, the only voters: requests to 2 cross a
 /// [`slow_link`], which carried these lengths.
 async fn slow_voters(dirs: &[tempfile::TempDir; 3]) -> ([Small; 2], Lengths) {
-    let one = Small::start(1, dirs[0].path(), "127.0.0.1:0").await;
-    let two = Small::start(2, dirs[1].path(), "127.0.0.1:0").await;
+    // No election while a slow disk takes its time.
+    let start =
+        |node, i: usize| Small::start_with(node, dirs[i].path(), "127.0.0.1:0", (1000, 2000));
+    let one = start(1, 0).await;
+    let two = start(2, 1).await;
     let (addr, lengths) = slow_link(two.addr.clone()).await;
     let raft = one.raft();
     raft.wait(Some(WAIT))
@@ -1336,11 +1346,20 @@ async fn a_large_entry_is_replicated() {
     let dirs = dirs();
     let ([one, two], lengths) = slow_voters(&dirs).await;
     let before = seen(&[one.raft()])[0];
-    let write = one.log.write(write_of(MAX_ENTRY, 0));
-    let written = tokio::time::timeout(WAIT, write).await;
+    let next = one.raft().metrics().borrow().last_log_index.unwrap() + 1;
+    let follower = two.raft().wait(Some(WAIT));
+    let stored = async {
+        let has = follower.metrics(|m| m.last_log_index >= Some(next), "the follower has it");
+        has.await.unwrap();
+        Instant::now()
+    };
+    let write = tokio::time::timeout(WAIT, one.log.write(write_of(MAX_ENTRY, 0)));
+    let (written, stored) = tokio::join!(write, stored);
     written.expect("it commits").unwrap();
+    // The leader sends again while the follower writes, which a slow disk
+    // does for long: only what was sent until then counts.
     let mut sent = std::mem::take(&mut *lengths.lock().unwrap());
-    sent.retain(|len| *len > MAX_ENTRY);
+    sent.retain(|&(at, len)| len > MAX_ENTRY && at < stored);
     // Two here; a slow machine may need more.
     assert!((1..=4).contains(&sent.len()), "{sent:?}");
     assert_eq!(seen(&[one.raft(), two.raft()]), [before; 2]);
@@ -1356,7 +1375,7 @@ async fn waiting_large_entries_go_one_by_one() {
     let all = async { tokio::try_join!(write(), write(), write()) };
     let written = tokio::time::timeout(WAIT, all).await;
     written.expect("they commit").unwrap();
-    let longest = lengths.lock().unwrap().iter().max().copied();
+    let longest = lengths.lock().unwrap().iter().map(|&(_, len)| len).max();
     assert!(longest < Some(MAX_ENTRY + 1024), "{longest:?}");
 }
 
