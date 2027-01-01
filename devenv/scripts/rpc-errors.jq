@@ -9,8 +9,9 @@ $on[0] as $on
 | def text: gsub("5ec2e700-?0000[0-9a-f-]*"; "<node secret>"; "i") | gsub("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_.-]+"; "<token>")
     | gsub("n{2048}"; "<2048 times n>") | gsub("n{65,}"; "<many n>")
     | gsub($on.a; "<allocation on node-1>");
+# 100 ms are for the call itself.
 def time: if . < 1000 then "at once" else . as $ms
-    | ([5, 300, 480, 600][] | select($ms >= . * 1000 and $ms <= . * 1062.5 + 1000) | "after \(.) s and up to a sixteenth more")
+    | ([5, 300, 480, 600][] | select($ms >= . * 1000 and $ms <= . * 1062.5 + 100) | "after \(.) s and up to a sixteenth more")
       // "after \($ms / 1000 | round) s" end;
 def kind: if . == null then null elif . == "" then "" else "token" end;
 # An index by the one that it equals. $known has the ones to compare with, by

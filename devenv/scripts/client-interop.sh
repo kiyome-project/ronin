@@ -18,12 +18,13 @@
 #            waits for room. The client is down once stopped and ready once
 #            started. A drain moves a service off to a second client, outlives a
 #            restart of the first one and is complete once its batch job has
-#            ended. Each call has the node's identity, and each allocation those
-#            of its tasks.
+#            ended. Each call of the first client but `Status.Ping` has the node's
+#            identity, and each allocation those of its tasks.
 #   ronin-ttl  the same with identities of 60 s: the node's is renewed, and that
 #            of a task is signed again. The client's agent is restarted and its
 #            task runs on. Then the node is purged while its client runs: it
-#            comes back, with an identity, and runs a job.
+#            comes back, with an identity, and runs a job. The task that ran
+#            before the purge has ended, and another one runs in its place.
 #   ronin-3  three servers, without the proxy. A service runs on while the
 #            leader is killed and the next one is stopped, and can be stopped.
 #            A batch job that ends after each of the two is known to have ended.
@@ -409,6 +410,11 @@ run_ronin() {
 
 # The task of the job `signs`, as the client's container sees it.
 task() { podman exec codec-client pgrep -f 'sleep 3600'; }
+# none_of <process IDs, one a line>: the task runs, and as none of these.
+none_of() {
+  local now
+  now=$(task) && ! grep -qxF -- "$1" <<<"$now"
+}
 run_ronin_ttl() {
   local POOL=short since task registered calls
   ronin_prepare "$1"
@@ -446,7 +452,7 @@ run_ronin_ttl() {
   within 10 "all calls with the node's identity" identified 1
 
   mark purge
-  calls=$(told | "${JQ[@]}" length)
+  calls=$(told | "${JQ[@]}" length) || fail "the calls before the purge cannot be counted"
   api 0 "node/$ID/purge" -X PUT >/dev/null
   within 30 "the purged node refused with its secret" told_that \
     ".[$calls:]"' | any(.[]; .method == "Node.Register" and .token == "node secret" and .error == "Permission denied")'
@@ -457,6 +463,8 @@ run_ronin_ttl() {
   job 0 after batch 'exit 0'
   within 30 "after complete" allocs 0 after 'map(.ClientStatus) == ["complete"]'
   within 30 "after dead" dead 0 after
+  within 30 "signs replaced" allocs 0 signs 'map([.DesiredStatus, .ClientStatus]) == [["stop", "complete"], ["run", "running"]]'
+  within 30 "the task from before the purge gone" none_of "$task"
   stays_ready 0 20
   within 10 "all calls with the new identity" identified 2
   told >"$RAW/told.json"
