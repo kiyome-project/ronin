@@ -433,7 +433,7 @@ pub(crate) mod tests {
 
     async fn fetched(rpc: &NodeRpc, req: &AllocsGetRequest) -> Result<AllocsGetResponse, String> {
         let body = Body::new(encode(req).unwrap());
-        let answer = rpc.get_allocs(body, None);
+        let answer = rpc.asked::<AllocsGetRequest>(body, None);
         let answer = tokio::time::timeout(Duration::from_secs(20), answer).await;
         let answer = answer.unwrap().map_err(|e| e.text)?;
         assert_eq!(answer.charged(), answer.len());
@@ -471,7 +471,7 @@ pub(crate) mod tests {
         req: &AllocSignIdentitiesRequest,
     ) -> Result<AllocSignIdentitiesResponse, String> {
         let body = Body::new(encode(req).unwrap());
-        let answer = rpc.sign_identities(body, None);
+        let answer = rpc.asked::<AllocSignIdentitiesRequest>(body, None);
         let answer = tokio::time::timeout(Duration::from_secs(20), answer).await;
         let answer = answer.unwrap().map_err(|e| e.text)?;
         assert_eq!(answer.charged(), answer.len());
@@ -1086,7 +1086,9 @@ pub(crate) mod tests {
         }
         // No token is in a text.
         let odd = encode(&IndexMap::from([("Identities", SECRET)])).unwrap();
-        let refused = rpc.sign_identities(Body::new(odd), None).await;
+        let refused = rpc
+            .asked::<AllocSignIdentitiesRequest>(Body::new(odd), None)
+            .await;
         let text = refused.unwrap_err().text;
         assert!(!text.contains("5ec2e700"), "{text}");
         let asked = sign(signed_by_key(&rpc), 0, both);
@@ -1238,7 +1240,11 @@ pub(crate) mod tests {
 
         // The bytes: an answer that has room, and one byte less.
         let body = Body::new(encode(&fetch_one).unwrap());
-        let len = rpc.get_allocs(body, None).await.unwrap().len();
+        let len = rpc
+            .asked::<AllocsGetRequest>(body, None)
+            .await
+            .unwrap()
+            .len();
         rpc.replies = Arc::new(tokio::sync::Semaphore::new(len));
         assert!(fetched(&rpc, &fetch_one).await.is_ok());
         rpc.replies = Arc::new(tokio::sync::Semaphore::new(len - 1));

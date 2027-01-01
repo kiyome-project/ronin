@@ -45,6 +45,7 @@ use ronin_structs::{
     NodeServerInfo, NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest,
     TaskIdentityRequest,
 };
+use serde::de::DeserializeOwned;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 use tokio_util::sync::CancellationToken;
 
@@ -150,48 +151,27 @@ impl NodeRpc {
         }
     }
 
-    /// Answers `Node.GetClientAllocs`: the allocations of a client's node, once
-    /// one of them changed after the index that the client has seen, or its wait
-    /// is over. `held` is the request that a follower asked with: that one is
-    /// answered at once ([`Self::read`]).
+    /// Answers a client's read with the request `R`, once there is news after the
+    /// index that the client has seen, or its wait is over. `held` is the request
+    /// that a follower asked with: that one is answered at once ([`Self::read`]).
     ///
-    /// Drop the future when the caller goes away. While it waits it holds neither
-    /// the request nor a state.
-    pub(crate) async fn client_allocs(&self, body: Body, held: Option<Body>) -> ChargedReply {
+    /// - `Node.GetClientAllocs`: the allocations of its node.
+    /// - `Alloc.GetAllocs`: those that it names, if they are its node's.
+    /// - `Alloc.SignIdentities`: identities of the tasks of its node, each signed, or
+    ///   with the reason why not.
+    ///
+    /// Drop the future when the caller goes away. While it waits it holds neither the
+    /// request, but for what it names, nor a state.
+    pub(crate) async fn asked<R>(&self, body: Body, held: Option<Body>) -> ChargedReply
+    where
+        R: DeserializeOwned + Into<Asked>,
+    {
         if body.len() > MAX_BODY {
             return Err(ERR_BODY.into());
         }
         let asked = {
             let _turn = turn(body.len()).await;
-            blocking(|| decode::<NodeSpecificRequest>(&body))?.into()
-        };
-        Ok(self.read(asked, body, held.is_some()).await?)
-    }
-
-    /// Answers `Alloc.GetAllocs`: the allocations that a client names, if they are
-    /// its node's, once one of them was written after the index that the client
-    /// has seen. Otherwise as [`Self::client_allocs`], but that it holds the IDs
-    /// while it waits.
-    pub(crate) async fn get_allocs(&self, body: Body, held: Option<Body>) -> ChargedReply {
-        if body.len() > MAX_BODY {
-            return Err(ERR_BODY.into());
-        }
-        let asked = {
-            let _turn = turn(body.len()).await;
-            blocking(|| decode::<AllocsGetRequest>(&body))?.into()
-        };
-        Ok(self.read(asked, body, held.is_some()).await?)
-    }
-
-    /// Answers `Alloc.SignIdentities`: identities of the tasks of a client's node,
-    /// each signed, or with the reason why not. Otherwise as [`Self::get_allocs`].
-    pub(crate) async fn sign_identities(&self, body: Body, held: Option<Body>) -> ChargedReply {
-        if body.len() > MAX_BODY {
-            return Err(ERR_BODY.into());
-        }
-        let asked = {
-            let _turn = turn(body.len()).await;
-            blocking(|| decode::<AllocSignIdentitiesRequest>(&body))?.into()
+            blocking(|| decode::<R>(&body))?.into()
         };
         Ok(self.read(asked, body, held.is_some()).await?)
     }
@@ -842,7 +822,7 @@ impl NodeRpc {
 }
 
 /// A read, as a client asks for it: what is kept of its request.
-struct Asked {
+pub(crate) struct Asked {
     region: String,
     what: What,
     /// The `AuthToken`, which says whose request it is.
@@ -1896,7 +1876,10 @@ pub(crate) mod tests {
     ) -> Result<NodeClientAllocsResponse, String> {
         let body = Body::new(encode(&req).unwrap());
         // Not for ever, if one waits that should not.
-        let answer = tokio::time::timeout(Duration::from_secs(10), rpc.client_allocs(body, None));
+        let answer = tokio::time::timeout(
+            Duration::from_secs(10),
+            rpc.asked::<NodeSpecificRequest>(body, None),
+        );
         let answer = answer.await.unwrap();
         Ok(ronin_rpc::decode(&answer.map_err(|e| e.text)?).unwrap())
     }
@@ -2064,7 +2047,9 @@ pub(crate) mod tests {
             (vec![0; MAX_BODY + 1], Some(ERR_BODY)),
             (vec![0; MAX_BODY], None),
         ] {
-            let refused = rpc.client_allocs(Body::new(body), None).await;
+            let refused = rpc
+                .asked::<NodeSpecificRequest>(Body::new(body), None)
+                .await;
             let text = refused.unwrap_err().text;
             assert_eq!(text == ERR_BODY, want.is_some(), "{text}");
         }
@@ -2227,7 +2212,7 @@ pub(crate) mod tests {
         assert_eq!(allocs(&rpc, unknown).await, none);
         // A follower passed it on to a server that does not lead any more.
         let body = Body::new(encode(&read(1)).unwrap());
-        let passed_on = rpc.client_allocs(body, Some(Body::new(Vec::new())));
+        let passed_on = rpc.asked::<NodeSpecificRequest>(body, Some(Body::new(Vec::new())));
         assert_eq!(passed_on.await.unwrap_err().text, ERR_NO_LEADER);
 
         let mut alone = rpc.clone();
@@ -2248,7 +2233,7 @@ pub(crate) mod tests {
         let mut body = Body::new(encode(&read(1)).unwrap());
         body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
         {
-            let mut call = pin!(rpc.client_allocs(body, None));
+            let mut call = pin!(rpc.asked::<NodeSpecificRequest>(body, None));
             assert!(now(&mut call).await.is_none());
             assert_eq!(room.available_permits(), 1);
             assert_eq!(clock.pending_sleepers(), 1);
@@ -2273,7 +2258,10 @@ pub(crate) mod tests {
     async fn fetched(rpc: &NodeRpc, req: AllocsGetRequest) -> Fetched {
         let body = Body::new(encode(&req).unwrap());
         // Not for ever, if one waits that should not.
-        let answer = tokio::time::timeout(Duration::from_secs(10), rpc.get_allocs(body, None));
+        let answer = tokio::time::timeout(
+            Duration::from_secs(10),
+            rpc.asked::<AllocsGetRequest>(body, None),
+        );
         fetched_of(&answer.await.unwrap().map_err(|e| e.text)?)
     }
 
@@ -2368,7 +2356,10 @@ pub(crate) mod tests {
         };
         kept.at(8, |txn| txn.upsert_alloc(with_job.clone()));
         let body = Body::new(encode(&fetch(&["a"], 7)).unwrap());
-        let answer = rpc.get_allocs(body, None).await.map_err(|e| e.text);
+        let answer = rpc
+            .asked::<AllocsGetRequest>(body, None)
+            .await
+            .map_err(|e| e.text);
         let answer: AllocsGetResponse = ronin_rpc::decode(&answer.unwrap()).unwrap();
         assert_eq!(answer.allocs, Some(vec![with_job]));
     }
@@ -2420,8 +2411,13 @@ pub(crate) mod tests {
             (vec![0; MAX_BODY], false),
             (odd, false),
         ] {
-            let signs = rpc.sign_identities(Body::new(body.clone()), None).await;
-            for refused in [rpc.get_allocs(Body::new(body), None).await, signs] {
+            let signs = rpc
+                .asked::<AllocSignIdentitiesRequest>(Body::new(body.clone()), None)
+                .await;
+            for refused in [
+                rpc.asked::<AllocsGetRequest>(Body::new(body), None).await,
+                signs,
+            ] {
                 let text = refused.unwrap_err().text;
                 assert_eq!(text == ERR_BODY, large, "{text}");
                 assert!(!text.contains("5ec2e700"), "{text}");
@@ -2586,7 +2582,11 @@ pub(crate) mod tests {
     async fn a_fetch_without_room_is_refused() {
         let (mut rpc, _, _) = fetching();
         let body = Body::new(encode(&fetch(&["a"], 0)).unwrap());
-        let len = rpc.get_allocs(body, None).await.unwrap().len();
+        let len = rpc
+            .asked::<AllocsGetRequest>(body, None)
+            .await
+            .unwrap()
+            .len();
         rpc.replies = Arc::new(Semaphore::new(len));
         let refused = fetched(&rpc, fetch(&["a", "b"], 0)).await;
         assert_eq!(refused, Err(crate::rpc::ERR_NO_ROOM.to_owned()));
@@ -2621,7 +2621,7 @@ pub(crate) mod tests {
         let mut body = Body::new(encode(&fetch(most, 10)).unwrap());
         body.hold(Arc::clone(&room).try_acquire_owned().unwrap());
         {
-            let mut call = pin!(rpc.get_allocs(body, None));
+            let mut call = pin!(rpc.asked::<AllocsGetRequest>(body, None));
             assert!(now(&mut call).await.is_none());
             assert_eq!(room.available_permits(), 1);
             assert_eq!(free(), WAITS - MAX_WAITS);

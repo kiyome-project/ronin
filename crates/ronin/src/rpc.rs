@@ -33,6 +33,7 @@ use ronin_server::log::LogError;
 use ronin_server::raft::{RaftLog, StageError};
 use ronin_server::snapshot::RestoreError;
 use ronin_server::worker::BoxFuture;
+use ronin_structs::{AllocSignIdentitiesRequest, AllocsGetRequest, NodeSpecificRequest};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
@@ -135,14 +136,15 @@ impl Methods {
     /// lost. The read ends with this future.
     async fn node(&self, method: String, body: Body, held: Option<Body>) -> ChargedReply {
         let nodes = self.nodes.get().cloned().ok_or(ERR_NOT_SERVING)?;
-        if method == METHOD_GET_CLIENT_ALLOCS {
-            return nodes.client_allocs(body, held).await;
-        }
-        if method == METHOD_GET_ALLOCS {
-            return nodes.get_allocs(body, held).await;
-        }
-        if method == METHOD_SIGN_IDENTITIES {
-            return nodes.sign_identities(body, held).await;
+        match &*method {
+            METHOD_GET_CLIENT_ALLOCS => {
+                return nodes.asked::<NodeSpecificRequest>(body, held).await;
+            }
+            METHOD_GET_ALLOCS => return nodes.asked::<AllocsGetRequest>(body, held).await,
+            METHOD_SIGN_IDENTITIES => {
+                return nodes.asked::<AllocSignIdentitiesRequest>(body, held).await;
+            }
+            _ => {}
         }
         let cluster = Arc::clone(&nodes.api.cluster);
         let left = CancellationToken::new();
@@ -512,10 +514,7 @@ pub(crate) mod tests {
     use ronin_server::log::Log;
     use ronin_server::nodes::{ERR_UPDATES_BODY, MAX_UPDATES_BODY};
     use ronin_server::raft::{RpcLimits, serve_rpc, serve_rpc_with};
-    use ronin_structs::{
-        AllocSignIdentitiesRequest, Allocation, AllocsGetRequest, NodeClientAllocsResponse,
-        NodeSpecificRequest,
-    };
+    use ronin_structs::{Allocation, NodeClientAllocsResponse};
     use std::pin::{Pin, pin};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
@@ -1700,7 +1699,7 @@ pub(crate) mod tests {
                     ..node_rpc::read(0)
                 };
                 let body = Body::new(encode(&req).unwrap());
-                let answer = follower.client_allocs(body, None);
+                let answer = follower.asked::<NodeSpecificRequest>(body, None);
                 tokio::time::timeout(WAIT, answer)
                     .await
                     .unwrap()
