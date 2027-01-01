@@ -2607,7 +2607,7 @@ pub(crate) mod tests {
         assert_eq!(index(&rpc), 1);
         // As many as one call may have, and more bytes than a node may.
         let body = as_sent(MAX_UPDATES, &Value::Null);
-        assert!(body.len() > MAX_BODY && body.len() <= MAX_UPDATES_BODY);
+        assert!((MAX_BODY + 1..=MAX_UPDATES_BODY).contains(&body.len()));
         assert_eq!(report_body(&rpc, &body).await, Ok(2));
     }
 
