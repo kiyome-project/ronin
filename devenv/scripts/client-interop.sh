@@ -13,17 +13,24 @@
 # `client interop: FAIL ...`) if the client does not live and work with it.
 #   ronin    one server behind the proxy. The client gets ready within 30 s and
 #            stays so for 5 minutes, without an allocation and with one that
-#            runs. Jobs run: a batch job that ends, a service that gets healthy
-#            and is stopped, a batch job that fails once, one that waits for
-#            room. The client is down once stopped and ready once started. A
-#            drain moves a service off to a second client, outlives a restart
-#            of the first one and is complete once its batch job has ended.
+#            runs. Jobs run: a batch job that ends, a service that gets healthy,
+#            is updated and is stopped, a batch job that fails once, one that
+#            waits for room. The client is down once stopped and ready once
+#            started. A drain moves a service off to a second client, outlives a
+#            restart of the first one and is complete once its batch job has
+#            ended. Each call has the node's identity, and each allocation those
+#            of its tasks.
+#   ronin-ttl  the same with identities of 60 s: the node's is renewed, and that
+#            of a task is signed again. The client's agent is restarted and its
+#            task runs on. Then the node is purged while its client runs: it
+#            comes back, with an identity, and runs a job.
 #   ronin-3  three servers, without the proxy. A service runs on while the
 #            leader is killed and the next one is stopped, and can be stopped.
+#            A batch job that ends after each of the two is known to have ended.
 # For the fixture each is made twice with one build, the second time as <run>-2:
-#   devenv/scripts/client-interop.sh ronin ronin-3 ronin-2 ronin-3-2
+#   devenv/scripts/client-interop.sh ronin ronin-ttl ronin-3 ronin-2 ronin-ttl-2 ronin-3-2
 # All there is:
-#   devenv/scripts/client-interop.sh [null-identity|calls|ronin[-2]|ronin-3[-2] ...] | facts
+#   devenv/scripts/client-interop.sh [null-identity|calls|ronin[-2]|ronin-ttl[-2]|ronin-3[-2] ...] | facts
 # Raw output in target/client-interop/<run>/, with tokens; an older one is kept
 # beside it: conns/ (bytes and calls.jsonl), status.txt, marks.txt, the node,
 # allocations, logs. Once the runs are there it writes their facts to
@@ -38,7 +45,7 @@ RAW=''
 # shellcheck source=spikes/codec-msgpack/capture/isolated.sh
 . "$ROOT/spikes/codec-msgpack/capture/isolated.sh"
 OUT=target/client-interop
-RUNS=(ronin ronin-3)
+RUNS=(ronin ronin-ttl ronin-3)
 
 # watch_node <seconds>: a line `<time> <id> <status> <eligibility>` every 5 s.
 watch_node() {
@@ -196,29 +203,34 @@ sees() { api "$1" "$2" 2>/dev/null | "${JQ[@]}" -e "$3" >/dev/null; }
 # allocs <number> <job> <jq filter on the list of its allocations, oldest first>
 allocs() { sees "$1" "job/$2/allocations" "sort_by(.CreateIndex) | $3"; }
 # job <number> <name> <type> <shell script> [jq filter on its group]: registers
-# a job with one raw_exec task.
+# a job with one raw_exec task, in the node pool POOL.
+POOL=default
 job() {
   local body
   # shellcheck disable=SC2016 # jq expands these
-  body=$("${JQ[@]}" -nc --arg name "$2" --arg type "$3" --arg script "$4" '{Job: {ID: $name, Name: $name, Type: $type,
+  body=$("${JQ[@]}" -nc --arg name "$2" --arg type "$3" --arg script "$4" --arg pool "$POOL" '{Job: {ID: $name, Name: $name, Type: $type, NodePool: $pool,
     Datacenters: ["dc1"], TaskGroups: [{Name: "g", Count: 1, Tasks: [{Name: "t", Driver: "raw_exec",
       Config: {command: "/bin/sh", args: ["-c", $script]}, Resources: {CPU: 50, MemoryMB: 32}}]} | '"${5:-.}"']}}')
   api "$1" jobs -X PUT -d "$body" >/dev/null
 }
+# service <number> <name> <shell script>
+service() {
+  job "$1" "$2" service "$3" '.Update = {MaxParallel: 1, HealthCheck: "task_states", MinHealthyTime: 5000000000,
+    HealthyDeadline: 60000000000, ProgressDeadline: 120000000000}'
+}
 # serve <number> <name>: a service that runs and gets healthy.
 serve() {
-  job "$1" "$2" service 'sleep 3600' '.Update = {MaxParallel: 1, HealthCheck: "task_states", MinHealthyTime: 5000000000,
-    HealthyDeadline: 60000000000, ProgressDeadline: 120000000000}'
+  service "$1" "$2" 'sleep 3600'
   within 30 "$2 running" allocs "$1" "$2" 'length == 1 and .[0].ClientStatus == "running"'
   within 30 "$2 healthy" allocs "$1" "$2" '.[0].DeploymentStatus.Healthy == true'
   within 30 "the deployment of $2 successful" sees "$1" "job/$2/deployments" 'map(.Status) == ["successful"]'
 }
 # dead <number> <job>
 dead() { sees "$1" "job/$2" '.Status == "dead"'; }
-# stopped <number> <job>: stops it, and its one allocation ends.
+# stopped <number> <job> [how many allocations it has, or 1]: stops it, and they end.
 stopped() {
   api "$1" "job/$2" -X DELETE >/dev/null
-  within 30 "$2 stopped" allocs "$1" "$2" 'length == 1 and (.[0] | .DesiredStatus == "stop" and .ClientStatus == "complete")'
+  within 30 "$2 stopped" allocs "$1" "$2" "length == ${3:-1}"' and all(.[]; .DesiredStatus == "stop" and .ClientStatus == "complete")'
   within 30 "$2 dead" dead "$1" "$2"
 }
 # running_since <number> <job>: which allocation runs, and since when its task does.
@@ -228,6 +240,33 @@ running_since() {
 }
 # runs_on <number> <job> <what running_since said before>
 runs_on() { [ "$(running_since "$1" "$2" 2>/dev/null)" = "$3" ]; }
+# lasts <name>: a batch job that runs until `ends_now` lets it end.
+lasts() {
+  job 0 "$1" batch "until [ -e /tmp/$1 ]; do sleep 1; done"
+  within 30 "$1 running" allocs 0 "$1" 'map(.ClientStatus) == ["running"]'
+}
+# ends_now <number> <name>: and the leader gets to know it.
+ends_now() {
+  podman exec codec-client touch "/tmp/$2"
+  within 30 "$2 complete" allocs "$1" "$2" 'map(.ClientStatus) == ["complete"]'
+  within 30 "$2 dead" dead "$1" "$2"
+}
+# told: the calls of the first client, without tokens.
+told() { "${JQ[@]}" -sc "$(cat devenv/scripts/client-calls.jq)" <"$RAW/conns/calls.jsonl"; }
+told_that() { told | "${JQ[@]}" -e "$1" >/dev/null; } # jq filter
+# identified <times>: the client registered so often without a token, and got an
+# identity for it. Since the last time all its calls have its newest identity, but
+# for `Status.Ping`, with which it looks for a server, and after a purge those of
+# the first second. None was refused, and each allocation that it fetched has an
+# identity for each of its tasks.
+# shellcheck disable=SC2016 # jq expands these
+identified() {
+  told_that 'map(.method == "Node.Register" and .token == "empty") | indices(true) | length == '"$1" &&
+    told_that '(map(.method == "Node.Register" and .token == "empty") | rindex(true)) as $at | .[$at].identity as $got
+      | .[$at + 1:] | map(select(.method != "Status.Ping")) | $got != null and (map(.fetched // 0) | add) > 0
+      and all(.[]; (.error == "" or .error == null) and (.bare // 0) == 0
+        and if .token == "identity" then .uses >= ([.had, $got] | max) else '"$1"' > 1 and .token == "node secret" and .had < $got end)'
+}
 # state_at <number>: what this server holds now, for the facts.
 state_at() {
   local what
@@ -289,8 +328,14 @@ run_ronin() {
   # 4 a minute were seen, and 200 and more of a client that could not fetch.
   [ "$calls" -le 60 ] || fail "$calls calls in 3 minutes of a client whose allocation runs"
   runs_on 0 serves "$since" || fail "serves did not run on"
+  mark update
+  service 0 serves 'sleep 3601'
+  within 60 "serves replaced" allocs 0 serves 'map([.JobVersion, .DesiredStatus, .ClientStatus]) == [[0, "stop", "complete"], [1, "run", "running"]]'
+  within 30 "the new serves healthy" allocs 0 serves '.[1].DeploymentStatus.Healthy == true'
+  within 30 "the deployment of the new serves successful" sees 0 job/serves/deployments \
+    'sort_by(.JobVersion) | map([.JobVersion, .Status]) == [[0, "successful"], [1, "successful"]]'
   mark stop
-  stopped 0 serves
+  stopped 0 serves 2
 
   mark fails
   job 0 fails batch '[ -e /tmp/failed ] && exit 0; touch /tmp/failed; exit 1' '.RestartPolicy = {Attempts: 0, Mode: "fail",
@@ -331,7 +376,7 @@ run_ronin() {
   mark drain
   api 0 "node/$ID/drain" -X PUT -d '{"DrainSpec": {"Deadline": 3600000000000}}' >"$RAW/drain.json"
   # That the other one runs is not demanded: ronin does not serve yet what its
-  # client asks for first (to come in M3).
+  # client asks for first (to come in M3b).
   within 60 "moves off the node" allocs 0 moves 'map([.NodeName, .DesiredStatus]) == [["client-1", "stop"], ["client-2", "run"]]
     and .[0].ClientStatus == "complete"'
   drained "$RAW/drained-before.json"
@@ -355,7 +400,66 @@ run_ronin() {
   stopped 0 stays
   within 30 "the drain complete" sees 0 "node/$ID" '.DrainStrategy == null and .LastDrain.Status == "complete"'
   drained "$RAW/drained-end.json"
+  within 10 "all calls with the node's identity" identified 1
+  told >"$RAW/told.json"
   api 0 "node/$ID" >"$RAW/node.json"
+  state_at 0
+  mark end
+}
+
+# The task of the job `signs`, as the client's container sees it.
+task() { podman exec codec-client pgrep -f 'sleep 3600'; }
+run_ronin_ttl() {
+  local POOL=short since task registered calls
+  ronin_prepare "$1"
+  ronin_up 0 1
+  within 30 "a leader" leads 0 >/dev/null
+  api 0 node/pools -X PUT -d '{"Name": "short", "NodeIdentityTTL": 60000000000}' >/dev/null
+  proxy_up codec-proxy 10.89.77.20 10.89.77.10:4647 "$RAW/conns" as=10.89.77.10:4647=10.89.77.20:4647
+  # As client_up, but the agent can end without its container, and so without its tasks.
+  # shellcheck disable=SC2016 # the container's shell expands it
+  start_agent codec-client --ip 10.89.77.30 --privileged \
+    -v "$HERE:/capture:ro,Z" -v "$ROOT/devenv/reference/entrypoint.sh:/entrypoint.sh:ro,Z" \
+    --entrypoint /bin/sh "$NOMAD_IMAGE" -c 'while :; do /entrypoint.sh "$@"; sleep 1; done' sh \
+    agent -config /capture/client.hcl -log-level=DEBUG -node=client-1 -node-pool=short
+  within 30 "the node ready" is 0 ready
+  ID=$(node 0 | cut -d' ' -f1)
+  mark signs
+  job 0 signs service 'sleep 3600' '.Tasks[0].Identities = [{Name: "extra", Audience: ["example"], TTL: 60000000000}]'
+  within 30 "signs running" allocs 0 signs 'map(.ClientStatus) == ["running"]'
+  within 120 "the task's identity signed three times" told_that 'map(.signed.extra // empty) | unique | length >= 3'
+  within 150 "the node's identity renewed twice, and used" told_that 'any(.[]; .uses >= 3)'
+
+  since=$(running_since 0 signs)
+  task=$(task)
+  [[ -n "$since" && -n "$task" ]] || fail "no start of signs to compare with"
+  mark restart
+  registered=$(registrations)
+  # The oldest: its tasks have processes of that name too.
+  podman exec codec-client sh -c 'kill "$(pgrep -o -x nomad)"'
+  within 30 "the client registered again" registered_after "$registered"
+  within 30 "the client ready" is 0 ready
+  stays_ready 0 20
+  [ "$(task)" = "$task" ] || fail "the task did not outlive its agent"
+  runs_on 0 signs "$since" || fail "signs did not run on"
+  allocs 0 signs 'length == 1' || fail "signs was replaced"
+  within 10 "all calls with the node's identity" identified 1
+
+  mark purge
+  calls=$(told | "${JQ[@]}" length)
+  api 0 "node/$ID/purge" -X PUT >/dev/null
+  within 30 "the purged node refused with its secret" told_that \
+    ".[$calls:]"' | any(.[]; .method == "Node.Register" and .token == "node secret" and .error == "Permission denied")'
+  within 60 "the purged node registered without a token" told_that \
+    ".[$calls:]"' | any(.[]; .method == "Node.Register" and .token == "empty" and .identity)'
+  within 30 "the purged node ready" is 0 ready
+  mark after
+  job 0 after batch 'exit 0'
+  within 30 "after complete" allocs 0 after 'map(.ClientStatus) == ["complete"]'
+  within 30 "after dead" dead 0 after
+  stays_ready 0 20
+  within 10 "all calls with the new identity" identified 2
+  told >"$RAW/told.json"
   state_at 0
   mark end
 }
@@ -371,6 +475,8 @@ run_ronin_3() {
   serve 0 serves
   since=$(running_since 0 serves)
   [ -n "$since" ] || fail "no start of serves to compare with"
+  lasts killed
+  lasts stopped
   mark running
   stays_ready 0 30
   first=$(leads 0) || fail "no leader"
@@ -379,6 +485,7 @@ run_ronin_3() {
   podman kill "${SERVERS[$first]}" >/dev/null
   within 30 "another leader after the kill" other_leads "$asked" "$first"
   mark elected
+  ends_now "$asked" killed
   stays_ready "$asked" 60
   within 10 "serves running on after the kill" runs_on "$asked" serves "$since"
   podman start "${SERVERS[$first]}" >/dev/null
@@ -390,6 +497,7 @@ run_ronin_3() {
   asked=$(((second + 1) % 3))
   within 30 "another leader after the stop" other_leads "$asked" "$second"
   mark reelected
+  ends_now "$asked" stopped
   stays_ready "$asked" 60
   within 10 "serves running on after the stop" runs_on "$asked" serves "$since"
   mark job-stop
@@ -406,7 +514,7 @@ run_ronin_3() {
 # The facts of a run with ronin, for make_fixture; ronin-3 has no proxies.
 facts() {
   local name given=()
-  for name in calls:conns/calls.jsonl calls2:conns-2/calls.jsonl before:drained-before.json drain:drained-end.json; do
+  for name in calls:conns/calls.jsonl calls2:conns-2/calls.jsonl told:told.json before:drained-before.json drain:drained-end.json; do
     given+=(--slurpfile "${name%%:*}" "$([ -f "$2/${name#*:}" ] && echo "$2/${name#*:}" || echo /dev/null)")
   done
   for name in jobs allocations evaluations deployments; do given+=(--slurpfile "$name" "$2/$name.json"); done
@@ -421,6 +529,7 @@ for mode in "$@"; do
   case $mode in
     null-identity | calls) run "$mode" ;;
     ronin | ronin-2) run_ronin "$mode" ;;
+    ronin-ttl | ronin-ttl-2) run_ronin_ttl "$mode" ;;
     ronin-3 | ronin-3-2) run_ronin_3 "$mode" ;;
     facts) continue ;;
     *) echo "no run $mode" >&2; exit 2 ;;

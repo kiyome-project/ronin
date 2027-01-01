@@ -1,5 +1,5 @@
-# The facts of one run with ronin of client-interop.sh, `ronin` or `ronin-3`,
-# from its raw output, as {<run>: ...}; two-passes.jq puts the two times
+# The facts of one run with ronin of client-interop.sh, `ronin`, `ronin-ttl` or
+# `ronin-3`, from its raw output, as {<run>: ...}; two-passes.jq puts the two times
 # together. The calls and the warnings are those of the first client. No token is in here, and no address but those of the run's network.
 def lines: split("\n") | map(select(. != ""));
 def clean: gsub("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"; "<uuid>") | gsub("<uuid>/t/[0-9a-f]{8}"; "<uuid>/t/<id>")
@@ -7,13 +7,15 @@ def clean: gsub("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"; "<uuid>") | gsub("<
   | gsub("(?<a>10\\.89\\.77\\.[0-9]+):[0-9]{5}"; "\(.a):<port>");
 # Without what repeats the one before.
 def runs: reduce .[] as $x ([]; if .[-1] == $x then . else . + [$x] end);
+def gaps: [.[:-1], .[1:]] | transpose | map(.[1] - .[0] | round);
+def line: "\(.method), \(.token) -> \(if .error == null then "no answer" elif .error != "" then .error | clean
+  elif .identity then "a new identity" else "taken" end)";
 def asked: map(select(.dir == "c2s"));
 
 ($marks | lines | map(split(" ") | {key: .[1], value: (.[0] | tonumber)})) as $m
 | ($m | from_entries) as $at
-| ($calls | map(select(.dir == "s2c")) | INDEX("\(.conn)/\(.header.Seq)")) as $answers
-| ($calls | asked | map({t: (.ms / 1000), method: .header.ServiceMethod,
-    error: ($answers["\(.conn)/\(.header.Seq)"] | if . then .header.Error | clean else "no answer" end)})) as $rpcs
+# The calls as client-calls.jq has them.
+| ($told[0] // []) as $rpcs
 # What the clients said of each allocation, by its ID.
 | ($calls + $calls2 | asked | map(select(.header.ServiceMethod == "Node.UpdateAlloc") | .body.Alloc[])
     | group_by(.ID) | map({key: .[0].ID, value: map(.ClientStatus)}) | from_entries) as $said
@@ -38,8 +40,19 @@ def asked: map(select(.dir == "c2s"));
     jobs: $by_job,
     client_warnings: ($log | lines | map(capture("^ *[0-9T:-]+\\.[0-9]+Z (?<v>\\[(WARN|ERROR)\\].*)$").v | clean) | unique)
   } + if $calls == [] then {} else {
-    calls: ($rpcs | map({method, error}) | unique),
-    calls_per_minute: ([["idle", "ends"], ["running", "stop"]] | map(. as [$from, $to] | {key: $from,
+    calls: ($rpcs | map(line) | unique)
+  } end + if $run != "ronin-ttl" then {} else
+    # Those with an error begin with the purge.
+    ($rpcs | map(.error // "" | . != "") | index(true)) as $purged
+    | ($rpcs[$purged:] | map(.token == "empty") | index(true) + $purged) as $back | {
+    seconds_between_identities_of_the_node: ($rpcs[:$purged] | map(select(.identity) | .t) | gaps),
+    seconds_between_signings_for_the_task: ($rpcs[:$purged] | map(select(.signed.extra) | .t) | gaps),
+    after_the_purge: {
+      until_it_is_taken: ($rpcs[$purged:$back + 1] | map(line) | runs),
+      seconds_until_then: ($rpcs[$back].t - $rpcs[$purged].t | round),
+      then: ($rpcs[$back + 1:] | map(line) | unique)}
+  } end + if $run != "ronin" then {} else {
+    calls_per_minute: ([["idle", "ends"], ["running", "update"]] | map(. as [$from, $to] | {key: $from,
       value: ($rpcs | map(select(.t >= $at[$from] and .t < $at[$to])) | group_by(.method)
         | map({key: .[0].method, value: (length * 600 / ($at[$to] - $at[$from]) | round / 10)}) | from_entries)}) | from_entries),
     most_calls_in_a_second: ($rpcs | group_by(.t | floor) | map(length) | max),
