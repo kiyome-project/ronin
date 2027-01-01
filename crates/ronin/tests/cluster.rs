@@ -19,10 +19,12 @@ use ronin::agent::{Agent, Ports};
 use ronin_gossip::raft_id;
 use ronin_rpc::{decode, encode, pool_config};
 use ronin_server::raft::TypeConfig;
+use ronin_structs::secret::Secret;
 use ronin_structs::{
-    AllocUpdateRequest, Allocation, AllocsGetRequest, AllocsGetResponse, GenericResponse,
-    NodeClientAllocsResponse, NodeRegisterRequest, NodeSpecificRequest, NodeUpdateResponse,
-    NodeUpdateStatusRequest,
+    AllocSignIdentitiesRequest, AllocSignIdentitiesResponse, AllocUpdateRequest, Allocation,
+    AllocsGetRequest, AllocsGetResponse, GenericResponse, NodeClientAllocsResponse,
+    NodeRegisterRequest, NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest,
+    TaskIdentityRequest,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -632,6 +634,24 @@ async fn reports_that_it_runs(
     index
 }
 
+/// `at` is asked for an identity of no task of `alloc`; how long ago it heard of its
+/// leader.
+async fn answers_what_it_cannot_sign(at: &Agent, token: &Secret, alloc: &str) -> i64 {
+    let sign = AllocSignIdentitiesRequest {
+        identities: Some(vec![TaskIdentityRequest {
+            alloc_id: alloc.into(),
+            ..TaskIdentityRequest::default()
+        }]),
+        auth_token: token.clone(),
+        allow_stale: true,
+        ..AllocSignIdentitiesRequest::default()
+    };
+    let answer = call::<AllocSignIdentitiesResponse>(at, "Alloc.SignIdentities", &sign).await;
+    let answer = answer.unwrap();
+    assert_eq!(answer.rejections.unwrap()[0].reason, "task not found");
+    answer.last_contact
+}
+
 // req: WIRE-001, WIRE-004 (every server tells a client that allows it of a new
 // allocation from its own state; what may not be stale comes from the leader,
 // also through a follower. What the client reports to a follower is written once
@@ -699,6 +719,8 @@ async fn every_server_tells_a_client_of_its_allocations() {
         assert_eq!(whole[0].job.as_ref().unwrap().id, "j");
         let tokens = whole[0].signed_identities.as_ref().unwrap();
         assert_eq!(tokens.keys().collect::<Vec<_>>(), ["t"]);
+        let answered = answers_what_it_cannot_sign(&agents[at], &token, &whole[0].id).await;
+        assert_eq!(answered == 0, at == leader, "{at}");
     }
 
     let alloc = allocs.keys().next().unwrap();

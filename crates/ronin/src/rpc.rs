@@ -508,7 +508,8 @@ pub(crate) mod tests {
     use ronin_server::nodes::{ERR_UPDATES_BODY, MAX_UPDATES_BODY};
     use ronin_server::raft::{RpcLimits, serve_rpc, serve_rpc_with};
     use ronin_structs::{
-        Allocation, AllocsGetRequest, NodeClientAllocsResponse, NodeSpecificRequest,
+        AllocSignIdentitiesRequest, Allocation, AllocsGetRequest, NodeClientAllocsResponse,
+        NodeSpecificRequest,
     };
     use std::pin::{Pin, pin};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -2050,8 +2051,8 @@ pub(crate) mod tests {
                 vec![identities::entry("a", "t", "extra")],
             )
         };
-        let signed = async |server: &Alone, seen| {
-            let body = Body::new(encode(&sign(seen)).unwrap());
+        let signed = async |server: &Alone, req: AllocSignIdentitiesRequest| {
+            let body = Body::new(encode(&req).unwrap());
             let method = METHOD_SIGN_IDENTITIES.to_owned();
             let answer = server.methods.call_charged(method, body, PEER);
             let answer = tokio::time::timeout(WAIT, answer).await.unwrap();
@@ -2065,11 +2066,11 @@ pub(crate) mod tests {
             assert_eq!(told, Ok((8, a.clone())));
         }
         assert_eq!(follower.fetch_as(&fetch(0)).await, whole(8, &["a"]));
-        assert_eq!(signed(follower, 0).await, some);
+        assert_eq!(signed(follower, sign(0)).await, some);
         let (list, fetched) = (read(7, true), fetch(7));
         let mut list = pin!(follower.ask(&list));
         let mut whole_one = pin!(follower.fetch_as(&fetched));
-        let mut tokens = pin!(signed(follower, 7));
+        let mut tokens = pin!(signed(follower, sign(7)));
         assert!(waits(&mut list).await);
         assert!(waits(&mut whole_one).await);
         assert!(waits(&mut tokens).await);
@@ -2081,8 +2082,17 @@ pub(crate) mod tests {
         assert_eq!(whole_one.await, whole(8, &["a"]));
         assert_eq!(tokens.await, some);
         // It asks nobody now, and the leader only for what may not be stale.
-        assert_eq!(signed(follower, 7).await, some);
+        assert_eq!(signed(follower, sign(7)).await, some);
         assert_eq!(follower.ask(&read(7, false)).await, Ok((8, a.clone())));
+        // The leader is told what the client has seen.
+        let strict = AllocSignIdentitiesRequest {
+            allow_stale: false,
+            ..sign(8)
+        };
+        let mut nothing_new = pin!(signed(follower, strict));
+        assert!(waits(&mut nothing_new).await);
+        follower.clock.advance(Duration::from_mins(6));
+        assert_eq!(nothing_new.await, identities::none(8, &["a"]));
 
         // Purged: the follower waits with the client until the node is back.
         for server in [leader, follower] {

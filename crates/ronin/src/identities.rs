@@ -491,7 +491,7 @@ pub(crate) mod tests {
 
     /// All of `ids` are rejections, for the identity of [`extra`].
     #[allow(clippy::unnecessary_wraps)] // compared with one that may fail
-    fn none(index: u64, ids: &[&str]) -> Result<Short, String> {
+    pub(crate) fn none(index: u64, ids: &[&str]) -> Result<Short, String> {
         let why = |id: &&str| (format!("{id}/t/extra"), NO_ALLOC.to_owned());
         Ok((index, vec![], ids.iter().map(why).collect()))
     }
@@ -889,6 +889,18 @@ pub(crate) mod tests {
         assert_eq!(now(&mut call).await, None);
         kept.purge(9);
         assert_eq!(call.await, Ok(told(8, &[])));
+
+        // Another one took the ID meanwhile.
+        kept.at(10, |txn| txn.upsert_node(the_node()));
+        let mut call = pin!(allocs(&rpc, reads(&token, 10)));
+        assert_eq!(now(&mut call).await, None);
+        let secret_id = "another".into();
+        let another = Node {
+            secret_id,
+            ..the_node()
+        };
+        kept.at(11, |txn| txn.upsert_node(another));
+        assert_eq!(call.await, Err(ERR_PERMISSION.to_owned()));
     }
 
     // req: ACL-004, WIRE-001 (`Node.GetClientAllocs` goes by `AuthToken` alone, as
@@ -1215,8 +1227,9 @@ pub(crate) mod tests {
         assert_eq!(fetched(&rpc, &fetch_one).await, no_room);
         let _threads = signers.acquire_many(4).await.unwrap();
         // Known before the first is signed.
-        rpc.replies = Arc::new(tokio::sync::Semaphore::new(len / 2));
+        rpc.replies = Arc::new(tokio::sync::Semaphore::new(len - 500));
         assert_eq!(fetched(&rpc, &fetch_one).await, no_room);
+        rpc.replies = Arc::new(tokio::sync::Semaphore::new(len / 2));
         let refused = signed(&rpc, &sign(SECRET, 0, entries(10))).await;
         assert_eq!(short(refused), Err(ERR_NO_ROOM.to_owned()));
         assert_eq!(rpc.replies.available_permits(), len / 2);

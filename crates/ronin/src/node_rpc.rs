@@ -2388,10 +2388,12 @@ pub(crate) mod tests {
             (vec![0; MAX_BODY], false),
             (odd, false),
         ] {
-            let refused = rpc.get_allocs(Body::new(body), None).await;
-            let text = refused.unwrap_err().text;
-            assert_eq!(text == ERR_BODY, large, "{text}");
-            assert!(!text.contains("5ec2e700"), "{text}");
+            let signs = rpc.sign_identities(Body::new(body.clone()), None).await;
+            for refused in [rpc.get_allocs(Body::new(body), None).await, signs] {
+                let text = refused.unwrap_err().text;
+                assert_eq!(text == ERR_BODY, large, "{text}");
+                assert!(!text.contains("5ec2e700"), "{text}");
+            }
         }
         assert!(!format!("{:?}", fetch(&[], 0)).contains("5ec2e700"));
     }
