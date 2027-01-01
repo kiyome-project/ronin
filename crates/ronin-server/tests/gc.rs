@@ -775,6 +775,29 @@ fn gc_parts_follow_the_recorded_order() {
     );
 }
 
+// req: STS-4, RFT-002 (the jobs of a collection go in parts by number, and by
+// the size of their names, which a request may make long)
+#[test]
+fn many_jobs_are_collected_in_parts() {
+    let parts = |count: usize, namespace: usize, id: usize| -> Vec<_> {
+        let job = |i: usize| JobTarget {
+            namespace: "n".repeat(namespace),
+            id: format!("{i:0id$}"),
+            modify_index: 1,
+        };
+        let all = GcPlan {
+            jobs: (0..count).map(job).collect(),
+            ..GcPlan::default()
+        };
+        let parts = all.parts();
+        let jobs: Vec<_> = parts.iter().flat_map(|p| p.jobs.clone()).collect();
+        assert_eq!(jobs, all.jobs);
+        parts.iter().map(|p| p.jobs.len()).collect()
+    };
+    assert_eq!(parts(10_001, 7, 5), [10_000, 1]);
+    assert_eq!(parts(4_001, 100, 1_900), [4_000, 1]);
+}
+
 // req: STS-4 (raft liveness Q5: a large collection is written in several
 // entries. Whichever of them is the last one written, no allocation has lost
 // its evaluation while its job is there, and the next pass takes the rest)

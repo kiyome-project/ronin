@@ -1351,20 +1351,45 @@ mod outbox_parts {
         assert_ne!(launched[0].1, launched[1].1, "an evaluation each");
     }
 
-    // req: STS-4, RFT-002 (what a large cluster makes of a drain, of deployments
-    // and of lapsed locks fits in the log: no entry is over its limit, with the
-    // longest names that a job, a group and a namespace may have)
+    /// `i` as the longest ID that a job may have: that of a dispatched one, which
+    /// has its parent's ID and a prefix of 1024 bytes each in its own.
+    fn longest_id(i: usize) -> String {
+        let (parent, prefix) = (format!("{i:01024}"), "p".repeat(1024));
+        format!("{parent}/dispatch-{prefix}-1767225600-01234567")
+    }
+
+    /// The largest entry of each kind that `outbox` makes: as the log measures it.
+    fn largest_entries(outbox: Outbox) -> [usize; 4] {
+        use kiyome_raft::network::frame_len;
+        use ronin_server::raft::encode;
+
+        let mut largest = [0; 4];
+        for write in writes_of(outbox, &kiyome_core::RandomIdGen) {
+            let kind = match &write {
+                Write::Drain(_) => 0,
+                Write::Deployments(_) => 1,
+                Write::Gc(_) => 2,
+                Write::LapseLocks(_) => 3,
+                other => panic!("{other:?}"),
+            };
+            let bytes = frame_len(&encode(&write, NOW, None).unwrap()).unwrap();
+            largest[kind] = largest[kind].max(bytes);
+        }
+        largest
+    }
+
+    // req: STS-4, RFT-002 (what a large cluster makes of a drain and of
+    // deployments fits in the log: no entry is over its limit, with the longest
+    // names that a job, a group and a namespace may have)
     #[test]
     fn a_large_cluster_makes_entries_under_the_limit() {
-        use kiyome_raft::network::frame_len;
         use ronin_server::Drainer;
-        use ronin_server::raft::{encode, log::MAX_ENTRY};
-        use ronin_server::variables::LockLapse;
+        use ronin_server::raft::log::MAX_ENTRY;
 
         let at = jiff::Timestamp::from_second(1_767_225_600).unwrap();
         let uuid = |i: usize| format!("{i:08}-0000-4000-8000-000000000000");
         let (namespace, name) = ("n".repeat(128), |i: usize| format!("{i:01024}"));
-        // A drain with a job for each allocation: 17 MB.
+        // A drain with a job for each allocation: 32 MB.
         let mut store = StateStore::new();
         with(&mut store, |t| {
             t.upsert_node(Node {
@@ -1376,7 +1401,7 @@ mod outbox_parts {
             });
             for i in 0..13_000 {
                 let job = Job {
-                    id: name(i),
+                    id: longest_id(i),
                     namespace: namespace.clone(),
                     ..job()
                 };
@@ -1415,7 +1440,7 @@ mod outbox_parts {
             Arc::new(Evaluation {
                 id: uuid(d),
                 namespace: namespace.clone(),
-                job_id: name(d),
+                job_id: longest_id(d),
                 deployment_id: uuid(d),
                 triggered_by: "deployment-watcher".into(),
                 ..eval("", "pending", 0)
@@ -1432,30 +1457,49 @@ mod outbox_parts {
                 .collect(),
             evals: (0..3_000).map(of_deployment).collect(),
         };
-        // A variable's namespace is only bounded by the body that names it.
-        let lapse = |i: usize| LockLapse {
-            namespace: "n".repeat(1 << 20),
-            path: format!("{i}{}", "p".repeat(60_000)),
-            id: uuid(i),
-            modify_index: u64::MAX,
-        };
         let outbox = Outbox {
             drain: drainer.take(),
             deployments,
-            lapses: (0..16).map(lapse).collect(),
             ..Default::default()
         };
-        let mut largest = [0; 3];
-        for write in writes_of(outbox, &*ids) {
-            let kind = match &write {
-                Write::Drain(_) => 0,
-                Write::Deployments(_) => 1,
-                Write::LapseLocks(_) => 2,
-                other => panic!("{other:?}"),
-            };
-            let bytes = frame_len(&encode(&write, NOW, None).unwrap()).unwrap();
-            largest[kind] = largest[kind].max(bytes);
-        }
+        let largest = largest_entries(outbox);
+        assert!(largest.iter().all(|n| *n <= MAX_ENTRY), "{largest:?}");
+    }
+
+    // req: STS-4, RFT-002 (so does what names of clients make of a collection and
+    // of lapsed locks)
+    #[test]
+    fn long_names_make_entries_under_the_limit() {
+        use ronin_server::raft::log::MAX_ENTRY;
+        use ronin_server::variables::LockLapse;
+
+        // A variable's namespace and the ID of its lock are only bounded by the
+        // body that names them.
+        let lapse = |i: usize| {
+            let (long, short) = ("n".repeat(1 << 20), "default".to_owned());
+            let (namespace, id) = if i < 16 { (long, short) } else { (short, long) };
+            LockLapse {
+                namespace,
+                path: format!("{i}{}", "p".repeat(60_000)),
+                id,
+                modify_index: u64::MAX,
+            }
+        };
+        let collected = |i: usize| JobTarget {
+            namespace: "n".repeat(128),
+            id: longest_id(i),
+            modify_index: u64::MAX,
+        };
+        let gc = GcPlan {
+            jobs: (0..10_000).map(collected).collect(),
+            ..Default::default()
+        };
+        let outbox = Outbox {
+            gc,
+            lapses: (0..32).map(lapse).collect(),
+            ..Default::default()
+        };
+        let largest = largest_entries(outbox);
         assert!(largest.iter().all(|n| *n <= MAX_ENTRY), "{largest:?}");
     }
 
@@ -1523,7 +1567,12 @@ mod outbox_parts {
         };
         let many = (0..1_100).map(|i| lapse(i, 10));
         let large = (1_100..1_103).map(|i| lapse(i, 1_000_000));
-        let lapses: Vec<_> = many.chain(large).collect();
+        // A client may choose the ID of a lock.
+        let named = (0..3).map(|i| LockLapse {
+            id: format!("{i}{}", "l".repeat(1_000_000)),
+            ..lapse(i, 10)
+        });
+        let lapses: Vec<_> = many.chain(large).chain(named).collect();
         let outbox = Outbox {
             lapses: lapses.clone(),
             ..Default::default()
@@ -1537,7 +1586,7 @@ mod outbox_parts {
             .collect();
         assert_eq!(parts.concat(), lapses);
         let lens: Vec<_> = parts.iter().map(Vec::len).collect();
-        assert_eq!(lens, [507, 507, 86, 1, 1, 1]);
+        assert_eq!(lens, [507, 507, 86, 1, 1, 1, 1, 1, 1]);
     }
 
     // req: STS-4 (a deployment that ends on its own write refreshes its

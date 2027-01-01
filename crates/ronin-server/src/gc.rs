@@ -75,6 +75,8 @@ use ronin_state::State;
 use ronin_structs::{Allocation, Deployment, Evaluation, Job};
 use serde::{Deserialize, Serialize};
 
+use crate::commit::packed;
+
 /// The shortest collection interval.
 pub const MIN_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -85,9 +87,13 @@ const JOB_BATCH: &str = "batch";
 const NODE_DOWN: &str = "down";
 
 /// The most objects of a kind in one part of a collection. 10,000 evaluations
-/// and 10,000 allocations encode to 1.3 MB, and an entry of the Raft log has at
-/// most 16 MiB: that leaves a job 1,600 bytes for its ID and namespace.
+/// and 10,000 allocations encode to 1.3 MB.
 const PART: usize = 10_000;
+
+/// The most bytes of the jobs' IDs and namespaces in one part (provisional): an
+/// entry of the Raft log has at most 16 MiB. A dispatched job has its parent's ID
+/// and a prefix in its own, 2,078 bytes at most.
+const JOB_BYTES: usize = 800 * PART;
 
 /// Garbage collection settings from the agent's `server` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,7 +183,7 @@ impl GcPlan {
     /// recorded order (jobs HTTP API plan Q126, `system.toml`): the
     /// evaluations with their allocations, the jobs, the deployments, then
     /// the nodes (provisional position). A part has at most [`PART`] objects
-    /// of a kind. Empty parts are left out.
+    /// of a kind, and [`JOB_BYTES`] of jobs. Empty parts are left out.
     ///
     /// The writing may end after any part, so an evaluation goes no earlier
     /// than its allocations: one left without it stays as long as its job.
@@ -199,10 +205,10 @@ impl GcPlan {
             evals: c.to_vec(),
             ..none()
         });
-        let jobs = self.jobs.chunks(PART).map(|c| GcPlan {
-            jobs: c.to_vec(),
-            ..none()
-        });
+        // Each counts for its share of the number at least.
+        let size = |j: &JobTarget| (j.namespace.len() + j.id.len()).max(JOB_BYTES / PART);
+        let jobs = packed(self.jobs.iter().cloned(), JOB_BYTES, size);
+        let jobs = jobs.into_iter().map(|jobs| GcPlan { jobs, ..none() });
         let deployments = self.deployments.chunks(PART).map(|c| GcPlan {
             deployments: c.to_vec(),
             ..none()

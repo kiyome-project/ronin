@@ -89,9 +89,10 @@ pub struct DrainCompletion {
     pub deadline_reached: bool,
 }
 
-/// The most marks in one write (provisional). With as many jobs, whose IDs have
-/// 1024 bytes, they encode to 6.7 MB, and an entry has at most 16 MiB. The apply of
-/// one takes 30 to 60 ms in a state of 200,000 allocations (measured).
+/// The most marks in one write (provisional). With as many dispatched jobs, whose
+/// IDs have up to 2,078 bytes, they encode to 12 MB, and an entry has at most
+/// 16 MiB. The apply of one takes 30 to 60 ms in a state of 200,000 allocations
+/// (measured).
 const MARKS_PER_WRITE: usize = 5_000;
 
 /// The most completed drains in one write (provisional): 50 kB, and each writes

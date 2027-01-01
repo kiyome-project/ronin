@@ -2257,12 +2257,13 @@ const EVAL_BYTES_PER_WRITE: usize = 8 << 20;
 const EXPIRED_PER_WRITE: usize = 500;
 
 /// The most bytes of lapsed locks in one write (provisional), each counted with
-/// [`LAPSE`] and its names: some 500 locks, or one whose namespace has 1 MiB, as
-/// a request may name it.
+/// [`LAPSE`], its names and its ID: some 500 locks, or a larger one alone. A
+/// client chooses the namespace and the ID, and only the body of 1 MiB that
+/// names them bounds them: 3 MiB, since a byte that is no UTF-8 becomes three.
 const LAPSES_PER_WRITE: usize = 1 << 20;
 
-/// What a lapsed lock counts beside its names: more than it encodes to, since
-/// its apply copies the variable, which may have 64 KiB.
+/// What a lapsed lock counts beside its names and its ID: more than it encodes
+/// to, since its apply copies the variable, which may have 64 KiB.
 const LAPSE: usize = 2 << 10;
 
 /// `items` in order, in lists of at most `most` in `size` each; one that is
@@ -2324,7 +2325,7 @@ pub fn writes_of(outbox: Outbox, ids: &dyn IdGen) -> Vec<Write> {
         let parts = outbox.deployments.parts();
         writes.extend(parts.into_iter().map(Write::Deployments));
     }
-    let size = |l: &variables::LockLapse| LAPSE + l.namespace.len() + l.path.len();
+    let size = |l: &variables::LockLapse| LAPSE + l.namespace.len() + l.path.len() + l.id.len();
     let lapses = packed(outbox.lapses, LAPSES_PER_WRITE, size);
     writes.extend(lapses.into_iter().map(Write::LapseLocks));
     writes.extend(outbox.plans.into_iter().map(|(t, r)| plan_write(t, r)));

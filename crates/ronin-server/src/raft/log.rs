@@ -96,15 +96,17 @@
 //!   launch over it is skipped, since a child is a little larger than its
 //!   parent, and the schedule goes on (request limits plan, Task 3). What grows
 //!   with the cluster goes in several entries ([`commit::writes_of`]), most
-//!   split by number, ended evaluations and lapsed locks by size. One of them
-//!   over the limit all the same halts the log. Two things can make one: objects
-//!   of a restored save that are larger than a request can make them (an
-//!   evaluation over the limit, IDs of kilobytes), and a deployment with some
-//!   ten thousand evaluations waiting, since what belongs to one deployment
-//!   stays together. A Raft that ends, unless it is shut down, halts the log
-//!   too. A halted machine refuses writes before they are proposed, and
-//!   [`RaftLog::halted`] reports it as well. A snapshot install could bring the
-//!   machine back; nothing sends one to a single server, so its agent stops.
+//!   split by number; ended evaluations, collected jobs and lapsed locks by
+//!   size, since what a client names has few bounds. One of them over the
+//!   limit all the same halts the log. Two things can make one: objects of a
+//!   restored save that are larger than a request can make them (an evaluation
+//!   over the limit, IDs of kilobytes), and a deployment with some ten
+//!   thousand evaluations waiting, since what belongs to one deployment stays
+//!   together. A Raft that ends, unless it is shut down, halts the log too. A
+//!   halted machine refuses writes before they are proposed, and
+//!   [`RaftLog::halted`] reports it as well. A snapshot install could bring
+//!   the machine back; nothing sends one to a single server, so its agent
+//!   stops.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Debug};
