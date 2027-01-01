@@ -41,6 +41,14 @@
 //! refused for them: strangers cannot keep a leader's heartbeat out. The 256
 //! hold for them too. A dev agent has no peers, so it counts every address.
 //!
+//! **Room for Raft requests (M3b plan, Task 2).** A leader gives an append
+//! 300 ms, closes, and sends it again; Raft keeps each one in its queue until it
+//! gets to it, however long a slow disk holds it up. So a request of more than
+//! [`SMALL`] bytes takes room in [`RAFT_BUDGET`] before it is read, and holds it
+//! until Raft is done with it, also once its connection is cut. Without room it
+//! is closed unanswered, and the leader tries again; that is reported once per
+//! peer IP. A heartbeat and a vote are small, and need no room.
+//!
 //! **Gate (raft restore plan Q5).** No server takes a restore's entry into its
 //! log before it holds the archive the entry names: then a majority holds the
 //! archive before the entry commits, and so does every server that can be
@@ -83,7 +91,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::entry::{ArchiveId, named};
-use super::log::{GroupFile, RaftLog};
+use super::log::{GroupFile, MAX_FRAME, RaftLog};
 use super::machine::TypeConfig;
 use super::restores::Pulls;
 
@@ -104,6 +112,18 @@ pub const REPLY_WRITE_DEADLINE: Duration = Duration::from_secs(30);
 /// once.
 pub const RPC_READ_BUDGET: usize = 256 << 20;
 
+/// The bytes of the Raft requests that were read and that Raft is not done
+/// with (provisional): four of the largest a leader sends, so a healthy group,
+/// whose leader has one on its way to a server, never meets it. One of
+/// [`network::MAX_FRAME`] bytes, with an entry of an older log, fits alone.
+pub const RAFT_BUDGET: usize = 4 * MAX_FRAME as usize;
+
+const _: () = assert!(RAFT_BUDGET >= network::MAX_FRAME as usize);
+
+/// The longest Raft request that needs no room in [`RAFT_BUDGET`]: a vote or an
+/// append without entries has less than 100 bytes.
+const SMALL: u32 = 1 << 10;
+
 /// What a listener allows its peers; the default is what [`serve_rpc`]
 /// uses, tests shorten it.
 #[derive(Debug, Clone, Copy)]
@@ -118,6 +138,8 @@ pub struct RpcLimits {
     pub write: Duration,
     /// Shared by every session.
     pub read_budget: usize,
+    /// Shared by every Raft request.
+    pub raft_budget: usize,
     /// Open connections in all, but for those of the group's own servers.
     pub max_conns: NonZeroUsize,
     /// Whether it takes Raft connections.
@@ -131,6 +153,7 @@ impl Default for RpcLimits {
             idle: SESSION_IDLE,
             write: REPLY_WRITE_DEADLINE,
             read_budget: RPC_READ_BUDGET,
+            raft_budget: RAFT_BUDGET,
             max_conns: const { NonZeroUsize::new(1024).unwrap() },
             raft: true,
         }
@@ -269,6 +292,7 @@ pub fn serve_rpc_with(
             router,
             limits,
             reads: Arc::new(Semaphore::new(limits.read_budget)),
+            requests: Arc::new(Semaphore::new(limits.raft_budget)),
             lines,
         },
         move |r| {
@@ -331,13 +355,15 @@ struct Serve<R> {
     held: Arc<AtomicU64>,
     /// This server's Raft node ID.
     node: u64,
-    /// The peer IPs refused for another group, [`OTHER_NODE`] or a stream's
-    /// first byte: reported once each.
+    /// The peer IPs refused for another group, [`OTHER_NODE`], a stream's
+    /// first byte or want of room: reported once each.
     refused: Arc<Mutex<HashSet<Refusal>>>,
     router: R,
     limits: RpcLimits,
     /// The read budget every session shares.
     reads: Arc<Semaphore>,
+    /// The room for Raft requests (module docs).
+    requests: Arc<Semaphore>,
     lines: Lines,
 }
 
@@ -425,7 +451,23 @@ impl<R> Serve<R> {
             }
             return Ok(());
         }
-        let mut envelope: Envelope<TypeConfig> = network::read_frame(&mut io).await?;
+        let head = io.read_u32().await?;
+        // A longer one is refused by its length, in `read_frame`.
+        let room = if (SMALL + 1..=network::MAX_FRAME).contains(&head) {
+            let Ok(room) = Arc::clone(&self.requests).try_acquire_many_owned(head) else {
+                if self.first(peer, "room") {
+                    let reason = "no room for a Raft request: others wait for Raft here";
+                    (self.lines)(line(peer, reason));
+                }
+                return Ok(());
+            };
+            Some(room)
+        } else {
+            None
+        };
+        let head = head.to_be_bytes();
+        let mut frame = head.as_slice().chain(&mut io);
+        let mut envelope: Envelope<TypeConfig> = network::read_frame(&mut frame).await?;
         network::check_target(&envelope, &self.node)?;
         let (vote, done) = match &envelope.request {
             Request::Append(rpc) => (Some(rpc.vote), false),
@@ -436,7 +478,13 @@ impl<R> Serve<R> {
             Request::Append(rpc) => self.gate(rpc),
             _ => Default::default(),
         };
-        let mut response = network::respond(&self.raft, envelope.request).await;
+        let raft = self.raft.clone();
+        // A task of its own: Raft keeps the request when this future is dropped.
+        let answer = tokio::spawn(async move {
+            let _room = room;
+            network::respond(&raft, envelope.request).await
+        });
+        let mut response = answer.await.map_err(std::io::Error::other)?;
         let accepted = match &response {
             Response::Append(Ok(a)) => !matches!(a, AppendEntriesResponse::HigherVote(_)),
             // The answer to a refused chunk carries the higher vote.

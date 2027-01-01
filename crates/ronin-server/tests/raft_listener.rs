@@ -42,7 +42,7 @@ mod support;
 use support::{
     Server, Serving, WAIT, ask, assert_identical, captured, default_policy, dialler, dirs,
     eval_write, first_entry, group, group_file, id_of, install_as, leader, log_id, name_of,
-    put_archive, restore_entry, restores, settle, single, stored, vote_as,
+    put_archive, restore_entry, restores, settle, single, stored, vote_as, write_of,
 };
 
 /// Sends node 2 at `addr` the append of leader 9 in `term` as a member of
@@ -702,6 +702,138 @@ async fn a_stream_without_its_byte_is_closed_unanswered() {
                    is of a kind that is not served";
         assert_eq!(*line, format!("rpc: refused {peer}: {why}"));
     }
+}
+
+// --- Requests that wait for Raft (M3b plan, Task 2) ---
+
+/// A second RPC listener on `s`'s Raft within `limits`; its address and the
+/// lines it reports.
+async fn bounded(s: &Server, limits: RpcLimits) -> (String, Arc<Mutex<Vec<String>>>, Serving) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let stop = CancellationToken::new();
+    let sink = Arc::clone(&lines);
+    let task = serve_rpc_with(
+        listener,
+        (&s.log, Holding::default()),
+        stop.clone(),
+        limits,
+        Arc::new(move |line| sink.lock().unwrap().push(line)),
+    );
+    (addr, lines, Mutex::new(Some((stop, task))))
+}
+
+/// Keeps `s`'s Raft from taking requests until the answer is dropped.
+fn hold_raft(s: &Server) -> std::sync::mpsc::Sender<()> {
+    let (go_on, wait) = std::sync::mpsc::channel();
+    s.raft().external_request(move |_| {
+        // Fails once `go_on` is dropped.
+        let _ = wait.recv();
+    });
+    go_on
+}
+
+/// How many of `lines` end with `reason`.
+fn count(lines: &Mutex<Vec<String>>, reason: &str) -> usize {
+    let lines = lines.lock().unwrap();
+    lines.iter().filter(|l| l.ends_with(reason)).count()
+}
+
+/// How a request ends that [`requests_waiting_for_raft_share_one_budget`]'s
+/// listener cuts.
+const CUT: &str = ": no Raft request within 300ms";
+
+/// How one ends that has no room.
+const NO_ROOM: &str = ": no room for a Raft request: others wait for Raft here";
+
+// req: RFT-002 (requests that Raft did not take yet hold their room also when
+// their connection was cut and their sender has left; one without room is
+// closed unanswered, with one line for its IP; a heartbeat needs none)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_waiting_for_raft_share_one_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(2, dir.path(), default_policy()).await;
+    let limits = RpcLimits {
+        deadline: Duration::from_millis(300),
+        // Two of the requests below, not three.
+        raft_budget: 80 << 10,
+        ..RpcLimits::default()
+    };
+    let (addr, lines, _serving) = bounded(&s, limits).await;
+    let large = || {
+        let entry = RaftEntry {
+            log_id: log_id(1),
+            payload: EntryPayload::Normal(Entry {
+                kind: 250,
+                ignore_unknown: true,
+                now: 0,
+                proposer: None,
+                payload: vec![0; 32 << 10],
+            }),
+        };
+        append_as(&addr, None, 1, (None, vec![first_entry(), entry]))
+    };
+    let beat = || append_as(&addr, None, 1, (None, vec![]));
+    // The listener serves once Raft has answered it.
+    beat().await.expect("a heartbeat is served");
+    let held = hold_raft(&s);
+    let (one, two) = tokio::join!(large(), large());
+    assert!(one.is_err() && two.is_err(), "{one:?}, {two:?}");
+    assert_eq!(count(&lines, CUT), 2, "{lines:?}");
+    for _ in 0..2 {
+        assert!(large().await.is_err());
+    }
+    assert_eq!(count(&lines, NO_ROOM), 1, "{lines:?}");
+    // The heartbeat waits for Raft until it is cut.
+    assert!(beat().await.is_err());
+    assert_eq!(count(&lines, CUT), 3, "{lines:?}");
+    assert_eq!(lines.lock().unwrap().len(), 4, "{lines:?}");
+
+    drop(held);
+    // Raft takes what waits, then there is room again.
+    tokio::time::timeout(WAIT, async {
+        while large().await.is_err() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("there is room again");
+}
+
+// req: RFT-002 (a leader whose request had no room sends it again: the
+// follower catches up once its Raft takes requests)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_follower_without_room_catches_up() {
+    let dirs = dirs();
+    let one = single(dirs[0].path()).await;
+    let two = Server::start(2, dirs[1].path(), default_policy()).await;
+    let limits = RpcLimits {
+        // One of the entry below, not two.
+        raft_budget: 300 << 10,
+        ..RpcLimits::default()
+    };
+    let (addr, lines, _serving) = bounded(&two, limits).await;
+    let raft = one.raft();
+    raft.add_learner(2, BasicNode::new(&addr), true)
+        .await
+        .unwrap();
+    let caught_up = async || {
+        let last = raft.metrics().borrow().last_log_index;
+        let applied = two.raft().wait(Some(WAIT));
+        applied
+            .applied_index_at_least(last, "the follower catches up")
+            .await
+            .unwrap();
+    };
+    // Else the leader sends the small entries before the large one again.
+    caught_up().await;
+    let held = hold_raft(&two);
+    one.log.write(write_of(200 << 10, one.now())).await.unwrap();
+    reported(&lines, NO_ROOM).await;
+    drop(held);
+    caught_up().await;
+    assert!(two.log.reader().snapshot().eval("large").is_some());
 }
 
 // --- Group identity (raft safety plan Q1, Q2) ---

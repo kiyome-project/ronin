@@ -174,7 +174,7 @@ pub const MAX_ENTRY: usize = 16 << 20;
 /// room to spare, the IDs and votes around it. Entries that wait together go in
 /// several requests. A larger one, from a log older than [`MAX_ENTRY`], goes in
 /// a request of its own, which may have more (`rpc.md` §1, "Large entries").
-const MAX_FRAME: u32 = (16 << 20) + (1 << 10);
+pub(super) const MAX_FRAME: u32 = (16 << 20) + (1 << 10);
 
 /// How long a server that is asked to take an archive has for its answer
 /// ([`RaftLog::pull_turn`]), and how long a restore of an archive that the leader
