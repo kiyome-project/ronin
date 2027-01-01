@@ -38,7 +38,7 @@ use crate::LeaderHandle;
 use crate::commit::{self, Applied, CommitError, Write};
 use crate::events::{self, BUFFER_BYTES, BUFFER_FRAMES, EventBroker};
 use crate::raft::log::MAX_ENTRY;
-use crate::snapshot::RestoreError;
+use crate::snapshot::{RestoreError, decode_upload};
 use crate::worker::BoxFuture;
 
 /// Why a write was not committed.
@@ -288,8 +288,7 @@ async fn decode_archive<T: Send + 'static>(
     tokio::task::spawn_blocking(move || {
         let archive = ronin_fsm::archive::read_archive_with_limits(archive, limits)
             .map_err(ronin_fsm::ArchiveStateError::from)?;
-        let decoded = StateStore::decode_snapshot(&archive.state_bin)
-            .map_err(ronin_fsm::ArchiveStateError::from)?;
+        let decoded = decode_upload(&archive.state_bin)?;
         Ok::<_, RestoreError>((archive.meta.index, decoded, turn))
     })
     .await

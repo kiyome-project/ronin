@@ -58,7 +58,7 @@ use super::listener::REPLY_WRITE_DEADLINE;
 use super::log::{SPREAD_WAIT, stderr};
 use super::machine::{UNLIMITED, lock};
 use crate::log::RESTORE_PANICKED;
-use crate::snapshot::{NO_SPACE, RestoreError};
+use crate::snapshot::{NO_SPACE, RestoreError, decode_upload};
 
 /// What an archive is taken for (request limits plan Q7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -769,7 +769,7 @@ fn read_as(
 /// The state of `archive`, which was read within `limits`.
 fn decoded(archive: &Archive, limits: Option<Limits>) -> Result<Decoded, RestoreError> {
     let state = match limits {
-        Some(_) => StateStore::decode_snapshot(&archive.state_bin),
+        Some(_) => return decode_upload(&archive.state_bin),
         None => StateStore::decode_accepted(&archive.state_bin),
     };
     Ok(state.map_err(ArchiveStateError::from)?)
@@ -896,6 +896,30 @@ mod tests {
         state.write_snapshot(&mut bin).unwrap();
         let meta = SnapshotMeta::new(1, index, 0, Configuration::default(), 1);
         write_archive(Vec::new(), &meta, &bin, 0).unwrap()
+    }
+
+    // req: SNAP-001, SEC-004 (an upload whose signing key cannot be read is refused
+    // before anything is proposed; what another server accepted is taken)
+    #[test]
+    fn an_upload_with_an_unreadable_key_is_refused() {
+        let mut store = StateStore::new();
+        let mut txn = store.next_txn();
+        txn.set_missing_signing_key(b"5ec2e7".to_vec().into());
+        txn.commit();
+        let meta = SnapshotMeta::new(1, 5, 0, Configuration::default(), 1);
+        let sent = crate::snapshot::save_raft(&store.reader().snapshot(), &meta).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let archives = Archives::open(dir.path(), LIMITS).unwrap();
+        let refused = archives.hold(Box::new(io::Cursor::new(sent.clone())));
+        let refused = refused.unwrap_err();
+        assert!(matches!(refused, RestoreError::SigningKey));
+        let text = "snapshot archive: its signing key cannot be read";
+        assert_eq!(refused.to_string(), text);
+        assert_eq!(count(&archives), 0);
+        let size = u64::try_from(sent.len()).unwrap();
+        let sha256 = Sha256::digest(&sent).into();
+        let id = ArchiveId { sha256, size };
+        read_as(&id, &*sent, None).unwrap();
     }
 
     /// An upload that is cut off.

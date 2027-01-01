@@ -138,6 +138,12 @@ impl Decoded {
         }
     }
 
+    /// The group's signing key, if the snapshot has one.
+    #[must_use]
+    pub fn signing_key(&self) -> Option<&SecretBytes> {
+        self.data.signing_key.as_ref()
+    }
+
     /// Gives the state the signing key `running` of the group it replaces the
     /// state of, if it has none itself: an operator's save never does
     /// (ADR-0018).

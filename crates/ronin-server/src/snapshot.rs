@@ -12,8 +12,8 @@ use crate::log::LogError;
 use crate::raft::DISK_RESERVE;
 use crate::raft::log::StageError;
 use ronin_fsm::archive::{SnapshotMeta, write_archive};
-use ronin_state::Snapshot;
-use ronin_state::StateExt;
+use ronin_identity::SigningKey;
+use ronin_state::{Decoded, Snapshot, StateExt, StateStore};
 
 /// How [`RestoreError::NoSpace`] begins; numbers that change follow.
 pub(crate) const NO_SPACE: &str = "not enough disk space";
@@ -46,6 +46,16 @@ pub(crate) fn save_raft(
     Ok(write_archive(Vec::new(), meta, &bin, 0)?)
 }
 
+/// The state in `state_bin` that an operator uploaded. One with a signing key that
+/// cannot be read is none: the servers could sign no identity from then on.
+pub(crate) fn decode_upload(state_bin: &[u8]) -> Result<Decoded, RestoreError> {
+    let state = StateStore::decode_snapshot(state_bin).map_err(ArchiveStateError::from)?;
+    if let Some(key) = state.signing_key() {
+        SigningKey::from_pkcs8(key.as_bytes()).map_err(|_| RestoreError::SigningKey)?;
+    }
+    Ok(state)
+}
+
 /// Why a restore changed nothing; but after [`RestoreError::MajorityLost`] and
 /// [`LogError::Halted`] nobody knows whether it did, or still will.
 #[derive(Debug, thiserror::Error)]
@@ -56,6 +66,9 @@ pub enum RestoreError {
     /// The archive's index leaves the servers no room to count on.
     #[error("snapshot archive: its index {0} is out of range")]
     Index(u64),
+    /// The archive has a signing key that is none.
+    #[error("snapshot archive: its signing key cannot be read")]
+    SigningKey,
     /// The archive would leave the other files of the server, its Raft log
     /// above all, too little room.
     #[error(

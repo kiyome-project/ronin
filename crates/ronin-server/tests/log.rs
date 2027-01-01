@@ -261,6 +261,20 @@ fn archive_of(store: &StateStore) -> Vec<u8> {
     ronin_server::snapshot::save(&state, &meta, 0).unwrap()
 }
 
+/// A snapshot of a Raft group with the signing key `key`.
+fn with_key(key: &[u8]) -> Vec<u8> {
+    use ronin_fsm::archive::{Configuration, SnapshotMeta, write_archive};
+    let mut store = StateStore::new();
+    let mut txn = store.next_txn();
+    txn.set_missing_signing_key(key.to_vec().into());
+    txn.commit();
+    let mut bin = Vec::new();
+    let state = store.reader().snapshot();
+    ronin_state::StateExt::write_raft_snapshot(&*state, &mut bin).unwrap();
+    let meta = SnapshotMeta::new(1, 5, 0, Configuration::default(), 1);
+    write_archive(Vec::new(), &meta, &bin, 0).unwrap()
+}
+
 /// The 2.0.7 capture snapshot.
 fn captured() -> Vec<u8> {
     std::fs::read(concat!(
@@ -384,6 +398,18 @@ impl std::io::Read for Panics {
     }
 }
 
+// req: SNAP-001, ACL-004 (a readable signing key comes with its file)
+#[tokio::test]
+async fn a_restore_brings_a_signing_key_that_can_be_read() {
+    let key = ronin_identity::SigningKey::generate().unwrap();
+    let pkcs8 = key.pkcs8().unwrap();
+    let (log, _) = crate::log();
+    let archive = Box::new(std::io::Cursor::new(with_key(&pkcs8)));
+    log.restore(archive).await.unwrap();
+    let state = log.reader().snapshot();
+    assert_eq!(state.signing_key().unwrap().as_bytes(), pkcs8);
+}
+
 // req: SNAP-001 (a restore that fails changes nothing; plan Q101)
 #[tokio::test]
 async fn a_failed_restore_changes_nothing() {
@@ -407,6 +433,11 @@ async fn a_failed_restore_changes_nothing() {
             .await
             .is_err()
     );
+    // A file of the Raft group whose signing key cannot be read.
+    let refused = log.restore(Box::new(std::io::Cursor::new(with_key(b"5ec2e7"))));
+    let refused = refused.await.unwrap_err();
+    assert!(matches!(refused, RestoreError::SigningKey));
+    assert!(!format!("{refused} {refused:?}").contains("5ec2e7"));
     // A reader that panics.
     let panics = log.restore(Box::new(Panics)).await.unwrap_err();
     assert_eq!(
