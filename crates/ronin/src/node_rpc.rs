@@ -30,7 +30,7 @@ use ronin_server::node_pools::POOL_DEFAULT;
 use ronin_server::nodes::{
     ERR_BODY, ERR_NO_UPDATES, ERR_PERMISSION, ERR_UPDATES, ERR_UPDATES_BODY, MAX_BODY, MAX_UPDATES,
     MAX_UPDATES_BODY, NodeRefused, SMALL_BODY, check, check_pool, check_reports, check_status,
-    client_update, computed_class, decode, decode_updates, full, is_secret, known, merge,
+    client_updates, computed_class, decode, decode_updates, full, is_secret, known, merge,
     of_secret,
 };
 use ronin_server::runtime::blocking;
@@ -608,7 +608,7 @@ impl NodeRpc {
         check_reports(node)?;
         Ok(Write::ClientUpdates {
             node_id: node.id.clone(),
-            updates: sent.into_iter().filter_map(client_update).collect(),
+            updates: client_updates(sent, body.len())?,
             seed: self.api.ids.generate().to_string(),
         })
     }
@@ -890,7 +890,7 @@ pub(crate) mod tests {
     use ronin_server::commit::{CommitError, writes_of};
     use ronin_server::log::{LocalLog, Log};
     use ronin_server::nodes::{
-        ERR_NO_POOL, ERR_NODE_ID, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_NODES,
+        ERR_NO_POOL, ERR_NODE_ID, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, ERR_UPDATES_GROW, MAX_NODES,
     };
     use ronin_server::worker::BoxFuture;
     use ronin_server::{Expired, LeaderConfig};
@@ -2747,22 +2747,25 @@ pub(crate) mod tests {
     }
 
     // req: WIRE-001, RFT-002 (events that a client left empty are whole in the
-    // entry: a report that only this makes too large is refused before the log has
-    // it, and the server goes on)
+    // entry and in the state: a report that grows to more than 4 times its size and
+    // 64 KiB is refused, a small one too, before the log has it)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_report_that_grows_too_large_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let (rpc, log) = over_raft(&dir).await;
-        let before = index(&rpc);
-        let empty = Value::from(vec![json!({}); 100_000]);
-        let refused = report_body(&rpc, &as_sent(1, &empty)).await.unwrap_err();
-        assert!(refused.starts_with("the write is too large"), "{refused}");
-        assert_eq!(index(&rpc), before);
-        assert!(report_body(&rpc, &as_sent(1, &Value::Null)).await.is_ok());
-        // Many more take too much memory before they are an entry.
-        let empty = Value::from(vec![json!({}); 1_000_000]);
-        let refused = report_body(&rpc, &as_sent(1, &empty)).await.unwrap_err();
+    async fn a_report_that_grows_is_refused() {
+        let rpc = placed("ready");
+        let empty = |n: usize| as_sent(1, &Value::from(vec![json!({}); n]));
+        assert!(empty(500).len() <= SMALL_BODY);
+        for n in [500, 40_000] {
+            let refused = report_body(&rpc, &empty(n)).await;
+            assert_eq!(refused, Err(ERR_UPDATES_GROW.to_owned()), "{n} events");
+        }
+        // Many more take too much memory before they are written.
+        let refused = report_body(&rpc, &empty(1_000_000)).await.unwrap_err();
         assert!(refused.contains("more than the budget"), "{refused}");
-        log.shutdown().await;
+        // All entries count together.
+        let few = as_sent(20, &Value::from(vec![json!({}); 100]));
+        let refused = report_body(&rpc, &few).await;
+        assert_eq!(refused, Err(ERR_UPDATES_GROW.to_owned()));
+        assert_eq!(index(&rpc), 1);
+        assert_eq!(report_body(&rpc, &empty(100)).await, Ok(2));
     }
 }

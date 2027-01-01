@@ -75,6 +75,9 @@ pub const ERR_BODY: &str = "request is larger than 1 MiB and 64 KiB";
 pub const ERR_UPDATES_BODY: &str = "request is larger than 8 MiB";
 /// Over [`MAX_UPDATES`].
 pub const ERR_UPDATES: &str = "request has more than 10000 allocations";
+/// A report that grows too much in [`client_updates`].
+pub const ERR_UPDATES_GROW: &str =
+    "request grows to more than 4 times its size and 64 KiB when it is written";
 /// A report of nothing (recorded).
 pub const ERR_NO_UPDATES: &str = "must update at least one allocation";
 /// The ID is not a UUID as Nomad spells it.
@@ -242,32 +245,58 @@ pub fn check_reports(node: &Node) -> Result<(), String> {
     Ok(())
 }
 
-/// What the entry `sent` of a client's report changes of its allocation. `None`
-/// for a status that no client may set (ronin's own rule: only a server says
-/// `lost` or `unknown`), and for what has no JSON form, as no read could show the
-/// allocation.
-#[must_use]
-pub fn client_update(sent: Allocation) -> Option<ClientUpdate> {
-    let taken = [CLIENT_PENDING, "running", ALLOC_COMPLETE, ALLOC_FAILED];
-    if !taken.contains(&sent.client_status.as_str()) {
-        return None;
+/// How many bytes of JSON may still be written.
+struct Room(usize);
+
+impl io::Write for Room {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let left = self.0.checked_sub(bytes.len());
+        self.0 = left.ok_or(io::ErrorKind::FileTooLarge)?;
+        Ok(bytes.len())
     }
-    let health = sent.deployment_status.and_then(|s| {
-        Some(ClientHealth {
-            healthy: s.healthy?,
-            timestamp: s.timestamp,
-        })
-    });
-    let update = ClientUpdate {
-        id: sent.id,
-        client_status: sent.client_status,
-        client_description: sent.client_description,
-        task_states: sent.task_states,
-        network_status: sent.network_status,
-        health,
-    };
-    let written = serde_json::to_writer(io::sink(), &update);
-    written.is_ok().then_some(update)
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What the entries `sent` of a client's report change of their allocations; the
+/// report came in `bytes` bytes. Left out is an entry with a status that no client
+/// may set (ronin's own rule: only a server says `lost` or `unknown`), and one that
+/// has no JSON form, as no read could show the allocation.
+///
+/// # Errors
+/// [`ERR_UPDATES_GROW`]: what a request leaves out is whole in the log and in the
+/// state, and its JSON form is about as large as it is there.
+pub fn client_updates(sent: Vec<Allocation>, bytes: usize) -> Result<Vec<ClientUpdate>, String> {
+    let mut room = Room(4 * bytes + (64 << 10));
+    let mut updates = Vec::new();
+    for sent in sent {
+        let taken = [CLIENT_PENDING, "running", ALLOC_COMPLETE, ALLOC_FAILED];
+        if !taken.contains(&sent.client_status.as_str()) {
+            continue;
+        }
+        let health = sent.deployment_status.and_then(|s| {
+            Some(ClientHealth {
+                healthy: s.healthy?,
+                timestamp: s.timestamp,
+            })
+        });
+        let update = ClientUpdate {
+            id: sent.id,
+            client_status: sent.client_status,
+            client_description: sent.client_description,
+            task_states: sent.task_states,
+            network_status: sent.network_status,
+            health,
+        };
+        match serde_json::to_writer(&mut room, &update) {
+            Ok(()) => updates.push(update),
+            Err(e) if e.is_io() => return Err(ERR_UPDATES_GROW.to_owned()),
+            Err(_) => {}
+        }
+    }
+    Ok(updates)
 }
 
 /// Refuses one more node where there are `count`.

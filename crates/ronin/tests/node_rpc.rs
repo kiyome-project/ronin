@@ -11,6 +11,7 @@ use kiyome_rpc::{Pool, TokioNet};
 use ronin::agent::{Agent, Ports};
 use ronin_cli::AgentArgs;
 use ronin_rpc::{RAFT_BYTE, SESSION_BYTE, STREAM_BYTE, decode, encode, pool_config};
+use ronin_server::nodes::{client_updates, decode_updates};
 use ronin_structs::{
     AllocUpdateRequest, Allocation, AllocsGetRequest, AllocsGetResponse, GenericResponse,
     NodeClientAllocsResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest,
@@ -384,6 +385,32 @@ fn running(id: &str, alloc: &str) -> AllocUpdateRequest {
         }]),
         ..AllocUpdateRequest::default()
     }
+}
+
+// req: WIRE-001 (every report of the recorded client, the smallest and the largest,
+// is far below the limit of what a report may grow to)
+#[test]
+fn a_recorded_report_hardly_grows() {
+    let sent = recorded("c2s");
+    let method = b"Node.UpdateAlloc";
+    let ends = b"\xa6Region\xa6global";
+    let at = |from: usize, what: &[u8]| {
+        let found = sent[from..].windows(what.len()).position(|w| w == what);
+        found.map(|n| from + n + what.len())
+    };
+    let (mut from, mut sizes) = (0, Vec::new());
+    while let Some(start) = at(from, method) {
+        from = at(start, ends).unwrap();
+        let body = &sent[start..from];
+        let sent = decode_updates(body).unwrap().alloc.unwrap();
+        let updates = client_updates(sent, body.len()).unwrap();
+        assert_eq!(updates.len(), 1);
+        let written = serde_json::to_vec(&updates).unwrap().len();
+        assert!(written < body.len(), "{written} of {}", body.len());
+        sizes.push(body.len());
+    }
+    sizes.sort_unstable();
+    assert_eq!(sizes, [2010, 2339, 2339, 2413, 2708, 3517, 3517]);
 }
 
 // req: WIRE-001, API-002 (what a client reports is what the HTTP API shows of its
