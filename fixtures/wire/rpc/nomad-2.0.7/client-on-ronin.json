@@ -1,292 +1,753 @@
 {
-  "reference": "Nomad 2.0.7 client, ronin as the server, ACLs off, no TLS",
-  "recorded_by": "devenv/scripts/client-interop.sh ronin ronin-3",
-  "one_server": {
-    "marks": {
-      "ready": 0,
-      "job": 121,
-      "stop": 302,
-      "down": 315,
-      "again": 318,
-      "drain": 340,
-      "restart": 351,
-      "back": 353,
-      "end": 373
-    },
-    "node_status": [
-      {
-        "status": "ready eligible",
-        "from": -1,
-        "to": 314,
-        "samples": 151
+  "reference": "Nomad 2.0.7 clients, ronin as the server, ACLs off, no TLS",
+  "recorded_by": "devenv/scripts/client-interop.sh",
+  "runs": {
+    "ronin": {
+      "seconds": {
+        "idle": 122,
+        "ends": 2,
+        "serves": 7,
+        "running": 180,
+        "stop": 2,
+        "fails": 6,
+        "room": 18,
+        "down": 25,
+        "again": 23,
+        "place": 11,
+        "drain": 1,
+        "restart": 3,
+        "back": 22,
+        "finish": 2
       },
-      {
-        "status": "down eligible",
-        "from": 315,
-        "to": 317,
-        "samples": 3
+      "node_status": [
+        "ready eligible",
+        "down eligible",
+        "initializing eligible",
+        "ready eligible",
+        "ready ineligible draining"
+      ],
+      "jobs": {
+        "ends": {
+          "status": "dead",
+          "summary": {
+            "Complete": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": null,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Terminated"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "complete"
+              ]
+            }
+          ],
+          "deployments": [],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "fails": {
+          "status": "dead",
+          "summary": {
+            "Complete": 1,
+            "Failed": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "failed",
+              "client_description": "Failed tasks",
+              "healthy": null,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": true,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Terminated",
+                  "Not Restarting"
+                ],
+                "exit_codes": [
+                  1
+                ]
+              },
+              "client_said": [
+                "failed"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": null,
+              "reschedules": 1,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Terminated"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "complete"
+              ]
+            }
+          ],
+          "deployments": [],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "alloc-failure",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "alloc-failure",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "first": {
+          "status": "dead",
+          "summary": {
+            "Complete": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": null,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Terminated"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "complete"
+              ]
+            }
+          ],
+          "deployments": [],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "moves": {
+          "status": "running",
+          "summary": {
+            "Complete": 1,
+            "Starting": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "migrated off a draining node",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "pending",
+              "client_description": "",
+              "healthy": null,
+              "reschedules": 0,
+              "task": null,
+              "client_said": null
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully"
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "second": {
+          "status": "dead",
+          "summary": {
+            "Complete": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": null,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Terminated"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "complete"
+              ]
+            }
+          ],
+          "deployments": [],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "serves": {
+          "status": "dead",
+          "summary": {
+            "Complete": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "job stopped",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete"
+              ]
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully"
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "job-deregister",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "stays": {
+          "status": "dead",
+          "summary": {
+            "Complete": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "job stopped",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": null,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Failed Restoring Task",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete"
+              ]
+            }
+          ],
+          "deployments": [],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-update",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "job-deregister",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        }
       },
-      {
-        "status": "ready eligible",
-        "from": 318,
-        "to": 338,
-        "samples": 11
+      "client_warnings": [
+        "[ERROR] client.alloc_runner.task_runner: error recovering task; cleaning up: alloc_id=<uuid> task=t error=\"failed to reattach to executor: error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/<id>",
+        "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"",
+        "[ERROR] client.driver_mgr.raw_exec: failed to reattach to executor: driver=raw_exec error=\"error creating rpc client for executor plugin: reattachment process not found\" task_id=<uuid>/t/<id>",
+        "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins",
+        "[WARN]  client.alloc_runner.task_runner.task_hook: failed to reattach to logmon process: alloc_id=<uuid> task=t error=\"reattachment process not found\"",
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"",
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"",
+        "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://<itself>/v1/agent/self\\\": dial tcp <itself>: connect: connection refused\""
+      ],
+      "calls": [
+        {
+          "method": "Alloc.GetAllocs",
+          "error": ""
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "error": ""
+        },
+        {
+          "method": "Node.Register",
+          "error": ""
+        },
+        {
+          "method": "Node.UpdateAlloc",
+          "error": ""
+        },
+        {
+          "method": "Node.UpdateStatus",
+          "error": ""
+        },
+        {
+          "method": "Status.Ping",
+          "error": ""
+        },
+        {
+          "method": "Node.GetClientAllocs",
+          "error": "no answer"
+        }
+      ],
+      "calls_per_minute": {
+        "idle": {
+          "Node.GetClientAllocs": 1,
+          "Node.Register": 1,
+          "Node.UpdateStatus": 4.4,
+          "Status.Ping": 0.5
+        },
+        "running": {
+          "Node.UpdateStatus": 3.7,
+          "Status.Ping": 0.3
+        }
       },
-      {
-        "status": "ready ineligible draining",
-        "from": 340,
-        "to": 371,
-        "samples": 15
+      "most_calls_in_a_second": 11,
+      "server_cpu_percent": {
+        "idle": 1,
+        "running": 1
+      },
+      "drain": {
+        "under_way": {
+          "SchedulingEligibility": "ineligible",
+          "Drain": true,
+          "last_status": "draining"
+        },
+        "at_the_end": {
+          "SchedulingEligibility": "ineligible",
+          "Drain": false,
+          "last_status": "complete"
+        }
       }
-    ],
-    "connections": 3,
-    "calls": {
-      "again": [
+    },
+    "ronin-3": {
+      "seconds": {
+        "serves": 6,
+        "running": 31,
+        "kill": 2,
+        "elected": 77,
+        "stop": 4,
+        "reelected": 60,
+        "job-stop": 1,
+        "client-stop": 23
+      },
+      "node_status": [
+        "ready eligible",
+        "down eligible"
+      ],
+      "jobs": {
+        "serves": {
+          "status": "dead",
+          "summary": {
+            "Complete": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "job stopped",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              }
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully"
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "job-deregister",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        }
+      },
+      "client_warnings": [
+        "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.10:4647",
+        "[ERROR] client: error discovering nomad servers: error=\"client.consul: unable to query Consul datacenters: Get \\\"http://<itself>/v1/catalog/datacenters\\\": dial tcp <itself>: connect: connection refused\"",
+        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.507496141s",
+        "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins",
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"",
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"",
+        "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://<itself>/v1/agent/self\\\": dial tcp <itself>: connect: connection refused\"",
+        "[WARN]  client: yamux: failed to send ping reply: session shutdown"
+      ]
+    }
+  },
+  "differs_the_second_time": {
+    "ronin-3.client_warnings": {
+      "only_first": [
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.10:4647",
+        "[ERROR] client: error discovering nomad servers: error=\"client.consul: unable to query Consul datacenters: Get \\\"http://<itself>/v1/catalog/datacenters\\\": dial tcp <itself>: connect: connection refused\"",
+        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.507496141s",
+        "[WARN]  client: yamux: failed to send ping reply: session shutdown"
+      ],
+      "only_second": [
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: EOF\" rpc=Node.GetClientAllocs server=10.89.77.12:4647"
+      ]
+    },
+    "ronin-3.seconds.client-stop": {
+      "only_first": 23,
+      "only_second": 26
+    },
+    "ronin-3.seconds.elected": {
+      "only_first": 77,
+      "only_second": 76
+    },
+    "ronin-3.seconds.kill": {
+      "only_first": 2,
+      "only_second": 3
+    },
+    "ronin-3.seconds.reelected": {
+      "only_first": 60,
+      "only_second": 61
+    },
+    "ronin-3.seconds.running": {
+      "only_first": 31,
+      "only_second": 30
+    },
+    "ronin-3.seconds.stop": {
+      "only_first": 4,
+      "only_second": 5
+    },
+    "ronin.calls_per_minute.idle.Node.UpdateStatus": {
+      "only_first": 4.4,
+      "only_second": 4.5
+    },
+    "ronin.calls_per_minute.running.Node.UpdateStatus": {
+      "only_first": 3.7,
+      "only_second": 3.6
+    },
+    "ronin.jobs.stays.allocations": {
+      "only_first": [
         {
-          "method": "Alloc.GetAllocs",
-          "error": "unknown method Alloc.GetAllocs",
-          "count": 50
-        },
-        {
-          "method": "Node.GetClientAllocs",
-          "error": "",
-          "count": 51
-        },
-        {
-          "method": "Node.Register",
-          "error": "",
-          "count": 2
-        },
-        {
-          "method": "Node.UpdateStatus",
-          "error": "",
-          "count": 50
-        },
-        {
-          "method": "Status.Ping",
-          "error": "",
-          "count": 1
+          "node": "client-1",
+          "desired_status": "stop",
+          "desired_description": "job stopped",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": null,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Failed Restoring Task",
+              "Started",
+              "Killing",
+              "Terminated",
+              "Killed"
+            ],
+            "exit_codes": [
+              130
+            ]
+          },
+          "client_said": [
+            "running",
+            "running",
+            "complete"
+          ]
         }
       ],
-      "back": [
+      "only_second": [
         {
-          "method": "Alloc.GetAllocs",
-          "error": "unknown method Alloc.GetAllocs",
-          "count": 45
-        },
-        {
-          "method": "Node.GetClientAllocs",
-          "error": "",
-          "count": 45
-        },
-        {
-          "method": "Node.Register",
-          "error": "",
-          "count": 2
-        },
-        {
-          "method": "Node.UpdateStatus",
-          "error": "",
-          "count": 45
-        },
-        {
-          "method": "Status.Ping",
-          "error": "",
-          "count": 1
-        }
-      ],
-      "drain": [
-        {
-          "method": "Alloc.GetAllocs",
-          "error": "unknown method Alloc.GetAllocs",
-          "count": 4
-        },
-        {
-          "method": "Node.GetClientAllocs",
-          "error": "",
-          "count": 3
-        },
-        {
-          "method": "Node.UpdateStatus",
-          "error": "",
-          "count": 4
-        }
-      ],
-      "job": [
-        {
-          "method": "Alloc.GetAllocs",
-          "error": "unknown method Alloc.GetAllocs",
-          "count": 1108
-        },
-        {
-          "method": "Node.GetClientAllocs",
-          "error": "",
-          "count": 1107
-        },
-        {
-          "method": "Node.UpdateStatus",
-          "error": "",
-          "count": 1116
-        },
-        {
-          "method": "Status.Ping",
-          "error": "",
-          "count": 1
-        }
-      ],
-      "ready": [
-        {
-          "method": "Node.Register",
-          "error": "",
-          "count": 1
-        },
-        {
-          "method": "Node.UpdateStatus",
-          "error": "",
-          "count": 9
-        }
-      ],
-      "start": [
-        {
-          "method": "Node.GetClientAllocs",
-          "error": "",
-          "count": 2
-        },
-        {
-          "method": "Node.Register",
-          "error": "",
-          "count": 1
-        },
-        {
-          "method": "Node.UpdateStatus",
-          "error": "",
-          "count": 1
-        },
-        {
-          "method": "Status.Ping",
-          "error": "",
-          "count": 1
+          "node": "client-1",
+          "desired_status": "stop",
+          "desired_description": "job stopped",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": null,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Failed Restoring Task",
+              "Started",
+              "Killing",
+              "Terminated",
+              "Killed"
+            ],
+            "exit_codes": [
+              130
+            ]
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running",
+            "complete"
+          ]
         }
       ]
     },
-    "calls_per_minute": {
-      "ready": {
-        "Node.Register": 0,
-        "Node.UpdateStatus": 4
-      },
-      "job": {
-        "Alloc.GetAllocs": 367,
-        "Node.GetClientAllocs": 367,
-        "Node.UpdateStatus": 370,
-        "Status.Ping": 0
-      }
+    "ronin.most_calls_in_a_second": {
+      "only_first": 11,
+      "only_second": 10
     },
-    "most_calls_in_a_second": 72,
-    "server_cpu_percent": {
-      "ready": 0.9,
-      "job": 1.7
+    "ronin.seconds.again": {
+      "only_first": 23,
+      "only_second": 28
     },
-    "allocations": [
-      {
-        "job": "pending",
-        "client_status": "pending",
-        "desired_status": "run"
-      }
-    ],
-    "drain_after_restart": {
-      "SchedulingEligibility": "ineligible",
-      "Drain": true,
-      "last_status": "draining"
+    "ronin.seconds.back": {
+      "only_first": 22,
+      "only_second": 21
     },
-    "client_warnings": {
-      "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"": {
-        "again": 1,
-        "back": 1,
-        "start": 1
-      },
-      "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: unknown method Alloc.GetAllocs\" rpc=Alloc.GetAllocs server=10.89.77.20:4647": {
-        "again": 50,
-        "back": 45,
-        "drain": 4,
-        "job": 1108
-      },
-      "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: unknown method Alloc.GetAllocs\" rpc=Alloc.GetAllocs server=10.89.77.20:4647": {
-        "again": 50,
-        "back": 45,
-        "drain": 4,
-        "job": 1108
-      },
-      "[ERROR] client: error querying updated allocations: error=\"rpc error: unknown method Alloc.GetAllocs\"": {
-        "again": 50,
-        "back": 45,
-        "drain": 4,
-        "job": 1108
-      },
-      "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins": {
-        "down": 1,
-        "restart": 1,
-        "start": 1
-      },
-      "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"": {
-        "down": 1,
-        "restart": 1,
-        "start": 1
-      },
-      "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"": {
-        "down": 1,
-        "restart": 1,
-        "start": 1
-      },
-      "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://<itself>/v1/agent/self\\\": dial tcp <itself>: connect: connection refused\"": {
-        "down": 1,
-        "restart": 1,
-        "start": 1
-      }
-    }
-  },
-  "three_servers": {
-    "marks": {
-      "ready": 0,
-      "kill": 31,
-      "elected": 33,
-      "stop": 110,
-      "reelected": 114,
-      "client-stop": 175,
-      "end": 195
+    "ronin.seconds.down": {
+      "only_first": 25,
+      "only_second": 20
     },
-    "node_status": [
-      {
-        "status": "ready eligible",
-        "from": 0,
-        "to": 194,
-        "samples": 95
-      },
-      {
-        "status": "down eligible",
-        "from": 195,
-        "to": 195,
-        "samples": 1
-      }
-    ],
-    "client_warnings": {
-      "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"": {
-        "ready": 1
-      },
-      "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: EOF\" rpc=Node.GetClientAllocs server=10.89.77.11:4647": {
-        "kill": 1
-      },
-      "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins": {
-        "start": 1
-      },
-      "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"": {
-        "start": 1
-      },
-      "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"": {
-        "start": 1
-      },
-      "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://<itself>/v1/agent/self\\\": dial tcp <itself>: connect: connection refused\"": {
-        "start": 1
-      }
+    "ronin.seconds.drain": {
+      "only_first": 1,
+      "only_second": 0
+    },
+    "ronin.seconds.ends": {
+      "only_first": 2,
+      "only_second": 1
+    },
+    "ronin.seconds.idle": {
+      "only_first": 122,
+      "only_second": 120
+    },
+    "ronin.seconds.running": {
+      "only_first": 180,
+      "only_second": 181
+    },
+    "ronin.seconds.stop": {
+      "only_first": 2,
+      "only_second": 1
+    },
+    "ronin.server_cpu_percent.idle": {
+      "only_first": 1,
+      "only_second": 0.9
+    },
+    "ronin.server_cpu_percent.running": {
+      "only_first": 1,
+      "only_second": 0.9
     }
   }
 }

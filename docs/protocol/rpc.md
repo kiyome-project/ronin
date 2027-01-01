@@ -218,7 +218,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - **At a follower** without `AllowStale` and with a `MinQueryIndex`, the leader is asked twice: first without IDs, whether it is as far as the follower and knows the secret, then for the allocations.
 - **Its size.** No recording shows a limit. An answer counts to the reply budget of 256 MiB (§1), and its room is taken before it is made. Without room, so also when it is larger than the whole budget, the error is `the server is short of room for answers; repeat the read`; the session goes on. It is not cut to a part of the allocations: nothing in the answer could say that some are missing. One larger than 16 MiB is sent to the client whole, but a follower takes none of that size from its leader, and its client gets `forwarded request exceeds 16 MiB`. That does not touch a client that allows a stale answer, once the follower has caught up.
 
-**ronin** serves `Node.UpdateAlloc`, with which a client reports on its node's allocations. What the reference does is below ("What a server refuses", "What a node asks and reports about its own allocations", "What a client sends in `Node.UpdateAlloc`"). No Go client has called it at ronin yet.
+**ronin** serves `Node.UpdateAlloc`, with which a client reports on its node's allocations. What the reference does is below ("What a server refuses", "What a node asks and reports about its own allocations", "What a client sends in `Node.UpdateAlloc`"). What a Go client does with it is in "A client with ronin as its server".
 
 - **What is written** of an entry is `ClientStatus`, `ClientDescription`, `TaskStates`, `NetworkStatus` and the health, with `ModifyIndex` and, by the leader's clock, `ModifyTime`. `AllocModifyIndex` stays, as recorded. Nothing else in an entry is looked at but `ID` and `NodeID`, nor are the request's `Evals`, `AllocsStopped` and `AllocsUpdated`.
 - **Health.** A `DeploymentStatus` with `Healthy` sets `Healthy` and `Timestamp`, with the write's index as its `ModifyIndex`; `Canary` stays. One without, or none, changes nothing; nor does one with the health that is there already, which a client sends with each later update, also with another `Timestamp`, as recorded (`alloc-interop.sh`).
@@ -558,7 +558,7 @@ In these runs, of 6 to 8 minutes each with one server and ACLs off, a client tha
 
 How an identity is renewed is in the next section.
 
-**Not tested:** ACLs on; several servers without an identity; an empty string instead of nil; a server that cannot sign the identities of tasks either.
+**Not tested:** ACLs on; several servers without an identity; an empty string instead of nil; a server that cannot sign the identities of tasks either (ronin is one: "A client with ronin as its server").
 
 ### How identities are renewed and signed
 
@@ -652,14 +652,29 @@ A rejection has the fields of the entry and `Reason`.
 
 ### A client with ronin as its server
 
-`devenv/scripts/client-interop.sh ronin ronin-3` runs a 2.0.7 client against ronin: once with one server behind the recording proxy, once with three. ACLs and TLS are off. It fails if one of the checks below does. The facts are in `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`.
+`devenv/scripts/client-interop.sh` runs a 2.0.7 client against ronin: `ronin` has one server behind the recording proxy, `ronin-3` three servers without it. ACLs and TLS are off, all tasks are `raw_exec`. Each run is made twice, and fails if one of the checks below does. The facts are in `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`, by run; `differs_the_second_time` names each value in which the two times differ. All of this was seen with ronin. What a 2.0.7 server does is in the sections above, and is named here where it is compared.
 
-- **It gets and stays `ready`**, for 5 minutes with one server. Without allocations it makes about 4 calls a minute, all heartbeats but for the one read that waits. It registers twice, the second time some seconds after the first, as with a 2.0.7 server.
-- **Stopped, it is `down`** 13 to 22 s later in the runs made; the limit is 30 s, the longest TTL and the grace. Started again it is `ready` with the same ID.
-- **A drain outlives a restart** of the client, a drain that is still under way too. A client that is `down` loses its allocations, and then the drain is complete.
-- **Another leader.** With three servers the node stays `ready` when the leader is killed, and when the next one is stopped in order. The client takes the servers from the answers to its heartbeats. Its log has one error for both, `rpc error: EOF` for the read that waited at the killed server. In a later run it had none for the killed one; when the next one was stopped a heartbeat failed there (`stream closed`), and the client meant to try again after 1.7 s.
-- **It ran nothing.** These runs are from before ronin served `Alloc.GetAllocs`; none was made since. It did not serve `Node.UpdateAlloc` either, which it does now, nor `Alloc.SignIdentities`, `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`, which it still does not: the answer is `unknown method <name>`. So the client was told of an allocation and could not fetch it, and the allocation stayed `pending`.
-- **A client with an allocation it cannot fetch does not rest.** It asked for its allocations again with its old `MinQueryIndex`, which is answered at once, called `Alloc.GetAllocs` again, and sent a heartbeat each time: 72 to 370 rounds of three calls a minute in six runs, up to 81 calls in one second, with pauses of up to half a minute in between. One such client cost a debug build of ronin 1.2 to 2 % of a core instead of 0.9 to 1 %. Many of them can overload the servers. ronin now serves both the fetch and the report, but no client was run with it since, so register jobs for such clients only in tests until that is recorded.
+- **It gets and stays `ready`**, for 5 minutes with one server: 2 without an allocation, 3 while one runs. It registers twice, the second time some seconds after the first, as with a 2.0.7 server.
+- **It runs jobs, without a signed identity.** ronin signs none yet, neither for the node nor the `default` one of a task: `SignedIdentities` of each allocation is nil. The client ran these tasks all the same. Each job below has one task and names no identity:
+
+| Job | What the client reported | At ronin |
+|---|---|---|
+| `ends`: a batch job that ends by itself | `complete`; the last event is `Terminated` with exit code 0 | the job is `dead` |
+| `serves`: a service with an `update` block | `running`, then healthy | the deployment is `successful`. After a stop of the job the allocation has the `DesiredStatus` `stop` and becomes `complete`, and the job is `dead` |
+| `fails`: a batch job that fails the first time, with one reschedule after 5 s | `failed`, then `complete` for the replacement, on the same node | an evaluation `alloc-failure`, and the one that it makes places the replacement |
+| `first` and `second`: batch jobs that each need more than half of the node | `complete`, one after the other | `second` waits with a `blocked` evaluation, and is placed when `first` has ended. The node is not written meanwhile |
+
+- **With a running allocation it makes about 4 calls a minute**, nearly all heartbeats, as without one. Most calls in one second were 11, while jobs came and went. A debug build of ronin took about 1 % of a core in both cases.
+- **Stopped, it is `down`** 13 to 28 s later in the runs made; the limit is 30 s, the longest TTL and the grace. Started again it is `ready` with the same ID.
+- **A drain** with a deadline of 1 h, of a node with a service and a batch job, while there is a second client:
+  - The service is stopped on the node and placed on the other one. The replacement was still `pending` when the run ended: ronin does not serve yet what its client asks for first (to change in M3).
+  - The batch job runs on, and so the drain stays under way. It outlives a restart of the client, which starts the task again in the same allocation.
+  - Once the batch job has ended the drain is `complete`, and the node stays `ineligible`.
+  - *With no other node* for the service, ronin does not stop it: it keeps the allocation until it can place another one, also when the deadline of the drain is over, so the drain never ends. Seen once each, with a deadline of 1 h and of 5 s, in runs that are not in the file. The reference stopped such an allocation on its only node, and its drain ended with the deadline (`fixtures/api/recorded/node_drain.json`; to change in M3).
+- **Another leader.** With three servers the node stays `ready` when the leader is killed, and when the next one is stopped in order. A service runs on meanwhile: the same allocation, and its task is not started again. It can be stopped at the last leader. The client takes the servers from the answers to its heartbeats. Its log names a call that failed at a server that went away, not the same one each time.
+- **Not served yet:** `Alloc.SignIdentities`, `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`; the answer is `unknown method <name>`. So jobs with a Nomad service, with a template that reads a variable or with a second task identity were not run.
+- **The counts of a deployment** (`PlacedAllocs`, `HealthyAllocs`, `UnhealthyAllocs`) stay 0 at ronin, also when it is `successful`; the reference counts them (`fixtures/api/recorded/deployments.json`; to change in M3).
+- **A client with an allocation it cannot fetch does not rest.** That was seen in six earlier runs, when ronin did not serve `Alloc.GetAllocs`: 72 to 370 rounds of three calls a minute, up to 81 calls in one second. It is gone since ronin serves it.
 
 ## 5. Open items
 
@@ -674,7 +689,8 @@ A rejection has the fields of the entry and `Reason`.
 |---|---|---|
 | What makes a registration of a `down` node `ready` in one case and leave it `down` in the other | M3 | recording, with a made-up node: registration and heartbeat in both orders |
 | Identities with more than one server: which one signs, and whether a follower takes and renews them | M3 | recording, as `servers-interop.sh` |
-| A client whose server cannot sign the identities of its tasks; an empty string as `SignedIdentity` instead of nil | M3 | recording; for the second the proxy needs a mode |
+| A task that names an identity of its own, at a server that cannot sign it. (Without the `default` one a client runs its jobs: seen with ronin, §4, "A client with ronin as its server") | not needed once ronin signs (M3) | - |
+| An empty string as `SignedIdentity` instead of nil | M3 | recording; the proxy needs a mode |
 | Which `MinQueryIndex` a restarted client sends with `Alloc.SignIdentities`, when its allocation was changed in place | M3 | recording |
 | `Node.UpdateStatus` with another region or an odd status; `Node.Register` with the pool `all` or an ID in upper case | M3 | recording, as `rpc-errors.sh` |
 | `Node.Register` with a request over the budget of memory, with a node that has no JSON form, and with 100 000 nodes there already | not needed: limits of ronin | - |

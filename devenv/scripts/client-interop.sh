@@ -10,17 +10,24 @@
 # capture/isolated.sh.
 #
 # Two more runs have ronin as the server, and fail (exit status 1, a line
-# `client interop: FAIL ...`) if the client does not live with it. `ronin`:
-# one server behind the proxy; the client gets ready within 30 s and stays so
-# for 5 minutes, also with an allocation it is told of and cannot fetch; it
-# is down once stopped, ready once started, and drained after a restart if it
-# was before. `ronin-3`: three servers, without the proxy; the client stays
-# ready when the leader is killed, and when the next one is stopped.
-#   devenv/scripts/client-interop.sh [null-identity|calls|ronin|ronin-3 ...]
-# Raw output in target/client-interop/<run>/: conns/ (bytes and calls.jsonl),
-# status.txt, marks.txt, the node, allocations, logs. Once both runs are there
-# it writes the facts to fixtures/wire/rpc/nomad-2.0.7/null-identity.json, and
-# those of the two with ronin to client-on-ronin.json beside it.
+# `client interop: FAIL ...`) if the client does not live and work with it.
+#   ronin    one server behind the proxy. The client gets ready within 30 s and
+#            stays so for 5 minutes, without an allocation and with one that
+#            runs. Jobs run: a batch job that ends, a service that gets healthy
+#            and is stopped, a batch job that fails once, one that waits for
+#            room. The client is down once stopped and ready once started. A
+#            drain moves a service off to a second client, outlives a restart
+#            of the first one and is complete once its batch job has ended.
+#   ronin-3  three servers, without the proxy. A service runs on while the
+#            leader is killed and the next one is stopped, and can be stopped.
+# Each is made twice for the fixture, the second time as <run>-2.
+#   devenv/scripts/client-interop.sh [null-identity|calls|ronin[-2]|ronin-3[-2] ...] | facts
+# Raw output in target/client-interop/<run>/, with tokens; an older one is kept
+# beside it: conns/ (bytes and calls.jsonl), status.txt, marks.txt, the node,
+# allocations, logs. Once the runs are there it writes their facts to
+# fixtures/wire/rpc/nomad-2.0.7/: those of the first two to null-identity.json,
+# those with ronin to client-on-ronin.json, with what differs between the two
+# times; `facts` does only the latter.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -28,6 +35,8 @@ cd "$ROOT"
 RAW=''
 # shellcheck source=spikes/codec-msgpack/capture/isolated.sh
 . "$ROOT/spikes/codec-msgpack/capture/isolated.sh"
+OUT=target/client-interop
+RUNS=(ronin ronin-3)
 
 # watch_node <seconds>: a line `<time> <id> <status> <eligibility>` every 5 s.
 watch_node() {
@@ -70,9 +79,7 @@ JOB
 finish() { save_logs; cleanup; }
 
 run() {
-  RAW="$ROOT/target/client-interop/$1"
-  rm -rf "$RAW"
-  mkdir -p "$RAW"
+  new_raw "$1"
   isolated_prepare
   isolated_up "$RAW" "$1" -log-level=DEBUG
   wait_for "leader" nomad operator raft list-peers
@@ -148,9 +155,9 @@ other_leads() { # server asked, the leader before
   local now
   now=$(leads "$1") && [ "$now" != "$2" ]
 }
-# node <number>: `<id> <status> <eligibility> <drain>` of the one node.
+# node <number>: `<id> <status> <eligibility> <drain>` of the first client's node.
 node() {
-  api "$1" 'nodes?stale' | "${JQ[@]}" -r '.[] | "\(.ID) \(.Status) \(.SchedulingEligibility) \(.Drain)"'
+  api "$1" 'nodes?stale' | "${JQ[@]}" -r '.[] | select(.Name == "client-1") | "\(.ID) \(.Status) \(.SchedulingEligibility) \(.Drain)"'
 }
 JQ=(podman exec -i codec-jq jq)
 is() { # server asked, status
@@ -182,15 +189,56 @@ drained() {
 
 registrations() { grep '"dir":"c2s"' "$RAW/conns/calls.jsonl" | grep -c '"ServiceMethod":"Node.Register"'; }
 registered_after() { [ "$(registrations)" -gt "$1" ]; }
+# sees <number> <path> <jq filter>: whether it holds for what this server answers.
+sees() { api "$1" "$2" 2>/dev/null | "${JQ[@]}" -e "$3" >/dev/null; }
+# allocs <number> <job> <jq filter on the list of its allocations, oldest first>
+allocs() { sees "$1" "job/$2/allocations" "sort_by(.CreateIndex) | $3"; }
+# job <number> <name> <type> <shell script> [jq filter on its group]: registers
+# a job with one raw_exec task.
+job() {
+  local body
+  # shellcheck disable=SC2016 # jq expands these
+  body=$("${JQ[@]}" -nc --arg name "$2" --arg type "$3" --arg script "$4" '{Job: {ID: $name, Name: $name, Type: $type,
+    Datacenters: ["dc1"], TaskGroups: [{Name: "g", Count: 1, Tasks: [{Name: "t", Driver: "raw_exec",
+      Config: {command: "/bin/sh", args: ["-c", $script]}, Resources: {CPU: 50, MemoryMB: 32}}]} | '"${5:-.}"']}}')
+  api "$1" jobs -X PUT -d "$body" >/dev/null
+}
+# serve <number> <name>: a service that runs and gets healthy.
+serve() {
+  job "$1" "$2" service 'sleep 3600' '.Update = {MaxParallel: 1, HealthCheck: "task_states", MinHealthyTime: 5000000000,
+    HealthyDeadline: 60000000000, ProgressDeadline: 120000000000}'
+  within 30 "$2 running" allocs "$1" "$2" 'length == 1 and .[0].ClientStatus == "running"'
+  within 30 "$2 healthy" allocs "$1" "$2" '.[0].DeploymentStatus.Healthy == true'
+  within 30 "the deployment of $2 successful" sees "$1" "job/$2/deployments" 'map(.Status) == ["successful"]'
+}
+# dead <number> <job>
+dead() { sees "$1" "job/$2" '.Status == "dead"'; }
+# stopped <number> <job>: stops it, and its one allocation ends.
+stopped() {
+  api "$1" "job/$2" -X DELETE >/dev/null
+  within 30 "$2 stopped" allocs "$1" "$2" 'length == 1 and (.[0] | .DesiredStatus == "stop" and .ClientStatus == "complete")'
+  within 30 "$2 dead" dead "$1" "$2"
+}
+# running_since <number> <job>: which allocation runs, and since when its task does.
+running_since() {
+  api "$1" "job/$2/allocations" | "${JQ[@]}" -r '.[] | select(.ClientStatus == "running" and .DesiredStatus == "run")
+    | "\(.ID) \(.TaskStates.t | "\(.StartedAt) \(.Restarts)")"'
+}
+# runs_on <number> <job> <what running_since said before>
+runs_on() { [ "$(running_since "$1" "$2" 2>/dev/null)" = "$3" ]; }
+# state_at <number>: what this server holds now, for the facts.
+state_at() {
+  local what
+  for what in jobs allocations evaluations deployments; do api "$1" "$what" >"$RAW/$what.json"; done
+}
+client_calls() { grep -c '"dir":"c2s"' "$RAW/conns/calls.jsonl"; }
 # cpu <what>: a line `<time> <what> <ticks>` of the server's CPU time, 100 a second.
 cpu() {
   podman exec codec-server cat /proc/1/stat | awk -v t="$(date +%s)" -v w="$1" '{print t, w, $14 + $15}' >>"$RAW/cpu.txt"
 }
 
 ronin_prepare() { # run
-  RAW="$ROOT/target/client-interop/$1"
-  rm -rf "$RAW"
-  mkdir -p "$RAW"
+  new_raw "$1"
   "$ROOT/dev" cargo build -q --locked -p ronin
   isolated_prepare
   KEY=$(head -c 32 /dev/urandom | base64)
@@ -199,46 +247,88 @@ ronin_prepare() { # run
 }
 
 run_ronin() {
-  local registered
-  ronin_prepare ronin
+  local registered calls since node
+  ronin_prepare "$1"
   ronin_up 0 1
   within 30 "a leader" leads 0 >/dev/null
   proxy_up codec-proxy 10.89.77.20 10.89.77.10:4647 "$RAW/conns" as=10.89.77.10:4647=10.89.77.20:4647
-  client_up codec-client 10.89.77.30 /capture/client.hcl -log-level=DEBUG
+  client_up codec-client 10.89.77.30 /capture/client.hcl -log-level=DEBUG -node=client-1
   within 30 "the node ready" is 0 ready
-  mark ready
   ID=$(node 0 | cut -d' ' -f1)
-  cpu ready
+  mark idle
+  cpu idle
   stays_ready 0 120
-  cpu job
-  mark job
-  # One allocation for this client, which it is told of and cannot fetch.
-  api 0 jobs -X PUT -d '{"Job": {"ID": "pending", "Name": "pending", "Type": "service", "Datacenters": ["dc1"],
-    "TaskGroups": [{"Name": "g", "Count": 1, "Tasks": [{"Name": "t", "Driver": "raw_exec",
-      "Config": {"command": "/bin/sleep", "args": ["600"]}, "Resources": {"CPU": 50, "MemoryMB": 32}}]}]}}' >"$RAW/job.json"
+  cpu -
+
+  mark ends
+  job 0 ends batch 'exit 0'
+  within 30 "ends complete" allocs 0 ends 'length == 1 and (.[0] | .ClientStatus == "complete"
+    and (.TaskStates.t.Events[-1] | .Type == "Terminated" and .ExitCode == 0))'
+  within 30 "ends dead" dead 0 ends
+  mark serves
+  serve 0 serves
+  since=$(running_since 0 serves)
+  mark running
+  cpu running
+  calls=$(client_calls)
   stays_ready 0 180
-  api 0 "node/$ID/allocations" >"$RAW/allocations.json"
-  [ "$("${JQ[@]}" -r 'map(.ClientStatus) | join(" ")' <"$RAW/allocations.json")" = pending ] ||
-    fail "not one pending allocation on the node: $RAW/allocations.json"
-  cpu stop
+  cpu -
+  calls=$(($(client_calls) - calls))
+  # 4 a minute were seen, and 200 and more of a client that could not fetch.
+  [ "$calls" -le 60 ] || fail "$calls calls in 3 minutes of a client whose allocation runs"
+  runs_on 0 serves "$since" || fail "serves did not run on"
   mark stop
+  stopped 0 serves
+
+  mark fails
+  job 0 fails batch '[ -e /tmp/failed ] && exit 0; touch /tmp/failed; exit 1' '.RestartPolicy = {Attempts: 0, Mode: "fail",
+    Interval: 10000000000, Delay: 1000000000} | .ReschedulePolicy = {Attempts: 1, Interval: 3600000000000,
+    Delay: 5000000000, DelayFunction: "constant", Unlimited: false}'
+  within 60 "fails replaced" allocs 0 fails 'map(.ClientStatus) == ["failed", "complete"] and .[1].RescheduleTracker.Events[0].PrevAllocID == .[0].ID'
+  within 30 "fails dead" dead 0 fails
+
+  # Each needs more than half of the node.
+  mark room
+  job 0 first batch 'sleep 15' '.Tasks[0].Resources.CPU = 3000'
+  within 30 "first running" allocs 0 first '.[0].ClientStatus == "running"'
+  job 0 second batch 'exit 0' '.Tasks[0].Resources.CPU = 3000'
+  within 10 "second waiting" sees 0 job/second/evaluations 'any(.[]; .Status == "blocked")'
+  allocs 0 second 'length == 0' || fail "second was placed beside first"
+  node=$(api 0 "node/$ID" | "${JQ[@]}" .ModifyIndex)
+  within 60 "second complete" allocs 0 second 'map(.ClientStatus) == ["complete"]'
+  allocs 0 first 'map(.ClientStatus) == ["complete"]' || fail "second did not wait for first"
+  sees 0 "node/$ID" ".ModifyIndex == $node" || fail "the node changed while second waited"
+
+  mark down
   podman stop -t 10 codec-client >/dev/null
   # The longest TTL and the grace are 30 s.
   within 45 "the stopped client down" is 0 down
-  mark down
+  mark again
   podman start codec-client >/dev/null
   within 30 "the client ready again" is 0 ready
-  mark again
   stays_ready 0 20
+
+  # The batch job may end by itself, so it keeps the drain going.
+  mark place
+  serve 0 moves
+  job 0 stays batch 'sleep 3600'
+  within 30 "stays running" allocs 0 stays 'map(.ClientStatus) == ["running"]'
+  proxy_up codec-proxy-2 10.89.77.21 10.89.77.10:4647 "$RAW/conns-2" as=10.89.77.10:4647=10.89.77.21:4647
+  client_up codec-client-2 10.89.77.31 /capture/client-2.hcl -log-level=DEBUG -node=client-2
+  within 30 "the second client ready" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "ready")'
   mark drain
   api 0 "node/$ID/drain" -X PUT -d '{"DrainSpec": {"Deadline": 3600000000000}}' >"$RAW/drain.json"
-  stays_ready 0 10
+  # That the other one runs is not demanded: ronin does not serve yet what its
+  # client asks for first (to come in M3).
+  within 60 "moves off the node" allocs 0 moves 'map([.NodeName, .DesiredStatus]) == [["client-1", "stop"], ["client-2", "run"]]
+    and .[0].ClientStatus == "complete"'
   drained "$RAW/drained-before.json"
-  "${JQ[@]}" -e '.SchedulingEligibility == "ineligible" and (.Drain or .LastDrain != null)' \
-    <"$RAW/drained-before.json" >/dev/null || fail "the node is not drained: $RAW/drained-before.json"
+  "${JQ[@]}" -e '.SchedulingEligibility == "ineligible" and .Drain and .LastDrain.Status == "draining"' \
+    <"$RAW/drained-before.json" >/dev/null || fail "the node does not drain: $RAW/drained-before.json"
+  since=$(running_since 0 stays)
   mark restart
   # Not long enough to be down: that would lose the allocation, and so end the
-  # drain.
+  # drain. Its task ends with the container, and the client starts it again.
   registered=$(registrations)
   podman restart -t 10 codec-client >/dev/null
   within 30 "the drained client registered again" registered_after "$registered"
@@ -247,18 +337,27 @@ run_ronin() {
   stays_ready 0 20
   drained "$RAW/drained-after.json"
   cmp "$RAW/drained-before.json" "$RAW/drained-after.json" >&2 || fail "the drain did not outlive a restart"
+  [ "$(running_since 0 stays | cut -d' ' -f1)" = "${since%% *}" ] || fail "stays did not run on after the restart"
+  mark finish
+  stopped 0 stays
+  within 30 "the drain complete" sees 0 "node/$ID" '.DrainStrategy == null and .LastDrain.Status == "complete"'
+  drained "$RAW/drained-end.json"
   api 0 "node/$ID" >"$RAW/node.json"
+  state_at 0
   mark end
 }
 
 run_ronin_3() {
-  local n first second asked
-  ronin_prepare ronin-3
+  local n first second asked since
+  ronin_prepare "$1"
   for n in 0 1 2; do ronin_up "$n" 3; done
   within 60 "a leader" leads 0 >/dev/null
-  client_up codec-client 10.89.77.30 /capture/client-three.hcl -log-level=DEBUG
+  client_up codec-client 10.89.77.30 /capture/client-three.hcl -log-level=DEBUG -node=client-1
   within 30 "the node ready" is 0 ready
-  mark ready
+  mark serves
+  serve 0 serves
+  since=$(running_since 0 serves)
+  mark running
   stays_ready 0 30
   first=$(leads 0) || fail "no leader"
   asked=$(((first + 1) % 3))
@@ -267,6 +366,7 @@ run_ronin_3() {
   within 30 "another leader after the kill" other_leads "$asked" "$first"
   mark elected
   stays_ready "$asked" 60
+  within 10 "serves running on after the kill" runs_on "$asked" serves "$since"
   podman start "${SERVERS[$first]}" >/dev/null
   within 60 "the killed server back" leads "$first" >/dev/null
   stays_ready "$first" 15
@@ -277,6 +377,10 @@ run_ronin_3() {
   within 30 "another leader after the stop" other_leads "$asked" "$second"
   mark reelected
   stays_ready "$asked" 60
+  within 10 "serves running on after the stop" runs_on "$asked" serves "$since"
+  mark job-stop
+  stopped "$asked" serves
+  state_at "$asked"
   # Each election gives every node 5 minutes, so `ready` alone does not show
   # that the last leader hears this client. That it misses it soon does.
   mark client-stop
@@ -285,26 +389,34 @@ run_ronin_3() {
   mark end
 }
 
+# The facts of a run with ronin, for make_fixture; ronin-3 has no proxies.
+facts() {
+  local name given=()
+  for name in calls:conns/calls.jsonl calls2:conns-2/calls.jsonl before:drained-before.json drain:drained-end.json; do
+    given+=(--slurpfile "${name%%:*}" "$([ -f "$2/${name#*:}" ] && echo "$2/${name#*:}" || echo /dev/null)")
+  done
+  for name in jobs allocations evaluations deployments; do given+=(--slurpfile "$name" "$2/$name.json"); done
+  for name in cpu:cpu.txt marks:marks.txt status:status.txt log:client.log; do
+    given+=(--rawfile "${name%%:*}" "$([ -f "$2/${name#*:}" ] && echo "$2/${name#*:}" || echo /dev/null)")
+  done
+  "$ROOT/dev" jq -n --arg run "$1" "${given[@]}" -f devenv/scripts/client-on-ronin.jq
+}
+
 [ $# -gt 0 ] || set -- null-identity calls
 for mode in "$@"; do
   case $mode in
     null-identity | calls) run "$mode" ;;
-    ronin) run_ronin ;;
-    ronin-3) run_ronin_3 ;;
+    ronin | ronin-2) run_ronin "$mode" ;;
+    ronin-3 | ronin-3-2) run_ronin_3 "$mode" ;;
+    facts) continue ;;
     *) echo "no run $mode" >&2; exit 2 ;;
   esac
   finish
 done
 
-if [ -f target/client-interop/ronin/node.json ] && [ -f target/client-interop/ronin-3/client.log ]; then
-  one=target/client-interop/ronin three=target/client-interop/ronin-3
-  "$ROOT/dev" jq -n --slurpfile calls "$one/conns/calls.jsonl" --rawfile cpu "$one/cpu.txt" \
-    --rawfile marks "$one/marks.txt" --rawfile status "$one/status.txt" --rawfile log "$one/client.log" \
-    --slurpfile drained "$one/drained-after.json" --slurpfile allocations "$one/allocations.json" \
-    --rawfile marks3 "$three/marks.txt" --rawfile status3 "$three/status.txt" --rawfile log3 "$three/client.log" \
-    -f devenv/scripts/client-on-ronin.jq >target/client-interop/client-on-ronin.json
-  to_fixtures target/client-interop/client-on-ronin.json client-on-ronin.json
-fi
+make_fixture client-on-ronin.json "Nomad 2.0.7 clients, ronin as the server, ACLs off, no TLS"
+# A fixture of an older pass than the raw output is not changed unasked.
+[[ " $* " = *" null-identity "* || " $* " = *" calls "* ]] || exit 0
 for mode in null-identity calls; do
   dir="target/client-interop/$mode"
   [ -f "$dir/client.log" ] || { echo "no run $mode yet, so no fixture"; exit 0; }
