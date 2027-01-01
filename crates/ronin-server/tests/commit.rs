@@ -4607,7 +4607,8 @@ mod client_updates {
     }
 
     // req: WIRE-001 (health: one that the client does not know leaves what is
-    // there; else it is written with the write's index, and `Canary` stays, by the
+    // there, and so does the same health again, with another time too, as recorded;
+    // else it is written with the write's index, and `Canary` stays, by the
     // deployment watcher's write too)
     #[test]
     fn a_report_of_health_keeps_the_canary() {
@@ -4648,6 +4649,15 @@ mod client_updates {
             assert_eq!(health(&store), want(true, 10));
             try_at(&mut store, 11, report_of(vec![says("a", "running")])).unwrap();
             assert_eq!(health(&store), want(true, 10), "not said again");
+            let again = ClientUpdate {
+                health: Some(ClientHealth {
+                    healthy: true,
+                    timestamp: GoTime::from_unix(78, 0),
+                }),
+                ..says("a", "running")
+            };
+            try_at(&mut store, 12, report_of(vec![again])).unwrap();
+            assert_eq!(health(&store), want(true, 10), "the same again");
             let watcher = Write::Deployments(DeploymentWrites {
                 alloc_health: vec![AllocHealth {
                     alloc_id: "a".into(),
@@ -4656,8 +4666,8 @@ mod client_updates {
                 }],
                 ..DeploymentWrites::default()
             });
-            try_at(&mut store, 12, watcher).unwrap();
-            assert_eq!(health(&store), want(false, 12));
+            try_at(&mut store, 13, watcher).unwrap();
+            assert_eq!(health(&store), want(false, 13));
         }
     }
 

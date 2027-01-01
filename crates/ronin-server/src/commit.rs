@@ -1050,7 +1050,8 @@ fn client_updates(
             modify_time: now,
             ..old.as_ref().clone()
         };
-        if let Some(h) = u.health {
+        let known = old.deployment_status.as_ref().and_then(|s| s.healthy);
+        if let Some(h) = u.health.filter(|h| known != Some(h.healthy)) {
             set_health(&mut a, h.healthy, h.timestamp, txn.index());
         }
         let key = (a.namespace.clone(), a.job_id.clone());
