@@ -36,7 +36,7 @@ Versions are the latest stable releases from crates.io/npm as of **2026-10-15**.
 | Asset embed | rust-embed | 8.13.0 |
 | CLI | clap / comfy-table / owo-colors / indicatif / rpassword | 4.6.7 / 8.0.1 / 4.4.0 / 0.18.6 / 7.5.4 |
 | Errors | thiserror / anyhow | 2.0.21 / 1.0.104 |
-| Observability | tracing / tracing-subscriber / opentelemetry / metrics / metrics-exporter-prometheus | 0.1.44 / 0.3.23 / 0.33.1 / 0.24.6 / 0.18.3 |
+| Observability | tracing / tracing-subscriber / opentelemetry / metrics / metrics-exporter-prometheus | 0.1.45 / 0.3.23 / 0.33.1 / 0.24.6 / 0.18.3 |
 | Time / IDs | jiff / croner / uuid | 0.2.38 / 4.0.1 / 1.28.0 |
 | Docker | bollard | 0.21.1 |
 | Linux | nix / cgroups-rs / rtnetlink / netlink-packet-route / landlock / seccompiler / caps / procfs / sysinfo | 0.31.3 / 0.5.1 / 0.23.0 / 0.33.0 / 0.4.7 / 0.5.0 / 0.5.6 / 0.18.0 / 0.39.6 |

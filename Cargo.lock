@@ -1461,8 +1461,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-bexpr"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "regex",
  "serde",
@@ -1471,8 +1471,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-codec"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1480,8 +1480,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-core"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "getrandom 0.4.3",
  "jiff",
@@ -1493,8 +1493,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-gossip"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -1511,13 +1511,14 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "tracing",
  "zeroize",
 ]
 
 [[package]]
 name = "kiyome-gotypes"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "base64 0.22.1",
  "indexmap",
@@ -1528,8 +1529,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-http"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "flate2",
  "kiyome-gotypes",
@@ -1537,8 +1538,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-raft"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "openraft",
  "postcard",
@@ -1550,8 +1551,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-rpc"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "kiyome-codec",
  "rustls",
@@ -1566,8 +1567,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-snapshot"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -1581,8 +1582,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-state"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "arc-swap",
  "imbl",
@@ -1591,8 +1592,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-testkit"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "flate2",
  "jiff",
@@ -1605,8 +1606,8 @@ dependencies = [
 
 [[package]]
 name = "kiyome-xtask"
-version = "0.18.0"
-source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.18.0#170f5da9764c9b8ca19fe95478c103f366292856"
+version = "0.21.0"
+source = "git+https://github.com/kiyome-project/kiyome-crates?tag=v0.21.0#62404ac7071b36ea216e39c1b825566fd66c9fa8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3356,9 +3357,9 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
+version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "pin-project-lite",
  "tracing-attributes",
@@ -3969,6 +3970,9 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "zerotrie"
