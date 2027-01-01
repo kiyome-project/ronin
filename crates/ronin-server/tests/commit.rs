@@ -4649,15 +4649,18 @@ mod client_updates {
             assert_eq!(health(&store), want(true, 10));
             try_at(&mut store, 11, report_of(vec![says("a", "running")])).unwrap();
             assert_eq!(health(&store), want(true, 10), "not said again");
-            let again = ClientUpdate {
-                health: Some(ClientHealth {
-                    healthy: true,
-                    timestamp: GoTime::from_unix(78, 0),
-                }),
-                ..says("a", "running")
+            let reports = |healthy, timestamp| {
+                report_of(vec![ClientUpdate {
+                    health: Some(ClientHealth { healthy, timestamp }),
+                    ..says("a", "running")
+                }])
             };
-            try_at(&mut store, 12, report_of(vec![again])).unwrap();
+            try_at(&mut store, 12, reports(true, GoTime::from_unix(78, 0))).unwrap();
             assert_eq!(health(&store), want(true, 10), "the same again");
+            for (index, healthy) in [(13, false), (14, true)] {
+                try_at(&mut store, index, reports(healthy, timestamp)).unwrap();
+                assert_eq!(health(&store), want(healthy, index), "another one");
+            }
             let watcher = Write::Deployments(DeploymentWrites {
                 alloc_health: vec![AllocHealth {
                     alloc_id: "a".into(),
@@ -4666,8 +4669,8 @@ mod client_updates {
                 }],
                 ..DeploymentWrites::default()
             });
-            try_at(&mut store, 13, watcher).unwrap();
-            assert_eq!(health(&store), want(false, 13));
+            try_at(&mut store, 15, watcher).unwrap();
+            assert_eq!(health(&store), want(false, 15));
         }
     }
 
