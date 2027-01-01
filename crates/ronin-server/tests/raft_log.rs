@@ -446,6 +446,11 @@ async fn an_emptied_log_is_refused() {
     let why = s.refused().await.to_string();
     let start = format!("raft log store {}: ", db.display());
     assert!(why.starts_with(&start) && why.contains("is empty"), "{why}");
+    // Nothing in it to hope for or to copy.
+    assert!(!why.contains("may still be good"), "{why}");
+    assert!(!why.contains(&format!("copy {}", db.display())), "{why}");
+    let end = "delete the whole server directory to start as a new server";
+    assert!(why.ends_with(end), "{why}");
     assert_eq!(std::fs::metadata(&db).unwrap().len(), 0);
 }
 

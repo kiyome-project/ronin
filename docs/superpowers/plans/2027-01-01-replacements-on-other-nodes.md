@@ -42,7 +42,7 @@ The Global Constraints of `2026-12-28-node-registration.md` and `2026-12-31-allo
 
 - [ ] **Step 1:** Read the release notes of v0.19.0, v0.20.0 and v0.21.0 in kiyome-crates. Move the pins and the files that go with the tag. `pre-vote` stays off.
 - [ ] **Step 2:** `a_large_entry_is_replicated` compares the sends with the time of the follower's write and uses election timers of 1 to 2 s; its limit of 4 stays.
-- [ ] **Step 3: test:** a server whose Raft log file has 0 bytes, or was cut off while it was created, starts again and joins its group.
+- [ ] **Step 3: test:** a Raft log cut off while it was created (`raft.db.new`) is begun anew and the server joins its group; an existing `raft.db` of 0 bytes is refused.
 - [ ] **Step 4:** Measure `[profile.dev.package."*"] opt-level = 1`: clean build and test time in ci with and without. Keep it only if the sum is shorter; the numbers go in the pull request. Commit.
 
 ### Task 2: A bound for waiting Raft requests

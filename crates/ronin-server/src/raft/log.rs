@@ -338,6 +338,13 @@ pub enum OpenError {
         #[source] Box<dyn std::error::Error + Send + Sync>,
         String,
     ),
+    /// The log store, at this path, is a file of 0 bytes; and the [`way_out`].
+    #[error("raft log store {0}: {1}. {2}")]
+    Empty(
+        PathBuf,
+        #[source] Box<dyn std::error::Error + Send + Sync>,
+        String,
+    ),
     /// The state machine's snapshots.
     #[error(transparent)]
     Machine(#[from] MachineError),
@@ -375,7 +382,7 @@ pub enum OpenError {
 pub fn way_out(server: &Path, lost: Option<&str>) -> String {
     let db = server.join("raft.db");
     // A lost one can be there, but empty.
-    let log = if lost != Some("raft.db") && db.exists() {
+    let log = if lost != Some("raft.db") && holds_bytes(&db) {
         format!(
             "If this was the only server of its group, first copy {} elsewhere: it may hold the \
              only copy of the state, or of the last writes. ",
@@ -586,9 +593,20 @@ fn unpaired(e: StartError<u64>, server: &Path) -> OpenError {
     }
 }
 
+/// Whether the file at `path` is there with something in it.
+fn holds_bytes(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > 0)
+}
+
 /// Why the log store in `server` cannot be read.
 fn unreadable(e: impl Into<Box<dyn std::error::Error + Send + Sync>>, server: &Path) -> OpenError {
-    OpenError::Store(server.join("raft.db"), e.into(), way_out(server, None))
+    let db = server.join("raft.db");
+    let why = if db.exists() && !holds_bytes(&db) {
+        OpenError::Empty
+    } else {
+        OpenError::Store
+    };
+    why(db, e.into(), way_out(server, None))
 }
 
 /// Whether `store` holds a vote or a log, as openraft's `is_initialized`
