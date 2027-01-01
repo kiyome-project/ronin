@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** planned 2026-12-31. Follows `2026-12-28-node-registration.md` (M1, complete).
+**Status:** complete 2027-01-01 (Tasks 1–6). Task 7, the streams between servers and clients, is left for the start of M4. Follows `2026-12-28-node-registration.md` (M1, complete).
 
 **Goal:** What a Nomad 2.0.7 server and client say to each other when something goes wrong, when a node renews its identity, with three servers, and in the streams of logs, files and exec, is recorded and written down, so that M3 and M4 build on facts.
 
