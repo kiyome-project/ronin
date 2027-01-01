@@ -45,6 +45,7 @@ placed() { # job: the ID of its allocation
 
 run() {
   local on
+  lock
   RAW="$ROOT/target/rpc-errors/$1"
   rm -rf "$RAW"
   mkdir -p "$RAW"

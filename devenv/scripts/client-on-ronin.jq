@@ -1,6 +1,6 @@
 # The facts of one run with ronin of client-interop.sh, `ronin` or `ronin-3`,
 # from its raw output, as {<run>: ...}; two-passes.jq puts the two times
-# together. No token is in here, and no address but those of the run's network.
+# together. The calls and the warnings are those of the first client. No token is in here, and no address but those of the run's network.
 def lines: split("\n") | map(select(. != ""));
 def clean: gsub("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"; "<uuid>") | gsub("<uuid>/t/[0-9a-f]{8}"; "<uuid>/t/<id>")
   | gsub("\\[::1\\]:[0-9]+|127\\.0\\.0\\.1:[0-9]+|localhost:[0-9]+"; "<itself>")

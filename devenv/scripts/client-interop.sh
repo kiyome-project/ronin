@@ -20,7 +20,9 @@
 #            of the first one and is complete once its batch job has ended.
 #   ronin-3  three servers, without the proxy. A service runs on while the
 #            leader is killed and the next one is stopped, and can be stopped.
-# Each is made twice for the fixture, the second time as <run>-2.
+# For the fixture each is made twice with one build, the second time as <run>-2:
+#   devenv/scripts/client-interop.sh ronin ronin-3 ronin-2 ronin-3-2
+# All there is:
 #   devenv/scripts/client-interop.sh [null-identity|calls|ronin[-2]|ronin-3[-2] ...] | facts
 # Raw output in target/client-interop/<run>/, with tokens; an older one is kept
 # beside it: conns/ (bytes and calls.jsonl), status.txt, marks.txt, the node,
@@ -237,8 +239,17 @@ cpu() {
   podman exec codec-server cat /proc/1/stat | awk -v t="$(date +%s)" -v w="$1" '{print t, w, $14 + $15}' >>"$RAW/cpu.txt"
 }
 
+# The commit that ronin is built from; if its source was changed, with a mark and
+# the hash of the changes to files that git knows.
+revision() {
+  local source=(crates Cargo.toml Cargo.lock .cargo rust-toolchain.toml) dirty=''
+  [ -z "$(git status --porcelain -- "${source[@]}")" ] ||
+    dirty="-dirty-$(git diff HEAD -- "${source[@]}" | git hash-object --stdin)"
+  echo "$(git rev-parse HEAD)$dirty"
+}
 ronin_prepare() { # run
   new_raw "$1"
+  revision >"$RAW/revision"
   "$ROOT/dev" cargo build -q --locked -p ronin
   isolated_prepare
   KEY=$(head -c 32 /dev/urandom | base64)
@@ -268,6 +279,7 @@ run_ronin() {
   mark serves
   serve 0 serves
   since=$(running_since 0 serves)
+  [ -n "$since" ] || fail "no start of serves to compare with"
   mark running
   cpu running
   calls=$(client_calls)
@@ -326,6 +338,7 @@ run_ronin() {
   "${JQ[@]}" -e '.SchedulingEligibility == "ineligible" and .Drain and .LastDrain.Status == "draining"' \
     <"$RAW/drained-before.json" >/dev/null || fail "the node does not drain: $RAW/drained-before.json"
   since=$(running_since 0 stays)
+  [ -n "$since" ] || fail "no start of stays to compare with"
   mark restart
   # Not long enough to be down: that would lose the allocation, and so end the
   # drain. Its task ends with the container, and the client starts it again.
@@ -357,6 +370,7 @@ run_ronin_3() {
   mark serves
   serve 0 serves
   since=$(running_since 0 serves)
+  [ -n "$since" ] || fail "no start of serves to compare with"
   mark running
   stays_ready 0 30
   first=$(leads 0) || fail "no leader"

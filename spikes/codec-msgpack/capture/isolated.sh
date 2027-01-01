@@ -50,13 +50,29 @@ start_agent() {
   podman start "$name" >/dev/null
 }
 
+# lock: one script at a time has the names above, in all clones, from before its
+# first change to its exit. Another one ends here, without a trap of its own, so
+# it touches nothing. Called again by its owner it does nothing.
+LOCK=/tmp/$NET-$(id -u).lock
+LOCKED=''
+lock() {
+  [ -z "$LOCKED" ] || return 0
+  mkdir "$LOCK" 2>/dev/null ||
+    { echo "another run has $LOCK (process $(cat "$LOCK/pid" 2>/dev/null || echo unknown)); nothing was touched. If that process is gone, remove the directory" >&2; exit 1; }
+  LOCKED=yes
+  trap unlock EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  echo $$ >"$LOCK/pid"
+}
+unlock() { rm -f "$LOCK/pid"; rmdir "$LOCK"; }
+
 # The proxy built, the network there and the probe passed; no agent yet.
 # From here on every exit cleans up. None does before: `facts` and a wrong name
 # would remove the containers of a run in another shell.
 isolated_prepare() {
-  trap finish EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  lock
+  trap 'finish || true; unlock' EXIT
   cleanup
   "$ROOT/dev" sh -c 'cd spikes/codec-msgpack && CARGO_TARGET_DIR=/cache/target/spike-codec cargo build -q --bin proxy'
   podman network create --internal --subnet 10.89.77.0/24 "$NET" >/dev/null
@@ -214,17 +230,27 @@ make_runs() {
   for name in "$@"; do one_run "$name"; done
 }
 new_raw() { # name of the run: its empty RAW; an older one is kept beside it
+  lock
   RAW="$ROOT/$OUT/$1"
   [ ! -e "$RAW" ] || mv "$RAW" "$RAW.$(date +%s)"
   mkdir -p "$RAW"
 }
-# make_fixture <file> <what ran> <more to ask `facts` for...>: once all runs are there.
+# make_fixture <file> <what ran> <more to ask `facts` for...>: once all runs are
+# there. It refuses one that failed, and runs of different builds of ronin: those
+# have a file `revision`. Runs without it count as of one build, as those of the
+# reference alone, and those with ronin from before it was written (2027-01-01).
 make_fixture() {
-  local file=$1 reference=$2 name time
+  local file=$1 reference=$2 name time revisions
   shift 2
+  for name in "${RUNS[@]}" "${RUNS[@]/%/-2}"; do
+    ! grep -qs '^[0-9]* FAIL ' "$OUT/$name/marks.txt" || { echo "REFUSED: the run $name failed; no $file" >&2; exit 1; }
+  done
   for name in "${RUNS[@]}" "${RUNS[@]/%/-2}"; do
     grep -qs ' end$' "$OUT/$name/marks.txt" || { echo "no run $name yet, so no fixture"; return 0; }
   done
+  revisions=$(for name in "${RUNS[@]}" "${RUNS[@]/%/-2}"; do cat "$OUT/$name/revision" 2>/dev/null || echo none; done | sort -u)
+  [ "$(wc -l <<<"$revisions")" -eq 1 ] ||
+    { echo "REFUSED: the runs are of different builds of ronin; no $file: ${revisions//$'\n'/, }" >&2; exit 1; }
   for time in '' -2; do
     for name in "${RUNS[@]}" "$@"; do facts "$name" "$OUT/$name$time"; done >"$OUT/facts$time.jsonl"
   done
