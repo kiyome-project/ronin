@@ -16,7 +16,7 @@ ronin is an independent project. It is not affiliated with or endorsed by HashiC
 | HTTP API | Jobs, evaluations, allocations, nodes, deployments, variables, search, event stream, metrics and operator routes, with blocking queries and filters. [http-api.md](docs/protocol/http-api.md) has the details and the known differences |
 | CLI | `job`, `node`, `alloc status`, `eval`, `status`, `server`, `operator raft`. Job files in JSON only (`-json`) |
 | Next | HCL2 job files |
-| Not started | ronin's own client and task drivers (Phase 2); ACLs, workload identity and the web UI's pages (Phase 3); Consul, Vault, CSI and federation (Phase 4); agent configuration files |
+| Not started | ronin's own client and task drivers (Phase 2); ACLs, the keyring (rotation of the key that signs identities, its public part over HTTP), what a task may do with its identity, and the web UI's pages (Phase 3); Consul, Vault, CSI and federation (Phase 4); agent configuration files |
 
 The [roadmap](docs/spec/11-roadmap.md) lists the phases and what each must prove. Compatibility is checked by replaying scenarios recorded against Nomad 2.0.7.
 

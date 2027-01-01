@@ -116,6 +116,7 @@ pub fn who<'a>(state: &'a State, token: &Secret, now: i64, named: Option<&str>) 
     if !is_identity(token) {
         let node = match named {
             Some(id) => known(state, id, token).ok(),
+            // shortcut: of two nodes with one secret only the first is found; refuse a taken secret at the registration if that turns up.
             None => state.nodes_by_secret(token).next().map(AsRef::as_ref),
         };
         let node = node.filter(|_| !token.is_empty());
