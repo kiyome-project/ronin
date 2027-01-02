@@ -9,7 +9,7 @@
 # after each. Runs on the host: it starts containers, isolated by
 # capture/isolated.sh.
 #
-# Two more runs have ronin as the server, and fail (exit status 1, a line
+# Four more runs have ronin as the server, and fail (exit status 1, a line
 # `client interop: FAIL ...`) if the client does not live and work with it.
 #   ronin    one server behind the proxy. The client gets ready within 30 s and
 #            stays so for 5 minutes, without an allocation and with one that
@@ -28,10 +28,20 @@
 #   ronin-3  three servers, without the proxy. A service runs on while the
 #            leader is killed and the next one is stopped, and can be stopped.
 #            A batch job that ends after each of the two is known to have ended.
+#   ronin-moves  one server and two clients, each behind a proxy. Services with
+#            one and three allocations on the only node: it drains, which is
+#            cancelled, drains until its deadline, and is made eligible. Then
+#            there is the second node: two tasks fail, one while its deployment
+#            runs; the first node drains; the second client is killed, and comes
+#            back. Each time all run again on the other node, also a job with
+#            `migrate = true`. Last, an allocation is collected while the other client
+#            waits for its end. No task started before the one before it had
+#            ended. The CLI pauses, resumes, promotes and fails deployments
+#            meanwhile, and the counts of all deployments are right.
 # For the fixture each is made twice with one build, the second time as <run>-2:
-#   devenv/scripts/client-interop.sh ronin ronin-ttl ronin-3 ronin-2 ronin-ttl-2 ronin-3-2
+#   devenv/scripts/client-interop.sh ronin{,-ttl,-3,-moves}{,-2}
 # All there is:
-#   devenv/scripts/client-interop.sh [null-identity|calls|ronin[-2]|ronin-ttl[-2]|ronin-3[-2] ...] | facts
+#   devenv/scripts/client-interop.sh [null-identity|calls|ronin[-2]|ronin-ttl[-2]|ronin-3[-2]|ronin-moves[-2] ...] | facts
 # Raw output in target/client-interop/<run>/, with tokens; an older one is kept
 # beside it: conns/ (bytes and calls.jsonl), status.txt, marks.txt, the node,
 # allocations, logs. Once the runs are there it writes their facts to
@@ -46,7 +56,7 @@ RAW=''
 # shellcheck source=spikes/codec-msgpack/capture/isolated.sh
 . "$ROOT/spikes/codec-msgpack/capture/isolated.sh"
 OUT=target/client-interop
-RUNS=(ronin ronin-ttl ronin-3)
+RUNS=(ronin ronin-ttl ronin-3 ronin-moves)
 
 # watch_node <seconds>: a line `<time> <id> <status> <eligibility>` every 5 s.
 watch_node() {
@@ -127,6 +137,7 @@ run() {
 fail() {
   mark "FAIL $*" >/dev/null
   echo "client interop: FAIL $*" >&2
+  state_at 0 2>/dev/null || true
   exit 1
 }
 # within <seconds> <what> <command...>: until the command succeeds.
@@ -271,7 +282,7 @@ identified() {
 # state_at <number>: what this server holds now, for the facts.
 state_at() {
   local what
-  for what in jobs allocations evaluations deployments; do api "$1" "$what" >"$RAW/$what.json"; done
+  for what in nodes jobs allocations evaluations deployments; do api "$1" "$what" >"$RAW/$what.json"; done
 }
 client_calls() { grep -c '"dir":"c2s"' "$RAW/conns/calls.jsonl"; }
 # cpu <what>: a line `<time> <what> <ticks>` of the server's CPU time, 100 a second.
@@ -376,10 +387,8 @@ run_ronin() {
   within 30 "the second client ready" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "ready")'
   mark drain
   api 0 "node/$ID/drain" -X PUT -d '{"DrainSpec": {"Deadline": 3600000000000}}' >"$RAW/drain.json"
-  # That the other one runs is not demanded: ronin does not serve yet what its
-  # client asks for first (to come in M3b).
-  within 60 "moves off the node" allocs 0 moves 'map([.NodeName, .DesiredStatus]) == [["client-1", "stop"], ["client-2", "run"]]
-    and .[0].ClientStatus == "complete"'
+  within 60 "moves on the other node" allocs 0 moves 'map([.NodeName, .DesiredStatus, .ClientStatus])
+    == [["client-1", "stop", "complete"], ["client-2", "run", "running"]]'
   drained "$RAW/drained-before.json"
   "${JQ[@]}" -e '.SchedulingEligibility == "ineligible" and .Drain and .LastDrain.Status == "draining"' \
     <"$RAW/drained-before.json" >/dev/null || fail "the node does not drain: $RAW/drained-before.json"
@@ -519,10 +528,222 @@ run_ronin_3() {
   mark end
 }
 
+# The task of `mover`. It writes when it starts and ends to /tmp/ran of its
+# client, by a clock that all containers share, with the number of starts that
+# its data has seen. It takes 3 s to stop, so that a wait for its end shows, and
+# fails on a client that has /tmp/fail-<job>.
+# shellcheck disable=SC2016 # the task's shell expands it
+MOVER='say() { echo "$1 $NOMAD_JOB_NAME $NOMAD_ALLOC_ID $(cut -d" " -f1 /proc/uptime) $2" >>/tmp/ran; }
+trap "sleep 3; say end; exit 0" INT TERM
+echo started >>"$NOMAD_ALLOC_DIR/data/starts"
+say start "$(grep -c started "$NOMAD_ALLOC_DIR/data/starts")"
+while [ ! -e "/tmp/fail-$NOMAD_JOB_NAME" ]; do sleep 1; done
+sleep 1; say end; exit 1'
+# mover <name> [jq filter on its group]: a service with that task.
+mover() {
+  job 0 "$1" service "$MOVER" '.Update = {MaxParallel: 1, HealthCheck: "task_states", MinHealthyTime: 1000000000,
+      HealthyDeadline: 60000000000, ProgressDeadline: 120000000000}
+    | .Migrate = {MaxParallel: 1, HealthCheck: "task_states", MinHealthyTime: 1000000000, HealthyDeadline: 60000000000}
+    | .RestartPolicy = {Attempts: 0, Mode: "fail", Interval: 10000000000, Delay: 1000000000}
+    | .ReschedulePolicy = {Delay: 8000000000, DelayFunction: "constant", MaxDelay: 0, Unlimited: true}
+    | .Tasks[0].KillTimeout = 20000000000 | '"${2:-.}"
+}
+# up_on <job> <node> <how many>: all that are wanted run there and are healthy.
+up_on() {
+  allocs 0 "$1" "map(select(.DesiredStatus == \"run\" and .ClientStatus != \"failed\")) | length == $3
+    and all(.[]; .ClientStatus == \"running\" and .NodeName == \"$2\" and .DeploymentStatus.Healthy == true)"
+}
+# deployed <job> <how many deployments> <status> <placed> <healthy> <unhealthy>: of the newest.
+deployed() {
+  sees 0 "job/$1/deployments" "length == $2 and (max_by(.CreateIndex) | [.Status, (.TaskGroups.g
+    | .PlacedAllocs, .HealthyAllocs, .UnhealthyAllocs)] == [\"$3\", $4, $5, $6])"
+}
+eligible() { api 0 "node/$1/eligibility" -X PUT -d "{\"Eligibility\": \"$2\"}" >/dev/null; } # node, eligible or ineligible
+drain() { api 0 "node/$1/drain" -X PUT -d "$2" >/dev/null; }                                 # node, request
+drain_done() { sees 0 "node/$1" '.DrainStrategy == null and .LastDrain.Status == "complete" and .SchedulingEligibility == "ineligible"'; }
+# A real CLI, which asks ronin.
+cli() { podman exec -e NOMAD_ADDR=http://10.89.77.10:4646 codec-client nomad "$@"; }
+by_hand() { # pause, resume, promote or fail the newest deployment of `hand`
+  local id
+  id=$(api 0 job/hand/deployments | "${JQ[@]}" -r 'max_by(.CreateIndex).ID')
+  cli deployment "$1" ${2:+"$2"} "$id" >>"$RAW/by-hand.txt" 2>&1 || fail "nomad deployment $1: $(tail -1 "$RAW/by-hand.txt")"
+}
+# Three versions after the first, each changed by hand while it is rolled out.
+hands() {
+  local group='.Count = 3 | .Update = {MaxParallel: 1, HealthCheck: "task_states", MinHealthyTime: 4000000000,
+    HealthyDeadline: 60000000000, ProgressDeadline: 120000000000}'
+  job 0 hand service 'sleep 3600' "$group"
+  within 60 "hand deployed" deployed hand 1 successful 3 3 0
+  job 0 hand service 'sleep 3601' "$group"
+  within 30 "one of the second hand placed" deployed hand 2 running 1 0 0
+  by_hand pause
+  within 30 "it healthy, and the deployment paused" deployed hand 2 paused 1 1 0
+  sleep 4
+  deployed hand 2 paused 1 1 0 || fail "the paused deployment of hand went on"
+  by_hand resume
+  within 60 "the resumed hand deployed" deployed hand 2 successful 3 3 0
+  job 0 hand service 'sleep 3602' "$group | .Update.Canary = 1"
+  within 30 "the canary of hand healthy" deployed hand 3 running 1 1 0
+  by_hand promote -detach
+  within 60 "the promoted hand deployed" deployed hand 3 successful 3 3 0
+  sees 0 job/hand/deployments 'max_by(.CreateIndex).TaskGroups.g | .Promoted and (.PlacedCanaries | length) == 1' ||
+    fail "hand has no canary that was promoted"
+  job 0 hand service 'sleep 3603' "$group"
+  within 30 "one of the fourth hand placed" deployed hand 4 running 1 0 0
+  by_hand fail -detach
+  # Its client goes on to report the one that runs.
+  within 30 "it healthy, and the deployment failed" deployed hand 4 failed 1 1 0
+  sleep 4
+  deployed hand 4 failed 1 1 0 || fail "the failed deployment of hand went on"
+  api 0 job/hand -X DELETE >/dev/null
+  within 30 "hand dead" dead 0 hand
+}
+# waited_for <ID>: the second client waits for the end of this allocation.
+waited_for() {
+  grep '"dir":"c2s"' "$RAW/conns-2/calls.jsonl" | grep '"ServiceMethod":"Alloc.GetAlloc"' |
+    "${JQ[@]}" -se "any(.[]; .body.AllocID == \"$1\" and .body.MinQueryIndex > 0)" >/dev/null
+}
+gone() { [ "$(podman exec codec-server curl -s -m 5 -o /dev/null -w '%{http_code}' "http://10.89.77.10:4646/v1/allocation/$1")" = 404 ]; }
+uptime() { podman exec codec-jq cut -d' ' -f1 /proc/uptime; }
+run_ronin_moves() {
+  local TWO name old hands
+  ronin_prepare "$1"
+  ronin_up 0 1
+  within 30 "a leader" leads 0 >/dev/null
+  proxy_up codec-proxy 10.89.77.20 10.89.77.10:4647 "$RAW/conns" as=10.89.77.10:4647=10.89.77.20:4647
+  client_up codec-client 10.89.77.30 /capture/client.hcl -log-level=DEBUG -node=client-1
+  within 30 "the node ready" is 0 ready
+  ID=$(node 0 | cut -d' ' -f1)
+
+  mark only
+  mover three '.Count = 3'
+  mover one
+  within 30 "three deployed" deployed three 1 successful 3 3 0
+  within 30 "one deployed" deployed one 1 successful 1 1 0
+  drain "$ID" '{"DrainSpec": {"Deadline": 3600000000000}}'
+  within 30 "one stopped without another node" allocs 0 one 'map([.DesiredStatus, .ClientStatus]) == [["stop", "complete"]]'
+  # shellcheck disable=SC2016 # jq expands it
+  local ended='map(select(.DesiredStatus == "stop" and .ClientStatus == "complete")) | length == '
+  within 30 "one of three stopped" allocs 0 three "$ended 1"
+  sleep 5
+  allocs 0 three 'map(select(.DesiredStatus == "run" and .ClientStatus == "running")) | length == 2' ||
+    fail "the drain stopped more than one of three"
+  mark cancel
+  drain "$ID" '{"DrainSpec": null, "MarkEligible": true}'
+  within 30 "three back" up_on three client-1 3
+  within 30 "one back" up_on one client-1 1
+  # Two of three were left, and none of one.
+  within 30 "three without a new deployment" deployed three 1 successful 3 3 0
+  within 30 "one with a new deployment" deployed one 2 successful 1 1 0
+  mark deadline
+  drain "$ID" '{"DrainSpec": {"Deadline": 15000000000}}'
+  within 45 "the drain done at its deadline" drain_done "$ID"
+  allocs 0 three "$ended 4" || fail "three was not stopped at the deadline"
+  mark eligible
+  eligible "$ID" eligible
+  within 30 "three back again" up_on three client-1 3
+  within 30 "one back again" up_on one client-1 1
+  within 30 "three with a new deployment" deployed three 2 successful 3 3 0
+  within 30 "one with another deployment" deployed one 3 successful 1 1 0
+
+  mark place
+  mover drained
+  mover data '.EphemeralDisk = {Sticky: true, Migrate: true, SizeMB: 300}'
+  mover fails
+  for name in drained data fails; do within 30 "$name deployed" deployed "$name" 1 successful 1 1 0; done
+  proxy_up codec-proxy-2 10.89.77.21 10.89.77.10:4647 "$RAW/conns-2" as=10.89.77.10:4647=10.89.77.21:4647
+  client_up codec-client-2 10.89.77.31 /capture/client-2.hcl -log-level=DEBUG -node=client-2
+  within 30 "the second client ready" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "ready")'
+  TWO=$(api 0 nodes | "${JQ[@]}" -r '.[] | select(.Name == "client-2") | .ID')
+  eligible "$TWO" ineligible
+  mark fail
+  # It fails while its deployment runs, `fails` after that.
+  podman exec codec-client touch /tmp/fail-broken /tmp/fail-fails
+  mover broken '.Update.MinHealthyTime = 5000000000'
+  within 20 "broken failed" allocs 0 broken 'map(.ClientStatus) == ["failed"]'
+  eligible "$ID" ineligible
+  eligible "$TWO" eligible
+  for name in broken fails; do within 60 "$name on the second client" up_on "$name" client-2 1; done
+  within 30 "broken deployed with the second one" deployed broken 1 successful 2 1 1
+  deployed fails 1 successful 1 1 0 || fail "the deployment of fails counts what came after it"
+
+  mark drain
+  hands &
+  hands=$!
+  drain "$ID" '{"DrainSpec": {"Deadline": 3600000000000}}'
+  for name in drained data one; do within 90 "$name on the second client" up_on "$name" client-2 1; done
+  within 120 "three on the second client" up_on three client-2 3
+  within 30 "the drain done" drain_done "$ID"
+  wait "$hands" || exit 1
+
+  mark kill
+  podman exec codec-client rm /tmp/fail-broken /tmp/fail-fails
+  eligible "$ID" eligible
+  uptime >"$RAW/killed.txt"
+  podman kill codec-client-2 >/dev/null
+  within 45 "the killed client down" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "down")'
+  for name in drained data one fails broken; do within 90 "$name back on the first client" up_on "$name" client-1 1; done
+  within 90 "three back on the first client" up_on three client-1 3
+  mark return
+  podman start codec-client-2 >/dev/null
+  within 30 "the killed client ready" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "ready")'
+  within 60 "what was lost ended" sees 0 "node/$TWO/allocations" 'all(.[]; .ClientStatus | IN("complete", "failed"))'
+  within 30 "no task on the killed client" idle codec-client-2
+  state_at 0
+  # As an operator sees those that were replaced.
+  for name in $("${JQ[@]}" -r '.[] | select(.NextAllocation // "" != "") | .ID' <"$RAW/allocations.json"); do
+    { echo; cli alloc status -verbose "$name"; } >>"$RAW/alloc-status.txt" 2>>"$RAW/alloc-status.err"
+  done
+
+  mark collect
+  eligible "$TWO" ineligible
+  mover collected
+  within 30 "collected running" up_on collected client-1 1
+  old=$(api 0 job/collected/allocations | "${JQ[@]}" -r '.[0].ID')
+  eligible "$TWO" eligible
+  eligible "$ID" ineligible
+  api 0 "allocation/$old/stop" -X PUT >/dev/null
+  # It stands still while the one that it waits for ends and is collected.
+  within 10 "the second client waiting" waited_for "$old"
+  podman pause codec-client-2 >/dev/null
+  within 20 "the one before complete" allocs 0 collected '.[0].ClientStatus == "complete"'
+  api 0 system/gc -X PUT >/dev/null
+  within 10 "the one before collected" gone "$old"
+  podman unpause codec-client-2 >/dev/null
+  within 90 "collected on the second client" up_on collected client-2 1
+  api 0 job/collected/allocations >"$RAW/collected.json"
+  mark check
+  { podman exec codec-client sed 's/^/client-1 /' /tmp/ran; podman exec codec-client-2 sed 's/^/client-2 /' /tmp/ran; } >"$RAW/ran.txt"
+  told >"$RAW/told.json"
+  moves >"$RAW/moves.json"
+  moved '.started_again == [] and .at_once.three == 3 and (.at_once | del(.three) | all(.[]; . == 1))' ||
+    fail "a task ran twice, or two at once"
+  # Each of them went twice, but the one that was collected.
+  moved '.moves | map(.job) | group_by(.) | map("\(.[0]) \(length)")
+    == ["broken 2", "collected 1", "data 2", "drained 2", "fails 2", "one 2", "three 6"]' || fail "not the replacements that were to be"
+  moved 'all(.moves[]; .from != .to and .seconds_after >= 0 and .killed == (.from == "client-2"))' ||
+    fail "a replacement started before the end of the one before"
+  moved 'all(.moves[]; .shown == if .job == "collected" then null
+    elif .killed then "complete, stop, alloc is lost since its node is down"
+    elif .job == "fails" or .job == "broken" then "failed, stop, <none>"
+    else "complete, stop, alloc is being migrated" end)' || fail "nomad alloc status shows something else"
+  moved '.moves[] | select(.job == "collected") | .asked[-1] == "Alloc.GetAlloc: nil"' || fail "the collected one was still there"
+  mark end
+}
+# moves: what client-moves.jq says of the run. moved <jq filter>: whether it holds.
+moves() {
+  local raw=${RAW#"$ROOT/"}
+  "$ROOT/dev" jq -n --rawfile ran "$raw/ran.txt" --rawfile killed "$raw/killed.txt" --rawfile shown "$raw/alloc-status.txt" \
+    --slurpfile allocations "$raw/allocations.json" --slurpfile collected "$raw/collected.json" \
+    --slurpfile calls "$raw/conns/calls.jsonl" --slurpfile calls2 "$raw/conns-2/calls.jsonl" -f devenv/scripts/client-moves.jq
+}
+moved() { "${JQ[@]}" -e "$1" <"$RAW/moves.json" >/dev/null; }
+idle() { ! podman exec "$1" pgrep -f NOMAD_JOB_NAME >/dev/null; }
+
 # The facts of a run with ronin, for make_fixture; ronin-3 has no proxies.
 facts() {
   local name given=()
-  for name in calls:conns/calls.jsonl calls2:conns-2/calls.jsonl told:told.json before:drained-before.json drain:drained-end.json; do
+  for name in calls:conns/calls.jsonl calls2:conns-2/calls.jsonl told:told.json before:drained-before.json drain:drained-end.json moves:moves.json; do
     given+=(--slurpfile "${name%%:*}" "$([ -f "$2/${name#*:}" ] && echo "$2/${name#*:}" || echo /dev/null)")
   done
   for name in jobs allocations evaluations deployments; do given+=(--slurpfile "$name" "$2/$name.json"); done
@@ -539,6 +760,7 @@ for mode in "$@"; do
     ronin | ronin-2) run_ronin "$mode" ;;
     ronin-ttl | ronin-ttl-2) run_ronin_ttl "$mode" ;;
     ronin-3 | ronin-3-2) run_ronin_3 "$mode" ;;
+    ronin-moves | ronin-moves-2) run_ronin_moves "$mode" ;;
     facts) continue ;;
     *) echo "no run $mode" >&2; exit 2 ;;
   esac

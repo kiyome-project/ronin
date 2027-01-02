@@ -1,6 +1,7 @@
-# The facts of one run with ronin of client-interop.sh, `ronin`, `ronin-ttl` or
-# `ronin-3`, from its raw output, as {<run>: ...}; two-passes.jq puts the two times
-# together. The calls and the warnings are those of the first client. No token is in here, and no address but those of the run's network.
+# The facts of one run with ronin of client-interop.sh, `ronin`, `ronin-ttl`,
+# `ronin-3` or `ronin-moves`, from its raw output, as {<run>: ...}; two-passes.jq
+# puts the two times together. The calls and the warnings are those of the first
+# client. No token is in here, and no address but those of the run's network.
 def lines: split("\n") | map(select(. != ""));
 def clean: gsub("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"; "<uuid>") | gsub("<uuid>/t/[0-9a-f]{8}"; "<uuid>/t/<id>")
   | gsub("\\[::1\\]:[0-9]+|127\\.0\\.0\\.1:[0-9]+|localhost:[0-9]+"; "<itself>")
@@ -29,7 +30,9 @@ def asked: map(select(.dir == "c2s"));
       task: (.TaskStates.t? | if . then {State, Failed, Restarts, events: (.Events | map(.Type)),
         exit_codes: (.Events | map(select(.Type == "Terminated") | .ExitCode))} else null end)}
       + if $calls == [] then {} else {client_said: $said[.ID]} end)),
-    deployments: ($deployments[0] | map(select(.JobID == $job) | {status: .Status, description: .StatusDescription})),
+    deployments: ($deployments[0] | map(select(.JobID == $job)) | sort_by(.CreateIndex) | map({status: .Status, description: .StatusDescription}
+      + (.TaskGroups.g | {placed: .PlacedAllocs, healthy: .HealthyAllocs, unhealthy: .UnhealthyAllocs}
+        + if .PlacedCanaries then {canaries: (.PlacedCanaries | length), promoted: .Promoted} else {} end))),
     evaluations: ($evaluations[0] | map(select(.JobID == $job)) | sort_by(.CreateIndex)
       | map({triggered_by: .TriggeredBy, status: .Status, description: (.StatusDescription // "" | clean)}))
   }}) | from_entries) as $by_job
@@ -51,7 +54,7 @@ def asked: map(select(.dir == "c2s"));
       until_it_is_taken: ($rpcs[$purged:$back + 1] | map(line) | runs),
       seconds_until_then: ($rpcs[$back].t - $rpcs[$purged].t | round),
       then: ($rpcs[$back + 1:] | map(line) | unique)}
-  } end + if $run != "ronin" then {} else {
+  } end + if $run != "ronin-moves" then {} else $moves[0] end + if $run != "ronin" then {} else {
     calls_per_minute: ([["idle", "ends"], ["running", "update"]] | map(. as [$from, $to] | {key: $from,
       value: ($rpcs | map(select(.t >= $at[$from] and .t < $at[$to])) | group_by(.method)
         | map({key: .[0].method, value: (length * 600 / ($at[$to] - $at[$from]) | round / 10)}) | from_entries)}) | from_entries),

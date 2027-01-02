@@ -158,7 +158,7 @@ Recorded twice, alike, with one client, the only node (run `drains` of `devenv/s
 - **The end of the drain.** With a deadline of 1 h it was still under way after 90 s, when it was cancelled. At the deadline of 30 s the event is `Node drain complete` with `deadline_reached` `true`, in the write after the marks, before the two had stopped.
 - **The evaluations.** Each `node-drain` is `complete`, with the number of allocations that have no place as `QueuedAllocations`: 1, and 3 at the deadline. Each makes a `queued-allocs` one that is `blocked`, `created to place remaining allocations`. There is one for each job: with the second the first is `canceled`, `existing blocked evaluation exists for job "three"`. It places all that are missing once the node is eligible.
 - **No links:** what is placed from the blocked evaluation has no `PreviousAllocation`.
-- **ronin does the same,** but for the end of the drain: its drain is `complete` once the allocations have stopped on the client, also at the deadline. So a service with more allocations than `max_parallel` holds up a drain without a place elsewhere until its deadline, and without one for as long as nothing else changes (watched for up to 142 s at the reference).
+- **ronin does the same,** also with a real client (run `ronin-moves` of `devenv/scripts/client-interop.sh`), but for the end of the drain: its drain is `complete` once the allocations have stopped on the client, also at the deadline. So a service with more allocations than `max_parallel` holds up a drain without a place elsewhere until its deadline, and without one for as long as nothing else changes (watched for up to 142 s at the reference).
 - **A deployment.** What is placed beside others of its version gets no new one, and the last one stays `successful`. Recorded for a deployment that is `successful` or still `running`; ronin does the same for a `paused` or `cancelled` one, and for a version that had none (inferred): a new one would wait for the health of all, and only the new allocations report one. The same holds for what a `lost` allocation without room leaves to place. If no allocation of the group was left there is a new deployment (`one`, and `three` after the deadline).
 - **A failed or migrating allocation whose replacement the leader refuses,** because the node changed meanwhile, is not stopped at ronin: it found a place, and the scheduler tries again. Not recorded.
 
@@ -177,7 +177,7 @@ What else holds up a drain, and what comes back (run `returns`, twice, alike). O
 | `failed-three`: 3 of that kind, with one stopped before | stops none | **no** | **no** |
 
 - **With a failed deployment nothing comes back:** the evaluation that waits ends as `complete` with nothing queued, and the node's return places nothing. ronin does the same. A new version of the job places again.
-- **ronin does as the table says.** Not recorded, and inferred at ronin: an allocation that is reported unhealthy does not hold up a drain, and with `migrate.max_parallel` above 1 one of unknown health takes one of the places and may itself be stopped.
+- **ronin does as the table says.** With a real client only `three` was run, and a healthy service with one allocation; the other rows are tests. Not recorded, and inferred at ronin: an allocation that is reported unhealthy does not hold up a drain, and with `migrate.max_parallel` above 1 one of unknown health takes one of the places and may itself be stopped.
 
 ### Constraint operands
 

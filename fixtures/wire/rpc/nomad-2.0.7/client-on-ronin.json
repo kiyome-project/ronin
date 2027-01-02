@@ -4,21 +4,21 @@
   "runs": {
     "ronin": {
       "seconds": {
-        "idle": 122,
+        "idle": 120,
         "ends": 2,
         "serves": 6,
         "running": 181,
-        "update": 7,
-        "stop": 1,
+        "update": 6,
+        "stop": 2,
         "fails": 6,
         "room": 18,
         "down": 25,
-        "again": 28,
+        "again": 29,
         "place": 11,
         "drain": 1,
         "restart": 4,
-        "back": 22,
-        "finish": 2
+        "back": 20,
+        "finish": 3
       },
       "node_status": [
         "ready eligible",
@@ -80,7 +80,7 @@
           "allocations": [
             {
               "node": "client-1",
-              "desired_status": "run",
+              "desired_status": "stop",
               "desired_description": "",
               "client_status": "failed",
               "client_description": "Failed tasks",
@@ -198,13 +198,13 @@
           "status": "running",
           "summary": {
             "Complete": 1,
-            "Starting": 1
+            "Running": 1
           },
           "allocations": [
             {
               "node": "client-1",
               "desired_status": "stop",
-              "desired_description": "migrated off a draining node",
+              "desired_description": "alloc is being migrated",
               "client_status": "complete",
               "client_description": "All tasks have completed",
               "healthy": true,
@@ -226,6 +226,7 @@
                 ]
               },
               "client_said": [
+                "pending",
                 "running",
                 "running",
                 "complete"
@@ -235,18 +236,34 @@
               "node": "client-2",
               "desired_status": "run",
               "desired_description": "",
-              "client_status": "pending",
-              "client_description": "",
-              "healthy": null,
+              "client_status": "running",
+              "client_description": "Tasks are running",
+              "healthy": true,
               "reschedules": 0,
-              "task": null,
-              "client_said": null
+              "task": {
+                "State": "running",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running"
+              ]
             }
           ],
           "deployments": [
             {
               "status": "successful",
-              "description": "Deployment completed successfully"
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
             }
           ],
           "evaluations": [
@@ -323,7 +340,7 @@
             {
               "node": "client-1",
               "desired_status": "stop",
-              "desired_description": "replaced by a new job version",
+              "desired_description": "alloc is being updated due to job update",
               "client_status": "complete",
               "client_description": "All tasks have completed",
               "healthy": true,
@@ -353,7 +370,7 @@
             {
               "node": "client-1",
               "desired_status": "stop",
-              "desired_description": "job stopped",
+              "desired_description": "alloc not needed due to job update",
               "client_status": "complete",
               "client_description": "All tasks have completed",
               "healthy": true,
@@ -378,7 +395,6 @@
                 "pending",
                 "running",
                 "running",
-                "running",
                 "complete"
               ]
             }
@@ -386,11 +402,17 @@
           "deployments": [
             {
               "status": "successful",
-              "description": "Deployment completed successfully"
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
             },
             {
               "status": "successful",
-              "description": "Deployment completed successfully"
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
             }
           ],
           "evaluations": [
@@ -430,7 +452,7 @@
             {
               "node": "client-1",
               "desired_status": "stop",
-              "desired_description": "job stopped",
+              "desired_description": "alloc not needed due to job update",
               "client_status": "complete",
               "client_description": "All tasks have completed",
               "healthy": null,
@@ -505,7 +527,7 @@
         "idle": {
           "Node.GetClientAllocs": 1,
           "Node.Register": 1,
-          "Node.UpdateStatus": 4.4,
+          "Node.UpdateStatus": 4.5,
           "Status.Ping": 0.5
         },
         "running": {
@@ -515,10 +537,10 @@
           "Status.Ping": 0.3
         }
       },
-      "most_calls_in_a_second": 10,
+      "most_calls_in_a_second": 12,
       "server_cpu_percent": {
-        "idle": 0.7,
-        "running": 0.7
+        "idle": 0.8,
+        "running": 0.8
       },
       "drain": {
         "under_way": {
@@ -535,10 +557,10 @@
     },
     "ronin-ttl": {
       "seconds": {
-        "signs": 108,
-        "restart": 29,
-        "purge": 19,
-        "after": 29
+        "signs": 107,
+        "restart": 33,
+        "purge": 28,
+        "after": 27
       },
       "node_status": [
         "ready eligible",
@@ -598,7 +620,7 @@
             {
               "node": "client-1",
               "desired_status": "stop",
-              "desired_description": "node down or gone",
+              "desired_description": "alloc is lost since its node is down",
               "client_status": "complete",
               "client_description": "All tasks have completed",
               "healthy": true,
@@ -618,6 +640,7 @@
               "client_said": [
                 "running",
                 "running",
+                "complete",
                 "complete",
                 "complete",
                 "complete",
@@ -652,11 +675,17 @@
           "deployments": [
             {
               "status": "successful",
-              "description": "Deployment completed successfully"
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
             },
             {
               "status": "successful",
-              "description": "Deployment completed successfully"
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
             }
           ],
           "evaluations": [
@@ -726,14 +755,14 @@
         "Status.Ping, node secret -> taken"
       ],
       "seconds_between_identities_of_the_node": [
-        52,
-        42
+        50,
+        44
       ],
       "seconds_between_signings_for_the_task": [
+        33,
         31,
-        30,
-        32,
-        18
+        31,
+        15
       ],
       "after_the_purge": {
         "until_it_is_taken": [
@@ -742,7 +771,7 @@
           "Node.UpdateAlloc, node secret -> Permission denied",
           "Node.Register, empty -> a new identity"
         ],
-        "seconds_until_then": 19,
+        "seconds_until_then": 26,
         "then": [
           "Alloc.GetAllocs, identity -> taken",
           "Alloc.GetAllocs, node secret -> taken",
@@ -759,11 +788,11 @@
         "serves": 10,
         "running": 30,
         "kill": 3,
-        "elected": 77,
+        "elected": 78,
         "stop": 5,
-        "reelected": 62,
+        "reelected": 79,
         "job-stop": 2,
-        "client-stop": 24
+        "client-stop": 22
       },
       "node_status": [
         "ready eligible",
@@ -818,7 +847,7 @@
             {
               "node": "client-1",
               "desired_status": "stop",
-              "desired_description": "job stopped",
+              "desired_description": "alloc not needed due to job update",
               "client_status": "complete",
               "client_description": "All tasks have completed",
               "healthy": true,
@@ -844,7 +873,10 @@
           "deployments": [
             {
               "status": "successful",
-              "description": "Deployment completed successfully"
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
             }
           ],
           "evaluations": [
@@ -907,47 +939,2000 @@
       },
       "client_warnings": [
         "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"",
-        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.11:4647",
-        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.12:4647",
-        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.11:4647",
-        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.12:4647",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: failed to get conn: dial tcp 10.89.77.10:4647: i/o timeout\" rpc=Node.GetClientAllocs server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\" rpc=Node.UpdateAlloc server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\" rpc=Node.UpdateStatus server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: EOF\" rpc=Node.GetClientAllocs server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: failed to get conn: dial tcp 10.89.77.10:4647: i/o timeout\" rpc=Node.GetClientAllocs server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\" rpc=Node.UpdateAlloc server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\" rpc=Node.UpdateStatus server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.GetClientAllocs server=10.89.77.12:4647",
         "[ERROR] client: error discovering nomad servers: error=\"client.consul: unable to query Consul datacenters: Get \\\"http://<itself>/v1/catalog/datacenters\\\": dial tcp <itself>: connect: connection refused\"",
-        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.100277278s",
-        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.633253491s",
+        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: failed to get conn: rpc error: lead thread didn't get connection\" period=1.332964954s",
+        "[ERROR] client: error querying node allocations: error=\"rpc error: failed to get conn: dial tcp 10.89.77.10:4647: i/o timeout\"",
+        "[ERROR] client: error updating allocations: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\"",
         "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins",
         "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"",
         "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"",
         "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://<itself>/v1/agent/self\\\": dial tcp <itself>: connect: connection refused\""
+      ]
+    },
+    "ronin-moves": {
+      "seconds": {
+        "only": 13,
+        "cancel": 3,
+        "deadline": 19,
+        "eligible": 3,
+        "place": 6,
+        "fail": 15,
+        "drain": 48,
+        "kill": 42,
+        "return": 8,
+        "collect": 10,
+        "check": 1
+      },
+      "node_status": [
+        "ready eligible"
+      ],
+      "jobs": {
+        "broken": {
+          "status": "running",
+          "summary": {
+            "Complete": 1,
+            "Failed": 1,
+            "Running": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "",
+              "client_status": "failed",
+              "client_description": "Failed tasks",
+              "healthy": false,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": true,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Terminated",
+                  "Not Restarting",
+                  "Alloc Unhealthy"
+                ],
+                "exit_codes": [
+                  1
+                ]
+              },
+              "client_said": [
+                "running",
+                "failed",
+                "failed"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is lost since its node is down",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 1,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Failed Restoring Task"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "running",
+              "client_description": "Tasks are running",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "running",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running"
+              ]
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 2,
+              "healthy": 1,
+              "unhealthy": 1
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "alloc-failure",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "alloc-failure",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-update",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "data": {
+          "status": "running",
+          "summary": {
+            "Complete": 2,
+            "Running": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is lost since its node is down",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Failed Restoring Task"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "running",
+              "client_description": "Tasks are running",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "running",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running"
+              ]
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-update",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "drained": {
+          "status": "running",
+          "summary": {
+            "Complete": 2,
+            "Running": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is lost since its node is down",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Failed Restoring Task"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "running",
+              "client_description": "Tasks are running",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "running",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "pending",
+                "running",
+                "running"
+              ]
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-update",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "fails": {
+          "status": "running",
+          "summary": {
+            "Complete": 1,
+            "Failed": 1,
+            "Running": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "",
+              "client_status": "failed",
+              "client_description": "Failed tasks",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": true,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Terminated",
+                  "Not Restarting"
+                ],
+                "exit_codes": [
+                  1
+                ]
+              },
+              "client_said": [
+                "pending",
+                "running",
+                "running",
+                "failed",
+                "failed"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is lost since its node is down",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 1,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Failed Restoring Task"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "running",
+              "client_description": "Tasks are running",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "running",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "pending",
+                "running",
+                "running"
+              ]
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "alloc-failure",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "alloc-failure",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-update",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "hand": {
+          "status": "dead",
+          "summary": {
+            "Complete": 10
+          },
+          "allocations": [
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is being updated due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is being updated due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is being updated due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is being updated due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc not needed due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is being updated due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc not needed due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is being updated due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc not needed due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc not needed due to job update",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  130
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 3,
+              "healthy": 3,
+              "unhealthy": 0
+            },
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 3,
+              "healthy": 3,
+              "unhealthy": 0
+            },
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 3,
+              "healthy": 3,
+              "unhealthy": 0,
+              "canaries": 1,
+              "promoted": true
+            },
+            {
+              "status": "failed",
+              "description": "Deployment marked as failed",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "job-deregister",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "one": {
+          "status": "running",
+          "summary": {
+            "Complete": 4,
+            "Running": 1
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is lost since its node is down",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Failed Restoring Task"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "running",
+              "client_description": "Tasks are running",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "running",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running"
+              ]
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
+            },
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
+            },
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 1,
+              "healthy": 1,
+              "unhealthy": 0
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-update",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        },
+        "three": {
+          "status": "running",
+          "summary": {
+            "Complete": 10,
+            "Running": 3
+          },
+          "allocations": [
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "stop",
+              "desired_description": "alloc is being migrated",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Killing",
+                  "Terminated",
+                  "Killed"
+                ],
+                "exit_codes": [
+                  0
+                ]
+              },
+              "client_said": [
+                "running",
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is lost since its node is down",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Failed Restoring Task"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is lost since its node is down",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Failed Restoring Task"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-2",
+              "desired_status": "stop",
+              "desired_description": "alloc is lost since its node is down",
+              "client_status": "complete",
+              "client_description": "All tasks have completed",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "dead",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started",
+                  "Failed Restoring Task"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "running",
+                "running",
+                "complete",
+                "complete"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "running",
+              "client_description": "Tasks are running",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "running",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "pending",
+                "running",
+                "running"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "running",
+              "client_description": "Tasks are running",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "running",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "pending",
+                "running",
+                "running"
+              ]
+            },
+            {
+              "node": "client-1",
+              "desired_status": "run",
+              "desired_description": "",
+              "client_status": "running",
+              "client_description": "Tasks are running",
+              "healthy": true,
+              "reschedules": 0,
+              "task": {
+                "State": "running",
+                "Failed": false,
+                "Restarts": 0,
+                "events": [
+                  "Received",
+                  "Task Setup",
+                  "Started"
+                ],
+                "exit_codes": []
+              },
+              "client_said": [
+                "pending",
+                "running",
+                "running"
+              ]
+            }
+          ],
+          "deployments": [
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 3,
+              "healthy": 3,
+              "unhealthy": 0
+            },
+            {
+              "status": "successful",
+              "description": "Deployment completed successfully",
+              "placed": 3,
+              "healthy": 3,
+              "unhealthy": 0
+            }
+          ],
+          "evaluations": [
+            {
+              "triggered_by": "job-register",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-update",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "canceled",
+              "description": "existing blocked evaluation exists for job \"three\""
+            },
+            {
+              "triggered_by": "queued-allocs",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "deployment-watcher",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-drain",
+              "status": "complete",
+              "description": ""
+            },
+            {
+              "triggered_by": "node-update",
+              "status": "complete",
+              "description": ""
+            }
+          ]
+        }
+      },
+      "client_warnings": [
+        "[ERROR] client.driver_mgr.docker: failed to list pause containers for recovery: driver=docker error=\"failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory\"",
+        "[WARN]  agent.plugin_loader: skipping external plugins since plugin_dir doesn't exist: plugin_dir=/tmp/nomad/plugins",
+        "[WARN]  client.alloc_runner.runner_hook.migrate_disk: error migrating data from previous alloc: alloc_id=<uuid> error=\"error getting snapshot from previous alloc \\\"<uuid>\\\": Get \\\"http://10.89.77.31:4646/v1/client/allocation/<uuid>/snapshot\\\": dial tcp 10.89.77.31:4646: connect: no route to host\"",
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/opt/cni/bin error=\"open /opt/cni/bin: no such file or directory\"",
+        "[WARN]  client.fingerprint_mgr.cni_plugins: failed to read CNI plugins directory: cni_path=/usr/libexec/cni error=\"open /usr/libexec/cni: no such file or directory\"",
+        "[WARN]  client.fingerprint_mgr.consul: failed to acquire consul self endpoint: cluster=default error=\"Get \\\"http://<itself>/v1/agent/self\\\": dial tcp <itself>: connect: connection refused\""
+      ],
+      "calls": [
+        "Alloc.GetAlloc, node secret -> taken",
+        "Alloc.GetAllocs, identity -> taken",
+        "Node.GetClientAllocs, identity -> no answer",
+        "Node.GetClientAllocs, identity -> taken",
+        "Node.GetNode, node secret -> taken",
+        "Node.Register, empty -> a new identity",
+        "Node.Register, identity -> taken",
+        "Node.UpdateAlloc, identity -> taken",
+        "Node.UpdateStatus, identity -> taken",
+        "Status.Ping, node secret -> taken"
+      ],
+      "at_once": {
+        "broken": 1,
+        "collected": 1,
+        "data": 1,
+        "drained": 1,
+        "fails": 1,
+        "one": 1,
+        "three": 3
+      },
+      "started_again": [],
+      "nodes_asked_for": [
+        [
+          "Node.GetNode: client-2"
+        ],
+        [
+          "Node.GetNode: client-1"
+        ]
+      ],
+      "moves": [
+        {
+          "job": "broken",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 8.16,
+          "asked": [
+            "Alloc.GetAlloc: failed"
+          ],
+          "shown": "failed, stop, <none>"
+        },
+        {
+          "job": "collected",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 1.13,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: nil",
+            "Alloc.GetAlloc: nil"
+          ],
+          "shown": null
+        },
+        {
+          "job": "data",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.26,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "drained",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.28,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "fails",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 8.16,
+          "asked": [
+            "Alloc.GetAlloc: failed"
+          ],
+          "shown": "failed, stop, <none>"
+        },
+        {
+          "job": "one",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.1,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "three",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.13,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "three",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.24,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "three",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.27,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "broken",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.28,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "data",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 39.6,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "drained",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.32,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "fails",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.38,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "one",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.24,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "three",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.35,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "three",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.37,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "three",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.37,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        }
       ]
     }
   },
   "differs_the_second_time": {
     "ronin-3.client_warnings": {
       "only_first": [
-        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.11:4647",
-        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.12:4647",
-        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.11:4647",
-        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.UpdateStatus server=10.89.77.12:4647",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: failed to get conn: dial tcp 10.89.77.10:4647: i/o timeout\" rpc=Node.GetClientAllocs server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\" rpc=Node.UpdateAlloc server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server which is not safe to automatically retry: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\" rpc=Node.UpdateStatus server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: EOF\" rpc=Node.GetClientAllocs server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: failed to get conn: dial tcp 10.89.77.10:4647: i/o timeout\" rpc=Node.GetClientAllocs server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\" rpc=Node.UpdateAlloc server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\" rpc=Node.UpdateStatus server=10.89.77.10:4647",
+        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.GetClientAllocs server=10.89.77.12:4647",
         "[ERROR] client: error discovering nomad servers: error=\"client.consul: unable to query Consul datacenters: Get \\\"http://<itself>/v1/catalog/datacenters\\\": dial tcp <itself>: connect: connection refused\"",
-        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.100277278s",
-        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: stream closed\" period=1.633253491s"
+        "[ERROR] client: error heartbeating. retrying: error=\"failed to update status: rpc error: failed to get conn: rpc error: lead thread didn't get connection\" period=1.332964954s",
+        "[ERROR] client: error querying node allocations: error=\"rpc error: failed to get conn: dial tcp 10.89.77.10:4647: i/o timeout\"",
+        "[ERROR] client: error updating allocations: error=\"rpc error: failed to get conn: rpc error: lead thread didn't get connection\""
       ],
-      "only_second": [
-        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: EOF\" rpc=Node.GetClientAllocs server=10.89.77.12:4647",
-        "[ERROR] client.rpc: error performing RPC to server: error=\"rpc error: stream closed\" rpc=Node.GetClientAllocs server=10.89.77.10:4647"
-      ]
+      "only_second": []
     },
     "ronin-3.seconds.client-stop": {
-      "only_first": 24,
-      "only_second": 28
+      "only_first": 22,
+      "only_second": 25
     },
-    "ronin-3.seconds.elected": {
-      "only_first": 77,
-      "only_second": 78
+    "ronin-3.seconds.job-stop": {
+      "only_first": 2,
+      "only_second": 1
     },
-    "ronin-3.seconds.kill": {
-      "only_first": 3,
-      "only_second": 2
+    "ronin-3.seconds.reelected": {
+      "only_first": 79,
+      "only_second": 63
     },
     "ronin-3.seconds.running": {
       "only_first": 30,
@@ -959,14 +2944,847 @@
     },
     "ronin-3.seconds.stop": {
       "only_first": 5,
-      "only_second": 6
+      "only_second": 4
+    },
+    "ronin-moves.jobs.broken.allocations": {
+      "only_first": [
+        {
+          "node": "client-2",
+          "desired_status": "stop",
+          "desired_description": "alloc is lost since its node is down",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": true,
+          "reschedules": 1,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Failed Restoring Task"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "running",
+            "running",
+            "complete",
+            "complete"
+          ]
+        },
+        {
+          "node": "client-1",
+          "desired_status": "run",
+          "desired_description": "",
+          "client_status": "running",
+          "client_description": "Tasks are running",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "running",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "running",
+            "running"
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "node": "client-2",
+          "desired_status": "stop",
+          "desired_description": "alloc is lost since its node is down",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": true,
+          "reschedules": 1,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Failed Restoring Task"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running",
+            "complete",
+            "complete"
+          ]
+        },
+        {
+          "node": "client-1",
+          "desired_status": "run",
+          "desired_description": "",
+          "client_status": "running",
+          "client_description": "Tasks are running",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "running",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running"
+          ]
+        }
+      ]
+    },
+    "ronin-moves.jobs.drained.allocations": {
+      "only_first": [
+        {
+          "node": "client-1",
+          "desired_status": "run",
+          "desired_description": "",
+          "client_status": "running",
+          "client_description": "Tasks are running",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "running",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running"
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "node": "client-1",
+          "desired_status": "run",
+          "desired_description": "",
+          "client_status": "running",
+          "client_description": "Tasks are running",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "running",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "running",
+            "running"
+          ]
+        }
+      ]
+    },
+    "ronin-moves.jobs.fails.allocations": {
+      "only_first": [
+        {
+          "node": "client-1",
+          "desired_status": "stop",
+          "desired_description": "",
+          "client_status": "failed",
+          "client_description": "Failed tasks",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": true,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Terminated",
+              "Not Restarting"
+            ],
+            "exit_codes": [
+              1
+            ]
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running",
+            "failed",
+            "failed"
+          ]
+        },
+        {
+          "node": "client-2",
+          "desired_status": "stop",
+          "desired_description": "alloc is lost since its node is down",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": true,
+          "reschedules": 1,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Failed Restoring Task"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "running",
+            "running",
+            "complete",
+            "complete"
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "node": "client-1",
+          "desired_status": "stop",
+          "desired_description": "",
+          "client_status": "failed",
+          "client_description": "Failed tasks",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": true,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Terminated",
+              "Not Restarting"
+            ],
+            "exit_codes": [
+              1
+            ]
+          },
+          "client_said": [
+            "running",
+            "running",
+            "failed",
+            "failed"
+          ]
+        },
+        {
+          "node": "client-2",
+          "desired_status": "stop",
+          "desired_description": "alloc is lost since its node is down",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": true,
+          "reschedules": 1,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Failed Restoring Task"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running",
+            "complete",
+            "complete"
+          ]
+        }
+      ]
+    },
+    "ronin-moves.jobs.hand.allocations": {
+      "only_first": [],
+      "only_second": [
+        {
+          "node": "client-2",
+          "desired_status": "stop",
+          "desired_description": "alloc is being updated due to job update",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Killing",
+              "Terminated",
+              "Killed"
+            ],
+            "exit_codes": [
+              130
+            ]
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running",
+            "complete",
+            "complete"
+          ]
+        }
+      ]
+    },
+    "ronin-moves.jobs.one.allocations": {
+      "only_first": [
+        {
+          "node": "client-1",
+          "desired_status": "run",
+          "desired_description": "",
+          "client_status": "running",
+          "client_description": "Tasks are running",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "running",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "running",
+            "running"
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "node": "client-1",
+          "desired_status": "run",
+          "desired_description": "",
+          "client_status": "running",
+          "client_description": "Tasks are running",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "running",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started"
+            ],
+            "exit_codes": []
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running"
+          ]
+        }
+      ]
+    },
+    "ronin-moves.jobs.one.evaluations": {
+      "only_first": [],
+      "only_second": []
+    },
+    "ronin-moves.moves": {
+      "only_first": [
+        {
+          "job": "broken",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 8.16,
+          "asked": [
+            "Alloc.GetAlloc: failed"
+          ],
+          "shown": "failed, stop, <none>"
+        },
+        {
+          "job": "collected",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 1.13,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: nil",
+            "Alloc.GetAlloc: nil"
+          ],
+          "shown": null
+        },
+        {
+          "job": "data",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.26,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "drained",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.28,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "fails",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 8.16,
+          "asked": [
+            "Alloc.GetAlloc: failed"
+          ],
+          "shown": "failed, stop, <none>"
+        },
+        {
+          "job": "one",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.1,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "three",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.13,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "three",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.24,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "three",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.27,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "broken",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.28,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "data",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 39.6,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "drained",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.32,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "fails",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.38,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "one",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.24,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "three",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.35,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "three",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.37,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "three",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 25.37,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        }
+      ],
+      "only_second": [
+        {
+          "job": "broken",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 8.12,
+          "asked": [
+            "Alloc.GetAlloc: failed"
+          ],
+          "shown": "failed, stop, <none>"
+        },
+        {
+          "job": "collected",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 1.06,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: nil",
+            "Alloc.GetAlloc: nil"
+          ],
+          "shown": null
+        },
+        {
+          "job": "data",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.18,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "drained",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.15,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "fails",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 8.13,
+          "asked": [
+            "Alloc.GetAlloc: failed"
+          ],
+          "shown": "failed, stop, <none>"
+        },
+        {
+          "job": "one",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.26,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "three",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.19,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "three",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.2,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "three",
+          "from": "client-1",
+          "to": "client-2",
+          "killed": false,
+          "seconds_after": 0.23,
+          "asked": [
+            "Alloc.GetAlloc: running",
+            "Alloc.GetAlloc, waiting: running",
+            "Alloc.GetAlloc, waiting: complete",
+            "Alloc.GetAlloc: complete"
+          ],
+          "shown": "complete, stop, alloc is being migrated"
+        },
+        {
+          "job": "broken",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 22.62,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "data",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 36.7,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "drained",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 22.46,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "fails",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 22.63,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "one",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 22.63,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "three",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 22.58,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "three",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 22.58,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        },
+        {
+          "job": "three",
+          "from": "client-2",
+          "to": "client-1",
+          "killed": true,
+          "seconds_after": 22.58,
+          "asked": [
+            "Alloc.GetAlloc: lost"
+          ],
+          "shown": "complete, stop, alloc is lost since its node is down"
+        }
+      ]
+    },
+    "ronin-moves.seconds.fail": {
+      "only_first": 15,
+      "only_second": 16
+    },
+    "ronin-moves.seconds.kill": {
+      "only_first": 42,
+      "only_second": 40
+    },
+    "ronin-moves.seconds.only": {
+      "only_first": 13,
+      "only_second": 11
+    },
+    "ronin-ttl.after_the_purge.seconds_until_then": {
+      "only_first": 26,
+      "only_second": 28
+    },
+    "ronin-ttl.after_the_purge.then": {
+      "only_first": [],
+      "only_second": [
+        "Node.GetClientAllocs, node secret -> taken"
+      ]
+    },
+    "ronin-ttl.calls": {
+      "only_first": [],
+      "only_second": [
+        "Node.GetClientAllocs, node secret -> taken"
+      ]
     },
     "ronin-ttl.jobs.signs.allocations": {
       "only_first": [
         {
           "node": "client-1",
           "desired_status": "stop",
-          "desired_description": "node down or gone",
+          "desired_description": "alloc is lost since its node is down",
           "client_status": "complete",
           "client_description": "All tasks have completed",
           "healthy": true,
@@ -986,6 +3804,7 @@
           "client_said": [
             "running",
             "running",
+            "complete",
             "complete",
             "complete",
             "complete",
@@ -997,7 +3816,7 @@
         {
           "node": "client-1",
           "desired_status": "stop",
-          "desired_description": "node down or gone",
+          "desired_description": "alloc is lost since its node is down",
           "client_status": "complete",
           "client_description": "All tasks have completed",
           "healthy": true,
@@ -1017,7 +3836,9 @@
           "client_said": [
             "running",
             "running",
-            "running",
+            "complete",
+            "complete",
+            "complete",
             "complete",
             "complete",
             "complete"
@@ -1026,79 +3847,316 @@
       ]
     },
     "ronin-ttl.seconds.after": {
-      "only_first": 29,
-      "only_second": 24
+      "only_first": 27,
+      "only_second": 28
     },
-    "ronin-ttl.seconds.purge": {
-      "only_first": 19,
-      "only_second": 21
+    "ronin-ttl.seconds.restart": {
+      "only_first": 33,
+      "only_second": 26
     },
     "ronin-ttl.seconds.signs": {
-      "only_first": 108,
-      "only_second": 96
+      "only_first": 107,
+      "only_second": 106
     },
     "ronin-ttl.seconds_between_identities_of_the_node": {
       "only_first": [
-        52,
-        42
+        50,
+        44
       ],
       "only_second": [
-        51,
-        43
+        46,
+        48
       ]
     },
     "ronin-ttl.seconds_between_signings_for_the_task": {
       "only_first": [
-        30,
-        18
+        33
       ],
       "only_second": [
-        4
+        32,
+        30
       ]
     },
+    "ronin.calls_per_minute.idle.Node.GetClientAllocs": {
+      "only_first": 1,
+      "only_second": null
+    },
+    "ronin.calls_per_minute.idle.Node.Register": {
+      "only_first": 1,
+      "only_second": 0.5
+    },
     "ronin.calls_per_minute.idle.Node.UpdateStatus": {
-      "only_first": 4.4,
-      "only_second": 4.9
+      "only_first": 4.5,
+      "only_second": 4.4
+    },
+    "ronin.calls_per_minute.idle.Status.Ping": {
+      "only_first": 0.5,
+      "only_second": null
+    },
+    "ronin.calls_per_minute.running.Node.GetClientAllocs": {
+      "only_first": 0.3,
+      "only_second": null
+    },
+    "ronin.calls_per_minute.running.Node.UpdateAlloc": {
+      "only_first": 0.3,
+      "only_second": null
     },
     "ronin.calls_per_minute.running.Node.UpdateStatus": {
       "only_first": 4.3,
       "only_second": 4
     },
+    "ronin.jobs.first.allocations": {
+      "only_first": [
+        {
+          "node": "client-1",
+          "desired_status": "run",
+          "desired_description": "",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": null,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Terminated"
+            ],
+            "exit_codes": [
+              0
+            ]
+          },
+          "client_said": [
+            "running",
+            "complete"
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "node": "client-1",
+          "desired_status": "run",
+          "desired_description": "",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": null,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Terminated"
+            ],
+            "exit_codes": [
+              0
+            ]
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "complete"
+          ]
+        }
+      ]
+    },
+    "ronin.jobs.moves.allocations": {
+      "only_first": [
+        {
+          "node": "client-1",
+          "desired_status": "stop",
+          "desired_description": "alloc is being migrated",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Killing",
+              "Terminated",
+              "Killed"
+            ],
+            "exit_codes": [
+              130
+            ]
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running",
+            "complete"
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "node": "client-1",
+          "desired_status": "stop",
+          "desired_description": "alloc is being migrated",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Killing",
+              "Terminated",
+              "Killed"
+            ],
+            "exit_codes": [
+              130
+            ]
+          },
+          "client_said": [
+            "running",
+            "running",
+            "complete"
+          ]
+        }
+      ]
+    },
+    "ronin.jobs.serves.allocations": {
+      "only_first": [
+        {
+          "node": "client-1",
+          "desired_status": "stop",
+          "desired_description": "alloc not needed due to job update",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Killing",
+              "Terminated",
+              "Killed"
+            ],
+            "exit_codes": [
+              130
+            ]
+          },
+          "client_said": [
+            "pending",
+            "running",
+            "running",
+            "complete"
+          ]
+        }
+      ],
+      "only_second": [
+        {
+          "node": "client-1",
+          "desired_status": "stop",
+          "desired_description": "alloc not needed due to job update",
+          "client_status": "complete",
+          "client_description": "All tasks have completed",
+          "healthy": true,
+          "reschedules": 0,
+          "task": {
+            "State": "dead",
+            "Failed": false,
+            "Restarts": 0,
+            "events": [
+              "Received",
+              "Task Setup",
+              "Started",
+              "Killing",
+              "Terminated",
+              "Killed"
+            ],
+            "exit_codes": [
+              130
+            ]
+          },
+          "client_said": [
+            "running",
+            "running",
+            "complete"
+          ]
+        }
+      ]
+    },
+    "ronin.most_calls_in_a_second": {
+      "only_first": 12,
+      "only_second": 14
+    },
+    "ronin.node_status": {
+      "only_first": [
+        "initializing eligible"
+      ],
+      "only_second": []
+    },
     "ronin.seconds.again": {
-      "only_first": 28,
-      "only_second": 33
+      "only_first": 29,
+      "only_second": 25
+    },
+    "ronin.seconds.back": {
+      "only_first": 20,
+      "only_second": 22
     },
     "ronin.seconds.down": {
       "only_first": 25,
-      "only_second": 21
+      "only_second": 29
+    },
+    "ronin.seconds.drain": {
+      "only_first": 1,
+      "only_second": 2
     },
     "ronin.seconds.ends": {
       "only_first": 2,
       "only_second": 1
     },
     "ronin.seconds.finish": {
-      "only_first": 2,
+      "only_first": 3,
       "only_second": 1
+    },
+    "ronin.seconds.idle": {
+      "only_first": 120,
+      "only_second": 122
+    },
+    "ronin.seconds.place": {
+      "only_first": 11,
+      "only_second": 10
+    },
+    "ronin.seconds.running": {
+      "only_first": 181,
+      "only_second": 180
     },
     "ronin.seconds.serves": {
       "only_first": 6,
       "only_second": 7
     },
     "ronin.seconds.stop": {
-      "only_first": 1,
-      "only_second": 2
+      "only_first": 2,
+      "only_second": 0
     },
     "ronin.seconds.update": {
-      "only_first": 7,
-      "only_second": 6
-    },
-    "ronin.server_cpu_percent.idle": {
-      "only_first": 0.7,
-      "only_second": 0.9
-    },
-    "ronin.server_cpu_percent.running": {
-      "only_first": 0.7,
-      "only_second": 1
+      "only_first": 6,
+      "only_second": 7
     }
   }
 }
