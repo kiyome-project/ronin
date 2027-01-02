@@ -125,13 +125,13 @@ def before_replacements:
       + ([$marks[] | select(.what | startswith("\($job) data ")) | .what | split(" ")[2] | tonumber] | if . == [] then {} else {starts_that_the_data_has_seen: .[0]} end)
       | with_entries(select(.value != null)))})
   | from_entries;
-# The run `drains`, from one change of the node to the next: what became of each
+# The runs `drains` and `returns`, from one change of the node to the next: what became of each
 # job's allocations, by number, and its evaluations as the phase left them.
 def drains:
   def after($from): . - $from | if . < 2 then "at once" else "after about \((. / 10 | round) * 10) s" end;
   def count(f): map(select(f)) | length;
   (of("Node") | map({index, event: .is.Events[-1]}) | unique_by(.event.Timestamp) | map(.at = (.event.Timestamp | whole))) as $changes
-  | ($changes | map(select(.event.Message | IN("Node drain strategy set", "Node drain disabled", "Node marked as eligible for scheduling")))) as $starts
+  | ($changes | map(select(.event.Message | IN("Node drain strategy set", "Node drain disabled", "Node marked as ineligible for scheduling", "Node marked as eligible for scheduling")))) as $starts
   | [range($starts | length)] | map(. as $n | $starts[$n] as $start | ($starts[$n + 1].index // infinite) as $end
     | def here: .index >= $start.index and .index < $end;
     {start: $start.event.Message,
@@ -187,7 +187,7 @@ if $run == "updates" then {updates:
           # The calls start a moment after the mark.
           | "with a write: " + ([$marks[] | select(.what != "end" and .at - $from <= $g.ms + 1000)][-1].what)
         elif $g.ms < 1000 then "at once" else "after MaxQueryTime and up to a sixteenth more" end)}}) | from_entries)
-} elif $run == "drains" then {drains: drains
+} elif $run | IN("drains", "returns") then {($run): drains
 } elif $run == "replaces" then {replaces: before_replacements
 } else {($run): ({
   jobs: (of("Job") | map(.is.ID) | unique | map({key: ., value: one_job(.)}) | from_entries),

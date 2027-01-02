@@ -1,4 +1,4 @@
-# The jobs of the runs `replaces` and `drains` of devenv/scripts/alloc-interop.sh,
+# The jobs of the runs `replaces`, `drains` and `returns` of devenv/scripts/alloc-interop.sh,
 # which gives each its name. The task takes some seconds to stop, so that a wait for its end
 # shows; and it fails on a node that has the file /tmp/fail-<job>.
 variable "sticky" {
@@ -14,11 +14,44 @@ variable "count" {
   default = 1
 }
 
+# Whether it gets a deployment.
+variable "tracked" {
+  type    = bool
+  default = true
+}
+variable "max_parallel" {
+  type    = number
+  default = 1
+}
+# Its health stays unknown while a run looks.
+variable "slow" {
+  type    = bool
+  default = false
+}
+# One allocation for each node.
+variable "distinct" {
+  type    = bool
+  default = false
+}
+
 job "replaced" {
   group "g" {
     count = var.count
+    dynamic "constraint" {
+      for_each = var.distinct ? [true] : []
+      content {
+        operator = "distinct_hosts"
+        value    = "true"
+      }
+    }
     update {
-      min_healthy_time = "1s"
+      max_parallel      = var.tracked ? 1 : 0
+      min_healthy_time  = var.slow ? "10m" : "1s"
+      healthy_deadline  = var.slow ? "20m" : "5m"
+      progress_deadline = var.slow ? "30m" : "10m"
+    }
+    migrate {
+      max_parallel = var.max_parallel
     }
     restart {
       attempts = 0

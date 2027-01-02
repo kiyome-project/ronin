@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a 2.0.7 server and its 2.0.7 clients say to each other when allocations
-# go wrong, in seven runs. Each client reaches the server only through a
+# go wrong, in eight runs. Each client reaches the server only through a
 # recording proxy (spikes/codec-msgpack). Runs on the host: it starts
 # containers, isolated by spikes/codec-msgpack/capture/isolated.sh.
 #   fails         one client: tasks that end with 1, with each restart mode, a
@@ -16,6 +16,10 @@
 #   drains        one client, the only node: a service with three allocations,
 #                 `max_parallel` 1, and one with one; the node drains, which is
 #                 cancelled, drains until its deadline, and is made eligible
+#   returns       the same, first without a deadline: services whose deployment
+#                 has failed, whose health is not known, without a deployment,
+#                 with `max_parallel` 2, and with fewer allocations than wanted;
+#                 before that the node is ineligible and `alloc stop` stops some
 #   replaces      two clients: what the second asks before it starts an
 #                 allocation in place of one of the first, job after job: that
 #                 one is drained, fails, or its client is paused or killed; the
@@ -26,10 +30,10 @@
 # Every proxy but that one changes nothing; the second renames the server's
 # address, which is the first proxy, to its own (mode `as`). In `replaces` it
 # also renames IDs, or has a third one behind it that makes up errors.
-#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|drains|replaces|asks][-2] ... | facts
+#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|drains|returns|replaces|asks][-2] ... | facts
 # Without a name it makes each run twice, in about 40 minutes; `-2` is the
 # second time. Raw output in target/alloc-interop/<run>/, with tokens; an older
-# one is kept beside it. Once all fourteen are there it writes their facts, and in
+# one is kept beside it. Once all sixteen are there it writes their facts, and in
 # what the two times differ, to fixtures/wire/rpc/nomad-2.0.7/allocs.json;
 # `facts` does only that.
 set -euo pipefail
@@ -303,6 +307,60 @@ run_drains() {
   wait_for "the evaluations done" quiet
 }
 
+fail_deployment() { # job
+  nomad deployment fail -detach "$(api "job/$1/deployments" | caller jq -r '.[0].ID')" >/dev/null
+  wait_for "the deployment of $1 failed" holds "job/$1/deployments" '.[0].Status == "failed"'
+}
+runs() { allocs "$1" "map(select(.DesiredStatus == \"run\" and .ClientStatus == \"running\")) | length == $2"; }
+run_returns() {
+  local ONE name
+  up calls
+  ONE=$(node_id client-1)
+  for name in failed slow; do
+    job "$name" replaced -var slow=true
+    job "$name-three" replaced -var slow=true -var count=3
+  done
+  job three replaced -var count=3
+  job by-two replaced -var count=3 -var max_parallel=2
+  job short replaced -var count=2 -var distinct=true
+  job stopped replaced
+  job slow-stopped replaced -var slow=true -var count=3
+  job untracked replaced -var tracked=false
+  for name in three by-two stopped; do wait_for "$name deployed" deployed "$name"; done
+  for name in failed slow; do
+    wait_for "$name running" runs "$name" 1
+    wait_for "$name-three running" runs "$name-three" 3
+  done
+  wait_for "slow-stopped running" runs slow-stopped 3
+  wait_for "untracked running" runs untracked 1
+  wait_for "short healthy" healthy short 1
+  fail_deployment failed
+  fail_deployment failed-three
+  wait_for "the evaluations done" quiet
+  sleep 2
+  mark ineligible
+  nomad node eligibility -disable "$ONE" >/dev/null
+  for name in stopped slow-stopped failed-three; do
+    nomad alloc stop -detach "$(api "job/$name/allocations" | caller jq -r '.[0].ID')" >/dev/null
+  done
+  sleep 10
+  mark drain
+  nomad node drain -enable -detach -yes -no-deadline "$ONE" >/dev/null
+  # Not all stops and not all comes back: the run only looks.
+  sleep 75
+  mark cancel
+  nomad node drain -disable -detach -yes "$ONE" >/dev/null
+  sleep 30
+  mark "drain again"
+  nomad node drain -enable -detach -yes -deadline 5s "$ONE" >/dev/null
+  wait_for "the drain done" holds "node/$ONE" '.DrainStrategy == null'
+  sleep 10
+  mark eligible
+  nomad node eligibility -enable "$ONE" >/dev/null
+  sleep 20
+  wait_for "the evaluations done" quiet
+}
+
 # begin <job>: it runs on client-1, and may go to client-2 from then on. The end
 # of its name says what its disk is.
 begin() {
@@ -493,6 +551,6 @@ facts() {
 }
 
 OUT=target/alloc-interop
-RUNS=(fails lost cannot-fetch migrates drains replaces asks)
+RUNS=(fails lost cannot-fetch migrates drains returns replaces asks)
 make_runs "$@"
 make_fixture allocs.json "Nomad 2.0.7 server and clients, ACLs off, no TLS" updates

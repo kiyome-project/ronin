@@ -98,12 +98,14 @@ Recorded with `devenv/scripts/alloc-interop.sh`, twice (`fixtures/wire/rpc/nomad
 | the node is back and the original is kept: the replacement | `alloc not needed due to disconnected client reconnect` | as recorded | `back-original`, `back-longest`, `cut-original`, `back-best` the second time |
 | the node is back and the replacement is kept: the original | `alloc not needed due to job update` | as recorded | `back-replacement`, `back-best` the first time |
 | another version, also a reverted one | `alloc is being updated due to job update` | as recorded | `reverted*` |
+| failed, and another version | the same, at once and with `DestructiveUpdate` 1, whatever `reschedule` says | as recorded. Inferred: where no update may start, for a canary or a failed deployment, `reschedule` decides | `reverted`, `replacement`; `reverted-late`, `replacement 2` |
 | the job is stopped | `alloc not needed due to job update` | as recorded | `stopped`, `waits` |
 | its node is drained | `alloc is being migrated` | as recorded, with another node or without | `migrating`, `drains` |
+| `alloc stop` | `alloc is being migrated`; recorded only without a place for the replacement | as recorded | `returns`, `stopped` |
 | its node is drained, and the job is a `sysbatch` one | `alloc not needed as node is tainted` | none: ronin marks it with `DesiredTransition.Migrate`, but its scheduler does not stop it (read from the source) | `fixtures/api/recorded/node_eligibility.json`, `e-sb-allocs`, `f-sb-allocs` |
 | the group's count is lower | `alloc not needed due to job update` | as recorded | `fixtures/cli/recorded/cli-phase1-flags.json`, `status-web-web2` |
 
-Not recorded is the reference's text for a node that no longer fits the job, a preemption, `alloc stop` and a canary that is cancelled. ronin's are provisional: `node no longer meets the job's constraints`, `preempted to make room for a higher priority allocation`, for `alloc stop` that of a drain, since it sets the same `DesiredTransition.Migrate`, and `canceled`.
+Not recorded is the reference's text for a node that no longer fits the job, a preemption and a canary that is cancelled. ronin's are provisional: `node no longer meets the job's constraints`, `preempted to make room for a higher priority allocation` and `canceled`.
 
 - **Links.** The replacement has `PreviousAllocation`; the one that it replaces gets `NextAllocation` in the same write, for each reason but a stop. The link alone moves the `ModifyIndex` of that one, not its `AllocModifyIndex`, and it stays when the original is kept after a reconnect. ronin does as recorded. If one is replaced a second time the newest wins at ronin; that was not recorded. A replacement that had to wait for room after a drain has no `PreviousAllocation`, and the drained one no `NextAllocation` (`drains`).
 - **`FollowupEvalID`** names the evaluation that waits: `alloc-reschedule`, or `max-disconnect-timeout` for an `unknown` allocation that is not to be replaced before. It stays when that evaluation is done, and is emptied when the client reports the allocation as `running` again.
@@ -157,7 +159,25 @@ Recorded twice, alike, with one client, the only node (run `drains` of `devenv/s
 - **The evaluations.** Each `node-drain` is `complete`, with the number of allocations that have no place as `QueuedAllocations`: 1, and 3 at the deadline. Each makes a `queued-allocs` one that is `blocked`, `created to place remaining allocations`. There is one for each job: with the second the first is `canceled`, `existing blocked evaluation exists for job "three"`. It places all that are missing once the node is eligible.
 - **No links:** what is placed from the blocked evaluation has no `PreviousAllocation`.
 - **ronin does the same,** but for the end of the drain: its drain is `complete` once the allocations have stopped on the client, also at the deadline. So a service with more allocations than `max_parallel` holds up a drain without a place elsewhere until its deadline, and for good without one.
-- **A deployment** was made for a job all of whose allocations were stopped. ronin was not compared there.
+- **A deployment.** What is placed beside others of its version gets no new one, and the last one stays `successful`. ronin does the same whatever became of that version's deployment, also if it had none: a new one would wait for the health of all, and only the new allocations report one. The same holds for what a `lost` allocation without room leaves to place. If no allocation of the group was left there is a new deployment (`one`, and `three` after the deadline).
+- **A failed or migrating allocation whose replacement the leader refuses,** because the node changed meanwhile, is not stopped at ronin: it found a place, and the scheduler tries again. Not recorded.
+
+What else holds up a drain, and what comes back (run `returns`, twice, alike). Of `stopped`, `slow-stopped` and `failed-three` one allocation was stopped by `alloc stop` before, with the node `ineligible`. Then the node drained without a deadline for 75 s, the drain was cancelled, and it drained again with a deadline of 5 s:
+
+| The service | The drain without a deadline | Comes back once the drain is cancelled | Comes back after the deadline, which stops all |
+|---|---|---|---|
+| `three`: 3, healthy | stops one | yes, without a deployment | all, with a deployment |
+| `by-two`: the same, `migrate.max_parallel` 2 | stops two at once, and not the third | both, without a deployment | all, with a deployment |
+| `short`: 2 wanted, 1 placed and healthy | stops none | nothing to come back | the one that has room |
+| `slow`, `slow-three`: 1 and 3, whose health is not known yet | stops none | nothing to come back | all, in the deployment that still runs |
+| `slow-stopped`: `slow-three`, with one stopped before | stops none | yes, in the deployment that still runs | all, in the same |
+| `untracked`: 1, `update.max_parallel` 0; its client reports it healthy after 10 s | stops it | yes, without a deployment | yes, without a deployment |
+| `stopped`: 1, stopped before | nothing to stop | yes, with a deployment | yes, with a deployment |
+| `failed`: 1, its deployment failed by hand, its health not known | stops none | nothing to come back | **no** |
+| `failed-three`: 3 of that kind, with one stopped before | stops none | **no** | **no** |
+
+- **With a failed deployment nothing comes back:** the evaluation that waits ends as `complete` with nothing queued, and the node's return makes no other. ronin does the same. A new version of the job places again.
+- **ronin does as the table says.** Not recorded, and inferred at ronin: an allocation that is reported unhealthy does not hold up a drain.
 
 ### Constraint operands
 
