@@ -2132,10 +2132,13 @@ pub(crate) mod tests {
         until("the follower applied both", &|| has(follower) == 2).await;
         assert_eq!(has(leader), 1);
         let mut call = pin!(follower.read(1, false));
+        let mut fetch = pin!(follower.fetch(&["a", "b"], 1, false));
         assert!(waits(&mut call).await, "no error");
+        assert!(waits(&mut fetch).await, "no error");
         drop(late);
         let (seen, allocs) = call.await.unwrap();
         assert_eq!(allocs.len(), 2);
+        assert_eq!(fetch.await, whole(seen, &["a", "b"]));
         for write in writes {
             write.await.unwrap().unwrap();
         }
@@ -2145,7 +2148,14 @@ pub(crate) mod tests {
         let late = AppliesLate::new(held);
         let node_id = node_rpc::ID.to_owned();
         let purge = Write::NodePurge { node_id };
-        let writes = [Write::Cancel(Vec::new()), purge].map(write);
+        // The first of the two is in the leader's state, so the order matters.
+        let before = state(follower).index();
+        let first = write(Write::Cancel(Vec::new()));
+        until("the follower applied the first", &|| {
+            state(follower).index() > before
+        })
+        .await;
+        let writes = [first, write(purge)];
         let gone = || state(follower).node(node_rpc::ID).is_none();
         until("the follower applied the purge", &gone).await;
         assert!(state(leader).node(node_rpc::ID).is_some());
