@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 use ronin_server::commit::{CommitError, Write};
 use ronin_server::leader::NODE_ELIGIBLE;
 use ronin_server::log::LogError;
-use ronin_server::nodes::{evals_for_eligible, evals_for_node};
+use ronin_server::nodes::{evals_for_eligible, evals_for_purge, evals_missing, evals_of_purged};
 use ronin_state::Table;
 use ronin_structs::{Allocation, Evaluation, Node, NodeListStub};
 use ronin_structs::{DrainSpec, NodeEligibilityUpdateResponse, NodeUpdateResponse};
@@ -209,11 +209,28 @@ async fn write_node(api: &Api, write: Write) -> Result<u64, ApiError> {
         .map_err(|e| node_refused(api, &e))
 }
 
-/// Whether `node_id` is there and takes no new work.
-pub(crate) fn is_ineligible(api: &Api, node_id: &str) -> bool {
+/// Whether a drain call that makes `node_id` eligible evaluates its jobs: it takes no new
+/// work yet, or an earlier call owes the evaluations.
+fn is_due(api: &Api, node_id: &str) -> bool {
     let state = api.reader().snapshot();
-    let node = state.node(node_id);
-    node.is_some_and(|n| n.scheduling_eligibility != NODE_ELIGIBLE)
+    state.node(node_id).is_some_and(|n| {
+        n.scheduling_eligibility != NODE_ELIGIBLE || !evals_missing(&state, n, &*api.ids).is_empty()
+    })
+}
+
+/// What [`write_evals`] answers: the index and the evaluations' IDs.
+pub(crate) type Evaluated = (u64, Option<Vec<String>>);
+
+/// The evaluations that an earlier call owes the `node`, which is eligible already
+/// ([`evals_missing`]), and the index that it made the node eligible at; zeros if it owes
+/// none (recorded).
+pub(crate) async fn make_up(api: &Api, node: &Node) -> Result<(u64, Evaluated), ApiError> {
+    let evals = evals_missing(&api.reader().snapshot(), node, &*api.ids);
+    if evals.is_empty() {
+        return Ok((0, (0, None)));
+    }
+    let index = node.modify_index;
+    Ok((index, write_evals(api, evals, index, true).await?))
 }
 
 /// Evaluates the jobs of `node_id`, which the write at `index` made eligible
@@ -222,29 +239,32 @@ pub(crate) async fn evaluate_eligible(
     api: &Api,
     node_id: &str,
     index: u64,
-) -> Result<(u64, Option<Vec<String>>), ApiError> {
+) -> Result<Evaluated, ApiError> {
     let state = api.reader().snapshot();
     let node = state.node(node_id);
     let evals = node.map(|n| evals_for_eligible(&state, n, index, &*api.ids));
-    write_evals(api, evals.unwrap_or_default(), index).await
+    let any = state.allocs_by_node(node_id).next().is_some();
+    write_evals(api, evals.unwrap_or_default(), index, any).await
 }
 
-/// Writes the `node-update` evaluations `evals`, at the write after `index` (recorded: the
-/// answer names that index even when there are none, plan Q74, Q77).
+/// Writes the `node-update` evaluations `evals`, at the write after `index`. Without one
+/// the answer names that index too if the state has `any` allocation of the node, and
+/// else 0 (recorded).
 ///
 /// The node write and this one are two writes, as the reference answers
 /// them (`EvalCreateIndex` = index + 1). Should this one fail, the node
-/// change stands and the request answers the failure; for purge, the jobs
+/// change stands and the request answers the failure; a repeated call makes up for it
+/// ([`evals_missing`], [`evals_of_purged`]). For purge, the jobs
 /// are read before the purge, so a write landing in between is not seen.
-/// Repeating the call does not make up for a failed one (`rpc.md` §4).
 /// Returns the index to answer and the evaluations' IDs.
 async fn write_evals(
     api: &Api,
     evals: Vec<Evaluation>,
     index: u64,
-) -> Result<(u64, Option<Vec<String>>), ApiError> {
+    any: bool,
+) -> Result<Evaluated, ApiError> {
     if evals.is_empty() {
-        return Ok((index + 1, None));
+        return Ok((if any { index + 1 } else { 0 }, None));
     }
     let ids = evals.iter().map(|e| e.id.clone()).collect();
     let evals = evals.into_iter().map(Arc::new).collect();
@@ -282,7 +302,7 @@ pub async fn drain(
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest(ERR_BAD_BODY.to_owned()))?;
     // MarkEligible applies when a drain is disabled (public node API docs).
     let marks_eligible =
-        request.mark_eligible && request.drain_spec.is_none() && is_ineligible(&api, &node_id);
+        request.mark_eligible && request.drain_spec.is_none() && is_due(&api, &node_id);
     let index = write_node(
         &api,
         Write::NodeDrain {
@@ -308,7 +328,8 @@ pub async fn drain(
 }
 
 /// `PUT`/`POST /v1/node/:node_id/purge`: deletes the node and evaluates the
-/// jobs that had live allocations on it (plan Q77).
+/// jobs as if it went `down` (plan Q77). For a node that is gone it makes the evaluations
+/// that are missing since an earlier call failed between its two writes.
 ///
 /// # Errors
 /// 500 for a short or unknown node ID.
@@ -319,15 +340,29 @@ pub async fn purge(
     check_node_id(&node_id)?;
     // The jobs on the node before the purge marks their allocations lost.
     let before = api.reader().snapshot();
+    let Some(node) = before.node(&node_id) else {
+        let index = read_index(&before, &[Table::Nodes]);
+        let evals = evals_of_purged(&before, &node_id, index, &*api.ids);
+        if evals.is_empty() {
+            return Err(ApiError::Refused(ERR_NODE_NOT_FOUND.to_owned()));
+        }
+        return Ok(purged(index, write_evals(&api, evals, index, true).await?));
+    };
     let index = write_node(
         &api,
         Write::NodePurge {
             node_id: node_id.clone(),
+            recorded: true,
         },
     )
     .await?;
-    let evals = evals_for_node(&before, &node_id, index, &*api.ids);
-    let (eval_create_index, eval_i_ds) = write_evals(&api, evals, index).await?;
+    let evals = evals_for_purge(&before, node, index, &*api.ids);
+    let any = before.allocs_by_node(&node_id).next().is_some();
+    Ok(purged(index, write_evals(&api, evals, index, any).await?))
+}
+
+/// The answer to the purge at `index`.
+fn purged(index: u64, (eval_create_index, eval_i_ds): Evaluated) -> Response {
     let body = NodeUpdateResponse {
         eval_create_index,
         eval_i_ds,
@@ -335,5 +370,5 @@ pub async fn purge(
         node_modify_index: index,
         ..NodeUpdateResponse::default()
     };
-    Ok(json_write(index, &body))
+    json_write(index, &body)
 }

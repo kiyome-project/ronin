@@ -133,6 +133,10 @@ async fn missing_nodes_are_404() {
 
 mod drain {
     use super::*;
+    use ronin_server::commit::Applied;
+    use ronin_server::log::LogError;
+    use ronin_server::worker::BoxFuture;
+    use ronin_state::StateReader;
     use ronin_structs::{Allocation, Job};
 
     fn uri(id: &str) -> String {
@@ -287,17 +291,133 @@ mod drain {
             (&answer["EvalCreateIndex"], &answer["EvalIDs"]),
             (&json!(0), &Value::Null)
         );
-        // Nothing left on the node: no evaluation, still the next index.
+        // Nothing was ever on the node: no evaluation, and no index of one.
         let (api, _log) = with_node().await;
         let path = format!("/v1/node/{NODE}/eligibility");
         send(api.clone(), "PUT", &path, &body("ineligible")).await;
         let answer =
             json_of(send(api, "POST", &uri(NODE), &json!({"MarkEligible": true})).await).await;
         assert_eq!(answer["EvalIDs"], Value::Null);
-        assert_eq!(
-            answer["EvalCreateIndex"],
-            answer["Index"].as_u64().unwrap() + 1
-        );
+        assert_eq!(answer["EvalCreateIndex"], 0);
+    }
+
+    // req: API-002 (as recorded, `index` of `nodes.json`: without an evaluation each
+    // route names the index after the node's if the state has an allocation of the node,
+    // also one that has ended; a call that changes nothing of the eligibility has zeros,
+    // and the eligibility route writes nothing then)
+    #[tokio::test]
+    async fn an_answer_without_evaluations_has_an_index() {
+        for (ended, more) in [(true, 1), (false, 0)] {
+            let (api, log) = if ended {
+                with_alloc().await
+            } else {
+                with_node().await
+            };
+            if ended {
+                let gone = Write::Deregister {
+                    namespace: "default".into(),
+                    job_id: "web".into(),
+                    purge: true,
+                    eval_id: "gone".into(),
+                };
+                log.write(gone).await.unwrap();
+            }
+            let ids = log.reader().snapshot().allocs_by_node(NODE).count();
+            assert_eq!(ids > 0, ended);
+            let route = format!("/v1/node/{NODE}/eligibility");
+            let drain = format!("/v1/node/{NODE}/drain");
+            let purge = format!("/v1/node/{NODE}/purge");
+            let mark = json!({"MarkEligible": true});
+            for (path, sent, writes, evaluates) in [
+                (&route, body("ineligible"), true, false),
+                (&route, body("ineligible"), false, false),
+                (&route, body("eligible"), true, true),
+                (&route, body("eligible"), false, false),
+                (&drain, mark.clone(), true, false),
+                (&route, body("ineligible"), true, false),
+                (&drain, mark.clone(), true, true),
+                (&purge, Value::Null, true, true),
+            ] {
+                let before = log.reader().snapshot().index();
+                let answer = json_of(send(api.clone(), "PUT", path, &sent).await).await;
+                let index = if writes { before + 1 } else { 0 };
+                let made = if evaluates { (index + 1) * more } else { 0 };
+                assert_eq!(answer["Index"], index, "{path} {sent}");
+                assert_eq!(answer["EvalCreateIndex"], made, "{path} {sent}");
+                assert_eq!(answer["EvalIDs"], Value::Null);
+                let now = log.reader().snapshot().index();
+                assert_eq!(now, before + u64::from(writes));
+            }
+        }
+    }
+
+    /// A log that refuses the evaluations of a node while `refuses`.
+    #[derive(Debug)]
+    pub(super) struct Refusing {
+        log: Arc<LocalLog>,
+        refuses: std::sync::atomic::AtomicBool,
+    }
+
+    impl Refusing {
+        pub(super) fn over(api: &mut Api, log: &Arc<LocalLog>) -> Arc<Self> {
+            let refusing = Arc::new(Self {
+                log: Arc::clone(log),
+                refuses: true.into(),
+            });
+            api.log = refusing.clone();
+            refusing
+        }
+
+        pub(super) fn refuse(&self, refuses: bool) {
+            self.refuses
+                .store(refuses, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    impl Log for Refusing {
+        fn write(&self, write: Write) -> BoxFuture<'_, Result<(u64, Applied), LogError>> {
+            let refuses = self.refuses.load(std::sync::atomic::Ordering::Relaxed);
+            if refuses && matches!(write, Write::Evaluations(_)) {
+                return Box::pin(async { Err(LogError::NotLeader(String::new())) });
+            }
+            self.log.write(write)
+        }
+
+        fn reader(&self) -> StateReader {
+            self.log.reader()
+        }
+    }
+
+    // req: API-002, RFT-002 (the evaluations are a write of their own, as recorded: if
+    // that one fails so does the call, and the same call again makes them, once)
+    #[tokio::test]
+    async fn a_repeated_call_makes_up_for_its_evaluations() {
+        let route = format!("/v1/node/{NODE}/eligibility");
+        for (path, sent) in [
+            (&route, body("eligible")),
+            (&uri(NODE), json!({"MarkEligible": true})),
+        ] {
+            let (mut api, log) = with_alloc().await;
+            let refusing = Refusing::over(&mut api, &log);
+            send(api.clone(), "PUT", &route, &body("ineligible")).await;
+            let failed = send(api.clone(), "PUT", path, &sent).await;
+            assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            let node = || log.reader().snapshot().node(NODE).unwrap().clone();
+            assert_eq!(node().scheduling_eligibility, "eligible");
+            refusing.refuse(false);
+            let answer = json_of(send(api.clone(), "PUT", path, &sent).await).await;
+            assert_eq!(answer["Index"], node().modify_index);
+            let s = log.reader().snapshot();
+            assert_eq!(answer["EvalCreateIndex"], s.index());
+            let made: Vec<_> = s
+                .evals()
+                .map(|e| (&*e.job_id, e.node_modify_index))
+                .collect();
+            assert_eq!(made, [("web", node().modify_index)]);
+            let again = json_of(send(api.clone(), "PUT", path, &sent).await).await;
+            assert_eq!(again["EvalIDs"], Value::Null);
+            assert_eq!(again["EvalCreateIndex"], 0);
+        }
     }
 
     // req: API-002, SCH-001 (as recorded, `node_eligibility`: both routes evaluate the
@@ -469,6 +589,29 @@ mod purge {
         let r = send(api, "POST", &uri(NODE), &Value::Null).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert!(log.reader().snapshot().node(NODE).is_none());
+    }
+
+    // req: API-002, RFT-002 (the same for a purge, where the node is gone: what it owes
+    // are the jobs whose allocations there nothing has replaced; after that it is an
+    // unknown node, as recorded)
+    #[tokio::test]
+    async fn a_repeated_purge_makes_up_for_its_evaluations() {
+        let (mut api, log) = super::drain::with_alloc().await;
+        let refusing = super::drain::Refusing::over(&mut api, &log);
+        let failed = send(api.clone(), "PUT", &uri(NODE), &Value::Null).await;
+        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let purged = log.reader().snapshot().index();
+        assert!(log.reader().snapshot().node(NODE).is_none());
+        refusing.refuse(false);
+        let answer = json_of(send(api.clone(), "PUT", &uri(NODE), &Value::Null).await).await;
+        assert_eq!(answer["Index"], purged);
+        assert_eq!(answer["EvalCreateIndex"], purged + 1);
+        let s = log.reader().snapshot();
+        let made: Vec<_> = s.evals().map(|e| (&*e.job_id, &*e.node_id)).collect();
+        assert_eq!(made, [("web", NODE)]);
+        let again = send(api, "PUT", &uri(NODE), &Value::Null).await;
+        assert_eq!(again.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(text(again).await, "node not found");
     }
 
     /// Opens the held writes of a purge and waits for both: the node is

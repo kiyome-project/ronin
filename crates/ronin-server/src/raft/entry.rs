@@ -67,6 +67,17 @@
 //! - 1 and 38: `AllocStates` stay as they are, and an allocation is called `unknown`
 //!   also if its node is back.
 //!
+//! Kinds 24 and 40 to 42 have the field `recorded` since 2027-01-02, which leaders set:
+//! nodes register, go, return and are purged as the reference was recorded. Without it,
+//! it is false, and the entry applies as it did:
+//!
+//! - 24: the live allocations of a `sysbatch` job are `lost` too;
+//! - 40: a node that is known gets the status that its client sends;
+//! - 40 to 42: a node whose status stays evaluates its jobs if it has another
+//!   `ComputedClass`, and no `system` job for an `unknown` allocation that runs where the
+//!   job does not go any more;
+//! - 41 and 42: the node gets no event.
+//!
 //! Kind [`GROUP_KIND`], 37, is no [`Write`]: its payload is the 16 bytes of
 //! a Raft group ID the leader of a group without one proposes (raft safety
 //! plan Q1). It carries `ignore_unknown`, and [`decode`] does not know it.

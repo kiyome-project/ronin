@@ -34,6 +34,11 @@ pub fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// That `name` is no [`valid_name`] (recorded).
+pub(crate) fn invalid_name(name: &str) -> String {
+    format!("invalid name {name:?}, must match regex {NAME_PATTERN}")
+}
+
 /// Why `pool` cannot be written (recorded 400 texts), checked before its
 /// write: its name, then the built-ins.
 ///
@@ -44,9 +49,7 @@ pub fn validate(pool: &NodePool) -> Result<(), String> {
     if !valid_name(name) {
         return Err(format!(
             "invalid node pool {name:?}: {}",
-            multierror_texts(&[format!(
-                "invalid name {name:?}, must match regex {NAME_PATTERN}"
-            )])
+            multierror_texts(&[invalid_name(name)])
         ));
     }
     if name == POOL_ALL || name == POOL_DEFAULT {

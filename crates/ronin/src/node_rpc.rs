@@ -9,8 +9,7 @@
 //! at the other end ([`NodeRpc::led`]).
 //!
 //! A request carries the node's secret or an identity, [`who`] tells whose, and no
-//! error quotes one. The texts are provisional, but for [`ERR_PERMISSION`] and
-//! [`ERR_NODE_GONE`]: no recording shows a registration that is refused.
+//! error quotes one. The texts are ronin's own unless they say that they are recorded.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::{poll_fn, ready};
@@ -33,15 +32,15 @@ use ronin_rpc::{
     METHOD_REGISTER, METHOD_SIGN_IDENTITIES, METHOD_UPDATE_ALLOC, METHOD_UPDATE_STATUS, encode,
     unknown_method,
 };
-use ronin_server::commit::{Applied, Write};
+use ronin_server::commit::{Applied, NODE_STATUS_DOWN, Write};
 use ronin_server::identities::{Who, is_identity, key, renews, who};
 use ronin_server::log::LogError;
 use ronin_server::node_pools::POOL_DEFAULT;
 use ronin_server::nodes::{
     ERR_BODY, ERR_NO_UPDATES, ERR_NODE_GONE, ERR_PERMISSION, ERR_UPDATES, ERR_UPDATES_BODY,
-    MAX_BODY, MAX_UPDATES, MAX_UPDATES_BODY, NodeRefused, SMALL_BODY, check, check_pool,
-    check_reports, check_status, client_updates, computed_class, decode, decode_updates, full,
-    known, merge, next_status, with_key,
+    MAX_BODY, MAX_UPDATES, MAX_UPDATES_BODY, NodeRefused, SMALL_BODY, check, check_reports,
+    check_status, client_updates, computed_class, decode, decode_updates, evaluates, full, known,
+    merge, next_status, with_key,
 };
 use ronin_server::plan_request::{DESIRED_EVICT, DESIRED_STOP};
 use ronin_server::runtime::blocking;
@@ -66,8 +65,12 @@ use crate::identities::{
 };
 use crate::rpc::{ERR_BROKEN, ERR_NO_ROOM, PoolForwarder, room};
 
-/// A registration without a node.
-const ERR_NO_NODE: &str = "the request has no node";
+/// A registration without a node (recorded).
+const ERR_NO_NODE: &str = "missing node for client registration";
+/// A call that names no region (recorded for registrations and heartbeats).
+const ERR_NO_REGION: &str = "missing region for target RPC";
+/// A call for another region than the server's (recorded for the same).
+const ERR_REGION: &str = "No path to region";
 
 /// How many requests over [`SMALL_BODY`] are decoded and checked at once: a hostile
 /// registration takes about 50 MiB and 30 ms (measured; provisional).
@@ -245,6 +248,8 @@ struct Judged {
     node_id: String,
     secret: Secret,
     eligibility: String,
+    /// The node as it was.
+    before: Option<Arc<Node>>,
     /// What signs a new identity of the node, if it gets one.
     signer: Option<Arc<SigningKey>>,
 }
@@ -392,7 +397,10 @@ impl NodeRpc {
             stale,
             wait,
         } = asked;
-        self.in_region(&region)?;
+        // A follower's question says none.
+        if !passed_on {
+            self.in_region(&region)?;
+        }
         drop(region);
         // 0 and less stand for the default.
         let wait = u64::try_from(wait).ok().filter(|n| *n > 0);
@@ -923,6 +931,7 @@ impl NodeRpc {
             node_id,
             secret,
             eligibility,
+            before,
             signer,
         } = {
             let _turn = turn(body.len()).await;
@@ -943,6 +952,11 @@ impl NodeRpc {
         let evals: Vec<_> = applied.evals.iter().map(|e| e.id.clone()).collect();
         let made = (!evals.is_empty()).then_some(evals);
         let state = self.api.log.reader().snapshot();
+        // Recorded: without one it is 0, or the index after the node's. The node and its
+        // evaluations are one write here.
+        let counts = written.is_some_and(|n| evaluates(before.as_deref(), n))
+            && state.allocs_by_node(&node_id).next().is_some();
+        let without = if counts { index + 1 } else { 0 };
         // The node may be gone, or another one: then this fails. It was heard from,
         // however long it waits for its identity.
         let ttl = heard()?;
@@ -953,7 +967,7 @@ impl NodeRpc {
         };
         drop(state);
         encode(&NodeUpdateResponse {
-            eval_create_index: made.as_ref().map_or(0, |_| index),
+            eval_create_index: made.as_ref().map_or(without, |_| index),
             eval_i_ds: made,
             heartbeat_ttl: ttl.as_nanos().try_into().unwrap_or(i64::MAX),
             index,
@@ -967,8 +981,8 @@ impl NodeRpc {
         })
     }
 
-    /// Starts the heartbeat of the node anew and returns its TTL. One that is `down`
-    /// has a timer then too if its write fails, whose end changes nothing.
+    /// Starts the heartbeat of the node anew and returns its TTL. One that is `down` has
+    /// none to miss, and is to send the next one at once: its TTL is 0 (recorded).
     ///
     /// The state is read under the leader's lock, which each commit reports to:
     /// a node that is purged, or another one by now, gets no timer.
@@ -976,7 +990,9 @@ impl NodeRpc {
         leader.with(|l| {
             let why = |NodeRefused(why)| why.to_owned();
             let state = self.api.log.reader().snapshot();
-            known(&state, id, secret).map_err(why)?;
+            if known(&state, id, secret).map_err(why)?.status == NODE_STATUS_DOWN {
+                return Ok(Duration::ZERO);
+            }
             l.node_heartbeat(id).ok_or_else(|| ERR_NO_LEADER.to_owned())
         })
     }
@@ -990,10 +1006,11 @@ impl NodeRpc {
             POOL_DEFAULT.clone_into(&mut node.node_pool);
         }
         let why = |NodeRefused(why)| why.to_owned();
-        check(&node).map_err(why)?;
+        check(&node)?;
         node.computed_class = computed_class(&node);
         let state = self.api.log.reader().snapshot();
-        let stored = state.node(&node.id).map(AsRef::as_ref);
+        let before = state.node(&node.id);
+        let stored = before.map(AsRef::as_ref);
         let token = &req.auth_token;
         if stored.is_none() {
             if !token.is_empty() {
@@ -1001,7 +1018,6 @@ impl NodeRpc {
             }
             full(state.node_count()).map_err(why)?;
         }
-        check_pool(&state, &node.node_pool, req.create_node_pool).map_err(why)?;
         let merged = merge(stored, Node::clone(&node)).map_err(why)?;
         let now = self.now();
         let span = match who(&state, token, now, Some(&node.id)) {
@@ -1016,14 +1032,20 @@ impl NodeRpc {
             node_id: node.id.clone(),
             secret: node.secret_id.clone(),
             signer,
-            write: (stored != Some(&merged)).then(|| Write::RegisterNode {
-                node,
-                create_pool: req.create_node_pool,
-                seed: Some(self.api.ids.generate().to_string()),
-                signing_key_id,
-                away: true,
+            // One that is `down` evaluates each time (recorded).
+            write: (stored != Some(&merged) || merged.status == NODE_STATUS_DOWN).then(|| {
+                Write::RegisterNode {
+                    node,
+                    // Whatever `CreateNodePool` says (recorded).
+                    create_pool: true,
+                    seed: Some(self.api.ids.generate().to_string()),
+                    signing_key_id,
+                    away: true,
+                    recorded: true,
+                }
             }),
             eligibility: merged.scheduling_eligibility,
+            before: before.cloned(),
         })
     }
 
@@ -1064,7 +1086,9 @@ impl NodeRpc {
                 seed: self.api.ids.generate().to_string(),
                 signing_key_id,
                 away: true,
+                recorded: true,
             }),
+            before: state.node(&req.node_id).cloned(),
             node_id: req.node_id,
             secret,
             signer,
@@ -1121,12 +1145,15 @@ impl NodeRpc {
 
     /// Refuses a request for another region than this server's.
     fn in_region(&self, region: &str) -> Result<(), String> {
-        if region.is_empty() || region == self.api.region {
+        if region == self.api.region {
             return Ok(());
         }
-        // An answer is not as long as what somebody sends.
-        let region: String = region.chars().take(64).collect();
-        Err(format!("region {region:?} is not served here"))
+        let why = if region.is_empty() {
+            ERR_NO_REGION
+        } else {
+            ERR_REGION
+        };
+        Err(why.to_owned())
     }
 
     fn num_nodes(&self) -> i32 {
@@ -1772,7 +1799,7 @@ pub(crate) mod tests {
     use ronin_server::commit::{CommitError, writes_of};
     use ronin_server::log::{LocalLog, Log};
     use ronin_server::nodes::{
-        ERR_NO_POOL, ERR_NODE_ID, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, ERR_UPDATES_GROW, MAX_NODES,
+        ERR_ID_LENGTH, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, ERR_UPDATES_GROW, MAX_NODES,
     };
     use ronin_server::plan_request::PlanRequest;
     use ronin_server::worker::BoxFuture;
@@ -1937,7 +1964,8 @@ pub(crate) mod tests {
         };
         assert_eq!((second, index(&rpc)), (want, 1));
 
-        // One that is down comes back, one that changed is written.
+        // One that is down is written each time and stays so until its heartbeat, which
+        // is to come at once; one that changed is written.
         let state = rpc.api.log.reader().snapshot();
         let down = Node {
             status: "down".into(),
@@ -1945,20 +1973,107 @@ pub(crate) mod tests {
         };
         let down = Write::UpsertNode(Box::new(down));
         rpc.api.log.write(down).await.unwrap();
-        assert_eq!(register(&rpc, &again).await.unwrap().index, 3);
-        let state = rpc.api.log.reader().snapshot();
-        assert_eq!(state.node(ID).unwrap().status, "ready");
+        for index in [3, 4] {
+            let still = register(&rpc, &again).await.unwrap();
+            assert_eq!((still.index, still.heartbeat_ttl), (index, 0));
+            let state = rpc.api.log.reader().snapshot();
+            assert_eq!(state.node(ID).unwrap().status, "down");
+            let leader = rpc.api.leader.as_ref().unwrap();
+            assert_eq!(leader.read(|l| l.heartbeats().tracked()), 0);
+        }
+        let back = beat(&rpc, &heartbeat("ready")).await.unwrap();
+        assert!(back.index == 5 && back.heartbeat_ttl > 0);
         again.node.as_mut().unwrap().name = "n2".into();
-        assert_eq!(register(&rpc, &again).await.unwrap().index, 4);
+        assert_eq!(register(&rpc, &again).await.unwrap().index, 6);
     }
 
-    // req: WIRE-001 (a node that names no pool is in `default`; another one
-    // must exist, unless the node may create it; the class is the leader's)
+    // req: WIRE-001 (as recorded, `returns`: a registration leaves a node `disconnected`
+    // or `ready`, whatever it says; the heartbeats after it make one that was away
+    // `initializing`, then `ready`)
+    #[tokio::test]
+    async fn a_registration_changes_no_status() {
+        let rpc = leading();
+        register(&rpc, &request()).await.unwrap();
+        let status = |rpc: &NodeRpc| {
+            let state = rpc.api.log.reader().snapshot();
+            state.node(ID).unwrap().status.clone()
+        };
+        let mut req = request();
+        req.node.as_mut().unwrap().status = "initializing".into();
+        assert_eq!(register(&rpc, &req).await.unwrap().index, 0);
+        let state = rpc.api.log.reader().snapshot();
+        let away = Node {
+            status: "disconnected".into(),
+            ..Node::clone(state.node(ID).unwrap())
+        };
+        rpc.api
+            .log
+            .write(Write::UpsertNode(Box::new(away)))
+            .await
+            .unwrap();
+        for name in ["n2", "n3"] {
+            req.node.as_mut().unwrap().name = name.into();
+            assert!(register(&rpc, &req).await.unwrap().heartbeat_ttl > 0);
+            assert_eq!(status(&rpc), "disconnected");
+        }
+        for want in ["initializing", "ready"] {
+            beat(&rpc, &heartbeat("ready")).await.unwrap();
+            assert_eq!(status(&rpc), want);
+            register(&rpc, &req).await.unwrap();
+            assert_eq!(status(&rpc), want);
+        }
+    }
+
+    // req: WIRE-001 (as recorded, `index`: without an evaluation `EvalCreateIndex` is the
+    // index after the node's if the state has an allocation of the node, also one that
+    // has ended, and the call is one that evaluates; else 0)
+    #[tokio::test]
+    async fn an_answer_without_evaluations_has_an_index() {
+        for (on, more) in [(ID, 1), ("another", 0)] {
+            let mut store = StateStore::new();
+            let mut txn = store.next_txn();
+            txn.upsert_alloc(Allocation {
+                id: "a".into(),
+                node_id: on.into(),
+                client_status: "complete".into(),
+                ..Allocation::default()
+            });
+            txn.commit();
+            let rpc = leading_over(store);
+            let mut req = request();
+            req.node.as_mut().unwrap().status = "initializing".into();
+            let index_of = |answer: NodeUpdateResponse| {
+                assert_eq!(answer.eval_i_ds, None);
+                (answer.index, answer.eval_create_index)
+            };
+            assert_eq!(index_of(register(&rpc, &req).await.unwrap()), (2, 0));
+            let ready = beat(&rpc, &heartbeat("ready")).await.unwrap();
+            assert_eq!(index_of(ready), (3, 4 * more));
+            let same = beat(&rpc, &heartbeat("ready")).await.unwrap();
+            assert_eq!(index_of(same), (0, 0));
+            req.node.as_mut().unwrap().name = "n2".into();
+            assert_eq!(index_of(register(&rpc, &req).await.unwrap()), (4, 0));
+            let state = rpc.api.log.reader().snapshot();
+            let down = Node {
+                status: "down".into(),
+                ..Node::clone(state.node(ID).unwrap())
+            };
+            rpc.api
+                .log
+                .write(Write::UpsertNode(Box::new(down)))
+                .await
+                .unwrap();
+            let still = register(&rpc, &req).await.unwrap();
+            assert_eq!(index_of(still), (6, 7 * more));
+        }
+    }
+
+    // req: WIRE-001 (a node that names no pool is in `default`; another one is made if it
+    // is missing, whatever `CreateNodePool` says, as recorded; the class is the leader's)
     #[tokio::test]
     async fn a_node_has_a_pool() {
         let rpc = leading();
         let mut req = request();
-        req.region = String::new();
         req.node.as_mut().unwrap().computed_class = "x".into();
         register(&rpc, &req).await.unwrap();
         let state = rpc.api.log.reader().snapshot();
@@ -1966,10 +2081,10 @@ pub(crate) mod tests {
         assert_eq!(node.node_pool, "default");
         assert!(node.computed_class.starts_with("v1:"));
         req.node.as_mut().unwrap().node_pool = "gpu".into();
-        assert_eq!(register(&rpc, &req).await, Err(ERR_NO_POOL.into()));
-        req.create_node_pool = true;
+        assert!(!req.create_node_pool);
         register(&rpc, &req).await.unwrap();
-        req.create_node_pool = false;
+        let state = rpc.api.log.reader().snapshot();
+        assert!(state.node_pool("gpu").is_some());
         assert_eq!(register(&rpc, &req).await.unwrap().index, 0);
     }
 
@@ -2039,18 +2154,18 @@ pub(crate) mod tests {
         // The secret where the node should be.
         let odd = IndexMap::from([("Node", SECRET)]);
         for (body, want) in [
+            (with(|r| r.region = "eu".into()), "No path to region".into()),
             (
-                with(|r| r.region = "eu".into()),
-                "region \"eu\" is not served here".to_owned(),
+                with(|r| r.region = String::new()),
+                "missing region for target RPC".into(),
             ),
             (
-                with(|r| r.region = "é".repeat(9999)),
-                format!("region \"{}\" is not served here", "é".repeat(64)),
+                with(|r| r.node = None),
+                "missing node for client registration".to_owned(),
             ),
-            (with(|r| r.node = None), ERR_NO_NODE.into()),
             (
                 with(|r| r.node.as_mut().unwrap().id = "x".into()),
-                ERR_NODE_ID.into(),
+                ERR_ID_LENGTH.into(),
             ),
             (
                 with(|r| r.node.as_mut().unwrap().secret_id = "other".into()),
@@ -2174,10 +2289,9 @@ pub(crate) mod tests {
             ),
             (with(|r| r.status = "down".into()), ERR_STATUS),
             (with(|r| r.status = SECRET.into()), ERR_STATUS),
-            (
-                with(|r| r.region = "eu".into()),
-                "region \"eu\" is not served here",
-            ),
+            (with(|r| r.status = String::new()), ERR_STATUS),
+            (with(|r| r.region = "eu".into()), ERR_REGION),
+            (with(|r| r.region = String::new()), ERR_NO_REGION),
         ] {
             assert_eq!(beat(&rpc, &req).await, Err(want.to_owned()));
         }
@@ -2227,7 +2341,10 @@ pub(crate) mod tests {
     async fn a_node_purged_meanwhile_is_refused() {
         let mut rpc = leading();
         register(&rpc, &request()).await.unwrap();
-        let purge = Write::NodePurge { node_id: ID.into() };
+        let purge = Write::NodePurge {
+            node_id: ID.into(),
+            recorded: true,
+        };
         rpc.api.log = Arc::new(Raced(rpc.api.log, purge));
         let refused = beat(&rpc, &heartbeat("initializing")).await;
         assert_eq!(refused, Err(ERR_PERMISSION.to_owned()));
@@ -2304,7 +2421,7 @@ pub(crate) mod tests {
             let mut changed = request();
             changed.node.as_mut().unwrap().name = "n2".into();
             register(&rpc, &changed).await.unwrap();
-            assert_eq!(status(&rpc), "ready", "{before}, registers");
+            assert_eq!(status(&rpc), before, "registers");
         }
         for (before, says) in [("ready", "initializing"), ("disconnected", "ready")] {
             let rpc = held(before, false, None);
@@ -2332,7 +2449,10 @@ pub(crate) mod tests {
     // answer: no timer is left, and the client is told to register again)
     #[tokio::test]
     async fn a_purged_node_gets_no_timer() {
-        let purge = Write::NodePurge { node_id: ID.into() };
+        let purge = Write::NodePurge {
+            node_id: ID.into(),
+            recorded: true,
+        };
         let rpc = held("ready", false, Some(purge));
         let refused = beat(&rpc, &heartbeat("initializing")).await;
         assert_eq!(refused, Err(ERR_PERMISSION.to_owned()));
@@ -2799,7 +2919,7 @@ pub(crate) mod tests {
             ..read(0)
         };
         let refused = allocs(&rpc, elsewhere).await;
-        assert_eq!(refused, Err("region \"eu\" is not served here".into()));
+        assert_eq!(refused, Err(ERR_REGION.into()));
         for (body, want) in [
             (vec![0; MAX_BODY + 1], Some(ERR_BODY)),
             (vec![0; MAX_BODY], None),
@@ -3280,7 +3400,7 @@ pub(crate) mod tests {
             ..fetch(&["a"], 0)
         };
         let refused = fetched(&rpc, elsewhere).await;
-        assert_eq!(refused, Err("region \"eu\" is not served here".into()));
+        assert_eq!(refused, Err(ERR_REGION.into()));
         let odd = encode(&IndexMap::from([("AllocIDs", SECRET)])).unwrap();
         for (body, large) in [
             (vec![0; MAX_BODY + 1], true),
@@ -4277,10 +4397,7 @@ pub(crate) mod tests {
                 }),
                 &format!("node {} not found", "x".repeat(64)),
             ),
-            (
-                with(|r| r.region = "eu".into()),
-                "region \"eu\" is not served here",
-            ),
+            (with(|r| r.region = "eu".into()), ERR_REGION),
             (
                 with(|r| r.alloc = Some(vec![Allocation::default(); MAX_UPDATES + 1])),
                 ERR_UPDATES,
@@ -4372,7 +4489,13 @@ pub(crate) mod tests {
         let text = format!("node {ID} is not allowed to update allocs while in status down");
         for (before, want) in [
             (Write::UpsertNode(Box::new(down)), &*text),
-            (Write::NodePurge { node_id: ID.into() }, ERR_PERMISSION),
+            (
+                Write::NodePurge {
+                    node_id: ID.into(),
+                    recorded: true,
+                },
+                ERR_PERMISSION,
+            ),
         ] {
             let mut rpc = placed("ready");
             rpc.api.log = Arc::new(Raced(rpc.api.log, before));

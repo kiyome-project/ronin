@@ -6,9 +6,9 @@
 use indexmap::IndexMap;
 use ronin_server::commit::{Applied, CommitError, Write, apply};
 use ronin_server::nodes::{
-    ERR_KEYS, ERR_NAMES, ERR_NO_JSON, ERR_NO_POOL, ERR_NO_SECRET, ERR_NODE_ID, ERR_NODE_SIZE,
-    ERR_POOL_ALL, ERR_POOL_NAME, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_KEYS, MAX_NAME,
-    MAX_NODES, NodeRefused, SMALL_BODY, check, computed_class, decode, merge,
+    ERR_ID_LENGTH, ERR_KEYS, ERR_NAMES, ERR_NO_ATTRIBUTES, ERR_NO_JSON, ERR_NO_POOL, ERR_NO_SECRET,
+    ERR_NODE_ID, ERR_NODE_SIZE, ERR_POOL_ALL, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, MAX_KEYS,
+    MAX_NAME, MAX_NODES, NodeRefused, SMALL_BODY, check, computed_class, decode, merge,
 };
 use ronin_server::raft;
 use ronin_state::{StateExt as _, StateStore};
@@ -85,7 +85,7 @@ fn owned(n: u8) -> Node {
 }
 
 // req: WIRE-001 (plan Q5: what the server owns stays as stored, whatever the
-// client sends; all else is the client's)
+// client sends, and its status, as recorded; all else is the client's)
 #[test]
 fn a_registration_keeps_what_the_server_owns() {
     let stored = Node {
@@ -102,7 +102,7 @@ fn a_registration_keeps_what_the_server_owns() {
     };
     let want = Node {
         computed_class: "v1:new".into(),
-        status: "ready".into(),
+        status: "down".into(),
         ..owned(1)
     };
     assert_eq!(merge(Some(&stored), client).unwrap(), want);
@@ -230,61 +230,91 @@ fn different_nodes_have_different_classes() {
 }
 
 /// What `check` says to the node that `change` makes.
-fn checked(change: impl FnOnce(&mut Node)) -> Result<(), &'static str> {
+fn checked(change: impl FnOnce(&mut Node)) -> Result<(), String> {
     let mut node = sent();
     change(&mut node);
-    check(&node).map_err(|e| e.0)
+    check(&node)
 }
 
-// req: WIRE-001 (plan Q8: what a node must have, and the most it may have)
+// req: WIRE-001 (plan Q8: what a node must have, and the most it may have; the texts
+// that are recorded are in `rpc.md` §4, "What a server refuses")
 #[test]
 fn a_node_over_a_limit_is_refused() {
+    let err = |text: &str| Err(text.to_owned());
     assert_eq!(checked(|_| ()), Ok(()));
     assert_eq!(checked(|n| n.status = "ready".into()), Ok(()));
     for id in [
         "",
-        "n1",
+        "no-uuid",
         "00000000000040008000000000000001",
         "{00000000-0000-4000-8000-00000000001}",
+    ] {
+        assert_eq!(checked(|n| n.id = id.into()), err(ERR_ID_LENGTH), "{id}");
+    }
+    assert_eq!(
+        ERR_ID_LENGTH,
+        "node lookup failed: index error: UUID must be 36 characters"
+    );
+    for id in [
         "0000000A-0000-4000-8000-000000000001",
         "00000000-0000-4000-8000-00000000000g",
     ] {
-        assert_eq!(checked(|n| n.id = id.into()), Err(ERR_NODE_ID), "{id}");
+        assert_eq!(checked(|n| n.id = id.into()), err(ERR_NODE_ID), "{id}");
     }
-    assert_eq!(checked(|n| n.secret_id = "".into()), Err(ERR_NO_SECRET));
+    assert_eq!(
+        checked(|n| n.secret_id = "".into()),
+        err("missing node secret ID for client registration")
+    );
+    assert_eq!(checked(|n| n.secret_id = "".into()), err(ERR_NO_SECRET));
+    for attributes in [None, map(&[])] {
+        let got = checked(|n| n.attributes = attributes);
+        assert_eq!(got, err("missing attributes for client registration"));
+        assert_eq!(got, err(ERR_NO_ATTRIBUTES));
+    }
     for status in ["", "down", "disconnected", "x"] {
         let got = checked(|n| n.status = status.into());
-        assert_eq!(got, Err(ERR_STATUS), "{status}");
+        assert_eq!(got, err(ERR_STATUS), "{status}");
+        assert_eq!(got, err("invalid status for node"));
     }
-    let fields: [fn(&mut Node) -> &mut String; 4] = [
+    let fields: [fn(&mut Node) -> &mut String; 3] = [
         |n| &mut n.name,
         |n| &mut n.node_class,
         |n| &mut n.datacenter,
-        |n| &mut n.node_pool,
     ];
     for (i, field) in fields.into_iter().enumerate() {
         let long = "x".repeat(MAX_NAME + 1);
-        assert_eq!(checked(|n| *field(n) = long), Err(ERR_NAMES), "{i}");
-        // A pool's name may have 128 characters only.
-        let most = if i == 3 { 128 } else { MAX_NAME };
-        assert_eq!(checked(|n| *field(n) = "x".repeat(most)), Ok(()), "{i}");
+        assert_eq!(checked(|n| *field(n) = long), err(ERR_NAMES), "{i}");
+        let most = "x".repeat(MAX_NAME);
+        assert_eq!(checked(|n| *field(n) = most), Ok(()), "{i}");
     }
+    assert_eq!(checked(|n| n.node_pool = "x".repeat(128)), Ok(()));
+    let quoted = |name: &str| {
+        err(&format!(
+            "invalid node pool: invalid name {name:?}, must match regex ^[a-zA-Z0-9-_]{{1,128}}$"
+        ))
+    };
+    let long = "x".repeat(4096);
+    for name in ["a b", &long[..129], &long[..2048]] {
+        assert_eq!(checked(|n| n.node_pool = name.into()), quoted(name));
+    }
+    let longer = checked(|n| n.node_pool = "x".repeat(4097));
+    assert_eq!(longer, quoted(&long), "no more than that");
+    let all = checked(|n| n.node_pool = "all".into());
+    assert_eq!(all, err(ERR_POOL_ALL));
     assert_eq!(
-        checked(|n| n.node_pool = "x".repeat(129)),
-        Err(ERR_POOL_NAME)
+        ERR_POOL_ALL,
+        "node is not allowed to register in node pool \"all\""
     );
-    assert_eq!(checked(|n| n.node_pool = "a b".into()), Err(ERR_POOL_NAME));
-    assert_eq!(checked(|n| n.node_pool = "all".into()), Err(ERR_POOL_ALL));
     let keys = |n: usize| (0..n).map(|i| (i.to_string(), String::new())).collect();
     let halves = |n: &mut Node, more: usize| {
         n.attributes = Some(keys(MAX_KEYS / 2));
         n.meta = Some(keys(MAX_KEYS / 2 + more));
     };
     assert_eq!(checked(|n| halves(n, 0)), Ok(()));
-    assert_eq!(checked(|n| halves(n, 1)), Err(ERR_KEYS));
+    assert_eq!(checked(|n| halves(n, 1)), err(ERR_KEYS));
     assert_eq!(
         checked(|n| n.meta = map(&[("big", &"x".repeat(1 << 20))])),
-        Err(ERR_NODE_SIZE)
+        err(ERR_NODE_SIZE)
     );
     let short = (1 << 20) - 2048;
     assert_eq!(
@@ -301,7 +331,7 @@ fn a_node_over_a_limit_is_refused() {
             }
             n.node_resources = all;
         }),
-        Err(ERR_NO_JSON)
+        err(ERR_NO_JSON)
     );
 }
 
@@ -331,7 +361,7 @@ fn the_deepest_node_is_read_again() {
         };
         let request: NodeRegisterRequest = decode(&kiyome_codec::to_vec(&request).unwrap())?;
         let node = request.node.unwrap();
-        check(&node).map(|()| node).map_err(|e| e.to_string())
+        check(&node).map(|()| node)
     };
     // The request, its node, the resources, the devices, one, its attributes.
     let too_deep = Err("nesting deeper than 100 levels".to_owned());
@@ -395,6 +425,7 @@ fn register(node: Node) -> Write {
         seed: None,
         signing_key_id: String::new(),
         away: true,
+        recorded: true,
     }
 }
 
@@ -447,8 +478,20 @@ fn a_registration_applies_against_the_state() {
         status: "ready".into(),
         ..sent()
     };
-    write(&mut store, register(ready), 9 * NOW).unwrap();
-    assert_eq!(store.snapshot().node(ID).unwrap().status_updated_at, 13);
+    write(&mut store, register(ready.clone()), 9 * NOW).unwrap();
+    let known = store.snapshot().node(ID).unwrap().clone();
+    assert_eq!(
+        (&*known.status, known.status_updated_at),
+        ("initializing", 1)
+    );
+    // An entry of an earlier build gives the node the status that its client says.
+    let mut old = register(ready);
+    if let Write::RegisterNode { recorded, .. } = &mut old {
+        *recorded = false;
+    }
+    write(&mut store, old, 9 * NOW).unwrap();
+    let known = store.snapshot().node(ID).unwrap().clone();
+    assert_eq!((&*known.status, known.status_updated_at), ("ready", 13));
 }
 
 // req: SEC-004 (two first registrations of one ID that race: the entry that
@@ -464,11 +507,15 @@ fn the_second_secret_is_refused_at_the_apply() {
     };
     let err = write(&mut store, register(other), NOW).unwrap_err();
     assert_eq!(err, CommitError::Refused(ERR_SECRET));
+    assert_eq!(
+        ERR_SECRET,
+        "node secret ID does not match. Not registering node."
+    );
     assert_eq!(*store.snapshot().node(ID).unwrap(), before);
 }
 
-// req: WIRE-001 (a pool that the node names is created with it if it may, else
-// the entry is refused)
+// req: WIRE-001 (a pool that the node names is created with it. An entry of an earlier
+// build may not create it, and is refused)
 #[test]
 fn a_registration_brings_its_pool() {
     let mut store = StateStore::new();
@@ -485,6 +532,7 @@ fn a_registration_brings_its_pool() {
         seed: None,
         signing_key_id: String::new(),
         away: true,
+        recorded: true,
     };
     write(&mut store, both, NOW).unwrap();
     assert!(store.snapshot().node_pool("gpu").is_some());

@@ -648,11 +648,13 @@ fn every_write() -> Vec<Write> {
             seed: None,
             signing_key_id: String::new(),
             away: true,
+            recorded: true,
         },
         Write::NodesExpired {
             expired: vec![Expired::Missed(s())],
             seed: s(),
             away: true,
+            recorded: true,
         },
         Write::NodeStatus {
             node_id: s(),
@@ -661,6 +663,7 @@ fn every_write() -> Vec<Write> {
             seed: s(),
             signing_key_id: String::new(),
             away: true,
+            recorded: true,
         },
         Write::Deregister {
             namespace: s(),
@@ -710,7 +713,10 @@ fn every_write() -> Vec<Write> {
             mark_eligible: false,
             meta: None,
         },
-        Write::NodePurge { node_id: s() },
+        Write::NodePurge {
+            node_id: s(),
+            recorded: true,
+        },
         Write::Evaluations(vec![]),
         Write::Eligibility {
             node_id: s(),

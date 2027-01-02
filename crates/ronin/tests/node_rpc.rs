@@ -163,10 +163,11 @@ async fn a_recorded_client_registers_its_node() {
     };
     assert_eq!(answer, want);
 
-    // The client registers again as `ready`, then as before: that is written
-    // nowhere.
+    // Its heartbeat makes it `ready`. It registers again with that status: that is
+    // written nowhere.
     req.node.as_mut().unwrap().status = "ready".into();
-    let ready: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    let beat = heartbeat(&id);
+    let ready: NodeUpdateResponse = client.call("Node.UpdateStatus", &beat).await.unwrap();
     assert!(ready.index > index);
     let same: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
     assert_eq!((same.index, same.node_modify_index), (0, 0));
@@ -328,7 +329,10 @@ async fn a_refused_node_does_no_harm() {
             with_meta(large(8 << 20)),
             "request is larger than 1 MiB and 64 KiB",
         ),
-        (other, "node secret ID does not match"),
+        (
+            other,
+            "node secret ID does not match. Not registering node.",
+        ),
     ] {
         assert_eq!(register(&req).await, Err(want.to_owned()));
     }
@@ -438,6 +442,7 @@ async fn a_reported_status_is_shown() {
     let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
     http(&agent, "PUT", "/v1/jobs", &job()).await;
     let read = NodeSpecificRequest {
+        region: "global".into(),
         node_id: id.clone(),
         auth_token: SECRET.into(),
         min_query_index: 1,

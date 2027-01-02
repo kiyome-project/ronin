@@ -295,8 +295,9 @@ struct EligibilityBody {
 }
 
 /// `POST`/`PUT /v1/node/:node_id/eligibility`: sets the node's scheduling
-/// eligibility (plan Q27). One that is made eligible again evaluates its jobs; else
-/// the answer is the recorded zeros.
+/// eligibility (plan Q27). One that is made eligible again evaluates its jobs. Nothing is
+/// written of one that has it already, and the answer is zeros, as recorded, unless an
+/// earlier call owes it the evaluations.
 ///
 /// # Errors
 /// [`ApiError::BadRequest`] for a malformed body; [`ApiError::Refused`]
@@ -317,23 +318,31 @@ pub async fn eligibility(
             request.eligibility
         )));
     }
-    let again = request.eligibility == NODE_ELIGIBLE && crate::nodes::is_ineligible(&api, &node_id);
-    let (index, _) = api
-        .log
-        .write(Write::Eligibility {
-            node_id: node_id.clone(),
-            eligibility: request.eligibility,
-        })
-        .await
-        .map_err(|e| refused(&api, &e))?;
-    let (eval_create_index, eval_i_ds) = if again {
-        crate::nodes::evaluate_eligible(&api, &node_id, index).await?
-    } else {
-        (0, None)
+    let eligible = request.eligibility == NODE_ELIGIBLE;
+    let node = api.reader().snapshot().node(&node_id).cloned();
+    let same = node.filter(|n| n.scheduling_eligibility == request.eligibility);
+    let (index, (eval_create_index, eval_i_ds)) = match same {
+        Some(node) if eligible => crate::nodes::make_up(&api, &node).await?,
+        Some(_) => (0, (0, None)),
+        None => {
+            let (index, _) = api
+                .log
+                .write(Write::Eligibility {
+                    node_id: node_id.clone(),
+                    eligibility: request.eligibility,
+                })
+                .await
+                .map_err(|e| refused(&api, &e))?;
+            let made = if eligible {
+                crate::nodes::evaluate_eligible(&api, &node_id, index).await?
+            } else {
+                (0, None)
+            };
+            (index, made)
+        }
     };
     let body = NodeEligibilityUpdateResponse {
-        // Without an evaluation 0, unlike the drain call (recorded).
-        eval_create_index: eval_i_ds.as_ref().map_or(0, |_| eval_create_index),
+        eval_create_index,
         eval_i_ds,
         index,
         ..NodeEligibilityUpdateResponse::default()

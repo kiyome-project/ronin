@@ -573,7 +573,10 @@ pub(crate) mod tests {
     }
 
     fn purge() -> Write {
-        Write::NodePurge { node_id: ID.into() }
+        Write::NodePurge {
+            node_id: ID.into(),
+            recorded: true,
+        }
     }
 
     // req: ACL-004, WIRE-001 (each row of the recorded table, "When the server

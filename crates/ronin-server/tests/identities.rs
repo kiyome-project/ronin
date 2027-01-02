@@ -402,6 +402,7 @@ fn a_node_notes_the_key_of_its_identity() {
         seed: None,
         signing_key_id: key.into(),
         away: true,
+        recorded: true,
     };
     let status = |key: &str| Write::NodeStatus {
         node_id: ID.into(),
@@ -410,6 +411,7 @@ fn a_node_notes_the_key_of_its_identity() {
         seed: "s".into(),
         signing_key_id: key.into(),
         away: true,
+        recorded: true,
     };
     for (write, want) in [
         (register("k1"), "k1"),

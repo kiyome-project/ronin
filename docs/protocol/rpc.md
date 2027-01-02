@@ -159,25 +159,28 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 **ronin** serves `Status.Ping`: the answer is an empty map, as recorded. It needs no leader, and nothing in the request is looked at.
 
-**ronin** serves `Node.Register` (node registration plan Q5 to Q8). Its texts, limits and refusals are ronin's own. Those that were compared with the reference are below ("What a server refuses"); the others are provisional.
+**ronin** serves `Node.Register` (node registration plan Q5 to Q8). Its refusals were compared with the reference ("What a server refuses", below); its limits are its own.
 
 - **The answer** is as recorded: `Index` and `NodeModifyIndex` of the write, `HeartbeatTTL` in nanoseconds (10 s to 20 s with few nodes), the `SchedulingEligibility` that the node has, `NumNodes` in the state, and as `Servers` those of the server's region that gossip shows alive, with the versions 0. `KnownLeader` is false and `Features` 0, as recorded. `SignedIdentity` is a new identity of the node, or nil ("The identities that ronin signs", below).
-- **What the server keeps.** The node becomes what the client sends, but for `DrainStrategy`, `Drain`, `LastDrain`, `SchedulingEligibility`, `Events`, `CreateIndex`, `ModifyIndex`, `LastMissedHeartbeatIndex`, `LastAllocUpdateIndex`, `StatusUpdatedAt`, `IdentitySigningKeyID` and `ComputedClass`: what a client sends there is not looked at. A new node is `eligible` and has the event `Node registered` (subsystem `Cluster`), as recorded; a later registration adds none, also when the node was `down`. So it is at the reference, where such a registration leaves the node `down` ("Nodes that register, go down and return"). The request's `NodeEvent`, nil in every recording, is not looked at.
+- **What the server keeps.** The node becomes what the client sends, but for `DrainStrategy`, `Drain`, `LastDrain`, `SchedulingEligibility`, `Events`, `CreateIndex`, `ModifyIndex`, `LastMissedHeartbeatIndex`, `LastAllocUpdateIndex`, `StatusUpdatedAt`, `IdentitySigningKeyID` and `ComputedClass`: what a client sends there is not looked at. A new node is `eligible` and has the event `Node registered` (subsystem `Cluster`), as recorded; a later registration adds none and does not change the status, as recorded: a node that is `down` stays so, with a `HeartbeatTTL` of 0, until its next heartbeat ("Nodes that register, go down and return"). The request's `NodeEvent`, nil in every recording, is not looked at.
 - **`ComputedClass`** is `v1:` and a SHA-256 over the datacenter, pool, class, attributes, metadata, drivers, devices and host volumes, without keys under `unique.`. The reference's own number is unknown; only servers compare it.
-- **A repeat.** A registration that changes nothing writes nothing: it renews the heartbeat, and its answer has 0 as `Index` and `NodeModifyIndex`, as that of a heartbeat without a change. The reference writes each one. ronin keeps this deviation ("What a server refuses", below). A node that is `down` or `disconnected` is always written.
-- **Who it is.** The first registration sets the node's `SecretID`. A later one with another is `node secret ID does not match`. Then the `AuthToken` counts: a node that is not there needs an empty one, as recorded for a node that was purged; for one that is there it is empty, the node's secret or its identity. Any other is `Permission denied`. This is ronin's rule.
-- **The pool.** A node that names none is in `default`. One whose pool does not exist needs `CreateNodePool`, else the error is `the node's pool does not exist, and the node may not create it`; so also when the pool goes while the registration is written. The name follows the rule for pools; `all` is refused.
-- **Refused**, with these errors, and nothing is written:
+- **A repeat.** A registration that changes nothing writes nothing: it renews the heartbeat, and its answer has 0 as `Index` and `NodeModifyIndex`, as that of a heartbeat without a change. The reference writes each one. ronin keeps this deviation ("What a server refuses", below). A node that is `down` is always written, and evaluates its jobs each time, as recorded.
+- **Who it is.** The first registration sets the node's `SecretID`. A later one with another is `node secret ID does not match. Not registering node.`, as recorded. Then the `AuthToken` counts: a node that is not there needs an empty one, as recorded for a node that was purged; for one that is there it is empty, the node's secret or its identity. Any other is `Permission denied`. This is ronin's rule.
+- **The pool.** A node that names none is in `default`. A pool that does not exist is made with the node, whatever `CreateNodePool` says, as recorded. The name follows the rule for pools; `all` is refused.
+- **Refused**, with these errors, and nothing is written. The first eight are as recorded, the others ronin's own:
 
   | What | Error |
   |---|---|
-  | Another region than the server's; an empty one is the server's | `region "<name>" is not served here`, at most 64 characters of the name |
-  | No node | `the request has no node` |
-  | An ID that is not a UUID in lower case with its hyphens | `node ID must be a UUID of 36 characters` |
-  | An empty `SecretID` | `node has no secret ID` |
-  | A `Status` other than `initializing` or `ready` | `node status must be initializing or ready` |
-  | More than 1024 bytes in the name, the class, the datacenter or the pool | `node name, class, datacenter and pool must have at most 1024 bytes each` |
-  | A pool name that no pool can have; the pool `all` | `node pool name must match regex ^[a-zA-Z0-9-_]{1,128}$`; `node pool "all" cannot be a node's own` |
+  | No region; another one than the server's | `missing region for target RPC`; `No path to region` |
+  | No node | `missing node for client registration` |
+  | An ID that has not 36 characters | `node lookup failed: index error: UUID must be 36 characters` |
+  | An empty `SecretID` | `missing node secret ID for client registration` |
+  | No attribute | `missing attributes for client registration` |
+  | A `Status` other than `initializing` or `ready`; that `down` and `disconnected` are refused too is ronin's own | `invalid status for node` |
+  | A pool name that no pool can have; ronin quotes at most 4096 characters of it | `invalid node pool: invalid name "<name>", must match regex ^[a-zA-Z0-9-_]{1,128}$` |
+  | The pool `all` | `node is not allowed to register in node pool "all"` |
+  | An ID of 36 characters that is not a UUID in lower case with its hyphens | `node ID must be a UUID of 36 characters` |
+  | More than 1024 bytes in the name, the class or the datacenter | `node name, class and datacenter must have at most 1024 bytes each` |
   | More than 10 000 attributes and metadata together | `node has more than 10000 attributes and metadata` |
   | A node of more than 1 MiB, encoded | `node is larger than 1 MiB` |
   | A request of more than 1 MiB and 64 KiB; it is not decoded | `request is larger than 1 MiB and 64 KiB` |
@@ -189,13 +192,13 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 - **Without a leader** the call waits up to 5 s for one, as at the reference, and is then done; else the error is `No cluster leader` ("A call waits for a leader", below). A leader that loses its majority while it writes answers `leadership lost while committing log`, and the write may still commit.
 - **Who may call it.** Until mTLS and ACLs, every host that reaches the RPC port can register nodes, and so get allocations with what is in them. Let only trusted networks reach it.
 
-**ronin** serves `Node.UpdateStatus`, a client's heartbeat (node registration plan, Task 7). `Permission denied` is as recorded; its other refusals are provisional.
+**ronin** serves `Node.UpdateStatus`, a client's heartbeat (node registration plan, Task 7). Its refusals were compared with the reference (below).
 
 - **The answer** has the fields of the one to `Node.Register`. With the status that the node has already nothing is written, `Index` and `NodeModifyIndex` are 0 and only the heartbeat is renewed; with another one they are the write's. Both are as recorded.
-- **What is written** is `Status`, `StatusUpdatedAt` by the leader's clock, and `ModifyIndex`; `IdentitySigningKeyID` with a new identity. A node that was `disconnected` becomes `initializing` first, and `ready` when the rule of "What makes a node `ready` that was `disconnected`" (below) says so; a heartbeat that changes nothing for that reason has 0 as `Index`. The request's `NodeEvent` and `UpdatedAt`, nil and 0 in every recording, are not looked at. The node gets no event: none was recorded for `initializing` to `ready`. The reference adds one when a heartbeat is missed and when a heartbeat brings back a node that was `down` ("Nodes that register, go down and return"); ronin adds none (to change in M3b).
+- **What is written** is `Status`, `StatusUpdatedAt` by the leader's clock, and `ModifyIndex`; `IdentitySigningKeyID` with a new identity. A node that was `disconnected` becomes `initializing` first, and `ready` when the rule of "What makes a node `ready` that was `disconnected`" (below) says so; a heartbeat that changes nothing for that reason has 0 as `Index`. The request's `NodeEvent` and `UpdatedAt`, nil and 0 in every recording, are not looked at. A node that was `down` gets the event `Node reregistered by heartbeat`, and one whose heartbeat is missed `Node heartbeat missed`, both of the subsystem `Cluster` and as recorded; any other change of the status gives none. With either of them the node keeps its ten newest events, as recorded.
   A heartbeat that brings a new identity writes the node too if another key signed the last one.
 - **Who it is.** `AuthToken` must be the node's `SecretID` or its identity. An unknown node, another secret and an empty one are all `Permission denied`, as recorded (below); the identity of a node that was purged gets `node not found`, as recorded. The node's secret is looked at again when the write is applied.
-- **Refused**, and nothing is written: another region, and a `Status` other than `initializing` or `ready`, with the errors of `Node.Register`. The reference has other texts, refuses an empty region too, and takes `down` and `disconnected` ("Nodes that register, go down and return"; the texts and the empty region to change in M3b, the two statuses ronin's own). The limits of size, depth and memory are those of `Node.Register` too.
+- **Refused**, and nothing is written: no region or another one, and a `Status` other than `initializing` or `ready`, with the errors of `Node.Register`, as recorded. The reference takes `down` and `disconnected` ("Nodes that register, go down and return"); that they are refused is ronin's own. The other methods that a client calls refuse a region in the same way, which is recorded for these two only. The limits of size, depth and memory are those of `Node.Register` too.
 - **Without a leader** it waits as `Node.Register` does. While it waits nothing counts as heard from the node. A new leader gives each living node 5 minutes for its next heartbeat, as recorded ("Three servers").
 - **A leader without its majority** refuses heartbeats once no majority has answered it for 2 s, so for as long no node goes `down` or `disconnected` because of a missing one. When the majority is back, each node has the time that a new leader gives it: 5 minutes. How long an allocation waits for a node that is away does not start over: that is in the state. An entry that was proposed in those first 2 s cannot be called back: it takes effect when the majority is back (provisional). The times start over after every such gap: with a majority that is lost for 2 s or longer more often than every 5 minutes, a dead node never goes `down`, and its allocations are not replaced.
 - **A heartbeat that comes late.** One that arrives before the missed one is written keeps the node as it is. After it, the node is `down` or `disconnected` until its next heartbeat, which makes it `ready`, or `initializing` if it was `disconnected`. A node whose time runs out while its registration or its new status is being written stays as it says, and if that write fails it has the time of another heartbeat.
@@ -265,11 +268,12 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 | The node | Jobs that get an evaluation at ronin | The reference (runs `jobs` and `away`, below) |
 |---|---|---|
 | goes `down` or `disconnected` | each `service` and `batch` job with an allocation on the node that has not ended, and each `system` job whose pool and datacenters take the node, with an allocation there or without, also if the node is ineligible; no `sysbatch` job | the same; that the node was ineligible was not tried for `disconnected` |
-| becomes `ready`, by a registration or a heartbeat | the same jobs | the same |
-| stays `ready` and registers with another `ComputedClass` | as when it becomes `ready` | the same jobs as when it becomes `ready`. But what counts is not the class, see below (to change in M3b) |
+| becomes `ready`, by its first registration or a heartbeat | the same jobs | the same |
+| registers with a change that counts ("What counts as a change", below) and is not `initializing` | the same jobs | the same |
+| registers while it is `down`, and stays so | the same jobs | the same |
 | is made eligible again, by a drain with `MarkEligible` or by the eligibility route | each `service` and `batch` job with an allocation on the node that has not ended, and each `system` job whose pool and datacenters take the node; no `sysbatch` job | the same |
-| is purged | each with an allocation on the node that has not ended | as when it goes `down` (to change in M3b) |
-| becomes `initializing` after `disconnected` | the same jobs | the same (run `away`, below) |
+| is purged | as when it goes `down` | the same |
+| becomes `initializing` after `disconnected` | as when it becomes `ready` | the same (run `away`, below) |
 | becomes or stays `initializing` otherwise, or changes nothing of the above | none | none for a new node |
 
 - A stopped job, and a periodic or parameterized one itself, gets none as a `system` or `sysbatch` job. A job that is gone gets none at all.
@@ -281,8 +285,8 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
   - A `service` job that is blocked gets no new evaluation. Its `blocked` one, with the trigger `queued-allocs`, is released and places the allocation.
   - A node that is eligible already gives no evaluation.
   - A job of another node pool gets none, a `system` job whose constraints refuse the node gets one (run `jobs`, "Nodes that register, go down and return").
-- **ronin makes the same evaluations.** It still differs in the answers without one (`http-api.md`; to change in M3b): a drain call on a node that was `ineligible` always has `Index` plus one as `EvalCreateIndex`, never 0, the eligibility route always 0, and on a node that is eligible already the route has a new `Index`, not 0. The node and the evaluations are two writes: if the second one fails, the call fails, but the node is eligible, and repeating the call makes no evaluation. Make the node ineligible and eligible again then.
-- `EvalIDs` and `EvalCreateIndex` in the answers to `Node.Register` and `Node.UpdateStatus` name those of the write; without any they are nil and 0. At ronin the node and its evaluations are one write, so `EvalCreateIndex` is `Index`; at the reference it is `Index` plus one, since they are two (below).
+- **ronin makes the same evaluations,** with the same answers (`http-api.md`). The node and the evaluations are two writes, as at the reference: if the second one fails, the call fails, but the node is eligible, or purged. Repeating the call makes the evaluations that are missing (ronin's own). It answers then with the `Index` at which the node was made eligible, or for a purge with the index of the last write to a node. Nothing in the state says when a node was made eligible, so after another write to an eligible node that evaluates nothing, or once its evaluations were collected, a call that finds it eligible may make them once more; they change nothing.
+- `EvalIDs` and `EvalCreateIndex` in the answers to `Node.Register` and `Node.UpdateStatus` name those of the write; without any `EvalIDs` is nil, and `EvalCreateIndex` is 0 or `Index` plus one, as recorded ("The indexes", below). At ronin the node and its evaluations are one write, so that none of them gets lost, and `EvalCreateIndex` is `Index` if there are any; at the reference it is `Index` plus one, since they are two.
 - Matching datacenters has a limit for each write, of about 0.1 s, for all nodes of the write together (an entry without `away` has it for each node). Each pattern of a job costs 16 and the bytes of the pattern and of the node's datacenter, also behind one that matches; once more than 16 000 000 are spent, that job and every other such one count as matching. Both numbers are part of what the entries mean, so they never change without a new kind of entry.
 
 Captures contain the throwaway dev cluster's node secret as `AuthToken`; it has no meaning outside the recording.
@@ -306,7 +310,7 @@ Captures contain the throwaway dev cluster's node secret as `AuthToken`; it has 
 
 `devenv/scripts/rpc-errors.sh` sends the same calls to a 2.0.7 server and to ronin: a right one, and then the same with one thing wrong. The nodes are made up, and there is no Go client. One server, ACLs and TLS off. The reference was recorded twice; the two runs gave the same facts. They are in `fixtures/wire/rpc/nomad-2.0.7/rpc-errors.json`, each under the name in the first column.
 
-The last column is *as recorded*; *limit of ronin*, a deviation that stays, since the reference has no such limit up to the size tried; *deviation kept*; or *to change in M3b*. Kept is the repeated registration: each write is an entry in the log of all servers, and a 2.0.7 client registered with ronin without an error, each time it started (`fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`). ronin's answers in the file are from before it signed identities; the last column is what its tests show. "Taken" means that the answer has no error.
+The last column is *as recorded*; *limit of ronin*, a deviation that stays, since the reference has no such limit up to the size tried; or *deviation kept*. Kept is the repeated registration: each write is an entry in the log of all servers, and a 2.0.7 client registered with ronin without an error, each time it started (`fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`). ronin's answers in the file are from before it signed identities and had these texts; the last two columns are what its tests show. "Taken" means that the answer has no error.
 
 `Node.Register`:
 
@@ -314,22 +318,22 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 |---|---|---|---|
 | `register`, `register-b`, `register-c`: a new node, region `global` | taken, `Index` and `NodeModifyIndex` are equal and above every index before | the same | as recorded |
 | `register-same-again`: the same bytes twice | taken, with an `Index` above every one before it, so written again | taken, not written, `Index` 0 | deviation kept |
-| `register-other-secret`: another `SecretID` for a known node; `…-then-old`, `…-then-new`: a heartbeat with each | `node secret ID does not match. Not registering node.`; the old secret stays the right one, and the new one is `Permission denied` | `node secret ID does not match`; the same | to change in M3b (text) |
-| `register-no-attributes` | `missing attributes for client registration` | taken | to change in M3b |
+| `register-other-secret`: another `SecretID` for a known node; `…-then-old`, `…-then-new`: a heartbeat with each | `node secret ID does not match. Not registering node.`; the old secret stays the right one, and the new one is `Permission denied` | the same | as recorded |
+| `register-no-attributes` | `missing attributes for client registration` | the same | as recorded |
 | `register-no-version`: no attribute `nomad.version` | taken, with `SignedIdentity` nil | the same | as recorded |
-| `register-no-node` | `missing node for client registration` | `the request has no node` | to change in M3b (text) |
-| `register-id-no-uuid`: the ID `no-uuid` | `node lookup failed: index error: UUID must be 36 characters` | `node ID must be a UUID of 36 characters` | to change in M3b (text) |
-| `register-secret-empty` | `missing node secret ID for client registration` | `node has no secret ID` | to change in M3b (text) |
-| `register-status-odd`: the status `odd` | `invalid status for node` | `node status must be initializing or ready` | to change in M3b (text) |
-| `register-pool-unknown`: without `CreateNodePool` | taken; afterwards the pool is there | `the node's pool does not exist, and the node may not create it` | to change in M3b |
-| `register-pool-unknown-then-ready`: a heartbeat of that node | taken, and the node is `ready` | `Permission denied`: there is no such node | to change in M3b, with the one before |
+| `register-no-node` | `missing node for client registration` | the same | as recorded |
+| `register-id-no-uuid`: the ID `no-uuid` | `node lookup failed: index error: UUID must be 36 characters` | the same | as recorded |
+| `register-secret-empty` | `missing node secret ID for client registration` | the same | as recorded |
+| `register-status-odd`: the status `odd` | `invalid status for node` | the same | as recorded |
+| `register-pool-unknown`: without `CreateNodePool` | taken; afterwards the pool is there | the same | as recorded |
+| `register-pool-unknown-then-ready`: a heartbeat of that node | taken, and the node is `ready` | the same | as recorded |
 | `register-pool-unknown-create`: with `CreateNodePool` | taken; afterwards the pool is there | the same | as recorded |
-| `register-region-empty` | `missing region for target RPC` | taken | to change in M3b |
-| `register-region-other`: the region `elsewhere` | `No path to region` | `region "elsewhere" is not served here` | to change in M3b (text) |
-| `register-name-2-kib` | taken, kept whole | `node name, class, datacenter and pool must have at most 1024 bytes each` | limit of ronin |
+| `register-region-empty` | `missing region for target RPC` | the same | as recorded |
+| `register-region-other`: the region `elsewhere` | `No path to region` | the same | as recorded |
+| `register-name-2-kib` | taken, kept whole | `node name, class and datacenter must have at most 1024 bytes each` | limit of ronin |
 | `register-class-2-kib` | taken, kept whole | the same error | limit of ronin |
 | `register-datacenter-2-kib` | taken, kept whole | the same error | limit of ronin |
-| `register-pool-2-kib` | `invalid node pool: invalid name "<name>", must match regex ^[a-zA-Z0-9-_]{1,128}$`, with the whole name | the same error as for the other names | to change in M3b (text) |
+| `register-pool-2-kib` | `invalid node pool: invalid name "<name>", must match regex ^[a-zA-Z0-9-_]{1,128}$`, with the whole name | the same | as recorded |
 | `register-20000-attributes` | taken | `node has more than 10000 attributes and metadata` | limit of ronin |
 | `register-2-mib`: 2 MiB of metadata | taken | `request is larger than 1 MiB and 64 KiB` | limit of ronin |
 | `register-200-deep`: a device's attribute that is 200 arrays inside each other | `msgpack decode error [pos <n>]: cannot decode signed integer: unrecognized descriptor byte: 91/array`: it has a type, and an array is none of it | `nesting deeper than 100 levels` | limit of ronin |
@@ -383,9 +387,9 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 
 ### Nodes that register, go down and return
 
-`devenv/scripts/node-interop.sh` ran a 2.0.7 server with made-up nodes, without a Go client, in seven runs, each made twice. ACLs and TLS off. After each call it waited until the scheduler had nothing to do, and looked at the node, the evaluations and the allocations. The facts are in `fixtures/wire/rpc/nomad-2.0.7/nodes.json`, by run, case and call; the two times gave the same, but for one look in `away`: in one pass the heartbeat of that node had been missed since the look before, in the other earlier. The made-up nodes kept the order of their calls; a client sends its registration and its heartbeat together, so there the two can overtake each other. What is said of ronin comes from reading its code; the script was not run against it.
+`devenv/scripts/node-interop.sh` ran a 2.0.7 server with made-up nodes, without a Go client, in seven runs, each made twice. ACLs and TLS off. After each call it waited until the scheduler had nothing to do, and looked at the node, the evaluations and the allocations. The facts are in `fixtures/wire/rpc/nomad-2.0.7/nodes.json`, by run, case and call; the two times gave the same, but for one look in `away`: in one pass the heartbeat of that node had been missed since the look before, in the other earlier. The made-up nodes kept the order of their calls; a client sends its registration and its heartbeat together, so there the two can overtake each other. What is said of ronin comes from its code and tests; the script was not run against it.
 
-**A registration does not change the status of a node that the server knows** (run `returns`). `ready` and `initializing` were tried, no other one: the registration is written (`Index` is new), and the node keeps the status that it has. Only a heartbeat changes it.
+**A registration does not change the status of a node that the server knows** (run `returns`). The registration is written (`Index` is new), and the node keeps the status that it has. Only a heartbeat changes it. `ready` and `initializing` were tried, and `disconnected` from a node that was `down`, which stays `down` too (run `odd`). Not tried: `down` from a known node, and `disconnected` from one that is not `down`.
 
 | The node is | `Node.Register` with `ready` or `initializing` | `Node.UpdateStatus` with `ready` |
 |---|---|---|
@@ -409,21 +413,21 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 - **A heartbeat with `initializing`** makes a `down` node `initializing`, with the event `Node reregistered by heartbeat`; a registration leaves it there, and the next heartbeat with `ready` makes it `ready`, without another event.
 - **Both at once** (`down-together`): the heartbeat was written first, and made the node `ready`, with its event; the registration came one index later and wrote `down` over it, so the node was `down` until the next heartbeat. So in each of the four tries, with an allocation on the node and without.
 - **So the two ways of "Allocations that go wrong"** are one rule and a race. In `down` the node was `down` when the registration came. In `cannot-fetch` the whole server had been paused: in its events `Node heartbeat missed` has the index right before that of the registration, and a heartbeat that came with the registration wrote nothing, so the node was still `ready` when both were read. That the registration took the status `ready` from before the node went `down`, and wrote it over that one, is inferred. The event `Node re-registered` was seen only there, when a registration made a `down` node `ready`; none of the made-up calls gave it.
-- **ronin** takes the status that a registration sends, so a `down` or `disconnected` node is `ready` with it, and a `ready` one that sends `initializing` is that. It has no event for either (both to change in M3b). A heartbeat does as the two tables say, for `disconnected` and for `initializing`.
+- **ronin** does as the two tables say. A registration and a heartbeat that come together are written one after the other, each on what the one before left, so the race of `down-together` cannot happen, nor the one that gave `Node re-registered`: ronin never writes that event.
   - *What ends `initializing` if no `Node.UpdateAlloc` comes* (ronin's own, not recorded): the end of the allocation's `lost_after`, or its stop. The heartbeat after that makes the node `ready`. So also for a client that never reports, and for a node that an earlier build called `disconnected`.
 
 **Odd calls** (run `odd`):
 
 | Call | Reference | ronin | |
 |---|---|---|---|
-| `Node.UpdateStatus` with the status `odd` or an empty one | `invalid status for node` | `node status must be initializing or ready` | to change in M3b (text) |
-| the same with `down` | taken: the node is `down`, without an event; `HeartbeatTTL` 0. The next heartbeat with `ready` is as above | refused with the same text | ronin's own |
-| with `disconnected` | taken: the node is `disconnected`, also without an allocation; the next one with `ready` makes it `initializing` | refused with the same text | ronin's own |
+| `Node.UpdateStatus` with the status `odd` or an empty one | `invalid status for node` | the same | as recorded |
+| the same with `down` | taken: the node is `down`, without an event; `HeartbeatTTL` 0. The next heartbeat with `ready` is as above | `invalid status for node` | ronin's own |
+| with `disconnected` | taken: the node is `disconnected`, also without an allocation; the next one with `ready` makes it `initializing` | `invalid status for node` | ronin's own |
 | with `initializing`, when it is `initializing` | `Index` 0 | the same | as recorded |
-| with the region `elsewhere` | `No path to region` | `region "elsewhere" is not served here` | to change in M3b (text) |
-| with an empty region | `missing region for target RPC` | taken | to change in M3b |
-| `Node.Register` of a new node with the status `down` | taken, as `down`, with the event `Node registered` and a `HeartbeatTTL` of 0 | `node status must be initializing or ready` | ronin's own |
-| in the pool `all`, with `CreateNodePool` and without | `node is not allowed to register in node pool "all"` | `node pool "all" cannot be a node's own` | to change in M3b (text) |
+| with the region `elsewhere` | `No path to region` | the same | as recorded |
+| with an empty region | `missing region for target RPC` | the same | as recorded |
+| `Node.Register` of a new node with the status `down` | taken, as `down`, with the event `Node registered` and a `HeartbeatTTL` of 0 | `invalid status for node` | ronin's own |
+| in the pool `all`, with `CreateNodePool` and without | `node is not allowed to register in node pool "all"` | the same | as recorded |
 | with an ID in upper case | taken, and kept in upper case. A heartbeat with the same letters is taken, one in lower case is `Permission denied`. A registration in lower case, with the node's own secret, is taken: it is the same node, and its ID is in lower case from then on | `node ID must be a UUID of 36 characters` | ronin's own |
 | `Node.GetClientAllocs` with the node's `AuthToken` and a `SecretID` that no node has | taken | the same | as recorded |
 | the other way round | `Permission denied` | the same | as recorded |
@@ -443,19 +447,23 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 | is made eligible | each that takes it | each with an allocation there that has not ended | none |
 | is purged | each that took it | the same | none |
 
-ronin's own, so that no node stays `disconnected` for ever: one that goes `down` or becomes `disconnected` also evaluates each `system` job with an allocation there that runs, though the node is in another datacenter or pool by now. And a node that is `disconnected` and misses one more heartbeat evaluates each job, but for `sysbatch`, with an allocation there that no plan has called `unknown`: its plan came late, or its evaluation failed.
+ronin's own, so that no node stays `disconnected` for ever: one that goes `down` or becomes `disconnected` also evaluates each `system` job with an allocation there that runs, though the node is in another datacenter or pool by now. So does a node of any status, when it is evaluated at all, for each `system` job with an `unknown` allocation there: if the node comes back registered in another datacenter or pool, and its client never reports that allocation, nothing else would end it. One that runs on a node that moved away is left alone, as recorded. And a node that is `disconnected` and misses one more heartbeat evaluates each job, but for `sysbatch`, with an allocation there that no plan has called `unknown`: its plan came late, or its evaluation failed.
 
 - **A `system` job takes the node** if its datacenters and its pool do; the pool `all` takes each node. Its constraints do not count: one that they refuse is evaluated too, also one that they refuse on every node. One of another pool, of another datacenter, or stopped is not.
 - **`sysbatch` jobs** get none at all: not one that the node would take, not one whose allocation runs there. So none is placed on a new node; and the allocation of one that ran there is still `run` and `running` while the node is `down`, and after its purge.
 - **A blocked evaluation** of a `service` or `batch` job is released when the node becomes `ready`, is made eligible, or has another class that fits, and places what is missing. There is no new one. So also when a node registers with more memory, which evaluates nothing itself: jobs of the types `service`, `batch` and `system` that waited for memory got their allocations at once (run `changes`, `09-memory`).
-- **What counts as a change:** attributes and metadata under `unique.` too, though the node keeps its `ComputedClass` then, and a driver, with which it also did. Another pool does not, though the `ComputedClass` is another one. More or less CPU or memory does not. A driver that is only unhealthy counts, and so do a device and a host volume that come or go (run `changes`, each alone). ronin goes by its `ComputedClass` alone, which has the pool and the drivers and not `unique.` (to change in M3b).
-- **An allocation stays on a node that does not fit any more** when the node changes: `service`, `batch` and `system` jobs with a constraint on the class were evaluated, and nothing was stopped. With another datacenter, which the jobs do not name, `service` and `batch` jobs were evaluated and the `system` job there was not; nothing was stopped either. ronin stops that of a `system` or `sysbatch` job (`scheduler.md`; to change in M3b).
+- **What counts as a change:** attributes and metadata under `unique.` too, though the node keeps its `ComputedClass` then, and a driver, with which it also did. Another pool does not, though the `ComputedClass` is another one. More or less CPU or memory does not. A driver that is only unhealthy counts, and so do a device and a host volume that come or go (run `changes`, each alone). ronin does the same. Of a driver it compares whether it is there, its health and its attributes, and of a device its name, its attributes and the health of its instances, not their IDs (its own).
+- **An allocation stays on a node that does not fit any more** when the node changes: `service`, `batch` and `system` jobs with a constraint on the class were evaluated, and nothing was stopped. With another datacenter, which the jobs do not name, `service` and `batch` jobs were evaluated and the `system` job there was not; nothing was stopped either. ronin does the same.
 
 **The indexes.** The node and its evaluations are two writes at the reference, over RPC and over HTTP: the node has `Index` as its `ModifyIndex`, and each evaluation `Index` plus one as its `CreateIndex` and `Index` as its `NodeModifyIndex`. So also when a heartbeat is missed. The evaluations of one change are one write.
 
 - **Without an evaluation** `EvalIDs` is nil, and `EvalCreateIndex` is 0 or `Index` plus one. It is `Index` plus one if the state has an allocation of this node, also one that has ended, whose job is stopped, or of a `sysbatch` job, and the call is one that evaluates: the node becomes `ready`, registers while it is `down`, is made eligible, or is purged. Then there is a second write, without anything in it: the next one had `Index` plus two. Without an allocation of the node and without a `system` job for it, it is 0, and there is no second write. So also with a job in the state that runs on another node.
 - **A call that does not evaluate** has 0, whatever is in the state: the node registers with nothing new; it is made ineligible, or what it is already; a drain is set or cancelled.
-- **Two calls are in neither group:** `PUT /v1/node/:id/evaluate`, whose evaluations are its only write (`http-api.md`), and a registration that changes the node while it is `ready`. That one always had evaluations here, so what it answers without any was not seen.
+- **Three calls are in neither group:**
+  - `PUT /v1/node/:id/evaluate`, whose evaluations are its only write (`http-api.md`);
+  - a registration that changes the node while it is `ready`. That one always had evaluations here, so what it answers without any was not seen;
+  - the heartbeat that makes a `disconnected` node `initializing`, or that says `disconnected`. It has `Index` plus one with evaluations, and 0 without an allocation and a `system` job (run `odd`). With an allocation that has ended only it was not seen.
+- **ronin** answers the last two without an evaluation as it does for the calls that evaluate.
 - The routes of the HTTP API are in `http-api.md`.
 
 ### What a node asks and reports about its own allocations
@@ -708,7 +716,7 @@ A limit of the setup: the proxy of a server that is gone still takes a connectio
 | | from then until there is another leader | taken once there is one, at most 1.2 s after it was sent; one heartbeat each time got `rpc error: stream closed`, after 0.4 s and 0.7 s |
 
 - **A server that knows that there is no leader waits up to 5 s for one,** and then does the call (`alone`, `leaves`, `no-leader`); the client sees a slow answer, no error. `gap` does not show such a wait.
-- **A leader that was just elected** holds the calls for about 1 s before it does them (`gap`, `alone`).
+- **A leader that was just elected** holds the calls for about 1 s before it does them (`gap`, `alone`); `leaves` does not show it, where they were done within about 0.2 s.
 - **A call that is passed on to the leader that went** may fail, with an error of the connection or `No cluster leader`. In `gap` each one sent before the follower led did; in `leaves` several that were sent before there was another leader were taken. What decides it was not recorded, nor when the follower noticed: the script looks at the leader twice a second, so for a call that was sent while that changed, the facts say only that (`as that changes`).
 - **A leader that is left alone** says that there is none about a second after the others went, and is elected again at once when they are back (here within 1 s). Meanwhile the made-up node stayed `ready`.
 - **A sample of two each,** with one made-up node. In `gap` the follower that was asked became the leader both times, so how a call that waited is passed on to another one was seen only in `leaves` and `no-leader`.

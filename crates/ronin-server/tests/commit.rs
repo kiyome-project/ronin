@@ -5441,6 +5441,7 @@ mod client_updates {
         };
         let purge = Write::NodePurge {
             node_id: "n2".into(),
+            recorded: true,
         };
         let mark = Write::StopAlloc {
             alloc_id: "a".into(),
@@ -5643,6 +5644,7 @@ mod client_updates {
             let mut store = with(vec![job()], allocs);
             let purge = Write::NodePurge {
                 node_id: "n1".into(),
+                recorded: true,
             };
             try_at(&mut store, 10, purge).unwrap();
             let state = store.snapshot();
@@ -6135,6 +6137,7 @@ mod deployment_counts {
         });
         let node = Write::NodePurge {
             node_id: "n1".into(),
+            recorded: true,
         };
         let job = |purge| Write::Deregister {
             namespace: "default".into(),

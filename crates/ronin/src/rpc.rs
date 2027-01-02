@@ -2207,7 +2207,10 @@ pub(crate) mod tests {
         assert!(waits(&mut open).await);
         let late = AppliesLate::new(held);
         let node_id = node_rpc::ID.to_owned();
-        let purge = Write::NodePurge { node_id };
+        let purge = Write::NodePurge {
+            node_id,
+            recorded: true,
+        };
         // The first of the two is in the leader's state, so the order matters.
         let before = state(follower).index();
         let first = write(Write::Cancel(Vec::new()));

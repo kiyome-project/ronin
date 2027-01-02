@@ -343,7 +343,14 @@ mod purge {
         id: &str,
     ) -> Result<ronin_server::commit::Applied, ronin_server::commit::CommitError> {
         let mut txn = store.next_txn();
-        let applied = apply(&mut txn, Write::NodePurge { node_id: id.into() }, NOW)?;
+        let applied = apply(
+            &mut txn,
+            Write::NodePurge {
+                node_id: id.into(),
+                recorded: true,
+            },
+            NOW,
+        )?;
         txn.commit();
         Ok(applied)
     }
@@ -394,6 +401,7 @@ mod purge {
             } else {
                 Write::NodePurge {
                     node_id: "n1".into(),
+                    recorded: true,
                 }
             };
             let applied = apply(&mut txn, write, NOW).unwrap();

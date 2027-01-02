@@ -295,7 +295,10 @@ fn every_write() -> Vec<Write> {
             mark_eligible: true,
             meta: Some(IndexMap::from([(s("message"), s("drain"))])),
         },
-        Write::NodePurge { node_id: s("n1") },
+        Write::NodePurge {
+            node_id: s("n1"),
+            recorded: true,
+        },
         Write::Evaluations(vec![Arc::new(eval("e12"))]),
         Write::Eligibility {
             node_id: s("n1"),
@@ -368,11 +371,13 @@ fn every_write() -> Vec<Write> {
             seed: Some(s("seed")),
             signing_key_id: "k1".into(),
             away: true,
+            recorded: true,
         },
         Write::NodesExpired {
             expired: vec![Expired::Missed(s("n1")), Expired::LostAfter(s("n2"))],
             seed: s("seed"),
             away: true,
+            recorded: true,
         },
         Write::NodeStatus {
             node_id: s("n1"),
@@ -381,6 +386,7 @@ fn every_write() -> Vec<Write> {
             seed: s("seed"),
             signing_key_id: "k1".into(),
             away: true,
+            recorded: true,
         },
         Write::ClientUpdates {
             node_id: s("n1"),
@@ -507,14 +513,16 @@ fn a_registration_without_a_seed_is_read() {
         seed: None,
         signing_key_id: String::new(),
         away: false,
+        recorded: false,
     };
     assert_eq!(decode(&entry).unwrap(), Some(want));
 }
 
 /// The field that says that an entry has the meaning of this build, and what came with it.
-const NEW_FIELDS: [&str; 5] = [
+const NEW_FIELDS: [&str; 6] = [
     "derived",
     "away",
+    "recorded",
     "unless_ended",
     "evaluation",
     "reschedule",

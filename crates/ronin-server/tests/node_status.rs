@@ -14,7 +14,8 @@ use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::commit::{Applied, ClientUpdate, CommitError, Submission, VarOp, Write, apply};
 use ronin_server::log::{LocalLog, Log};
 use ronin_server::nodes::{
-    ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_eligible, evals_for_node,
+    ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_eligible, evals_for_purge, evals_missing,
+    evals_of_purged,
 };
 use ronin_server::scheduler::SchedulerProcessor;
 use ronin_server::{Expired, Leader, LeaderConfig, LeaderHandle, Processor};
@@ -141,6 +142,7 @@ fn status_of(node: &str, secret: &str, status: &str) -> Write {
         seed: "seed".into(),
         signing_key_id: String::new(),
         away: true,
+        recorded: true,
     }
 }
 
@@ -149,6 +151,7 @@ fn expired(expired: Vec<Expired>) -> Write {
         expired,
         seed: "another seed".into(),
         away: true,
+        recorded: true,
     }
 }
 
@@ -252,13 +255,36 @@ fn a_status_needs_the_nodes_secret() {
 /// `write` as a build from before 2027-01-02 wrote it.
 fn old(mut write: Write) -> Write {
     match &mut write {
-        Write::NodesExpired { away, .. }
-        | Write::NodeStatus { away, .. }
-        | Write::RegisterNode { away, .. }
-        | Write::ClientUpdates { away, .. } => *away = false,
+        Write::NodesExpired { away, recorded, .. }
+        | Write::NodeStatus { away, recorded, .. }
+        | Write::RegisterNode { away, recorded, .. } => (*away, *recorded) = (false, false),
+        Write::ClientUpdates { away, .. } => *away = false,
         other => panic!("{other:?}"),
     }
     write
+}
+
+/// `write` as the builds wrote it that knew `away` and not `recorded`.
+fn unrecorded(mut write: Write) -> Write {
+    match &mut write {
+        Write::NodesExpired { recorded, .. }
+        | Write::NodeStatus { recorded, .. }
+        | Write::RegisterNode { recorded, .. }
+        | Write::NodePurge { recorded, .. } => *recorded = false,
+        other => panic!("{other:?}"),
+    }
+    write
+}
+
+fn registered_as(node: Node, seed: &str) -> Write {
+    Write::RegisterNode {
+        node: Box::new(node),
+        create_pool: true,
+        seed: Some(seed.into()),
+        signing_key_id: String::new(),
+        away: true,
+        recorded: true,
+    }
 }
 
 // req: spec 05 §3 (as recorded, `rpc.md` §4, "Which jobs are evaluated": a node that
@@ -299,8 +325,230 @@ fn a_ready_node_evaluates_its_jobs_and_the_system_jobs() {
     }
 }
 
-// req: spec 05 §3 (a registration evaluates as a status does: when the node is
-// new, ready again, or of another class; one from before the seed never)
+/// A change of a node: what it is, whether it counts, and how it is made.
+type NodeChange = (&'static str, bool, Box<dyn Fn(&mut Node)>);
+
+/// Changes of a node, each alone.
+fn node_changes() -> Vec<NodeChange> {
+    use ronin_structs::{ClientHostVolumeConfig, NodeDevice, NodeDeviceResource};
+    let text = |k: &str| Some(IndexMap::from([(k.to_owned(), "x".to_owned())]));
+    let devices = |healthy| {
+        Some(vec![NodeDeviceResource {
+            name: "gpu".into(),
+            instances: Some(vec![NodeDevice {
+                id: "d".into(),
+                healthy,
+                ..NodeDevice::default()
+            }]),
+            ..NodeDeviceResource::default()
+        }])
+    };
+    vec![
+        ("nothing", false, Box::new(|_| ())),
+        ("class", true, Box::new(|n| n.node_class = "b".into())),
+        (
+            "datacenter",
+            true,
+            Box::new(|n| n.datacenter = "dc2".into()),
+        ),
+        (
+            "attribute",
+            true,
+            Box::new(move |n| n.attributes = text("unique.a")),
+        ),
+        (
+            "metadata",
+            true,
+            Box::new(move |n| n.meta = text("unique.a")),
+        ),
+        ("driver", true, Box::new(|n| n.drivers = None)),
+        (
+            "health of a driver",
+            true,
+            Box::new(|n| {
+                let driver = n.drivers.as_mut().unwrap().values_mut().next().unwrap();
+                driver.as_mut().unwrap().healthy = false;
+            }),
+        ),
+        (
+            "time of a driver",
+            false,
+            Box::new(|n| {
+                let driver = n.drivers.as_mut().unwrap().values_mut().next().unwrap();
+                driver.as_mut().unwrap().health_description = "fine".into();
+            }),
+        ),
+        (
+            "device",
+            true,
+            Box::new(move |n| n.node_resources.as_mut().unwrap().devices = devices(true)),
+        ),
+        (
+            "host volume",
+            true,
+            Box::new(|n| {
+                let volume = Some(ClientHostVolumeConfig::default());
+                n.host_volumes = Some(IndexMap::from([("v".into(), volume)]));
+            }),
+        ),
+        (
+            "memory",
+            false,
+            Box::new(|n| n.node_resources.as_mut().unwrap().memory.memory_mb = 1),
+        ),
+        (
+            "CPU",
+            false,
+            Box::new(|n| n.node_resources.as_mut().unwrap().cpu.cpu_shares = 1),
+        ),
+        (
+            "pool",
+            false,
+            Box::new(|n| (n.node_pool, n.computed_class) = ("gpu".into(), "v1:b".into())),
+        ),
+    ]
+}
+
+// req: spec 05 §3, WIRE-001 (as recorded, `changes`: each of these changes of a node
+// evaluates the jobs on it and the system jobs that take it, each alone; the pool, CPU,
+// memory and what the scheduler does not read do not)
+#[test]
+fn what_counts_as_a_change_of_a_node() {
+    for (what, counts, change) in node_changes() {
+        for (status, eligibility) in [
+            ("ready", "eligible"),
+            ("ready", "ineligible"),
+            ("initializing", "eligible"),
+            ("down", "eligible"),
+        ] {
+            let (jobs, allocs) = jobs();
+            let known = Node {
+                scheduling_eligibility: eligibility.into(),
+                ..node("n", status)
+            };
+            let mut store = store(vec![known], jobs, allocs);
+            let mut sent = node("n", "ready");
+            change(&mut sent);
+            let applied = write(&mut store, registered_as(sent, "1")).unwrap();
+            assert_eq!(applied.nodes[0].status, status, "{what}");
+            // One that is down evaluates whenever it registers, for its pool now, and
+            // what it runs.
+            let all = status == "down" || status == "ready" && counts;
+            let want: &[_] = match (all, what) {
+                (false, _) => &[],
+                (true, "pool") => &["runs", "other-pool", "sys"],
+                (true, _) => &["runs", "sys"],
+            };
+            assert_eq!(evaluated(&applied), want, "{what}, {status}, {eligibility}");
+        }
+    }
+}
+
+// req: spec 05 §3, WIRE-001 (as recorded, `returns`: a registration leaves a node
+// `down`, without an event, and only a heartbeat brings it back, with one. An entry of
+// an earlier build takes the status that the client sends, and makes no event)
+#[test]
+fn only_a_heartbeat_brings_a_node_back() {
+    let (jobs, allocs) = jobs();
+    let events = |n: &Node| -> Vec<(u64, String, String)> {
+        let events = n.events.iter().flatten();
+        events
+            .map(|e| {
+                assert_eq!(
+                    e.timestamp,
+                    ronin_structs::go::GoTime::from_unix(1, 500_000_000)
+                );
+                (e.create_index, e.subsystem.clone(), e.message.clone())
+            })
+            .collect()
+    };
+    let of = |index, message: &str| (index, "Cluster".to_owned(), message.to_owned());
+    let missed_at = |index| of(index, "Node heartbeat missed");
+    for says in ["ready", "initializing"] {
+        let mut store = store(vec![node("n", "ready")], jobs.clone(), allocs.clone());
+        let down = write(&mut store, missed("n")).unwrap();
+        assert_eq!(events(&down.nodes[0]), [missed_at(2)]);
+        let sent = registered_as(node("n", says), "1");
+        let still = write(&mut store, sent).unwrap();
+        assert_eq!(still.nodes[0].status, "down");
+        assert_eq!(events(&still.nodes[0]), [missed_at(2)]);
+        let back = write(&mut store, status_of("n", SECRET, says)).unwrap();
+        assert_eq!(back.nodes[0].status, says);
+        let both = [missed_at(2), of(4, "Node reregistered by heartbeat")];
+        assert_eq!(events(&back.nodes[0]), both);
+        let again = write(&mut store, status_of("n", SECRET, "ready")).unwrap();
+        assert_eq!(events(&again.nodes[0]), both, "it was not down");
+    }
+
+    let mut store = store(vec![node("n", "ready")], jobs, allocs);
+    for (entry, status) in [
+        (missed("n"), "down"),
+        (registered_as(node("n", "ready"), "1"), "ready"),
+        (missed("n"), "down"),
+        (status_of("n", SECRET, "ready"), "ready"),
+    ] {
+        let applied = write(&mut store, unrecorded(entry)).unwrap();
+        assert_eq!(applied.nodes[0].status, status);
+        assert_eq!(applied.nodes[0].events, None);
+    }
+}
+
+// req: spec 05 §3 (as recorded: a node that stays `disconnected` has an event for each
+// heartbeat that it misses, and a node keeps its ten newest; none comes of its return)
+#[test]
+fn a_node_keeps_its_newest_events() {
+    let jobs = vec![job("keeps", "service", 60)];
+    let allocs = vec![alloc("a", "keeps", "n", "running")];
+    let mut store = store(vec![node("n", "ready")], jobs, allocs);
+    for _ in 0..12 {
+        write(&mut store, missed("n")).unwrap();
+    }
+    let back = write(&mut store, status_of("n", SECRET, "ready")).unwrap();
+    assert_eq!(back.nodes[0].status, "initializing");
+    let events = back.nodes[0].events.clone().unwrap();
+    let at: Vec<u64> = events.iter().map(|e| e.create_index).collect();
+    assert_eq!(at, (4..=13).collect::<Vec<_>>());
+    assert!(events.iter().all(|e| e.message == "Node heartbeat missed"));
+}
+
+// req: spec 05 §3 (ronin's own: an `unknown` allocation of a `system` job that does not
+// take the node any more is evaluated whenever the node is, as its client may never
+// report it; one that runs is not, as recorded)
+#[test]
+fn an_unknown_allocation_that_the_node_left_behind_is_evaluated() {
+    let allocs = |client| vec![alloc("a", "sys", "n", client)];
+    let moved = |pool: &str, dc: &str| Node {
+        node_pool: pool.into(),
+        datacenter: dc.into(),
+        ..node("n", "ready")
+    };
+    for (pool, dc) in [("default", "eu"), ("gpu", "dc1")] {
+        for (client, want) in [("running", &[][..]), ("unknown", &["sys"])] {
+            let jobs = || vec![job("sys", "system", 60)];
+            let mut known = moved(pool, dc);
+            // What the registration changed the node by, or the heartbeat after it.
+            known.status = "initializing".into();
+            let mut back = store(vec![known.clone()], jobs(), allocs(client));
+            let ready = write(&mut back, status_of("n", SECRET, "initializing")).unwrap();
+            assert_eq!(evaluated(&ready), [""; 0]);
+            known.status = "ready".into();
+            known.node_class = "before".into();
+            let changed = |entry| {
+                let mut store = store(vec![known.clone()], jobs(), allocs(client));
+                write(&mut store, entry).unwrap()
+            };
+            let entry = registered_as(moved(pool, dc), "1");
+            let old = changed(unrecorded(entry.clone()));
+            assert_eq!(evaluated(&old), [""; 0]);
+            let applied = changed(entry);
+            assert_eq!(evaluated(&applied), want, "{pool}, {dc}, {client}");
+        }
+    }
+}
+
+// req: spec 05 §3 (an entry of an earlier build: a registration evaluates as a status
+// does: when the node is new, ready again, or of another class; one from before the
+// seed never)
 #[test]
 fn a_registration_evaluates_when_the_node_can_do_more() {
     let (jobs, _) = jobs();
@@ -315,6 +563,7 @@ fn a_registration_evaluates_when_the_node_can_do_more() {
         seed: seed.map(Into::into),
         signing_key_id: String::new(),
         away: true,
+        recorded: false,
     };
     for (entry, want) in [
         (register("v1:a", Some("1")), vec!["sys"]),
@@ -767,6 +1016,7 @@ fn every_server_makes_the_same_evaluations() {
             expired: both.into(),
             seed: seed.into(),
             away: true,
+            recorded: true,
         };
         let applied = write(&mut store, entry).unwrap();
         applied
@@ -896,17 +1146,124 @@ fn the_cost_of_matching_datacenters_is_fixed() {
     }
 }
 
-// req: API-002 (the evaluations of an HTTP write, with IDs from its server)
+// req: API-002, spec 05 §3 (as recorded: a purge evaluates as a node that goes `down`,
+// also a system job without an allocation there, and no sysbatch job, whose allocation
+// stays as it is; ronin's own is the system job that left the node. An earlier build
+// made that of the sysbatch job `lost`. What the evaluations are missing for, and what no
+// plan has replaced, is found again once the node is gone)
 #[test]
-fn a_write_over_http_evaluates_the_jobs_on_the_node() {
-    let (jobs, allocs) = jobs();
-    let store = store(vec![node("n", "ready")], jobs, allocs);
-    let evals = evals_for_node(&store.snapshot(), "n", 9, &SeqIdGen::default());
-    let seen = evals
-        .iter()
-        .map(|e| (e.job_id.as_str(), e.node_modify_index));
-    assert_eq!(seen.collect::<Vec<_>>(), [("runs", 9), ("sys", 9)]);
-    assert_ne!(evals[0].id, evals[1].id);
+fn a_purge_evaluates_as_a_node_that_goes_down() {
+    let (mut jobs, mut allocs) = jobs();
+    jobs.push(job("away", "system", 0));
+    allocs.extend([
+        alloc("a7", "sysbatch", "n", "running"),
+        alloc("a8", "other-dc", "n", "running"),
+        Allocation {
+            desired_status: "stop".into(),
+            ..alloc("a9", "sysbatch", "n", "running")
+        },
+    ]);
+    let names = |evals: &[Evaluation]| -> Vec<String> {
+        assert!(evals.iter().all(|e| e.node_modify_index == 9));
+        evals.iter().map(|e| e.job_id.clone()).collect()
+    };
+    let ids = SeqIdGen::default();
+    for (recorded, batch) in [(true, "running"), (false, "lost")] {
+        let mut store = store(vec![node("n", "ready")], jobs.clone(), allocs.clone());
+        let state = store.snapshot();
+        let n = state.node("n").unwrap();
+        let evals = evals_for_purge(&state, n, 9, &ids);
+        assert_eq!(names(&evals), ["runs", "away", "sys", "other-dc"]);
+        assert_ne!(evals[0].id, evals[1].id);
+        assert!(
+            evals_of_purged(&state, "m", 9, &ids)
+                .iter()
+                .all(|e| e.job_id == "elsewhere")
+        );
+
+        let purge = Write::NodePurge {
+            node_id: "n".into(),
+            recorded: true,
+        };
+        let purge = if recorded { purge } else { unrecorded(purge) };
+        write(&mut store, purge).unwrap();
+        let state = store.snapshot();
+        let client = |id: &str| state.alloc(id).unwrap().client_status.clone();
+        assert_eq!(client("a7"), batch);
+        for (id, want) in [
+            ("a1", "lost"),
+            ("a3", "complete"),
+            ("a4", "lost"),
+            ("a9", "lost"),
+        ] {
+            assert_eq!(client(id), want, "{id}");
+        }
+        let missing = |store: &StateStore| evals_of_purged(&store.snapshot(), "n", 9, &ids);
+        assert_eq!(names(&missing(&store)), ["runs", "sys", "other-dc"]);
+        let mut txn = store.next_txn();
+        txn.upsert_eval(evals[0].clone());
+        // For another reason: it does not stand for that of the node.
+        txn.upsert_eval(Evaluation {
+            triggered_by: "job-register".into(),
+            ..evals[2].clone()
+        });
+        for id in ["a5", "a8"] {
+            let a = (**state.alloc(id).unwrap()).clone();
+            let desired_status = if id == "a8" { "stop" } else { "run" }.into();
+            txn.upsert_alloc(Allocation {
+                desired_status,
+                ..a
+            });
+        }
+        txn.commit();
+        assert_eq!(names(&missing(&store)), ["sys"]);
+    }
+}
+
+// req: API-002, spec 05 §3 (the evaluations of a node that was made eligible are missing
+// until the state has one for its last write, and not for a job that came later)
+#[test]
+fn the_evaluations_of_an_eligible_node_may_be_missing() {
+    let late = Job {
+        job_modify_index: 5,
+        ..job("late", "system", 0)
+    };
+    let jobs = vec![job("sys", "system", 0), job("runs", "service", 0), late];
+    let allocs = vec![alloc("a", "runs", "n", "running")];
+    let known = Node {
+        modify_index: 5,
+        ..node("n", "ready")
+    };
+    let mut store = store(vec![known], jobs, allocs);
+    let missing = |store: &StateStore| -> Vec<(String, u64)> {
+        let state = store.snapshot();
+        let evals = evals_missing(&state, state.node("n").unwrap(), &SeqIdGen::default());
+        evals
+            .into_iter()
+            .map(|e| (e.job_id, e.node_modify_index))
+            .collect()
+    };
+    let both = [("runs".to_owned(), 5), ("sys".to_owned(), 5)];
+    let eval = |id: &str, trigger: &str, node: &str, index| Evaluation {
+        id: id.into(),
+        namespace: "default".into(),
+        job_id: "sys".into(),
+        triggered_by: trigger.into(),
+        node_id: node.into(),
+        node_modify_index: index,
+        ..Evaluation::default()
+    };
+    for (e, want) in [
+        (eval("1", TRIGGER_NODE_UPDATE, "n", 4), &both[..]),
+        (eval("2", "job-register", "n", 5), &both),
+        (eval("3", TRIGGER_NODE_UPDATE, "m", 5), &both),
+        (eval("4", TRIGGER_NODE_UPDATE, "n", 5), &[]),
+    ] {
+        let mut txn = store.next_txn();
+        txn.upsert_eval(e);
+        txn.commit();
+        assert_eq!(missing(&store), want);
+    }
 }
 
 // req: API-002, SCH-001 (as recorded, `node_eligibility.json`: a node that is made

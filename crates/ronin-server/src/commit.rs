@@ -235,6 +235,11 @@ pub enum Write {
     NodePurge {
         /// The node.
         node_id: String,
+        /// Whether nodes register, go, return and are purged as the reference was
+        /// recorded (module docs of [`entry`](crate::raft::entry)). False in the
+        /// entries of earlier builds.
+        #[serde(default)]
+        recorded: bool,
     },
     /// Evaluations, written as they are (the follow-ups of a node write,
     /// plan Q74, Q77).
@@ -382,6 +387,9 @@ pub enum Write {
         /// As in [`Write::NodesExpired`].
         #[serde(default)]
         away: bool,
+        /// As in [`Write::NodePurge`].
+        #[serde(default)]
+        recorded: bool,
     },
     /// Expired node timers: the nodes go down or disconnect, and the jobs that
     /// they run are evaluated.
@@ -396,6 +404,9 @@ pub enum Write {
         /// earlier builds, which apply as they did there.
         #[serde(default)]
         away: bool,
+        /// As in [`Write::NodePurge`].
+        #[serde(default)]
+        recorded: bool,
     },
     /// A client's status of its node, which changes nothing else of it but the
     /// key of its identity.
@@ -414,6 +425,9 @@ pub enum Write {
         /// As in [`Write::NodesExpired`].
         #[serde(default)]
         away: bool,
+        /// As in [`Write::NodePurge`].
+        #[serde(default)]
+        recorded: bool,
     },
     /// What a client reports of its node's allocations. An entry for one that is
     /// unknown, of another node, or ended otherwise, is left out.
@@ -641,8 +655,9 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             expired,
             seed,
             away,
+            recorded,
         } => {
-            let changes = NodeChanges::new(&seed, away);
+            let changes = NodeChanges::new(&seed, away, recorded);
             expire(txn, &expired, Some(changes), now, &mut applied);
         }
         Write::NodeStatus {
@@ -652,6 +667,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             seed,
             signing_key_id,
             away,
+            recorded,
         } => {
             let before = nodes::known(txn.state(), &node_id, &secret)?.clone();
             let status = if away {
@@ -659,10 +675,13 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             } else {
                 &status
             };
-            let after = with_status(before.clone(), status, now);
+            let mut after = with_status(before.clone(), status, now);
+            if recorded && before.status == NODE_STATUS_DOWN {
+                cluster_event(txn.index(), &mut after, EVENT_BACK, now);
+            }
             let after = nodes::with_key(after, signing_key_id);
             let node = node(txn, after);
-            let mut changes = NodeChanges::new(&seed, away);
+            let mut changes = NodeChanges::new(&seed, away, recorded);
             node_evals(txn, Some(&before), &node, &mut changes, now, &mut applied);
             applied.nodes.push(node);
         }
@@ -711,11 +730,15 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             seed,
             signing_key_id,
             away,
+            recorded,
         } => {
             let before = txn.state().node(&node.id).cloned();
-            let node = register_node(txn, *node, create_pool, signing_key_id, now)?;
+            let node = {
+                let says = (!recorded).then(|| node.status.clone());
+                register_node(txn, *node, create_pool, signing_key_id, says, now)?
+            };
             if let Some(seed) = seed {
-                let mut changes = NodeChanges::new(&seed, away);
+                let mut changes = NodeChanges::new(&seed, away, recorded);
                 node_evals(
                     txn,
                     before.as_deref(),
@@ -782,8 +805,8 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         } => applied
             .nodes
             .push(set_drain(txn, node_id, strategy, mark_eligible, meta, now)?),
-        Write::NodePurge { node_id } => {
-            purge_node(txn, node_id, &mut applied, &mut allocs_written)?;
+        Write::NodePurge { node_id, recorded } => {
+            purge_node(txn, node_id, recorded, &mut applied, &mut allocs_written)?;
         }
         Write::Evaluations(evals) => {
             for e in evals {
@@ -1460,12 +1483,30 @@ fn node(txn: &mut Txn<'_>, mut n: Node) -> Arc<Node> {
 const SUBSYSTEM_CLUSTER: &str = "Cluster";
 const NODE_REGISTERED: &str = "Node registered";
 
-/// Writes what the client `sent`, merged with what the state has by now.
+/// The event of a node that missed its heartbeat (recorded).
+pub const EVENT_MISSED: &str = "Node heartbeat missed";
+/// The event of a `down` node whose client is heard from again (recorded).
+pub const EVENT_BACK: &str = "Node reregistered by heartbeat";
+/// The most events of a node, once it has one of these two (recorded).
+pub const MAX_NODE_EVENTS: usize = 10;
+
+/// Appends the event `message` of the cluster to `n` at `index`, and drops its oldest
+/// ones over [`MAX_NODE_EVENTS`].
+fn cluster_event(index: u64, n: &mut Node, message: &str, now: i64) {
+    push_event(index, n, (SUBSYSTEM_CLUSTER, message), None, now);
+    if let Some(events) = &mut n.events {
+        events.drain(..events.len().saturating_sub(MAX_NODE_EVENTS));
+    }
+}
+
+/// Writes what the client `sent`, merged with what the state has by now. In an entry of
+/// an earlier build the node has the status that it `says`.
 fn register_node(
     txn: &mut Txn<'_>,
     sent: Node,
     create_pool: bool,
     signing_key_id: String,
+    says: Option<String>,
     now: i64,
 ) -> Result<Arc<Node>, CommitError> {
     let stored = txn.state().node(&sent.id).cloned();
@@ -1474,6 +1515,9 @@ fn register_node(
     }
     nodes::check_pool(txn.state(), &sent.node_pool, create_pool)?;
     let mut n = nodes::with_key(nodes::merge(stored.as_deref(), sent)?, signing_key_id);
+    if let Some(says) = says {
+        n.status = says;
+    }
     if stored.is_none() {
         // Without an index, in whole seconds, as recorded.
         n.events = Some(vec![NodeEvent {
@@ -1535,6 +1579,7 @@ fn expire(
     applied: &mut Applied,
 ) {
     let away = changes.as_ref().is_some_and(|c| c.away);
+    let recorded = changes.as_ref().is_some_and(|c| c.recorded);
     for e in expired {
         let (Expired::Missed(id) | Expired::LostAfter(id)) = e;
         let Some(current) = txn.state().node(id).cloned() else {
@@ -1556,15 +1601,16 @@ fn expire(
         } else {
             current.last_missed_heartbeat_index
         };
-        let written = node(
-            txn,
-            Node {
-                status: status.to_owned(),
-                status_updated_at: now.div_euclid(NANOS),
-                last_missed_heartbeat_index: index,
-                ..current.as_ref().clone()
-            },
-        );
+        let mut missed = Node {
+            status: status.to_owned(),
+            status_updated_at: now.div_euclid(NANOS),
+            last_missed_heartbeat_index: index,
+            ..current.as_ref().clone()
+        };
+        if recorded {
+            cluster_event(txn.index(), &mut missed, EVENT_MISSED, now);
+        }
+        let written = node(txn, missed);
         applied.nodes.push(written.clone());
         if let Some(changes) = &mut changes {
             node_evals(txn, Some(&current), &written, changes, now, applied);
@@ -1621,7 +1667,13 @@ fn drains(
             })),
             ..n
         };
-        push_event(txn.index(), &mut n, EVENT_DRAIN_COMPLETE, details, now);
+        push_event(
+            txn.index(),
+            &mut n,
+            (SUBSYSTEM_DRAIN, EVENT_DRAIN_COMPLETE),
+            details,
+            now,
+        );
         applied.nodes.push(node(txn, n));
     }
 }
@@ -2599,6 +2651,7 @@ pub fn writes_of(outbox: Outbox, ids: &dyn IdGen) -> Vec<Write> {
         expired: c.to_vec(),
         seed: ids.generate().to_string(),
         away: true,
+        recorded: true,
     }));
     writes.extend(outbox.drain.into_iter().map(Write::Drain));
     // One each: a launch holds its whole job.
@@ -2722,11 +2775,11 @@ fn whole_second(now: i64) -> GoTime {
     now_time(now - now.rem_euclid(NANOS))
 }
 
-/// Appends a drain event to `n` at `index`.
+/// Appends the event `message` of `subsystem` to `n` at `index`.
 fn push_event(
     index: u64,
     n: &mut Node,
-    message: &str,
+    (subsystem, message): (&str, &str),
     details: Option<IndexMap<String, String>>,
     now: i64,
 ) {
@@ -2734,7 +2787,7 @@ fn push_event(
         create_index: index,
         details,
         message: message.to_owned(),
-        subsystem: SUBSYSTEM_DRAIN.to_owned(),
+        subsystem: subsystem.to_owned(),
         timestamp: now_time(now),
     });
 }
@@ -2778,14 +2831,20 @@ fn set_drain(
             status: DRAIN_DRAINING.to_owned(),
             updated_at: whole_second(now),
         }));
-        push_event(index, &mut n, EVENT_DRAIN_SET, None, now);
+        push_event(index, &mut n, (SUBSYSTEM_DRAIN, EVENT_DRAIN_SET), None, now);
     } else if n.drain_strategy.is_some() {
         n.drain_strategy = None;
         if let Some(last) = n.last_drain.as_deref_mut() {
             DRAIN_CANCELED.clone_into(&mut last.status);
             last.updated_at = whole_second(now);
         }
-        push_event(index, &mut n, EVENT_DRAIN_DISABLED, None, now);
+        push_event(
+            index,
+            &mut n,
+            (SUBSYSTEM_DRAIN, EVENT_DRAIN_DISABLED),
+            None,
+            now,
+        );
     }
     if mark_eligible {
         NODE_ELIGIBLE.clone_into(&mut n.scheduling_eligibility);
@@ -2801,16 +2860,23 @@ pub const ALLOC_LOST: &str = "lost";
 fn purge_node(
     txn: &mut Txn<'_>,
     id: String,
+    recorded: bool,
     applied: &mut Applied,
     allocs_written: &mut Vec<(String, String)>,
 ) -> Result<(), CommitError> {
     if txn.state().node(&id).is_none() {
         return Err(CommitError::NotFound { what: "node", id });
     }
-    let live: Vec<Allocation> = txn
-        .state()
+    let state = txn.state();
+    // Recorded: one of a `sysbatch` job stays as it is.
+    let stays = |a: &Allocation| {
+        let job = state.job(&a.namespace, &a.job_id);
+        recorded && is_live(a) && job.is_some_and(|j| j.r#type == "sysbatch")
+    };
+    let live: Vec<Allocation> = state
         .allocs_by_node(&id)
         .filter(|a| !CLIENT_TERMINAL.contains(&a.client_status.as_str()))
+        .filter(|a| !stays(a))
         .map(|a| a.as_ref().clone())
         .collect();
     for mut a in live {

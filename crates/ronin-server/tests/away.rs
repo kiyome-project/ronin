@@ -152,6 +152,7 @@ async fn miss(s: &Stack, alloc: &Allocation) {
         expired: vec![Expired::Missed(alloc.node_id.clone())],
         seed: format!("missed {}", s.state().index()),
         away: true,
+        recorded: true,
     };
     s.log.write(write).await.unwrap();
 }
@@ -165,6 +166,7 @@ async fn beat(s: &Stack, alloc: &Allocation) -> String {
         seed: format!("beat {}", s.state().index()),
         signing_key_id: String::new(),
         away: true,
+        recorded: true,
     };
     s.log.write(write).await.unwrap();
     s.state().node(&alloc.node_id).unwrap().status.clone()
@@ -531,11 +533,9 @@ async fn an_allocation_that_no_plan_marked_ends_too() {
     s.stop().await;
 }
 
-// req: spec 05 §3 (the same for a `system` job whose node has moved to another
-// datacenter since)
-#[tokio::test]
-async fn a_node_does_not_wait_for_a_system_job_that_it_left() {
-    let system = Job {
+/// The stack with one node and the allocation there of a `system` job of `dc1`.
+async fn system() -> (Stack, FakeClock, Allocation) {
+    let job = Job {
         r#type: "system".into(),
         datacenters: Some(vec!["dc1".into()]),
         ..job()
@@ -545,11 +545,19 @@ async fn a_node_does_not_wait_for_a_system_job_that_it_left() {
     let mut txn = store.txn(1).unwrap();
     txn.upsert_node(node("n1"));
     txn.commit();
-    let s = stack::start_from(store, Arc::new(clock), |sink| sink).await;
-    register(&s, system, "registered").await;
+    let s = stack::start_from(store, Arc::new(clock.clone()), |sink| sink).await;
+    register(&s, job, "registered").await;
     until("placed", || allocs(&s).len() == 1).await;
     quiet(&s).await;
     let first = allocs(&s).remove(0);
+    (s, clock, first)
+}
+
+// req: spec 05 §3 (the same for a `system` job whose node has moved to another
+// datacenter since)
+#[tokio::test]
+async fn a_node_does_not_wait_for_a_system_job_that_it_left() {
+    let (s, clock, first) = system().await;
     let moved = Node {
         datacenter: "dc2".into(),
         ..node("n1")
@@ -561,9 +569,44 @@ async fn a_node_does_not_wait_for_a_system_job_that_it_left() {
     miss(&s, &first).await;
     quiet(&s).await;
     assert_eq!(s.state().node("n1").unwrap().status, "disconnected");
-    assert_eq!(now(&s, &first.id).desired_status, "stop");
+    assert_eq!(now(&s, &first.id).client_status, "unknown");
+    clock.advance(Duration::from_secs(60));
     miss(&s, &first).await;
     assert_eq!(s.state().node("n1").unwrap().status, "down");
+    until("lost", || now(&s, &first.id).client_status == "lost").await;
+    assert_eq!(allocs(&s).len(), 1);
+    s.stop().await;
+}
+
+// req: spec 05 §3 (ronin's own: the same if the node comes back in the other datacenter,
+// with a client that never reports the allocation: it ends with its time, though no job
+// takes the node and the node stays `ready`)
+#[tokio::test]
+async fn an_allocation_ends_that_a_node_left_behind_when_it_moved() {
+    let (s, clock, first) = system().await;
+    miss(&s, &first).await;
+    quiet(&s).await;
+    assert_eq!(now(&s, &first.id).client_status, "unknown");
+    let moved = Node {
+        datacenter: "dc2".into(),
+        ..Node::clone(s.state().node(&first.node_id).unwrap())
+    };
+    s.log
+        .write(Write::UpsertNode(Box::new(moved)))
+        .await
+        .unwrap();
+    assert_eq!(beat(&s, &first).await, "initializing");
+    let other = Allocation {
+        id: "another".into(),
+        ..first.clone()
+    };
+    report(&s, &other, "running").await;
+    assert_eq!(beat(&s, &first).await, "ready");
+    quiet(&s).await;
+    assert_eq!(now(&s, &first.id).client_status, "unknown");
+    clock.advance(Duration::from_secs(60));
+    until("lost", || now(&s, &first.id).client_status == "lost").await;
+    assert_eq!(s.state().node(&first.node_id).unwrap().status, "ready");
     s.stop().await;
 }
 

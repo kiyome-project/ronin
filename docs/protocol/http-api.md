@@ -173,7 +173,7 @@ Recorded 2026-12-14 with the reference's client. Routes and bodies: https://deve
 
   Where it is not 0 there was a write for it, with nothing in it. `PUT /v1/node/:id/evaluate` makes one write, so with evaluations too `EvalCreateIndex` is `Index`; their `NodeModifyIndex` is the older one of the node, and the answer has a `HeartbeatTTL` of 0.
 
-  **ronin:** it does not serve `PUT /v1/node/:id/evaluate`. The eligibility route has 0 in each of these cases, the drain call with `MarkEligible` and the purge always `Index` plus one (to change in M3b).
+  **ronin:** it does not serve `PUT /v1/node/:id/evaluate`. The others answer as recorded, and a call that is repeated after its evaluations could not be written makes them (`rpc.md` §4).
 - Purge answers a node update response with `EvalIDs` and `EvalCreateIndex` the index plus one, or 0 (above); the node is then 404 `node not found`.
 - A node's `SecretID` is empty in every answer, as recorded, and in the events. A `filter` on a list of nodes reads it as empty too (provisional): it could else be asked for it a few characters at a time.
 - A node ID that is not 36 characters is 500 `node lookup failed: index error: UUID must be 36 characters` on drain, purge and eligibility; an unknown full ID is 500 `node not found` on drain and purge.

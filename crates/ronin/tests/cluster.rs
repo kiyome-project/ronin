@@ -564,6 +564,7 @@ async fn waiting_reads_hold_up_nothing_at_a_follower() {
     let addr = at.rpc_addr().to_string();
     let read = |allow_stale| {
         let req = NodeSpecificRequest {
+            region: "global".into(),
             node_id: id.clone(),
             auth_token: SECRET.into(),
             min_query_index: seen,
@@ -588,6 +589,7 @@ async fn waiting_reads_hold_up_nothing_at_a_follower() {
         req.node.as_mut().unwrap().name = "another".into();
         register_node(at, &req).await.unwrap();
         let beat = NodeUpdateStatusRequest {
+            region: "global".into(),
             node_id: id.clone(),
             auth_token: SECRET.into(),
             status: "ready".into(),
@@ -616,6 +618,7 @@ async fn reports_that_it_runs(
     (node, alloc): (&str, &str),
 ) -> u64 {
     let report = AllocUpdateRequest {
+        region: "global".into(),
         auth_token: SECRET.into(),
         alloc: Some(vec![Allocation {
             id: alloc.into(),
@@ -639,6 +642,7 @@ async fn reports_that_it_runs(
 /// leader.
 async fn answers_what_it_cannot_sign(at: &Agent, token: &Secret, alloc: &str) -> i64 {
     let sign = AllocSignIdentitiesRequest {
+        region: "global".into(),
         identities: Some(vec![TaskIdentityRequest {
             alloc_id: alloc.into(),
             ..TaskIdentityRequest::default()
@@ -658,6 +662,7 @@ async fn has_one_of_each(at: &Agent, (node, alloc): (&str, &str)) {
     for allow_stale in [true, false] {
         for (id, there) in [(alloc, true), (node, false)] {
             let ask = AllocGetRequest {
+                region: "global".into(),
                 alloc_id: id.into(),
                 auth_token: SECRET.into(),
                 allow_stale,
@@ -668,6 +673,7 @@ async fn has_one_of_each(at: &Agent, (node, alloc): (&str, &str)) {
         }
         for (id, there) in [(node, true), (alloc, false)] {
             let ask = NodeSpecificRequest {
+                region: "global".into(),
                 node_id: id.into(),
                 auth_token: SECRET.into(),
                 allow_stale,
@@ -731,6 +737,7 @@ async fn every_server_tells_a_client_of_its_allocations() {
         assert_eq!((&told.allocs, told.index), (&strict.allocs, strict.index));
         assert!(told.known_leader);
         let fetch = AllocsGetRequest {
+            region: "global".into(),
             alloc_i_ds: Some(allocs.keys().cloned().collect()),
             auth_token: token.clone(),
             min_query_index: allocs[0] - 1,
@@ -741,10 +748,8 @@ async fn every_server_tells_a_client_of_its_allocations() {
         let whole = whole.unwrap();
         assert_eq!(whole.last_contact == 0, at == leader, "{at}");
         let whole = whole.allocs.unwrap();
-        assert_eq!(
-            (whole.len(), &whole[0].id),
-            (1, allocs.keys().next().unwrap())
-        );
+        assert_eq!(whole.len(), 1);
+        assert_eq!(Some(&whole[0].id), allocs.keys().next());
         assert_eq!(whole[0].job.as_ref().unwrap().id, "j");
         let tokens = whole[0].signed_identities.as_ref().unwrap();
         assert_eq!(tokens.keys().collect::<Vec<_>>(), ["t"]);
