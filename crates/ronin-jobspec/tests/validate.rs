@@ -118,38 +118,53 @@ fn a_reschedule_block_is_checked_as_recorded() {
     assert_eq!(recorded.len(), 7);
 }
 
-// req: JS-004 (a block that reschedules nothing may say anything, and so may one of a job
-// that is not rescheduled; the bounds themselves are allowed; of a growing delay no sum
-// is checked, which was not recorded)
+// req: JS-004 (each block of the recorded scenario `reschedule`, with its texts and their
+// order; what ronin answers otherwise is in `reschedule-deviations`)
 #[test]
-fn a_reschedule_block_that_is_taken() {
-    let block = |attempts: i64, interval: i64, delay: i64, function: &str, max: i64| {
-        json!({"Attempts": attempts, "Interval": interval * SECOND, "Delay": delay * SECOND,
+fn a_reschedule_block_is_answered_as_recorded() {
+    let recording = recording("reschedule");
+    let steps = recording["steps"].as_array().unwrap();
+    for step in steps {
+        let body = &step["response"]["body"];
+        // `register` answers the bare text, or the evaluation if it took the job.
+        let want = body["Error"].as_str().or(body["raw"].as_str()).unwrap();
+        let got = validate(&canonicalize(&step["request"]["body"]["Job"], "global").unwrap());
+        let got = if got.is_empty() {
+            String::new()
+        } else {
+            multierror(&got)
+        };
+        assert_eq!(got, want, "{}", step["name"]);
+    }
+    assert_eq!(steps.len(), 101);
+}
+
+// req: JS-004 (attempts that no 64 bits of nanoseconds hold are not compared with the
+// interval, and take no time; a job of a type that is not rescheduled may say anything)
+#[test]
+fn a_reschedule_block_that_is_not_checked() {
+    let block = |attempts: i64, interval: i64, function: &str, max: i64| {
+        json!({"Attempts": attempts, "Interval": interval * SECOND, "Delay": 10 * SECOND,
             "DelayFunction": function, "MaxDelay": max * SECOND, "Unlimited": false})
     };
+    let hour = 3600;
+    let ages = 9_000_000_000;
     for (kind, policy) in [
-        ("service", json!({"Attempts": 0, "Unlimited": false})),
-        ("service", block(0, 0, 0, "", 0)),
-        ("system", block(1, 0, 0, "constant", 0)),
-        ("sysbatch", block(1, 0, 0, "constant", 0)),
-        ("batch", block(3, 15, 5, "constant", 0)),
-        ("batch", block(1, 15, 5, "exponential", 5)),
-        ("batch", block(9, 15, 5, "fibonacci", 5)),
-        ("service", json!({"Unlimited": true})),
-        ("batch", json!({"Attempts": 2})),
+        ("batch", block(31, 15, "exponential", hour)),
+        ("batch", block(64, 15, "exponential", hour)),
+        ("batch", block(i64::MAX, 15, "exponential", hour)),
+        ("batch", block(i64::MAX, 15, "fibonacci", hour)),
+        ("batch", block(100, 15, "fibonacci", ages)),
+        ("batch", block(i64::MAX, 15, "constant", hour)),
+        ("system", block(1, 0, "sometimes", 0)),
+        ("sysbatch", block(1, 0, "sometimes", 0)),
     ] {
         let got = problems(&rescheduling(kind, &policy));
         assert_eq!(got, [""; 0], "{kind}: {policy}");
     }
-    // Each on its own, and what does not fit only if the rest is right.
-    let got = problems(&rescheduling("batch", &block(9, 1, 0, "fibonacci", -1)));
-    let want = "Interval cannot be less than 15s (got 1s)\n\t* Delay cannot be less than 1s \
-                (got 0s)\n\t* Max Delay cannot be less than Delay 0s (got -1s)";
-    assert!(got[0].contains(want), "{got:?}");
-    assert!(got[0].contains("3 errors occurred"));
-    let got = problems(&rescheduling("batch", &block(4, 15, 5, "constant", 0)));
-    assert!(got[0].contains("make 3 attempts in 15s with initial delay 5s"));
-    assert!(got[0].contains("at least 20s to accommodate 4 attempts"));
+    // The last that is checked: 10 s, doubled 29 times.
+    let got = problems(&rescheduling("batch", &block(30, 15, "exponential", ages)));
+    assert!(got[0].contains("at least 1491308h5m20s to accommodate 30 attempts"));
 }
 
 // req: JS-004 (problems are reported together)

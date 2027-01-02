@@ -1,0 +1,892 @@
+{
+  "scenario": "reschedule-deviations",
+  "steps": [
+    {
+      "name": "exp-31-in-15s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-31-in-15s-by-10s-to-3600s",
+            "Name": "exp-31-in-15s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 31,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 15s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least -2141479h23m54s to accommodate 31 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 15s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least -2141479h23m54s to accommodate 31 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-70-in-15s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-70-in-15s-by-10s-to-3600s",
+            "Name": "exp-70-in-15s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 70,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 41 attempts in 15s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least -10s to accommodate 70 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 41 attempts in 15s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least -10s to accommodate 70 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-31-in-86400s-by-30s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-31-in-86400s-by-30s-to-3600s",
+            "Name": "exp-31-in-86400s-by-30s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 31,
+                  "Delay": 30000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 86400000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-1000000000-in-15s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-1000000000-in-15s-by-10s-to-3600s",
+            "Name": "con-1000000000-in-15s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 1000000000,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 15000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-15s-by-10s-to-60s-unl",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-15s-by-10s-to-60s-unl",
+            "Name": "exp-3-in-15s-by-10s-to-60s-unl",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Reschedule Policy with Attempts = 3, Interval = 15s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Reschedule Policy with Attempts = 3, Interval = 15s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-0s-by-0s-to-5s-unl",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-0s-by-0s-to-5s-unl",
+            "Name": "exp-3-in-0s-by-0s-to-5s-unl",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 0,
+                  "DelayFunction": "exponential",
+                  "Interval": 0,
+                  "MaxDelay": 5000000000,
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Reschedule Policy with Attempts = 3, Interval = 0s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\t* Delay cannot be less than 1s (got 0s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Reschedule Policy with Attempts = 3, Interval = 0s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\t* Delay cannot be less than 1s (got 0s)\n\n"
+          ],
+          "Warnings": "1 warning:\n\n* Group \"grp\" has warnings: 1 error occurred:\n\t* Reschedule policy has unlimited attempts enabled and a low delay; reschedule thrashing possible"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "som-3-in-15s-by-10s-to-60s-unl",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "som-3-in-15s-by-10s-to-60s-unl",
+            "Name": "som-3-in-15s-by-10s-to-60s-unl",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "sometimes",
+                  "Interval": 15000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 3 errors occurred:\n\t* Reschedule Policy with Attempts = 3, Interval = 15s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 3 errors occurred:\n\t* Reschedule Policy with Attempts = 3, Interval = 15s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-0-in-0s-by-0s-to-0s-unl",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-0-in-0s-by-0s-to-0s-unl",
+            "Name": "exp-0-in-0s-by-0s-to-0s-unl",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 0,
+                  "DelayFunction": "exponential",
+                  "Interval": 0,
+                  "MaxDelay": 0,
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Max Delay cannot be less than 1s (got 0s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Max Delay cannot be less than 1s (got 0s)\n\n"
+          ],
+          "Warnings": "1 warning:\n\n* Group \"grp\" has warnings: 1 error occurred:\n\t* Reschedule policy has unlimited attempts enabled and a low delay; reschedule thrashing possible"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "som-0-in-0s-by-0s-to-0s-unl",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "som-0-in-0s-by-0s-to-0s-unl",
+            "Name": "som-0-in-0s-by-0s-to-0s-unl",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 0,
+                  "DelayFunction": "sometimes",
+                  "Interval": 0,
+                  "MaxDelay": 0,
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 3 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\t* Max Delay cannot be less than 1s (got 0s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 3 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\t* Max Delay cannot be less than 1s (got 0s)\n\n"
+          ],
+          "Warnings": "1 warning:\n\n* Group \"grp\" has warnings: 1 error occurred:\n\t* Reschedule policy has unlimited attempts enabled and a low delay; reschedule thrashing possible"
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "only-attempts",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "only-attempts",
+            "Name": "only-attempts",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 3 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Reschedule Policy with Attempts = 3, Interval = 0s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 3 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Reschedule Policy with Attempts = 3, Interval = 0s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "unlimited-batch",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "unlimited-batch",
+            "Name": "unlimited-batch",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "batch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Reschedule Policy with Attempts = 1, Interval = 24h0m0s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Reschedule Policy with Attempts = 1, Interval = 24h0m0s, and Unlimited = true is ambiguous\n\t* If Attempts >0, Unlimited cannot also be set to true\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "empty-system",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "empty-system",
+            "Name": "empty-system",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {},
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 1 error occurred:\n\t* System or sysbatch jobs should not have a reschedule policy\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 1 error occurred:\n\t* System or sysbatch jobs should not have a reschedule policy\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-0-in-0s-by-10s-to-60s-system-unl",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-0-in-0s-by-10s-to-60s-system-unl",
+            "Name": "con-0-in-0s-by-10s-to-60s-system-unl",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 0,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "system"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 1 error occurred:\n\t* System or sysbatch jobs should not have a reschedule policy\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 1 error occurred:\n\t* System or sysbatch jobs should not have a reschedule policy\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "empty-sysbatch",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "empty-sysbatch",
+            "Name": "empty-sysbatch",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {},
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 1 error occurred:\n\t* System or sysbatch jobs should not have a reschedule policy\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 1 error occurred:\n\t* System or sysbatch jobs should not have a reschedule policy\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-0-in-0s-by-10s-to-60s-sysbatch-unl",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-0-in-0s-by-10s-to-60s-sysbatch-unl",
+            "Name": "con-0-in-0s-by-10s-to-60s-sysbatch-unl",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 0,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "sysbatch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 1 error occurred:\n\t* System or sysbatch jobs should not have a reschedule policy\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 1 error occurred:\n\t* System or sysbatch jobs should not have a reschedule policy\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    }
+  ]
+}

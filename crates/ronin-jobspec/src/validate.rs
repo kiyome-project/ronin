@@ -211,13 +211,13 @@ fn group_item(group: &TaskGroup, kind: &str) -> Option<Problem> {
     })
 }
 
-/// The least `Delay` and `Interval` of a `reschedule` block, in nanoseconds (recorded).
+/// The least `Delay` (and `MaxDelay`) and `Interval` of a `reschedule` block, in nanoseconds (recorded).
 const MIN_DELAY: i64 = 1_000_000_000;
 const MIN_INTERVAL: i64 = 15 * MIN_DELAY;
 
-/// What is wrong with a `reschedule` block (recorded, `allocs.json`, run `again`), if it
-/// reschedules at all. The order of several is not recorded, and neither is how the
-/// attempts fit into the interval if the delay grows: that is not checked.
+/// What is wrong with a `reschedule` block, if it reschedules at all (recorded in
+/// `reschedule.toml` and the run `again` of `allocs.json`). Not checked is whether
+/// `Unlimited` comes with attempts, which the reference refuses (`reschedule-deviations`).
 fn reschedule_problems(policy: &ReschedulePolicy) -> Vec<String> {
     let ReschedulePolicy {
         attempts,
@@ -235,33 +235,113 @@ fn reschedule_problems(policy: &ReschedulePolicy) -> Vec<String> {
         format!("{what} cannot be less than {least} (got {got})")
     };
     let time = format_go_signed;
-    let grows = ["exponential", "fibonacci"].contains(&policy.delay_function.as_str());
+    let function = policy.delay_function.as_str();
     let mut problems = Vec::new();
-    if limited && interval < MIN_INTERVAL {
-        problems.push(less("Interval", time(MIN_INTERVAL), interval));
+    if limited && interval <= 0 {
+        problems.push("Interval must be a non zero value if Attempts > 0".to_owned());
     }
+    let before = problems.len();
     if delay < MIN_DELAY {
         problems.push(less("Delay", time(MIN_DELAY), delay));
     }
-    if grows && max_delay < delay {
-        let least = format!("Delay {}", time(delay));
-        problems.push(less("Max Delay", least, max_delay));
+    if !["constant", "exponential", "fibonacci"].contains(&function) {
+        problems.push(format!(
+            "Invalid delay function {}, must be one of [\"constant\" \"exponential\" \"fibonacci\"]",
+            quote(function)
+        ));
     }
-    let needed = attempts.saturating_mul(delay);
-    if problems.is_empty() && limited && !grows && needed > interval {
-        problems.push(format!(
-            "Nomad can only make {} attempts in {} with initial delay {} and delay function \
-             \"constant\"",
-            interval / delay,
-            time(interval),
-            time(delay)
-        ));
-        problems.push(format!(
-            "Set the interval to at least {} to accommodate {attempts} attempts",
-            time(needed)
-        ));
+    if function != "constant" {
+        if max_delay < MIN_DELAY {
+            // The reference names the delay here, not the `max_delay`.
+            problems.push(less("Max Delay", time(MIN_DELAY), delay));
+        }
+        if max_delay < delay {
+            let least = format!("Delay {}", time(delay));
+            problems.push(less("Max Delay", least, max_delay));
+        }
+    }
+    let delays_are_right = problems.len() == before;
+    if limited && interval < MIN_INTERVAL {
+        problems.push(less("Interval", time(MIN_INTERVAL), interval));
+    }
+    if limited && delays_are_right {
+        problems.extend(too_many_attempts(policy).into_iter().flatten());
     }
     problems
+}
+
+/// What is said if the attempts of a block whose delays are right do not fit into its
+/// interval. The time that `n` attempts need is not the sum of their delays, but (recorded)
+/// - with `constant`, `n` delays;
+/// - with the others the `n`th delay, as long as it is not over `max_delay`. Each attempt
+///   after that needs one `max_delay` more: with `exponential` than the last delay before,
+///   with `fibonacci` than nothing.
+///
+/// `exponential` has to need less than the interval, the others not more. `None` if they
+/// fit, and also if the time overflows: the reference then says nonsense, and takes some of
+/// these blocks.
+fn too_many_attempts(policy: &ReschedulePolicy) -> Option<[String; 2]> {
+    let ReschedulePolicy {
+        attempts,
+        interval,
+        delay,
+        max_delay,
+        ..
+    } = *policy;
+    let function = policy.delay_function.as_str();
+    let exponential = function == "exponential";
+    let room = interval.max(0) - i64::from(exponential);
+    if exponential {
+        let doublings = u32::try_from(attempts - 1).ok()?;
+        2_i64.checked_pow(doublings)?.checked_mul(delay)?;
+    }
+    // The attempts that `max_delay` does not hold back, those of them that fit, and the
+    // time that the last one needs. An overflow ends this after some 90 steps.
+    let (mut free, mut fit, mut last) = (0, 0, 0);
+    let mut next = delay;
+    while function != "constant" && free < attempts && next <= max_delay {
+        let before = last;
+        last = next;
+        free += 1;
+        fit += i64::from(last <= room);
+        if free < attempts {
+            next = last.checked_add(if exponential { last } else { before })?;
+        }
+    }
+    let step = if function == "constant" {
+        delay
+    } else {
+        max_delay
+    };
+    let base = if exponential || free == attempts {
+        last
+    } else {
+        0
+    };
+    let needed = (attempts - free).checked_mul(step)?.checked_add(base)?;
+    if needed <= room {
+        return None;
+    }
+    if fit == free {
+        fit += (room - base).max(0) / step;
+    }
+    let grows = if function == "constant" {
+        " and delay function \"constant\"".to_owned()
+    } else {
+        let ceiling = format_go_signed(max_delay);
+        format!(", delay function \"{function}\", and delay ceiling {ceiling}")
+    };
+    Some([
+        format!(
+            "Nomad can only make {fit} attempts in {} with initial delay {}{grows}",
+            format_go_signed(interval),
+            format_go_signed(delay)
+        ),
+        format!(
+            "Set the interval to at least {} to accommodate {attempts} attempts",
+            format_go_signed(needed)
+        ),
+    ])
 }
 
 /// The task's item, if anything in it is wrong: its driver, then its

@@ -966,7 +966,8 @@ mod validation {
     // req: API-003 (every job refusal recorded outside `validation` keeps
     // its exact bytes: `jobs` `register-invalid`, `namespaces`
     // `register-missing-body`, `register-missing-query` and
-    // `register-missing-pool`, and 20 steps of `job-limits`. The other recorded multierror texts are not
+    // `register-missing-pool`, 20 steps of `job-limits` and the 3
+    // registrations of `reschedule`. The other recorded multierror texts are not
     // job validation: namespace and pool names and deletes, and variable
     // lock TTLs, pinned in their own tests)
     #[tokio::test]
@@ -984,6 +985,6 @@ mod validation {
         for scenario in &scenarios {
             seen += refused_as_recorded(scenario).await;
         }
-        assert_eq!(seen, 28);
+        assert_eq!(seen, 31);
     }
 }

@@ -1,0 +1,6009 @@
+{
+  "scenario": "reschedule",
+  "steps": [
+    {
+      "name": "no-max-delay",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "no-max-delay",
+            "Name": "no-max-delay",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "DelayFunction": "exponential"
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "batch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "raw": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Max Delay cannot be less than 1s (got 5s)\n\t* Max Delay cannot be less than Delay 5s (got 0s)\n\n\n\n"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 500
+      }
+    },
+    {
+      "name": "validate-no-max-delay",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "no-max-delay",
+            "Name": "no-max-delay",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "DelayFunction": "exponential"
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "batch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Max Delay cannot be less than 1s (got 5s)\n\t* Max Delay cannot be less than Delay 5s (got 0s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Max Delay cannot be less than 1s (got 5s)\n\t* Max Delay cannot be less than Delay 5s (got 0s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "no-interval",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "no-interval",
+            "Name": "no-interval",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "raw": "1 error occurred:\n\t* Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Interval cannot be less than 15s (got 0s)\n\t* Nomad can only make 0 attempts in 0s with initial delay 30s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 2m0s to accommodate 3 attempts\n\n\n\n"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 500
+      }
+    },
+    {
+      "name": "validate-no-interval",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "no-interval",
+            "Name": "no-interval",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Interval cannot be less than 15s (got 0s)\n\t* Nomad can only make 0 attempts in 0s with initial delay 30s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 2m0s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Interval cannot be less than 15s (got 0s)\n\t* Nomad can only make 0 attempts in 0s with initial delay 30s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 2m0s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "unknown-function",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "unknown-function",
+            "Name": "unknown-function",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "DelayFunction": "sometimes"
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/jobs"
+      },
+      "response": {
+        "body": {
+          "raw": "1 error occurred:\n\t* Task group grp validation failed: 1 error occurred:\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\n\n\n"
+        },
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "status": 500
+      }
+    },
+    {
+      "name": "validate-unknown-function",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "unknown-function",
+            "Name": "unknown-function",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "DelayFunction": "sometimes"
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 1 error occurred:\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 1 error occurred:\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-1-in-15s-by-15s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-1-in-15s-by-15s-to-3600s",
+            "Name": "exp-1-in-15s-by-15s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 1,
+                  "Delay": 15000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 0 attempts in 15s with initial delay 15s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 15s to accommodate 1 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 0 attempts in 15s with initial delay 15s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 15s to accommodate 1 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-1-in-16s-by-15s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-1-in-16s-by-15s-to-3600s",
+            "Name": "exp-1-in-16s-by-15s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 1,
+                  "Delay": 15000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 16000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-2-in-19s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-2-in-19s-by-10s-to-3600s",
+            "Name": "exp-2-in-19s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 2,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 19000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 19s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 20s to accommodate 2 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 19s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 20s to accommodate 2 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-2-in-20s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-2-in-20s-by-10s-to-3600s",
+            "Name": "exp-2-in-20s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 2,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 20000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 20s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 20s to accommodate 2 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 20s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 20s to accommodate 2 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-2-in-21s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-2-in-21s-by-10s-to-3600s",
+            "Name": "exp-2-in-21s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 2,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 21000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-39s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-39s-by-10s-to-3600s",
+            "Name": "exp-3-in-39s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 39000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 39s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 39s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-40s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-40s-by-10s-to-3600s",
+            "Name": "exp-3-in-40s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 40000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 40s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 40s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-41s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-41s-by-10s-to-3600s",
+            "Name": "exp-3-in-41s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 41000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-159s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-159s-by-10s-to-3600s",
+            "Name": "exp-5-in-159s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 159000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 2m39s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 2m40s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 2m39s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 2m40s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-160s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-160s-by-10s-to-3600s",
+            "Name": "exp-5-in-160s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 160000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 2m40s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 2m40s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 2m40s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 2m40s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-161s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-161s-by-10s-to-3600s",
+            "Name": "exp-5-in-161s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 161000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-111s-by-7s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-111s-by-7s-to-3600s",
+            "Name": "exp-5-in-111s-by-7s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 7000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 111000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m51s with initial delay 7s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 1m52s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m51s with initial delay 7s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 1m52s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-112s-by-7s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-112s-by-7s-to-3600s",
+            "Name": "exp-5-in-112s-by-7s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 7000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 112000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m52s with initial delay 7s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 1m52s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m52s with initial delay 7s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 1m52s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-113s-by-7s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-113s-by-7s-to-3600s",
+            "Name": "exp-5-in-113s-by-7s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 7000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 113000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-44s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-44s-by-10s-to-25s",
+            "Name": "exp-3-in-44s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 44000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 44s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 45s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 44s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 45s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-45s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-45s-by-10s-to-25s",
+            "Name": "exp-3-in-45s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 45000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 45s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 45s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 45s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 45s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-46s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-46s-by-10s-to-25s",
+            "Name": "exp-3-in-46s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 46000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-94s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-94s-by-10s-to-25s",
+            "Name": "exp-5-in-94s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 94000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m34s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 1m35s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m34s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 1m35s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-95s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-95s-by-10s-to-25s",
+            "Name": "exp-5-in-95s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 95000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m35s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 1m35s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m35s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 1m35s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-96s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-96s-by-10s-to-25s",
+            "Name": "exp-5-in-96s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 96000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-39s-by-10s-to-40s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-39s-by-10s-to-40s",
+            "Name": "exp-3-in-39s-by-10s-to-40s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 39000000000,
+                  "MaxDelay": 40000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 39s with initial delay 10s, delay function \"exponential\", and delay ceiling 40s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 39s with initial delay 10s, delay function \"exponential\", and delay ceiling 40s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-40s-by-10s-to-40s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-40s-by-10s-to-40s",
+            "Name": "exp-3-in-40s-by-10s-to-40s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 40000000000,
+                  "MaxDelay": 40000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 40s with initial delay 10s, delay function \"exponential\", and delay ceiling 40s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 40s with initial delay 10s, delay function \"exponential\", and delay ceiling 40s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-41s-by-10s-to-40s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-41s-by-10s-to-40s",
+            "Name": "exp-3-in-41s-by-10s-to-40s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 41000000000,
+                  "MaxDelay": 40000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-119s-by-10s-to-40s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-119s-by-10s-to-40s",
+            "Name": "exp-5-in-119s-by-10s-to-40s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 119000000000,
+                  "MaxDelay": 40000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m59s with initial delay 10s, delay function \"exponential\", and delay ceiling 40s\n\t* Set the interval to at least 2m0s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 1m59s with initial delay 10s, delay function \"exponential\", and delay ceiling 40s\n\t* Set the interval to at least 2m0s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-120s-by-10s-to-40s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-120s-by-10s-to-40s",
+            "Name": "exp-5-in-120s-by-10s-to-40s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 120000000000,
+                  "MaxDelay": 40000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 2m0s with initial delay 10s, delay function \"exponential\", and delay ceiling 40s\n\t* Set the interval to at least 2m0s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 2m0s with initial delay 10s, delay function \"exponential\", and delay ceiling 40s\n\t* Set the interval to at least 2m0s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-5-in-121s-by-10s-to-40s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-5-in-121s-by-10s-to-40s",
+            "Name": "exp-5-in-121s-by-10s-to-40s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 121000000000,
+                  "MaxDelay": 40000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-1-in-15s-by-16s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-1-in-15s-by-16s-to-3600s",
+            "Name": "fib-1-in-15s-by-16s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 1,
+                  "Delay": 16000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 15000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 0 attempts in 15s with initial delay 16s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 16s to accommodate 1 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 0 attempts in 15s with initial delay 16s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 16s to accommodate 1 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-1-in-16s-by-16s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-1-in-16s-by-16s-to-3600s",
+            "Name": "fib-1-in-16s-by-16s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 1,
+                  "Delay": 16000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 16000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-1-in-17s-by-16s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-1-in-17s-by-16s-to-3600s",
+            "Name": "fib-1-in-17s-by-16s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 1,
+                  "Delay": 16000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 17000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-2-in-15s-by-16s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-2-in-15s-by-16s-to-3600s",
+            "Name": "fib-2-in-15s-by-16s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 2,
+                  "Delay": 16000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 15000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 0 attempts in 15s with initial delay 16s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 16s to accommodate 2 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 0 attempts in 15s with initial delay 16s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 16s to accommodate 2 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-2-in-16s-by-16s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-2-in-16s-by-16s-to-3600s",
+            "Name": "fib-2-in-16s-by-16s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 2,
+                  "Delay": 16000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 16000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-2-in-17s-by-16s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-2-in-17s-by-16s-to-3600s",
+            "Name": "fib-2-in-17s-by-16s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 2,
+                  "Delay": 16000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 17000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-3-in-19s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-3-in-19s-by-10s-to-3600s",
+            "Name": "fib-3-in-19s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 19000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 19s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 20s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 19s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 20s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-3-in-20s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-3-in-20s-by-10s-to-3600s",
+            "Name": "fib-3-in-20s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 20000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-3-in-21s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-3-in-21s-by-10s-to-3600s",
+            "Name": "fib-3-in-21s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 21000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-49s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-49s-by-10s-to-3600s",
+            "Name": "fib-5-in-49s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 49000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 49s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 50s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 49s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 50s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-50s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-50s-by-10s-to-3600s",
+            "Name": "fib-5-in-50s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 50000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-51s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-51s-by-10s-to-3600s",
+            "Name": "fib-5-in-51s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 51000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-34s-by-7s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-34s-by-7s-to-3600s",
+            "Name": "fib-5-in-34s-by-7s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 7000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 34000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 34s with initial delay 7s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 35s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 34s with initial delay 7s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 35s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-35s-by-7s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-35s-by-7s-to-3600s",
+            "Name": "fib-5-in-35s-by-7s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 7000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 35000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-36s-by-7s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-36s-by-7s-to-3600s",
+            "Name": "fib-5-in-36s-by-7s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 7000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 36000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-4-in-24s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-4-in-24s-by-10s-to-25s",
+            "Name": "fib-4-in-24s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 4,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 24000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 3 attempts in 24s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 25s\n\t* Set the interval to at least 25s to accommodate 4 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 3 attempts in 24s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 25s\n\t* Set the interval to at least 25s to accommodate 4 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-4-in-25s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-4-in-25s-by-10s-to-25s",
+            "Name": "fib-4-in-25s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 4,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 25000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-4-in-26s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-4-in-26s-by-10s-to-25s",
+            "Name": "fib-4-in-26s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 4,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 26000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-49s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-49s-by-10s-to-25s",
+            "Name": "fib-5-in-49s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 49000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 49s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 25s\n\t* Set the interval to at least 50s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 4 attempts in 49s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 25s\n\t* Set the interval to at least 50s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-50s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-50s-by-10s-to-25s",
+            "Name": "fib-5-in-50s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 50000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-51s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-51s-by-10s-to-25s",
+            "Name": "fib-5-in-51s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 51000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-8-in-124s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-8-in-124s-by-10s-to-25s",
+            "Name": "fib-8-in-124s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 8,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 124000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 7 attempts in 2m4s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 25s\n\t* Set the interval to at least 2m5s to accommodate 8 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 7 attempts in 2m4s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 25s\n\t* Set the interval to at least 2m5s to accommodate 8 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-8-in-125s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-8-in-125s-by-10s-to-25s",
+            "Name": "fib-8-in-125s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 8,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 125000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-8-in-126s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-8-in-126s-by-10s-to-25s",
+            "Name": "fib-8-in-126s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 8,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 126000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-29s-by-10s-to-30s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-29s-by-10s-to-30s",
+            "Name": "fib-5-in-29s-by-10s-to-30s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 29000000000,
+                  "MaxDelay": 30000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 3 attempts in 29s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 30s\n\t* Set the interval to at least 30s to accommodate 5 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 3 attempts in 29s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 30s\n\t* Set the interval to at least 30s to accommodate 5 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-30s-by-10s-to-30s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-30s-by-10s-to-30s",
+            "Name": "fib-5-in-30s-by-10s-to-30s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 30000000000,
+                  "MaxDelay": 30000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-5-in-31s-by-10s-to-30s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-5-in-31s-by-10s-to-30s",
+            "Name": "fib-5-in-31s-by-10s-to-30s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 5,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 31000000000,
+                  "MaxDelay": 30000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-3-in-15s-by-16s-to-16s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-3-in-15s-by-16s-to-16s",
+            "Name": "fib-3-in-15s-by-16s-to-16s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 16000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 15000000000,
+                  "MaxDelay": 16000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 0 attempts in 15s with initial delay 16s, delay function \"fibonacci\", and delay ceiling 16s\n\t* Set the interval to at least 16s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 0 attempts in 15s with initial delay 16s, delay function \"fibonacci\", and delay ceiling 16s\n\t* Set the interval to at least 16s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-3-in-16s-by-16s-to-16s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-3-in-16s-by-16s-to-16s",
+            "Name": "fib-3-in-16s-by-16s-to-16s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 16000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 16000000000,
+                  "MaxDelay": 16000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-3-in-17s-by-16s-to-16s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-3-in-17s-by-16s-to-16s",
+            "Name": "fib-3-in-17s-by-16s-to-16s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 16000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 17000000000,
+                  "MaxDelay": 16000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-3-in-29s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-3-in-29s-by-10s-to-60s",
+            "Name": "con-3-in-29s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 29000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 29s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 29s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-3-in-30s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-3-in-30s-by-10s-to-60s",
+            "Name": "con-3-in-30s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 30000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-3-in-31s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-3-in-31s-by-10s-to-60s",
+            "Name": "con-3-in-31s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 31000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-8-in-50s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-8-in-50s-by-10s-to-3600s",
+            "Name": "exp-8-in-50s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 8,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 50000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 3 attempts in 50s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 21m20s to accommodate 8 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 3 attempts in 50s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 21m20s to accommodate 8 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-8-in-100s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-8-in-100s-by-10s-to-25s",
+            "Name": "exp-8-in-100s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 8,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 100000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 5 attempts in 1m40s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 2m50s to accommodate 8 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 5 attempts in 1m40s with initial delay 10s, delay function \"exponential\", and delay ceiling 25s\n\t* Set the interval to at least 2m50s to accommodate 8 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-17s-by-10s-to-60s-batch",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-17s-by-10s-to-60s-batch",
+            "Name": "exp-3-in-17s-by-10s-to-60s-batch",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 17000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "batch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 17s with initial delay 10s, delay function \"exponential\", and delay ceiling 1m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 17s with initial delay 10s, delay function \"exponential\", and delay ceiling 1m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-30-in-15s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-30-in-15s-by-10s-to-3600s",
+            "Name": "exp-30-in-15s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 30,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 15s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 21h42m40s to accommodate 30 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 15s with initial delay 10s, delay function \"exponential\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 21h42m40s to accommodate 30 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-8-in-50s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-8-in-50s-by-10s-to-3600s",
+            "Name": "fib-8-in-50s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 8,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 50000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 5 attempts in 50s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 3m30s to accommodate 8 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 5 attempts in 50s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 3m30s to accommodate 8 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-8-in-100s-by-10s-to-25s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-8-in-100s-by-10s-to-25s",
+            "Name": "fib-8-in-100s-by-10s-to-25s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 8,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 100000000000,
+                  "MaxDelay": 25000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 7 attempts in 1m40s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 25s\n\t* Set the interval to at least 2m5s to accommodate 8 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 7 attempts in 1m40s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 25s\n\t* Set the interval to at least 2m5s to accommodate 8 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-3-in-17s-by-10s-to-60s-batch",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-3-in-17s-by-10s-to-60s-batch",
+            "Name": "fib-3-in-17s-by-10s-to-60s-batch",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 17000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "batch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 17s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1m0s\n\t* Set the interval to at least 20s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 17s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1m0s\n\t* Set the interval to at least 20s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-30-in-15s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-30-in-15s-by-10s-to-3600s",
+            "Name": "fib-30-in-15s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 30,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 15000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 15s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 17h0m0s to accommodate 30 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 15s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 17h0m0s to accommodate 30 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-0-in-15s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-0-in-15s-by-10s-to-60s",
+            "Name": "exp-0-in-15s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-0-in-15s-by-0s-to-0s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-0-in-15s-by-0s-to-0s",
+            "Name": "exp-0-in-15s-by-0s-to-0s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 0,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 0,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-0s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-0s-by-10s-to-60s",
+            "Name": "exp-3-in-0s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 0,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Interval cannot be less than 15s (got 0s)\n\t* Nomad can only make 0 attempts in 0s with initial delay 10s, delay function \"exponential\", and delay ceiling 1m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Interval cannot be less than 15s (got 0s)\n\t* Nomad can only make 0 attempts in 0s with initial delay 10s, delay function \"exponential\", and delay ceiling 1m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-14s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-14s-by-10s-to-60s",
+            "Name": "exp-3-in-14s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 14000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 3 errors occurred:\n\t* Interval cannot be less than 15s (got 14s)\n\t* Nomad can only make 1 attempts in 14s with initial delay 10s, delay function \"exponential\", and delay ceiling 1m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 3 errors occurred:\n\t* Interval cannot be less than 15s (got 14s)\n\t* Nomad can only make 1 attempts in 14s with initial delay 10s, delay function \"exponential\", and delay ceiling 1m0s\n\t* Set the interval to at least 40s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-14s-by-0s-to-0s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-14s-by-0s-to-0s",
+            "Name": "exp-3-in-14s-by-0s-to-0s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 0,
+                  "DelayFunction": "exponential",
+                  "Interval": 14000000000,
+                  "MaxDelay": 0,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 3 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Max Delay cannot be less than 1s (got 0s)\n\t* Interval cannot be less than 15s (got 14s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 3 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Max Delay cannot be less than 1s (got 0s)\n\t* Interval cannot be less than 15s (got 14s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-1-in-0s-by-0_5s-to-0_5s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-1-in-0s-by-0_5s-to-0_5s",
+            "Name": "exp-1-in-0s-by-0_5s-to-0_5s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 1,
+                  "Delay": 500000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 0,
+                  "MaxDelay": 500000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Delay cannot be less than 1s (got 500ms)\n\t* Max Delay cannot be less than 1s (got 500ms)\n\t* Interval cannot be less than 15s (got 0s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Delay cannot be less than 1s (got 500ms)\n\t* Max Delay cannot be less than 1s (got 500ms)\n\t* Interval cannot be less than 15s (got 0s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-15s-by-10s-to-5s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-15s-by-10s-to-5s",
+            "Name": "exp-3-in-15s-by-10s-to-5s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 5000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 1 error occurred:\n\t* Max Delay cannot be less than Delay 10s (got 5s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 1 error occurred:\n\t* Max Delay cannot be less than Delay 10s (got 5s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-3-in-15s-by-10s-to-0s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-3-in-15s-by-10s-to-0s",
+            "Name": "exp-3-in-15s-by-10s-to-0s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 0,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Max Delay cannot be less than 1s (got 10s)\n\t* Max Delay cannot be less than Delay 10s (got 0s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Max Delay cannot be less than 1s (got 10s)\n\t* Max Delay cannot be less than Delay 10s (got 0s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "exp-0-in-15s-by-10s-to-5s-unl",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "exp-0-in-15s-by-10s-to-5s-unl",
+            "Name": "exp-0-in-15s-by-10s-to-5s-unl",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 10000000000,
+                  "DelayFunction": "exponential",
+                  "Interval": 15000000000,
+                  "MaxDelay": 5000000000,
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 1 error occurred:\n\t* Max Delay cannot be less than Delay 10s (got 5s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 1 error occurred:\n\t* Max Delay cannot be less than Delay 10s (got 5s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-0-in-15s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-0-in-15s-by-10s-to-60s",
+            "Name": "con-0-in-15s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 15000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-0-in-15s-by-0s-to-0s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-0-in-15s-by-0s-to-0s",
+            "Name": "con-0-in-15s-by-0s-to-0s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 0,
+                  "DelayFunction": "constant",
+                  "Interval": 15000000000,
+                  "MaxDelay": 0,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-3-in-0s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-3-in-0s-by-10s-to-60s",
+            "Name": "con-3-in-0s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 0,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Interval cannot be less than 15s (got 0s)\n\t* Nomad can only make 0 attempts in 0s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Interval cannot be less than 15s (got 0s)\n\t* Nomad can only make 0 attempts in 0s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-3-in-14s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-3-in-14s-by-10s-to-60s",
+            "Name": "con-3-in-14s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 14000000000,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 3 errors occurred:\n\t* Interval cannot be less than 15s (got 14s)\n\t* Nomad can only make 1 attempts in 14s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 3 errors occurred:\n\t* Interval cannot be less than 15s (got 14s)\n\t* Nomad can only make 1 attempts in 14s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-3-in-14s-by-0s-to-0s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-3-in-14s-by-0s-to-0s",
+            "Name": "con-3-in-14s-by-0s-to-0s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 0,
+                  "DelayFunction": "constant",
+                  "Interval": 14000000000,
+                  "MaxDelay": 0,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Interval cannot be less than 15s (got 14s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Interval cannot be less than 15s (got 14s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-1-in-0s-by-0_5s-to-0_5s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-1-in-0s-by-0_5s-to-0_5s",
+            "Name": "con-1-in-0s-by-0_5s-to-0_5s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 1,
+                  "Delay": 500000000,
+                  "DelayFunction": "constant",
+                  "Interval": 0,
+                  "MaxDelay": 500000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 3 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Delay cannot be less than 1s (got 500ms)\n\t* Interval cannot be less than 15s (got 0s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 3 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Delay cannot be less than 1s (got 500ms)\n\t* Interval cannot be less than 15s (got 0s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-3-in-15s-by-10s-to-5s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-3-in-15s-by-10s-to-5s",
+            "Name": "con-3-in-15s-by-10s-to-5s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 15000000000,
+                  "MaxDelay": 5000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 15s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 15s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-3-in-15s-by-10s-to-0s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-3-in-15s-by-10s-to-0s",
+            "Name": "con-3-in-15s-by-10s-to-0s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 15000000000,
+                  "MaxDelay": 0,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 15s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 1 attempts in 15s with initial delay 10s and delay function \"constant\"\n\t* Set the interval to at least 30s to accommodate 3 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "con-0-in-15s-by-10s-to-5s-unl",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "con-0-in-15s-by-10s-to-5s-unl",
+            "Name": "con-0-in-15s-by-10s-to-5s-unl",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 10000000000,
+                  "DelayFunction": "constant",
+                  "Interval": 15000000000,
+                  "MaxDelay": 5000000000,
+                  "Unlimited": true
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "fib-100-in-15s-by-10s-to-3600s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "fib-100-in-15s-by-10s-to-3600s",
+            "Name": "fib-100-in-15s-by-10s-to-3600s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 100,
+                  "Delay": 10000000000,
+                  "DelayFunction": "fibonacci",
+                  "Interval": 15000000000,
+                  "MaxDelay": 3600000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 15s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 87h0m0s to accommodate 100 attempts\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 2 errors occurred:\n\t* Nomad can only make 2 attempts in 15s with initial delay 10s, delay function \"fibonacci\", and delay ceiling 1h0m0s\n\t* Set the interval to at least 87h0m0s to accommodate 100 attempts\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "som-0-in-0s-by-10s-to-60s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "som-0-in-0s-by-10s-to-60s",
+            "Name": "som-0-in-0s-by-10s-to-60s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 0,
+                  "Delay": 10000000000,
+                  "DelayFunction": "sometimes",
+                  "Interval": 0,
+                  "MaxDelay": 60000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "som-3-in-10s-by-0s-to-0s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "som-3-in-10s-by-0s-to-0s",
+            "Name": "som-3-in-10s-by-0s-to-0s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 0,
+                  "DelayFunction": "sometimes",
+                  "Interval": 10000000000,
+                  "MaxDelay": 0,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 4 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\t* Max Delay cannot be less than 1s (got 0s)\n\t* Interval cannot be less than 15s (got 10s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 4 errors occurred:\n\t* Delay cannot be less than 1s (got 0s)\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\t* Max Delay cannot be less than 1s (got 0s)\n\t* Interval cannot be less than 15s (got 10s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "som-3-in-0s-by-10s-to-5s",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "som-3-in-0s-by-10s-to-5s",
+            "Name": "som-3-in-0s-by-10s-to-5s",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3,
+                  "Delay": 10000000000,
+                  "DelayFunction": "sometimes",
+                  "Interval": 0,
+                  "MaxDelay": 5000000000,
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\t* Max Delay cannot be less than Delay 10s (got 5s)\n\t* Interval cannot be less than 15s (got 0s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 4 errors occurred:\n\t* Interval must be a non zero value if Attempts > 0\n\t* Invalid delay function \"sometimes\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\t* Max Delay cannot be less than Delay 10s (got 5s)\n\t* Interval cannot be less than 15s (got 0s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "only-attempts-batch",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "only-attempts-batch",
+            "Name": "only-attempts-batch",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Attempts": 3
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "batch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "empty",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "empty",
+            "Name": "empty",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {},
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "empty-function",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "empty-function",
+            "Name": "empty-function",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "DelayFunction": ""
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 1 error occurred:\n\t* Invalid delay function \"\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 1 error occurred:\n\t* Invalid delay function \"\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "empty-function-batch",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "empty-function-batch",
+            "Name": "empty-function-batch",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "DelayFunction": ""
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "batch"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "1 error occurred:\n\t* Task group grp validation failed: 3 errors occurred:\n\t* Invalid delay function \"\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\t* Max Delay cannot be less than 1s (got 5s)\n\t* Max Delay cannot be less than Delay 5s (got 0s)\n\n\n\n",
+          "ValidationErrors": [
+            "Task group grp validation failed: 3 errors occurred:\n\t* Invalid delay function \"\", must be one of [\"constant\" \"exponential\" \"fibonacci\"]\n\t* Max Delay cannot be less than 1s (got 5s)\n\t* Max Delay cannot be less than Delay 5s (got 0s)\n\n"
+          ],
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "only-interval",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "only-interval",
+            "Name": "only-interval",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Interval": 60000000000
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    },
+    {
+      "name": "limited",
+      "request": {
+        "body": {
+          "Job": {
+            "Datacenters": [
+              "*"
+            ],
+            "ID": "limited",
+            "Name": "limited",
+            "TaskGroups": [
+              {
+                "Count": 1,
+                "Name": "grp",
+                "ReschedulePolicy": {
+                  "Unlimited": false
+                },
+                "Tasks": [
+                  {
+                    "Config": {
+                      "args": [
+                        "3600"
+                      ],
+                      "command": "/bin/sleep"
+                    },
+                    "Driver": "raw_exec",
+                    "Name": "tk",
+                    "Resources": {
+                      "CPU": 50,
+                      "MemoryMB": 32
+                    }
+                  }
+                ]
+              }
+            ],
+            "Type": "service"
+          }
+        },
+        "method": "PUT",
+        "path": "/v1/validate/job"
+      },
+      "response": {
+        "body": {
+          "DriverConfigValidated": true,
+          "Error": "",
+          "ValidationErrors": null,
+          "Warnings": ""
+        },
+        "headers": {
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    }
+  ]
+}
