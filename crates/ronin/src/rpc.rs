@@ -2680,6 +2680,48 @@ pub(crate) mod tests {
         given_up.await;
     }
 
+    // req: WIRE-001, WIRE-004 (a call stays with its leader if that one leads again,
+    // and leaves it only for another one that can be asked)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_leader_that_comes_back_keeps_its_call() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let nobody = || "127.0.0.1:1".to_owned();
+        let mut forwarder = followed_with(&dirs, nobody(), Some(nobody())).await;
+        forwarder.leader_wait = WAIT;
+        let forwarder = Arc::new(forwarder);
+        let nodes = NodeRpc {
+            forwarder: Some(Arc::clone(&forwarder)),
+            ..node_rpc::leading()
+        };
+        let patience = nodes.patience(None);
+        // Each change is there before the next poll, which sees it: nothing here
+        // depends on how long `waits` waits.
+        let mut lost = pin!(forwarder.lost(NODE, &patience));
+        assert!(waits(&mut lost).await);
+        // No member, so it cannot be asked.
+        follow(&forwarder, 9, NODE + 2).await;
+        assert!(waits(&mut lost).await);
+        follow(&forwarder, 10, NODE).await;
+        assert!(waits(&mut lost).await);
+        follow(&forwarder, 11, NODE + 3).await;
+        assert_eq!(lost.await, ERR_NO_LEADER);
+        forwarder.log.shutdown().await;
+    }
+
+    // req: WIRE-001, WIRE-004 (once the Raft of this server has ended, nobody says any
+    // more who leads: a call that is with the leader ends)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_call_at_the_leader_ends_with_the_raft_of_its_server() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let forwarder = followed(&dirs, "127.0.0.1:1".to_owned()).await;
+        forwarder.log.shutdown().await;
+        let leader = forwarder.log.raft().metrics().borrow().current_leader;
+        assert_eq!(leader, Some(NODE), "it was followed until the end");
+        let patience = node_rpc::leading().patience(None);
+        let lost = tokio::time::timeout(WAIT, forwarder.lost(NODE, &patience));
+        assert_eq!(lost.await.expect("it ends"), ERR_LEADERSHIP_LOST);
+    }
+
     // req: WIRE-004 (a call that waits for a leader that is gone is answered)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_node_call_does_not_wait_for_a_leader_that_is_gone() {
