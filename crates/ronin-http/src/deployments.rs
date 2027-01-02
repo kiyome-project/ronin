@@ -341,7 +341,8 @@ async fn write_any(
 /// How often a request is asked at most (provisional). A try takes a write or two of
 /// the log, some milliseconds, and loses only to what comes within them. An
 /// allocation counts once or twice, and the canaries are healthy already, so ten lost
-/// tries in a row are no chance.
+/// tries in a row are rare. But another group of the deployment that still rolls out
+/// can make all ten late: nothing is promoted then, and the answer says so.
 const TRIES: usize = 10;
 
 /// A request to the leader's deployment watcher, on a state.

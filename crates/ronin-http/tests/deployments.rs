@@ -926,12 +926,13 @@ mod writes {
     }
 
     /// A log in which a client's report comes right before the writes of deployments
-    /// with these numbers, from 0 on.
+    /// with these numbers, from 0 on; if the last is true, one right after each write too.
     #[derive(Debug)]
     struct Overtaken(
         Arc<LocalLog>,
         std::ops::Range<usize>,
         std::sync::atomic::AtomicUsize,
+        bool,
     );
 
     impl Log for Overtaken {
@@ -947,7 +948,11 @@ mod writes {
                 if self.1.contains(&nth) {
                     self.0.write(report(nth % 2 == 1)).await?;
                 }
-                self.0.write(write).await
+                let written = self.0.write(write).await?;
+                if self.3 {
+                    self.0.write(report(nth % 2 != 1)).await?;
+                }
+                Ok(written)
             })
         }
 
@@ -983,7 +988,7 @@ mod writes {
         by: std::ops::Range<usize>,
     ) -> (ronin_http::Api, Arc<LocalLog>, Vec<String>) {
         let (mut api, log, ids) = with_many(more).await;
-        api.log = Arc::new(Overtaken(Arc::clone(&log), by, 0.into()));
+        api.log = Arc::new(Overtaken(Arc::clone(&log), by, 0.into(), false));
         (api, log, ids)
     }
 
@@ -1008,6 +1013,24 @@ mod writes {
             let d = dep(&log);
             assert_eq!(json_of(r).await["Index"], before + 2, "{what}");
             assert_eq!((d.status.as_str(), d.modify_index), (status, before + 2));
+        }
+    }
+
+    // req: API-002 (a report right after the write moves the deployment on, but the
+    // change was not too late: written once, and answered with its own index)
+    #[tokio::test]
+    async fn a_report_right_after_a_change_does_not_make_it_late() {
+        for (what, body) in [
+            ("pause", r#"{"DeploymentID": "d1", "Pause": true}"#),
+            ("promote", r#"{"DeploymentID": "d1", "All": true}"#),
+        ] {
+            let (mut api, log, _) = with_many(1).await;
+            api.log = Arc::new(Overtaken(Arc::clone(&log), 0..0, 0.into(), true));
+            let before = log.reader().snapshot().index();
+            let r = post(&api, &format!("/v1/deployment/{what}/d1"), body).await;
+            assert_eq!(r.status(), StatusCode::OK, "{what}");
+            assert_eq!(json_of(r).await["Index"], before + 1, "{what}");
+            assert_eq!(dep(&log).modify_index, before + 2, "{what}");
         }
     }
 
