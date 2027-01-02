@@ -576,10 +576,8 @@ mod writes {
         }
     }
 
-    // req: API-002 (fail with auto-revert, as recorded: RevertedJobVersion,
-    // the description's suffix, and a new job version copied from it)
-    #[tokio::test]
-    async fn fail_with_auto_revert() {
+    /// The running deployment of version 1 of the job, whose version 0 is stable.
+    async fn reverting() -> (ronin_http::Api, Arc<LocalLog>) {
         let (api, log) = seeded(deployment("running", MANUAL, true)).await;
         log.write(Write::Register {
             job: Box::new(job(1)),
@@ -603,6 +601,14 @@ mod writes {
         })
         .await
         .unwrap();
+        (api, log)
+    }
+
+    // req: API-002 (fail with auto-revert, as recorded: RevertedJobVersion,
+    // the description's suffix, and a new job version copied from it)
+    #[tokio::test]
+    async fn fail_with_auto_revert() {
+        let (api, log) = reverting().await;
         let r = post(&api, "/v1/deployment/fail/d1", r#"{"DeploymentID": "d1"}"#).await;
         assert_eq!(r.status(), StatusCode::OK);
         let answer = json_of(r).await;
@@ -615,6 +621,51 @@ mod writes {
         let web = s.job("default", "web").unwrap();
         assert_eq!(web.version, 2);
         assert_eq!(web.task_groups.as_ref().unwrap()[0].count, 1);
+    }
+
+    /// A log in which another version of the job is registered right before the failure
+    /// of its deployment is written.
+    #[derive(Debug)]
+    struct Registers(Arc<LocalLog>);
+
+    impl Log for Registers {
+        fn write(
+            &self,
+            write: Write,
+        ) -> ronin_server::worker::BoxFuture<
+            '_,
+            Result<(u64, ronin_server::commit::Applied), ronin_server::log::LogError>,
+        > {
+            Box::pin(async move {
+                let register = Write::Register {
+                    job: Box::new(job(5)),
+                    eval_id: None,
+                    submission: ronin_server::commit::Submission::Carried,
+                };
+                self.0.write(register).await?;
+                self.0.write(write).await
+            })
+        }
+
+        fn reader(&self) -> ronin_state::StateReader {
+            self.0.reader()
+        }
+    }
+
+    // req: API-002 (ronin's own: the answer names no version if the write rolled nothing
+    // back, as the job has another version than the deployment)
+    #[tokio::test]
+    async fn a_failure_that_reverts_nothing_names_no_version() {
+        let (mut api, log) = reverting().await;
+        api.log = Arc::new(Registers(Arc::clone(&log)));
+        let r = post(&api, "/v1/deployment/fail/d1", r#"{"DeploymentID": "d1"}"#).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let answer = json_of(r).await;
+        assert!(answer["RevertedJobVersion"].is_null(), "{answer}");
+        assert_eq!(dep(&log).status_description, "Deployment marked as failed");
+        let s = log.reader().snapshot();
+        let web = s.job("default", "web").unwrap();
+        assert_eq!(web.task_groups.as_ref().unwrap()[0].count, 5);
     }
 
     // req: API-002 (resume, promote, fail and unhealthy write a

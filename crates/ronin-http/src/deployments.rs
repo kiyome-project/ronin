@@ -297,22 +297,40 @@ fn refusal(e: &DeploymentError) -> ApiError {
     }
 }
 
-/// Writes `writes` through the API's log, in their parts; the index and the
-/// evaluation of the last one, which has the change of a request, and whether
-/// that change came too late. What the log
+/// What the last part of a request's writes did, which has the request's change.
+#[derive(Default)]
+struct Written {
+    index: u64,
+    /// The evaluation in it.
+    eval: Option<String>,
+    /// The change came too late.
+    lost: bool,
+    /// It rolled the job back.
+    reverted: bool,
+}
+
+/// Writes `writes` through the API's log, in their parts. What the log
 /// refuses goes back to the leader's watcher, which does not ask for it again:
 /// that part and those after it, in their order.
 async fn write(
     api: &Api,
     leader: &LeaderHandle,
     writes: DeploymentWrites,
-) -> Result<(u64, Option<String>, bool), ApiError> {
-    let mut written = (0, None, false);
+) -> Result<Written, ApiError> {
+    let mut written = Written::default();
     let mut parts = writes.parts().into_iter();
     while let Some(part) = parts.next() {
         let eval = part.evals.first().map(|e| e.id.clone());
         match api.log.write(Write::Deployments(part.clone())).await {
-            Ok((index, applied)) => written = (index, eval, applied.updated == Some(false)),
+            Ok((index, applied)) => {
+                written = Written {
+                    index,
+                    eval,
+                    lost: applied.updated == Some(false),
+                    // A change of a job's status only leaves its `JobModifyIndex`.
+                    reverted: applied.jobs.iter().any(|j| j.job_modify_index == index),
+                };
+            }
             Err(e) => {
                 leader.with(|l| {
                     for left in std::iter::once(part).chain(parts).rev() {
@@ -378,16 +396,19 @@ async fn ask(api: &Api, ask: &Ask<'_>) -> Result<Response, ApiError> {
                 return Err(refusal(&e));
             }
         };
-        let (index, eval, lost) = write(api, leader, own).await?;
-        if lost {
+        let written = write(api, leader, own).await?;
+        if written.lost {
             continue;
         }
+        let Written { index, eval, .. } = written;
         let body = DeploymentUpdateResponse {
             deployment_modify_index: index,
             eval_create_index: if eval.is_some() { index } else { 0 },
             eval_id: eval.unwrap_or_default(),
             index,
-            reverted_job_version: update.and_then(|u| u.revert_to),
+            reverted_job_version: update
+                .filter(|_| written.reverted)
+                .and_then(|u| u.revert_to),
         };
         return Ok(json_write(index, &body));
     }
