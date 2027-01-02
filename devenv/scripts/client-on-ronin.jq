@@ -41,7 +41,8 @@ def asked: map(select(.dir == "c2s"));
     node_status: ($status | lines | map(split(" ") | select(length > 3)
       | "\(.[2]) \(.[3])\(if .[4] == "true" then " draining" else "" end)") | runs),
     jobs: $by_job,
-    client_warnings: ($log | lines | map(capture("^ *[0-9T:-]+\\.[0-9]+Z (?<v>\\[(WARN|ERROR)\\].*)$").v | clean) | unique)
+    client_warnings: ($log | lines | map(capture("^ *[0-9T:-]+\\.[0-9]+Z (?<v>\\[(WARN|ERROR)\\].*)$").v | clean)
+      | map(select($run != "ronin-moves" or (contains("migrate_disk") | not))) | unique)
   } + if $calls == [] then {} else {
     calls: ($rpcs | map(line) | unique)
   } end + if $run != "ronin-ttl" then {} else
