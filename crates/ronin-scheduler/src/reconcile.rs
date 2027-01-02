@@ -66,6 +66,8 @@ pub enum StopReason {
     Destructive,
     /// Moved off a draining node.
     Migrate,
+    /// The same for a `system` or `sysbatch` job.
+    Tainted,
     /// Its node is down or gone.
     Lost,
     /// A replacement whose original is back and stays.

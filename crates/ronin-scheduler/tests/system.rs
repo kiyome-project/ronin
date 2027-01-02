@@ -206,7 +206,69 @@ fn a_new_node_gets_the_system_job() {
     assert_eq!(r.desired["g"].place, 1);
 }
 
-// req: SCH-001 (drained system allocations are stopped by the drainer, plan Q27)
+fn marked(a: Allocation) -> Allocation {
+    Allocation {
+        desired_transition: DesiredTransition {
+            migrate: Some(true),
+            ..Default::default()
+        },
+        ..a
+    }
+}
+
+// req: SCH-001 (an allocation that the drainer marked stops, without a replacement while
+// the node takes none; as recorded, `allocs.json`, `systems`)
+#[test]
+fn marked_allocations_stop() {
+    for (kind, sysbatch) in [("system", false), ("sysbatch", true)] {
+        let j = job(kind, vec![group("g", 100)]);
+        let v = MemView::new("global")
+            .with_node(Node {
+                scheduling_eligibility: "ineligible".into(),
+                drain_strategy: Some(Box::default()),
+                ..node("n0")
+            })
+            .with_node(node("n1"))
+            .with_alloc(marked(alloc("a0", &j, "n0", "running")))
+            .with_alloc(alloc("a1", &j, "n1", "running"));
+        let r = rec(&v, Some(&j), sysbatch);
+        assert_eq!(stops(&r), [("a0", StopReason::Tainted, false)], "{kind}");
+        assert!(r.place.is_empty(), "{kind}");
+        assert_eq!((r.desired["g"].migrate, r.desired["g"].stop), (1, 0));
+    }
+}
+
+// req: SCH-001, WIRE-001 (as recorded, `allocs.json`, `systems`: what comes back once the
+// node is eligible again names the drained one, and so waits for its end)
+#[test]
+fn what_a_drain_stopped_is_the_previous_one() {
+    let j = system();
+    for client in ["running", "complete"] {
+        let v = nodes(1).with_alloc(marked(Allocation {
+            desired_status: "stop".into(),
+            ..alloc("a0", &j, "n0", client)
+        }));
+        let r = rec(&v, Some(&j), false);
+        assert!(r.stop.is_empty(), "{client}");
+        assert_eq!(r.place[0].previous.as_deref(), Some("a0"), "{client}");
+    }
+}
+
+// req: SCH-001 (ronin's own: the node is eligible again before the marked allocation has
+// stopped, or an operator stopped it: another one takes its place and waits for its end)
+#[test]
+fn a_marked_allocation_is_replaced_on_a_ready_node() {
+    for (kind, sysbatch) in [("system", false), ("sysbatch", true)] {
+        let j = job(kind, vec![group("g", 100)]);
+        let v = nodes(1).with_alloc(marked(alloc("a0", &j, "n0", "running")));
+        let r = rec(&v, Some(&j), sysbatch);
+        assert_eq!(stops(&r), [("a0", StopReason::Tainted, false)], "{kind}");
+        assert_eq!(pins(&r), ["n0"], "{kind}");
+        assert_eq!(r.place[0].previous.as_deref(), Some("a0"), "{kind}");
+    }
+}
+
+// req: SCH-001 (the drainer says when a system allocation goes, plan Q27)
 #[test]
 fn ineligible_and_draining_nodes_keep_their_allocations() {
     let j = system();
@@ -224,13 +286,7 @@ fn ineligible_and_draining_nodes_keep_their_allocations() {
             ..node("n2")
         })
         .with_alloc(alloc("a0", &j, "n0", "running"))
-        .with_alloc(Allocation {
-            desired_transition: DesiredTransition {
-                migrate: Some(true),
-                ..Default::default()
-            },
-            ..alloc("a1", &j, "n1", "running")
-        });
+        .with_alloc(alloc("a1", &j, "n1", "running"));
     let r = rec(&v, Some(&j), false);
     assert!(r.stop.is_empty(), "{:?}", stops(&r));
     assert!(r.place.is_empty());

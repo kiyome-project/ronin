@@ -158,6 +158,7 @@ pub fn stop_description(reason: StopReason) -> &'static str {
         }
         StopReason::Destructive => "alloc is being updated due to job update",
         StopReason::Migrate => "alloc is being migrated",
+        StopReason::Tainted => "alloc not needed as node is tainted",
         StopReason::Lost => "alloc is lost since its node is down",
         StopReason::ReconnectLoser => "alloc not needed due to disconnected client reconnect",
         StopReason::Failed => "",

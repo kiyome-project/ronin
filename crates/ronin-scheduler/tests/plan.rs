@@ -40,6 +40,7 @@ fn stopped_allocations_say_why() {
             "alloc is being updated due to job update",
         ),
         (StopReason::Migrate, "alloc is being migrated"),
+        (StopReason::Tainted, "alloc not needed as node is tainted"),
         (StopReason::Lost, "alloc is lost since its node is down"),
         (StopReason::Failed, ""),
         (StopReason::Reschedule, "stopped to be rescheduled"),

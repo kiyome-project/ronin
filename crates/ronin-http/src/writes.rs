@@ -10,6 +10,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use ronin_jobspec::validate::warnings as warnings_of;
 use ronin_server::commit::{CommitError, Submission, Write};
+use ronin_server::leader::NODE_ELIGIBLE;
 use ronin_server::log::LogError;
 use ronin_structs::{
     AllocStopResponse, JobDeregisterResponse, JobRegisterResponse, JobSubmission,
@@ -294,7 +295,8 @@ struct EligibilityBody {
 }
 
 /// `POST`/`PUT /v1/node/:node_id/eligibility`: sets the node's scheduling
-/// eligibility (plan Q27); the answer is the recorded zeros.
+/// eligibility (plan Q27). One that is made eligible again evaluates its jobs; else
+/// the answer is the recorded zeros.
 ///
 /// # Errors
 /// [`ApiError::BadRequest`] for a malformed body; [`ApiError::Refused`]
@@ -315,15 +317,24 @@ pub async fn eligibility(
             request.eligibility
         )));
     }
+    let again = request.eligibility == NODE_ELIGIBLE && crate::nodes::is_ineligible(&api, &node_id);
     let (index, _) = api
         .log
         .write(Write::Eligibility {
-            node_id,
+            node_id: node_id.clone(),
             eligibility: request.eligibility,
         })
         .await
         .map_err(|e| refused(&api, &e))?;
+    let (eval_create_index, eval_i_ds) = if again {
+        crate::nodes::evaluate_eligible(&api, &node_id, index).await?
+    } else {
+        (0, None)
+    };
     let body = NodeEligibilityUpdateResponse {
+        // Without an evaluation 0, unlike the drain call (recorded).
+        eval_create_index: eval_i_ds.as_ref().map_or(0, |_| eval_create_index),
+        eval_i_ds,
         index,
         ..NodeEligibilityUpdateResponse::default()
     };

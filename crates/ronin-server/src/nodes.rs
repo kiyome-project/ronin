@@ -515,6 +515,40 @@ pub fn evals_for_node(
         .collect()
 }
 
+/// As [`evals_for_node`], for the `node` that is made eligible again: for each
+/// `service` and `batch` job that it runs, and for each `system` job that takes it,
+/// but for no `sysbatch` job (recorded, `node_eligibility.json`; that a job of another
+/// pool gets none is ronin's own).
+#[must_use]
+pub fn evals_for_eligible(
+    state: &State,
+    node: &Node,
+    index: u64,
+    ids: &dyn IdGen,
+) -> Vec<Evaluation> {
+    let own = |job: &&Arc<Job>| !matches!(job.r#type.as_str(), "system" | "sysbatch");
+    let jobs = jobs_on(state, &node.id).into_iter().filter(own);
+    jobs.chain(jobs_taking(state, node, &["system"]))
+        .map(|job| node_eval(ids.generate().to_string(), job, &node.id, index))
+        .collect()
+}
+
+/// The jobs of these `types` that take `node`.
+fn jobs_taking<'a>(
+    state: &'a State,
+    node: &'a Node,
+    types: &'a [&str],
+) -> impl Iterator<Item = &'a Arc<Job>> {
+    let mut cost = 0;
+    state.jobs().filter(move |job| {
+        types.contains(&job.r#type.as_str())
+            && !job.stop
+            && !is_parent(job)
+            && in_pool(job, node)
+            && takes(job, &node.datacenter, &mut cost)
+    })
+}
+
 /// What a pattern of datacenters counts in an entry, beside its bytes and those
 /// of the node's datacenter.
 ///
@@ -556,14 +590,7 @@ pub(crate) fn evals_of_change(
     }
     let mut jobs = jobs_on(state, &node.id);
     if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {
-        let mut cost = 0;
-        jobs.extend(state.jobs().filter(|job| {
-            matches!(job.r#type.as_str(), "system" | "sysbatch")
-                && !job.stop
-                && !is_parent(job)
-                && in_pool(job, node)
-                && takes(job, &node.datacenter, &mut cost)
-        }));
+        jobs.extend(jobs_taking(state, node, &["system", "sysbatch"]));
     }
     let mut open: HashMap<_, usize> = HashMap::new();
     for e in state.evals_by_node(&node.id) {

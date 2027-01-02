@@ -13,7 +13,9 @@ use kiyome_core::{Env, Supervisor};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::commit::{Applied, ClientUpdate, CommitError, Submission, VarOp, Write, apply};
 use ronin_server::log::{LocalLog, Log};
-use ronin_server::nodes::{ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_node};
+use ronin_server::nodes::{
+    ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_eligible, evals_for_node,
+};
 use ronin_server::scheduler::SchedulerProcessor;
 use ronin_server::{Expired, Leader, LeaderConfig, LeaderHandle, Processor};
 use ronin_state::{Snapshot, StateStore};
@@ -496,6 +498,20 @@ fn a_write_over_http_evaluates_the_jobs_on_the_node() {
         .map(|e| (e.job_id.as_str(), e.node_modify_index));
     assert_eq!(seen.collect::<Vec<_>>(), [("runs", 9), ("sys", 9)]);
     assert_ne!(evals[0].id, evals[1].id);
+}
+
+// req: API-002, SCH-001 (as recorded, `node_eligibility.json`: a node that is made
+// eligible again brings a system job back, and no sysbatch job, also one that runs there)
+#[test]
+fn an_eligible_node_evaluates_the_system_jobs_that_take_it() {
+    let (mut jobs, mut allocs) = jobs();
+    jobs.push(job("away", "system", 0));
+    allocs.push(alloc("a7", "sysbatch", "n", "running"));
+    let state = store(vec![node("n", "ready")], jobs, allocs).snapshot();
+    let n = state.node("n").unwrap();
+    let evals = evals_for_eligible(&state, n, 9, &SeqIdGen::default());
+    let seen = evals.iter().map(|e| e.job_id.as_str());
+    assert_eq!(seen.collect::<Vec<_>>(), ["runs", "away", "sys"]);
 }
 
 /// A leading server over `store`, whose outbox nobody writes yet.

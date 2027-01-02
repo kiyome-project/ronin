@@ -11,10 +11,11 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use indexmap::IndexMap;
 use ronin_server::commit::{CommitError, Write};
+use ronin_server::leader::NODE_ELIGIBLE;
 use ronin_server::log::LogError;
-use ronin_server::nodes::evals_for_node;
+use ronin_server::nodes::{evals_for_eligible, evals_for_node};
 use ronin_state::Table;
-use ronin_structs::{Allocation, Node, NodeListStub};
+use ronin_structs::{Allocation, Evaluation, Node, NodeListStub};
 use ronin_structs::{DrainSpec, NodeEligibilityUpdateResponse, NodeUpdateResponse};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -208,23 +209,40 @@ async fn write_node(api: &Api, write: Write) -> Result<u64, ApiError> {
         .map_err(|e| node_refused(api, &e))
 }
 
-/// Writes a `node-update` evaluation for every job with a non-terminal
-/// allocation on `node_id`, at the write after `index` (recorded: the
+/// Whether `node_id` is there and takes no new work.
+pub(crate) fn is_ineligible(api: &Api, node_id: &str) -> bool {
+    let state = api.reader().snapshot();
+    let node = state.node(node_id);
+    node.is_some_and(|n| n.scheduling_eligibility != NODE_ELIGIBLE)
+}
+
+/// Evaluates the jobs of `node_id`, which the write at `index` made eligible
+/// again: as [`write_evals`].
+pub(crate) async fn evaluate_eligible(
+    api: &Api,
+    node_id: &str,
+    index: u64,
+) -> Result<(u64, Option<Vec<String>>), ApiError> {
+    let state = api.reader().snapshot();
+    let node = state.node(node_id);
+    let evals = node.map(|n| evals_for_eligible(&state, n, index, &*api.ids));
+    write_evals(api, evals.unwrap_or_default(), index).await
+}
+
+/// Writes the `node-update` evaluations `evals`, at the write after `index` (recorded: the
 /// answer names that index even when there are none, plan Q74, Q77).
 ///
 /// The node write and this one are two writes, as the reference answers
 /// them (`EvalCreateIndex` = index + 1). Should this one fail, the node
-/// change stands and the request answers the failure; for purge, `state`
-/// is read before the purge, so a write landing in between is not seen.
+/// change stands and the request answers the failure; for purge, the jobs
+/// are read before the purge, so a write landing in between is not seen.
 /// Both are acceptable for the dev agent's single writer.
 /// Returns the index to answer and the evaluations' IDs.
-async fn evaluate_jobs_on(
+async fn write_evals(
     api: &Api,
-    state: &ronin_state::State,
-    node_id: &str,
+    evals: Vec<Evaluation>,
     index: u64,
 ) -> Result<(u64, Option<Vec<String>>), ApiError> {
-    let evals = evals_for_node(state, node_id, index, &*api.ids);
     if evals.is_empty() {
         return Ok((index + 1, None));
     }
@@ -263,7 +281,8 @@ pub async fn drain(
     let request: NodeDrainRequest =
         serde_json::from_slice(&body).map_err(|_| ApiError::BadRequest(ERR_BAD_BODY.to_owned()))?;
     // MarkEligible applies when a drain is disabled (public node API docs).
-    let marks_eligible = request.mark_eligible && request.drain_spec.is_none();
+    let marks_eligible =
+        request.mark_eligible && request.drain_spec.is_none() && is_ineligible(&api, &node_id);
     let index = write_node(
         &api,
         Write::NodeDrain {
@@ -275,7 +294,7 @@ pub async fn drain(
     )
     .await?;
     let (eval_create_index, eval_i_ds) = if marks_eligible {
-        evaluate_jobs_on(&api, &api.reader().snapshot(), &node_id, index).await?
+        evaluate_eligible(&api, &node_id, index).await?
     } else {
         (0, None)
     };
@@ -307,7 +326,8 @@ pub async fn purge(
         },
     )
     .await?;
-    let (eval_create_index, eval_i_ds) = evaluate_jobs_on(&api, &before, &node_id, index).await?;
+    let evals = evals_for_node(&before, &node_id, index, &*api.ids);
+    let (eval_create_index, eval_i_ds) = write_evals(&api, evals, index).await?;
     let body = NodeUpdateResponse {
         eval_create_index,
         eval_i_ds,

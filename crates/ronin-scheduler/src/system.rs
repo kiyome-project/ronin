@@ -10,7 +10,8 @@
 //! version is updated in place, or destructively on its node, at most
 //! `max_parallel` per evaluation with the rest delayed by `stagger` (or
 //! `min_healthy_time`, plan Q25). Nodes that are ineligible or draining
-//! keep their allocations (the drainer stops them, plan Q27).
+//! keep their allocations until the drainer marks them (plan Q27); a marked
+//! one stops, and its node gets another one if it takes new work again.
 //!
 //! Every node that takes new work, passes the group's checks and holds
 //! nothing of the group gets a placement pinned to it, named
@@ -119,13 +120,16 @@ impl GroupRun<'_> {
         for a in &sets.lost {
             out.stop(a, StopReason::Lost, true);
         }
+        for a in &sets.migrate {
+            out.stop_uncounted(a, StopReason::Tainted);
+            out.desired_mut(name).migrate += 1;
+        }
         let mut feasibility = Feasibility::new(view, self.job, self.group, &[], matcher);
         // Node → the live allocations it holds, best first.
         let mut held: IndexMap<&str, Vec<&Allocation>> = IndexMap::new();
         for a in sets
             .untainted
             .iter()
-            .chain(&sets.migrate)
             .chain(&sets.disconnecting)
             .chain(&sets.reconnecting)
         {
@@ -160,9 +164,12 @@ impl GroupRun<'_> {
             }
         }
         self.pace(&destructive, out);
-        // Node → its latest ended allocation.
+        // Node → its latest allocation that ended, or that a drain stops or has
+        // stopped: what comes after it waits for its end (recorded).
         let mut ended: HashMap<&str, &Allocation> = HashMap::new();
-        for a in sets.failed.iter().chain(&sets.complete) {
+        let drained = |a: &&&Allocation| a.desired_transition.migrate == Some(true);
+        let drained = sets.ignore.iter().filter(drained).chain(&sets.migrate);
+        for a in sets.failed.iter().chain(&sets.complete).chain(drained) {
             let latest = ended.entry(a.node_id.as_str()).or_insert(a);
             if a.create_index >= latest.create_index {
                 *latest = a;
@@ -176,7 +183,9 @@ impl GroupRun<'_> {
                 continue;
             }
             let ended = ended.get(node.id.as_str());
-            let done = self.sysbatch && ended.is_some_and(|a| !self.is_old(a));
+            let done = self.sysbatch
+                && ended
+                    .is_some_and(|a| a.desired_status == "run" && !is_live(a) && !self.is_old(a));
             if done {
                 out.desired_mut(name).ignore += 1;
                 continue;

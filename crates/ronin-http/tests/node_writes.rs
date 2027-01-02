@@ -289,6 +289,8 @@ mod drain {
         );
         // Nothing left on the node: no evaluation, still the next index.
         let (api, _log) = with_node().await;
+        let path = format!("/v1/node/{NODE}/eligibility");
+        send(api.clone(), "PUT", &path, &body("ineligible")).await;
         let answer =
             json_of(send(api, "POST", &uri(NODE), &json!({"MarkEligible": true})).await).await;
         assert_eq!(answer["EvalIDs"], Value::Null);
@@ -296,6 +298,51 @@ mod drain {
             answer["EvalCreateIndex"],
             answer["Index"].as_u64().unwrap() + 1
         );
+    }
+
+    // req: API-002, SCH-001 (as recorded, `node_eligibility`: both routes evaluate the
+    // jobs on a node that is made eligible again, and each system job, also without an
+    // allocation there; neither does for one that is eligible already)
+    #[tokio::test]
+    async fn an_eligible_node_gets_its_jobs_back() {
+        let (api, log) = with_alloc().await;
+        log.write(Write::Register {
+            job: Box::new(Job {
+                id: "sys".into(),
+                name: "sys".into(),
+                namespace: "default".into(),
+                r#type: "system".into(),
+                datacenters: Some(vec!["*".into()]),
+                node_pool: "all".into(),
+                ..Default::default()
+            }),
+            eval_id: None,
+            submission: ronin_server::commit::Submission::Carried,
+        })
+        .await
+        .unwrap();
+        let route = format!("/v1/node/{NODE}/eligibility");
+        for (path, sent, node_index) in [
+            (&route, body("eligible"), false),
+            (&uri(NODE), json!({"MarkEligible": true}), true),
+        ] {
+            send(api.clone(), "PUT", &route, &body("ineligible")).await;
+            let answer = json_of(send(api.clone(), "PUT", path, &sent).await).await;
+            let index = answer["Index"].as_u64().unwrap();
+            assert_eq!(answer["EvalCreateIndex"], index + 1);
+            assert_eq!(
+                answer["NodeModifyIndex"],
+                if node_index { index } else { 0 }
+            );
+            let s = log.reader().snapshot();
+            let ids = answer["EvalIDs"].as_array().unwrap();
+            let evals = ids.iter().map(|id| s.eval(id.as_str().unwrap()).unwrap());
+            let jobs = evals.map(|e| (e.job_id.as_str(), e.node_modify_index));
+            assert_eq!(jobs.collect::<Vec<_>>(), [("web", index), ("sys", index)]);
+            let answer = json_of(send(api.clone(), "PUT", path, &sent).await).await;
+            let none = (&answer["EvalCreateIndex"], &answer["EvalIDs"]);
+            assert_eq!(none, (&json!(0), &Value::Null));
+        }
     }
 
     // req: API-002 (a live allocation whose job is gone gets no evaluation,
