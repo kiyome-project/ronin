@@ -149,7 +149,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 ## 4. Methods observed
 
-`Status.Ping`, `Node.Register`, `Node.UpdateStatus`, `Node.GetClientAllocs`, `Node.UpdateAlloc`, `Alloc.GetAllocs`, `Alloc.SignIdentities`, `ACL.WhoAmI`, `Variables.Read`, `ServiceRegistration.Upsert`, `ServiceRegistration.DeleteByID`, and the server-to-client calls `FileSystem.Stat`, `Allocations.Stats`, `Allocations.Checks`, `NodeIdentity.Get` and `NodeIdentity.Renew`.
+`Status.Ping`, `Node.Register`, `Node.UpdateStatus`, `Node.GetClientAllocs`, `Node.UpdateAlloc`, `Alloc.GetAllocs`, `Alloc.GetAlloc`, `Node.GetNode`, `Alloc.SignIdentities`, `ACL.WhoAmI`, `Variables.Read`, `ServiceRegistration.Upsert`, `ServiceRegistration.DeleteByID`, and the server-to-client calls `FileSystem.Stat`, `Allocations.Stats`, `Allocations.Checks`, `NodeIdentity.Get` and `NodeIdentity.Renew`.
 
 **ronin** serves `Status.Ping`: the answer is an empty map, as recorded. It needs no leader, and nothing in the request is looked at.
 
@@ -427,7 +427,7 @@ Its own secret, its identity and an empty one are taken ("How identities are ren
 
 ### Allocations that go wrong
 
-`devenv/scripts/alloc-interop.sh` ran a 2.0.7 server with one or two 2.0.7 clients, each behind a proxy of its own, in four runs, each made twice. ACLs and TLS off, all tasks `raw_exec`. The facts are in `fixtures/wire/rpc/nomad-2.0.7/allocs.json`, by run and job; `differs_the_second_time` there names each value in which the two times differ. The evaluations, the texts of `DesiredDescription` and what ronin does otherwise are in `scheduler.md` ("When an allocation ends or its node is away").
+`devenv/scripts/alloc-interop.sh` ran a 2.0.7 server with one or two 2.0.7 clients, each behind a proxy of its own, in the four runs of this section, each made twice. ACLs and TLS off, all tasks `raw_exec`. The facts are in `fixtures/wire/rpc/nomad-2.0.7/allocs.json`, by run and job; `differs_the_second_time` there names each value in which the two times differ. The evaluations, the texts of `DesiredDescription` and what ronin does otherwise are in `scheduler.md` ("When an allocation ends or its node is away").
 
 **The request of a client** for its allocations, `Alloc.GetAllocs` (`fetches`, by run and client). There were 219 in the two passes. The server answered 195; to 20 the proxy answered with an error, and 4 got no answer (`cannot-fetch`).
 
@@ -494,6 +494,59 @@ Its own secret, its identity and an empty one are taken ("How identities are ren
 - `MigrateTokens` in the answers to the client that gets the replacement has one entry: under the ID of the replacement, not of the allocation that it replaces, 88 characters of URL-safe base64. How it is made was not recorded. The client that loses the allocation gets none.
 - The new allocation had the data of the old one when its task started, and it started after the old one was `complete`.
 - ronin always sends an empty map (to change in M3b).
+
+### What a client asks before a replacement starts
+
+Runs `replaces` and `asks` of `devenv/scripts/alloc-interop.sh`, each made twice, and the older `lost` and `migrates`. The facts are in `fixtures/wire/rpc/nomad-2.0.7/allocs.json`: by job under `replaces`, and under `before_replacements` of the other two. When a client gets an allocation with a `PreviousAllocation` that it does not have itself, it asks the server about that one before it starts the task, and for data that moves about the node that one was on. It does so for every such job, also without `sticky` and `migrate`. In `fails`, where the replacement came to the client of the one before, it asked nothing.
+
+**The questions**, after `Alloc.GetAllocs` has brought the replacement, all with the node's `SecretID` as `AuthToken`, never with its identity:
+
+| | Call | `AllowStale` | `MinQueryIndex` | `MaxQueryTime` | Goes on |
+|---|---|---|---|---|---|
+| 1 | `Alloc.GetAlloc` with the `PreviousAllocation` | false | 0 | 0 | to 3 if that allocation has ended, or if there is none (`Alloc` nil); else to 2 |
+| 2 | the same | true | the `Index` of the answer before | 0 the first time, then 5 minutes | asks again after each answer, until the allocation has ended |
+| 3 | `Alloc.GetAlloc` once more | false | 0 | 0 | starts the task without `migrate`; else to 4 |
+| 4 | `Node.GetNode` with the `NodeID` of that allocation; `SecretID` is empty | true | 0 | 0 | starts the task once it has the data. No call to the server brings them |
+
+- **What counts as ended** is the `ClientStatus`: `complete`, `failed`, `lost` and `unknown` were seen to end the wait, `running` not, also with the `DesiredStatus` `stop`. So a drained allocation is waited for until its own client has reported the end, and a lost one not at all.
+- **`migrate` decides about the fourth question,** with `sticky` or without. With `sticky` alone the client asks as for a job without either, and the replacement starts with an empty disk.
+
+| Job | The allocation before it | The replacement |
+|---|---|---|
+| `drained-plain`, `drained-sticky` | on a node that drains; it takes 3 s to stop | starts once that one is `complete`, with an empty disk |
+| `drained-migrate`, `drained-both` | the same | the same, with its data |
+| `failed-plain`, `failed-both` | failed; its node had become ineligible | starts at once; with `migrate` it has the data |
+| `lost-plain`, and `down-plain` and others in `lost` | `lost`, or `unknown`: its node is gone | starts at once |
+| `lost-both` | `lost`, its client killed, with `migrate` | starts without the data, 14 s after the answer about the node, both times |
+| `silent-both` | `lost`, its client paused, so that it takes a connection and never answers, with `migrate` | stays `pending`, without another question to the server, for the 4 minutes that the client was paused. It started, with the data, once that client went on |
+
+**An answer that helps the client less:**
+
+| Job | The answer | The replacement |
+|---|---|---|
+| `unknown-plain`, `unknown-both` | `Alloc.GetAlloc` is asked for an ID that no allocation has (the proxy had renamed the `PreviousAllocation`): no error, `Alloc` is nil | starts at once, with an empty disk, also with `migrate`; the client does not ask for a node. Here the one before it was still running |
+| `no-node-both` | `Node.GetNode` is asked for an ID that no node has: no error, `Node` is nil | starts at once, with an empty disk |
+| `error-plain`, `error-both` | an error for each `Alloc.GetAlloc` | stays `pending`. The client asks the same question again after 31 s to 57 s (16 times). Once the errors were gone it went on with the next question, and started |
+| `node-error-both` | an error for each `Node.GetNode` | the same: `pending`, and the same question again after as long |
+
+So an error holds a replacement back for as long as it lasts, and nil lets it start. A server that will never have the allocation or the node must answer nil, not an error.
+
+**What the server answers** to a made-up node that asks for its own allocation, for itself, and for IDs that nothing has (`asks`). `AuthToken` was its secret, or its identity in the cases `-by-identity`; the answers were the same.
+
+| Case | `Alloc.GetAlloc` | `Node.GetNode` |
+|---|---|---|
+| a known ID (`alloc`, `node`) | `Alloc`, whole with its job; `Index` is its `ModifyIndex`. It has no `SignedIdentities` | `Node`, whole, but its `SecretID` is empty; `Index` is its `ModifyIndex` |
+| an unknown one (`-unknown`) | no error, `Alloc` is nil; `Index` is that of the last write to any allocation | no error, `Node` is nil; `Index` is that of the last write to any node |
+| an ID that is no UUID | `alloc lookup failed: index error: UUID must be 36 characters` | `node lookup failed: index error: UUID must be 36 characters` |
+| an empty ID | the same text | `missing node ID` |
+| `MinQueryIndex` below the `ModifyIndex`; for an unknown one below the index of the last write | at once | at once |
+| `MinQueryIndex` equal to it or above it, up to the index of the last write to any (`-min-same`, `-min-highest`) | after `MaxQueryTime` and up to a sixteenth more, the same answer as without it, with its `Index`, which is not above `MinQueryIndex` | the same |
+| what ends the wait for a known one | the next write to it; not one to another allocation of the node | the next write to it; not one to another node, or a report of its client |
+| what ends the wait for an unknown one | the next write to any allocation | the next write to any node, and also a `Node.UpdateAlloc` |
+
+- **Unlike `Alloc.GetAllocs`,** an answer that comes without news still has the allocation.
+- **ronin** serves neither yet (to change in M3b). It is to take both from a node for what it needs: a node asks for its own allocations, the one before an own one, and that one's node; anything else is answered as an unknown ID. That is ronin's own rule.
+- **Not recorded:** see §5.
 
 ### Three servers
 
@@ -723,6 +776,8 @@ A rejection has the fields of the entry and `Reason`.
 | `batch` and `system` jobs on a node that is away, canaries, `max_client_disconnect`, `stop_on_client_after`, a drain that finds no place for more than one allocation or for a `batch` job (for one service it is recorded: §4, "A client with ronin as its server") | M3b; the client's side M6 | recording |
 | Why `reconnect` ends as `failed`, with a `max-plan-attempts` after it, in some cases and not in others | M3b: the end is the same, so ronin can do without | older source |
 | What `best_score` compares | M3b | recording, with nodes that differ clearly; else older source |
+| `Alloc.GetAlloc` or `Node.GetNode` without an answer; a client that is restarted while it waits for the allocation before its own; a replacement that is stopped while the client gets errors | M3b | recording, as `replaces` |
+| How long a client waits for the data of a node that takes the connection and never answers, beyond the 4 minutes seen | M3b, with the migration of data; M5 for ronin's client | recording |
 | How a migrate token is made | M3b | older source |
 | `Alloc.SignIdentities` that fails for a client with a right identity: does it try again, and when | M3b | recording, with the proxy's mode `fail` |
 | Whether a client sends calls with an empty token after refusals other than the one after a purge. After a heartbeat refused for an identity that ran out none was seen (`away`), and its registration was taken at once | M3b | recording, with the proxy's mode `fail`, so that the registration is refused too |

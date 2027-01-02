@@ -3668,6 +3668,74 @@
           }
         }
       },
+      "before_replacements": {
+        "back-best": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, unknown, desired run (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "back-longest": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, unknown, desired run (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "back-original": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, unknown, desired run (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "back-plain": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, lost, desired stop (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "back-replacement": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, unknown, desired run (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "back-short": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, unknown, desired run (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "cut-original": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, unknown, desired run (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "cut-plain": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, lost, desired stop (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "down-plain": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, lost, desired stop (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "late-alone": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, lost, desired stop (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        },
+        "late-replace": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, unknown, desired run (2 times)"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        }
+      },
       "client_1": {
         "down": {
           "went": [
@@ -4079,6 +4147,17 @@
           }
         }
       },
+      "before_replacements": {
+        "migrating": {
+          "asked": [
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, running, desired stop",
+            "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 0 s: with its next write, complete, desired stop",
+            "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, complete, desired stop",
+            "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the node, ready, its SecretID empty"
+          ],
+          "the_task_started": "within 2 s of the last answer"
+        }
+      },
       "starts_that_the_data_has_seen": 2,
       "migrate_tokens": [
         {
@@ -4099,6 +4178,454 @@
           ]
         }
       ]
+    },
+    "replaces": {
+      "drained-both": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 0 s: with its next write, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 300 s: with its next write, complete, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, complete, desired stop",
+          "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the node, ready, its SecretID empty"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 2
+      },
+      "drained-migrate": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 0 s: with its next write, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 300 s: with its next write, complete, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, complete, desired stop",
+          "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the node, ready, its SecretID empty"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 2
+      },
+      "drained-plain": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 0 s: with its next write, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 300 s: with its next write, complete, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, complete, desired stop"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 1
+      },
+      "drained-sticky": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 0 s: with its next write, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 300 s: with its next write, complete, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, complete, desired stop"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 1
+      },
+      "error-both": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, the error `rpc error: made up` (4 times)",
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, complete, desired stop (2 times)",
+          "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the node, ready, its SecretID empty"
+        ],
+        "seconds_between_errors": [
+          33,
+          43,
+          42
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 2
+      },
+      "error-plain": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, the error `rpc error: made up` (4 times)",
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, complete, desired stop (2 times)"
+        ],
+        "seconds_between_errors": [
+          46,
+          31,
+          50
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 1
+      },
+      "failed-both": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, failed, desired stop (2 times)",
+          "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the node, ready, its SecretID empty"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 2
+      },
+      "failed-plain": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, failed, desired stop (2 times)"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 1
+      },
+      "lost-both": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, lost, desired stop (2 times)",
+          "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the node, down, its SecretID empty"
+        ],
+        "the_task_started": "14 s after the last answer",
+        "starts_that_the_data_has_seen": 1
+      },
+      "lost-plain": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, lost, desired stop (2 times)"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 1
+      },
+      "no-node-both": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 0 s: with its next write, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 300 s: with its next write, complete, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, complete, desired stop",
+          "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, Node is nil"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 1
+      },
+      "node-error-both": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 0 s: with its next write, running, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale true, MinQueryIndex of the answer before, MaxQueryTime 300 s: with its next write, complete, desired stop",
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, complete, desired stop",
+          "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the error `rpc error: made up` (3 times)",
+          "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the node, ready, its SecretID empty"
+        ],
+        "seconds_between_errors": [
+          35,
+          52
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 2
+      },
+      "silent-both": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, lost, desired stop (2 times)",
+          "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the node, down, its SecretID empty"
+        ],
+        "the_task_started": "256 s after the last answer",
+        "starts_that_the_data_has_seen": 2
+      },
+      "unknown-both": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, Alloc is nil (2 times)"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 1
+      },
+      "unknown-plain": {
+        "asked": [
+          "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, Alloc is nil (2 times)"
+        ],
+        "the_task_started": "within 2 s of the last answer",
+        "starts_that_the_data_has_seen": 1
+      }
+    },
+    "asks": {
+      "alloc": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "is": "the allocation, 22 fields",
+          "Index": "the ModifyIndex of it",
+          "identities": false
+        },
+        "came": "at once"
+      },
+      "alloc-by-identity": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "is": "the allocation, 22 fields",
+          "Index": "the ModifyIndex of it",
+          "identities": false
+        },
+        "came": "at once"
+      },
+      "node": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "is": "the node, 34 fields",
+          "Index": "the ModifyIndex of it",
+          "SecretID": ""
+        },
+        "came": "at once"
+      },
+      "node-by-identity": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "is": "the node, 34 fields",
+          "Index": "the ModifyIndex of it",
+          "SecretID": ""
+        },
+        "came": "at once"
+      },
+      "alloc-min-below": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 13,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "the allocation, 22 fields",
+          "Index": "the ModifyIndex of it",
+          "identities": false
+        },
+        "came": "at once"
+      },
+      "alloc-min-same": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 14,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "the allocation, 22 fields",
+          "Index": "the ModifyIndex of it",
+          "identities": false
+        },
+        "came": "after MaxQueryTime and up to a sixteenth more"
+      },
+      "alloc-min-highest": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 17,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "the allocation, 22 fields",
+          "Index": "the ModifyIndex of it",
+          "identities": false
+        },
+        "came": "after MaxQueryTime and up to a sixteenth more"
+      },
+      "alloc-unknown": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "is": "nil",
+          "Index": "that of the last write to any"
+        },
+        "came": "at once"
+      },
+      "alloc-unknown-min-below-highest": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 16,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "nil",
+          "Index": "that of the last write to any"
+        },
+        "came": "at once"
+      },
+      "alloc-unknown-min-highest": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 17,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "nil",
+          "Index": "that of the last write to any"
+        },
+        "came": "after MaxQueryTime and up to a sixteenth more"
+      },
+      "alloc-id-empty": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "error": "alloc lookup failed: index error: UUID must be 36 characters"
+        },
+        "came": "at once"
+      },
+      "alloc-id-no-uuid": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "error": "alloc lookup failed: index error: UUID must be 36 characters"
+        },
+        "came": "at once"
+      },
+      "node-min-below": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 10,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "the node, 34 fields",
+          "Index": "the ModifyIndex of it",
+          "SecretID": ""
+        },
+        "came": "at once"
+      },
+      "node-min-same": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 11,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "the node, 34 fields",
+          "Index": "the ModifyIndex of it",
+          "SecretID": ""
+        },
+        "came": "after MaxQueryTime and up to a sixteenth more"
+      },
+      "node-min-highest": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 12,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "the node, 34 fields",
+          "Index": "the ModifyIndex of it",
+          "SecretID": ""
+        },
+        "came": "after MaxQueryTime and up to a sixteenth more"
+      },
+      "node-unknown": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "is": "nil",
+          "Index": "that of the last write to any"
+        },
+        "came": "at once"
+      },
+      "node-unknown-min-below-highest": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 11,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "nil",
+          "Index": "that of the last write to any"
+        },
+        "came": "at once"
+      },
+      "node-unknown-min-highest": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 12,
+          "MaxQueryTime": "3 s"
+        },
+        "answer": {
+          "is": "nil",
+          "Index": "that of the last write to any"
+        },
+        "came": "after MaxQueryTime and up to a sixteenth more"
+      },
+      "node-id-empty": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "error": "missing node ID"
+        },
+        "came": "at once"
+      },
+      "node-id-no-uuid": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 0,
+          "MaxQueryTime": "0 s"
+        },
+        "answer": {
+          "error": "node lookup failed: index error: UUID must be 36 characters"
+        },
+        "came": "at once"
+      },
+      "alloc-waits": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 17,
+          "MaxQueryTime": "30 s"
+        },
+        "answer": {
+          "is": "the allocation, 22 fields",
+          "Index": "the ModifyIndex of it",
+          "identities": false
+        },
+        "came": "with a write: a report for the allocation"
+      },
+      "alloc-unknown-waits": {
+        "method": "Alloc.GetAlloc",
+        "asked": {
+          "MinQueryIndex": 17,
+          "MaxQueryTime": "30 s"
+        },
+        "answer": {
+          "is": "nil",
+          "Index": "that of a later write"
+        },
+        "came": "with a write: a new allocation"
+      },
+      "node-waits": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 12,
+          "MaxQueryTime": "30 s"
+        },
+        "answer": {
+          "is": "the node, 34 fields",
+          "Index": "the ModifyIndex of it",
+          "SecretID": ""
+        },
+        "came": "with a write: the node"
+      },
+      "node-unknown-waits": {
+        "method": "Node.GetNode",
+        "asked": {
+          "MinQueryIndex": 12,
+          "MaxQueryTime": "30 s"
+        },
+        "answer": {
+          "is": "nil",
+          "Index": "that of a later write"
+        },
+        "came": "with a write: a report for the allocation"
+      }
     },
     "updates": {
       "request": [
@@ -4205,6 +4732,12 @@
             {
               "Canary": false,
               "Healthy": false,
+              "ModifyIndex": 0,
+              "Timestamp": "set"
+            },
+            {
+              "Canary": false,
+              "Healthy": true,
               "ModifyIndex": 0,
               "Timestamp": "set"
             }
@@ -4363,12 +4896,24 @@
             "DriverError": "failed to launch command with executor: rpc error: code = Unknown desc = binary \"/no/such/command\" could not be found"
           }
         ],
+        "Failed Restoring Task": [
+          {
+            "DisplayMessage": "failed to restore task; will not run until server is contacted"
+          }
+        ],
         "Killed": [
           {
             "DisplayMessage": "Task successfully killed"
           }
         ],
         "Killing": [
+          {
+            "Details": [
+              "kill_timeout"
+            ],
+            "DisplayMessage": "Sent interrupt. Waiting 20s before force killing",
+            "KillTimeout": 20000000000
+          },
           {
             "Details": [
               "kill_timeout"
@@ -4442,6 +4987,14 @@
           }
         ],
         "Terminated": [
+          {
+            "Details": [
+              "exit_code",
+              "oom_killed",
+              "signal"
+            ],
+            "DisplayMessage": "Exit Code: 0"
+          },
           {
             "Details": [
               "exit_code",
@@ -5171,6 +5724,58 @@
         }
       ]
     },
+    "replaces.error-both.asked": {
+      "only_first": [
+        "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, the error `rpc error: made up` (4 times)"
+      ],
+      "only_second": [
+        "Alloc.GetAlloc by the secret of the node, AllowStale false, MinQueryIndex 0, MaxQueryTime 0 s: at once, the error `rpc error: made up` (3 times)"
+      ]
+    },
+    "replaces.error-both.seconds_between_errors": {
+      "only_first": [
+        33,
+        43,
+        42
+      ],
+      "only_second": [
+        57,
+        38
+      ]
+    },
+    "replaces.error-plain.seconds_between_errors": {
+      "only_first": [
+        46,
+        31,
+        50
+      ],
+      "only_second": [
+        36,
+        49,
+        55
+      ]
+    },
+    "replaces.node-error-both.asked": {
+      "only_first": [
+        "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the error `rpc error: made up` (3 times)"
+      ],
+      "only_second": [
+        "Node.GetNode by the secret of the node, AllowStale true, MinQueryIndex 0, MaxQueryTime 0 s: at once, the error `rpc error: made up` (4 times)"
+      ]
+    },
+    "replaces.node-error-both.seconds_between_errors": {
+      "only_first": [
+        35
+      ],
+      "only_second": [
+        50,
+        31
+      ]
+    },
+    "replaces.silent-both.the_task_started": {
+      "only_first": "256 s after the last answer",
+      "only_second": "261 s after the last answer"
+    },
     "updates.kinds": {
       "only_first": [
         {
@@ -5182,6 +5787,12 @@
             {
               "Canary": false,
               "Healthy": false,
+              "ModifyIndex": 0,
+              "Timestamp": "set"
+            },
+            {
+              "Canary": false,
+              "Healthy": true,
               "ModifyIndex": 0,
               "Timestamp": "set"
             }
@@ -5216,6 +5827,25 @@
       ],
       "only_second": [
         {
+          "status": "complete",
+          "descriptions": [
+            "All tasks have completed"
+          ],
+          "DeploymentStatus": [
+            "absent"
+          ],
+          "task": [
+            {
+              "State": "dead",
+              "Failed": false,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        },
+        {
           "status": "failed",
           "descriptions": [
             "Failed tasks"
@@ -5232,6 +5862,12 @@
               "Healthy": false,
               "ModifyIndex": 0,
               "Timestamp": "zero"
+            },
+            {
+              "Canary": false,
+              "Healthy": true,
+              "ModifyIndex": 0,
+              "Timestamp": "set"
             }
           ],
           "task": [

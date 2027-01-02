@@ -93,6 +93,38 @@ def fetches: asked("Alloc.GetAllocs") | {
       with_one_not_above_MinQueryIndex: (map(select(.body.MinQueryIndex as $min | any(.answer.body.Allocs[]; .ModifyIndex <= $min))) | length),
       Index: (map(if .answer.body.Index == (.answer.body.Allocs | map(.ModifyIndex) | max) then "the highest ModifyIndex of those" else "another" end) | unique)})};
 def calls_between($from; $to): $calls | map(select(.ms >= ($marks[] | select(.what == $from) | .at) and .ms < ($marks[] | select(.what == $to) | .at)));
+# The same value one after another, once with its number.
+def runs: reduce .[] as $x ([]; if .[-1].is == $x then .[-1].n += 1 else . + [{is: $x, n: 1}] end)
+  | map(if .n > 1 then "\(.is) (\(.n) times)" else .is end);
+# What the second client asks about the allocation that one of its own replaces,
+# and about the node of that one, by job. `replaces` gives it IDs that nothing
+# has: those end as the right ones do.
+def before_replacements:
+  ($calls2 | map(select(.dir == "c2s" and .header.ServiceMethod == "Node.Register") | .body.Node.SecretID) | unique) as $secrets
+  | (of("Allocation") | map(.is) | map({key: .ID[8:], value: .JobID}) | from_entries) as $jobs
+  | ($calls2 | [asked("Alloc.GetAlloc")[], asked("Node.GetNode")[]] | sort_by(.ms)
+    # A question about a node belongs to the one about an allocation before it.
+    | [foreach .[] as $c ({}; if $c.body.AllocID then {job: $jobs[$c.body.AllocID[8:]]} else . end; . + $c)]) as $asked
+  | $asked | group_by(.job) | map(.[0].job as $job | {key: $job, value: (
+      (of("Allocation") | map(.is | select(.JobID == $job and $nodes[.NodeID] == "client-2" and .PreviousAllocation)) | .[0].ID) as $id
+      | ([$updates[] | select(.is.ID == $id) | .is.TaskStates[]?.Events[]? | select(.Type == "Started") | .Time / 1e6] | min) as $started
+      | ([.[] | select($started == null or .ms < $started)]) as $before
+      | ([$before[].answer.ms] | max) as $last
+      | {asked: ([foreach .[] as $c ({}; {last: .now, now: $c.answer.body.Index, c: $c}; .last as $last | .c
+            | "\(if .body.AllocID then "Alloc.GetAlloc" else "Node.GetNode" end) by \(if .body.AuthToken | IN($secrets[]) then "the secret of the node" elif .body.AuthToken | startswith("eyJ") then "an identity" else "another token" end), "
+              + "AllowStale \(.body.AllowStale), MinQueryIndex \(if .body.MinQueryIndex == 0 then 0 elif .body.MinQueryIndex == $last then "of the answer before" else "another" end), "
+              + "MaxQueryTime \(.body.MaxQueryTime | seconds)\(if (.body.SecretID // "") != "" then ", with a SecretID" else "" end): "
+              + (if .answer == null then "no answer" else "\(if .body.MinQueryIndex > 0 and .answer.body.Index > .body.MinQueryIndex then "with its next write" elif .answer.ms - .ms < 200 then "at once" else "after a wait" end), " + (
+                  if .answer.header.Error != "" then "the error `\(.answer.header.Error)`"
+                  elif .body.AllocID then .answer.body.Alloc | if . then "\(.ClientStatus), desired \(.DesiredStatus)" else "Alloc is nil" end
+                  else .answer.body.Node | if . then "the node, \(.Status), its SecretID \(if .SecretID == "" then "empty" else "set" end)" else "Node is nil" end end) end))] | runs),
+        seconds_between_errors: ([.[] | select((.answer.header.Error // "") != "") | .ms] | . as $at
+          | if length > 1 then [range(1; length) | ($at[.] - $at[. - 1]) / 1000 | round] else null end),
+        the_task_started: (if $started == null then "not while the run looked"
+          else "\(($started - $last) / 1000 | if . < 0 then "before the last answer" elif . < 2 then "within 2 s of the last answer" else "\(round) s after the last answer" end)" end)}
+      + ([$marks[] | select(.what | startswith("\($job) data ")) | .what | split(" ")[2] | tonumber] | if . == [] then {} else {starts_that_the_data_has_seen: .[0]} end)
+      | with_entries(select(.value != null)))})
+  | from_entries;
 if $run == "updates" then {updates:
   # What a client fills in a `Node.UpdateAlloc`; a field that is not named is not there.
   ([$calls[], $calls2[]] | map(select(.dir == "c2s" and .header.ServiceMethod == "Node.UpdateAlloc") | .body) | {
@@ -112,10 +144,30 @@ if $run == "updates" then {updates:
         | if .StartDelay then .StartDelay = "<nanoseconds>" else . end) | unique)}) | from_entries),
     answer: ([$calls[], $calls2[]] | map(select(.dir == "s2c" and .header.ServiceMethod == "Node.UpdateAlloc" and .header.Error == "") | .body | keys) | unique)
   })
+} elif $run == "asks" then {asks: (
+  # $calls are the calls that were made, and $calls2 what came back.
+  ($calls2 | INDEX(.name)) as $got
+  | ($marks | map({at: (.at / 1000), what})) as $marks
+  # The index of the last write to any allocation, and to any node.
+  | def last_write: (if .method == "Alloc.GetAlloc" then "alloc-min-highest" else "node-min-highest" end) as $name
+      | first($calls[] | select(.name == $name) | .body.MinQueryIndex);
+  $calls | map(last_write as $last | .name as $name | $got[$name] as $g | {key: $name, value: {method,
+      asked: (.body | {MinQueryIndex: (.MinQueryIndex // 0), MaxQueryTime: (.MaxQueryTime // 0 | seconds)}),
+      answer: (if $g.error then {error: $g.error} else ($g.answer | {
+        is: ((.Alloc // .Node) | if . == null then "nil" else "\(if .JobID then "the allocation" else "the node" end), \(length) fields" end),
+        Index: (.Index as $i | if $i == (.Alloc // .Node).ModifyIndex then "the ModifyIndex of it"
+            elif $i == $last then "that of the last write to any" elif $i > $last then "that of a later write" else "another" end),
+        SecretID: .Node.SecretID?, identities: (.Alloc | if . then has("SignedIdentities") else null end)} | with_entries(select(.value != null))) end),
+      came: (if $name | endswith("-waits") then ($marks[] | select(.what == "waiting") | .at) as $from
+          # The calls start a moment after the mark.
+          | "with a write: " + ([$marks[] | select(.what != "end" and .at - $from <= $g.ms + 1000)][-1].what)
+        elif $g.ms < 1000 then "at once" else "after MaxQueryTime and up to a sixteenth more" end)}}) | from_entries)
+} elif $run == "replaces" then {replaces: before_replacements
 } else {($run): ({
   jobs: (of("Job") | map(.is.ID) | unique | map({key: ., value: one_job(.)}) | from_entries),
   fetches: ({"client-1": $calls, "client-2": $calls2} | map_values(select(length > 0) | fetches))
 }
++ if $run | IN("lost", "migrates") then {before_replacements: before_replacements} else {} end
 + if $run == "lost" then {
   client_1: ([$marks[] | select(.what | endswith(" gone")) | .what | split(" ")[0]] | map(. as $scenario
     | ($marks[] | select(.what == "\($scenario) gone") | .at) as $from | ($marks[] | select(.what == "\($scenario) stop") | .at) as $to

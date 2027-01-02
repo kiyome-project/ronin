@@ -1,7 +1,8 @@
 # The calls that rpc-errors.sh makes in one step, for `xtask fixtures rpc-call`,
 # those of servers-interop.sh (`writes`, `reads-both`, `write`, `behind`), and
 # those of identity-interop.sh (`first` to `index`, and `status` to `tokens`),
-# where $on also has the identities that node a got, `first` and `second`:
+# where $on also has the identities that node a got, `first` and `second`; and
+# those of alloc-interop.sh (`get`, `get-waiting`):
 #   jq -nc --arg step nodes|beats|calls|after|reads|... --argjson on '{"a": <allocation of node a>, "index": <index>}' \
 #     -f rpc-errors-calls.jq
 # Each right call is followed by the same one with one thing wrong. All nodes,
@@ -34,6 +35,10 @@ def fetch($name; change): call($name; "Alloc.GetAllocs";
   {Region: "global", AllowStale: true, AuthToken: secret(a), AllocIDs: [$on.a]} | change);
 def update($name; change): call($name; "Node.UpdateAlloc";
   {Region: "global", AuthToken: secret(a), Alloc: [{ID: $on.a, NodeID: id(a), ClientStatus: "running"}]} | change);
+def get($name; change): call($name; "Alloc.GetAlloc";
+  {Region: "global", AuthToken: secret(a), AllocID: $on.a} | change);
+def get_node($name; change): call($name; "Node.GetNode";
+  {Region: "global", AuthToken: secret(a), NodeID: id(a)} | change);
 # With that token alone, also where the request has a `SecretID` beside it.
 def by($token): .body.AuthToken = $token | if .body.SecretID then .body.SecretID = "" else . end;
 # Each identity that is asked for is one of the task `t`, unless the change says otherwise.
@@ -228,6 +233,36 @@ elif $step == "lists" then
     fetch("fetch-own-and-unknown"; min | .AllocIDs += [id(98)]),
     fetch("fetch-stopped"; min | .AllocIDs = [$on.d]),
     sign("sign-stopped"; ["extra"]; min | .Identities[0].AllocID = $on.d)] | together
+elif $step == "get" or $step == "get-waiting" then
+  # $on.index is the ModifyIndex of the allocation a, $on.node that of its node;
+  # `highest` and `highest_node` those of another one, written last.
+  def none: .AllocID = id(98);
+  def no_node: .NodeID = id(99);
+  def min($i): .MinQueryIndex = $i | .MaxQueryTime = (if $step == "get" then 3000000000 else 30000000000 end);
+  (if $step == "get" then
+    [((get("alloc"; .), get_node("node"; .)) | ., (.name += "-by-identity" | by($on.first))),
+      get("alloc-min-below"; min($on.index - 1)),
+      get("alloc-min-same"; min($on.index)),
+      get("alloc-min-highest"; min($on.highest)),
+      get("alloc-unknown"; none),
+      get("alloc-unknown-min-below-highest"; none | min($on.highest - 1)),
+      get("alloc-unknown-min-highest"; none | min($on.highest)),
+      get("alloc-id-empty"; .AllocID = ""),
+      get("alloc-id-no-uuid"; .AllocID = "no-uuid"),
+      get_node("node-min-below"; min($on.node - 1)),
+      get_node("node-min-same"; min($on.node)),
+      get_node("node-min-highest"; min($on.highest_node)),
+      get_node("node-unknown"; no_node),
+      get_node("node-unknown-min-below-highest"; no_node | min($on.highest_node - 1)),
+      get_node("node-unknown-min-highest"; no_node | min($on.highest_node)),
+      get_node("node-id-empty"; .NodeID = ""),
+      get_node("node-id-no-uuid"; .NodeID = "no-uuid")]
+  else
+    [get("alloc-waits"; min($on.highest)),
+      get("alloc-unknown-waits"; none | min($on.highest)),
+      get_node("node-waits"; min($on.highest_node)),
+      get_node("node-unknown-waits"; no_node | min($on.highest_node))]
+  end) | together
 elif $step == "tokens" then
   register("register-token-wrong"; a; .Node.Status = "ready" | .AuthToken = wrong),
   register("register-token-altered"; a; .Node.Status = "ready" | .AuthToken = ($on.first | altered))

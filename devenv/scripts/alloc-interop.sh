@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a 2.0.7 server and its 2.0.7 clients say to each other when allocations
-# go wrong, in four runs. Each client reaches the server only through a
+# go wrong, in six runs. Each client reaches the server only through a
 # recording proxy (spikes/codec-msgpack). Runs on the host: it starts
 # containers, isolated by spikes/codec-msgpack/capture/isolated.sh.
 #   fails         one client: tasks that end with 1, with each restart mode, a
@@ -13,12 +13,20 @@
 #                 server is paused; and an error, which its proxy makes up
 #                 (mode `fail`)
 #   migrates      two clients: a job with data moves off a node that drains
+#   replaces      two clients: what the second asks before it starts an
+#                 allocation in place of one of the first, job after job: that
+#                 one is drained, fails, or its client is paused or killed; the
+#                 answers about it are errors, or are about an ID that nothing has
+#   asks          no client: a made-up node asks for its own allocation
+#                 (`Alloc.GetAlloc`), for itself (`Node.GetNode`), and for IDs
+#                 that nothing has
 # Every proxy but that one changes nothing; the second renames the server's
-# address, which is the first proxy, to its own (mode `as`).
-#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates][-2] ... | facts
-# Without a name it makes each run twice, in about 20 minutes; `-2` is the
+# address, which is the first proxy, to its own (mode `as`). In `replaces` it
+# also renames IDs, or has a third one behind it that makes up errors.
+#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|replaces|asks][-2] ... | facts
+# Without a name it makes each run twice, in about 40 minutes; `-2` is the
 # second time. Raw output in target/alloc-interop/<run>/, with tokens; an older
-# one is kept beside it. Once all eight are there it writes their facts, and in
+# one is kept beside it. Once all twelve are there it writes their facts, and in
 # what the two times differ, to fixtures/wire/rpc/nomad-2.0.7/allocs.json;
 # `facts` does only that.
 set -euo pipefail
@@ -42,8 +50,11 @@ up() {
   caller curl -sSN "http://10.89.77.10:4646/v1/event/stream?index=1" >"$RAW/events.jsonl" 2>/dev/null &
   wait_for "client-1 ready" node_is client-1 ready
 }
+second_proxy() { # upstream, more to rename or nothing
+  proxy_up codec-proxy-2 10.89.77.21 "$1:4647" "$RAW/conns-2" "as=10.89.77.20:4647=10.89.77.21:4647${2:+,$2}"
+}
 second_client() {
-  proxy_up codec-proxy-2 10.89.77.21 10.89.77.10:4647 "$RAW/conns-2" as=10.89.77.20:4647=10.89.77.21:4647
+  second_proxy 10.89.77.10
   client_up codec-client-2 10.89.77.31 /capture/client-2.hcl -log-level=DEBUG -node=client-2
   wait_for "client-2 ready" node_is client-2 ready
 }
@@ -258,6 +269,166 @@ run_migrates() {
   mark "starts $(podman exec codec-client-2 sh -c 'cat /tmp/nomad/alloc/*/alloc/data/starts' | grep -c started)"
 }
 
+# begin <job>: it runs on client-1, and may go to client-2 from then on. The end
+# of its name says what its disk is.
+begin() {
+  local disk=()
+  case $1 in
+    *-sticky) disk=(-var sticky=true) ;;
+    *-migrate) disk=(-var migrate=true) ;;
+    *-both) disk=(-var sticky=true -var migrate=true) ;;
+  esac
+  only_first
+  job "$1" replaced ${disk[@]+"${disk[@]}"}
+  wait_for "$1 deployed" deployed "$1"
+  both
+}
+# moved <job> [<seconds> <command...>]: its replacement runs on client-2; if it
+# does not within that time, then after the command.
+moved() {
+  local id
+  if [ $# -gt 1 ] && ! WAIT=$2 wait_for "$1 on client-2" elsewhere "$1" 2>/dev/null; then
+    mark "$1 waits"
+    "${@:3}"
+  fi
+  wait_for "$1 on client-2" elsewhere "$1"
+  id=$(api "job/$1/allocations" | caller jq -r 'max_by(.CreateIndex).ID')
+  mark "$1 data $(podman exec codec-client-2 grep -c started "/tmp/nomad/alloc/$id/alloc/data/starts")"
+  # A mark has whole seconds.
+  sleep 2
+  mark "$1 stop"
+}
+gone() { allocs "$1" 'all(.[]; .ClientStatus | IN("complete", "failed", "lost"))'; }
+stopped() {
+  nomad job stop -detach "$1" >/dev/null
+  wait_for "$1 stopped" gone "$1"
+}
+# drained <job> [<seconds> <command...>]: as moved, after a drain of client-1.
+drained() {
+  mark "$1 gone"
+  nomad node drain -enable -detach -yes "$ONE" >/dev/null
+  moved "$@"
+  stopped "$1"
+  wait_for "the drain done" holds "node/$ONE" '.DrainStrategy == null'
+  nomad node eligibility -enable "$ONE" >/dev/null
+}
+# through <upstream> [more to rename]: the second client's proxy, made anew. The
+# client may take a minute to see that its connection is gone.
+through() {
+  local lines
+  lines=$(wc -l <"$RAW/conns-2/calls.jsonl")
+  podman stop -t 1 codec-proxy-2 >/dev/null
+  podman rm codec-proxy-2 >/dev/null
+  second_proxy "$@"
+  wait_for "client-2 at its new proxy" asks_since "$lines"
+  wait_for "client-2 ready" node_is client-2 ready
+}
+# Its open read has to be there, which brings it an allocation.
+asks_since() { tail -n "+$(($1 + 1))" "$RAW/conns-2/calls.jsonl" | grep '"dir":"c2s"' | grep -q '"ServiceMethod":"Node.GetClientAllocs"'; }
+# unknown <ID>: names one of the same length in its place, which nothing has.
+unknown() { echo "$1=00000000${1:8}"; }
+# failing <method>: the second client gets an error for it.
+failing() {
+  podman rm -f codec-proxy-3 >/dev/null 2>&1 || true
+  proxy_up codec-proxy-3 10.89.77.22 10.89.77.10:4647 "$RAW/conns-3" "fail=$1:rpc error: made up"
+  through 10.89.77.22
+}
+run_replaces() {
+  local ONE TWO name
+  up calls
+  second_client
+  ONE=$(node_id client-1) TWO=$(node_id client-2)
+  for name in drained-{plain,sticky,migrate,both}; do
+    begin "$name"
+    drained "$name"
+  done
+  for name in failed-{plain,both}; do
+    begin "$name"
+    nomad node eligibility -disable "$ONE" >/dev/null
+    mark "$name gone"
+    podman exec codec-client touch "/tmp/fail-$name"
+    moved "$name"
+    stopped "$name"
+    nomad node eligibility -enable "$ONE" >/dev/null
+  done
+  # Its client takes a connection and never answers.
+  begin silent-both
+  mark "silent-both gone"
+  podman pause codec-client >/dev/null
+  moved silent-both 240 podman unpause codec-client
+  podman unpause codec-client >/dev/null 2>&1 || true
+  wait_for "client-1 ready again" node_is client-1 ready
+  stopped silent-both
+  # It is no more.
+  for name in lost-{plain,both}; do
+    begin "$name"
+    mark "$name gone"
+    podman kill codec-client >/dev/null
+    moved "$name"
+    stopped "$name"
+    podman start codec-client >/dev/null
+    wait_for "client-1 ready again" node_is client-1 ready
+  done
+  for name in unknown-{plain,both}; do
+    begin "$name"
+    through 10.89.77.10 "$(unknown "$(api "job/$name/allocations" | caller jq -r '.[0].ID')")"
+    drained "$name"
+  done
+  begin no-node-both
+  through 10.89.77.10 "$(unknown "$ONE")"
+  drained no-node-both
+  for name in error-{plain,both}; do
+    begin "$name"
+    failing Alloc.GetAlloc
+    drained "$name" 120 through 10.89.77.10
+  done
+  begin node-error-both
+  failing Node.GetNode
+  drained node-error-both 120 through 10.89.77.10
+}
+
+another() { job_on node-1 ".Job.ID = \"$1\" | .Job.Name = .Job.ID"; }
+eligible() { api "node/00000000-0000-4000-8000-00000000000$1/eligibility" -X PUT -d '{"Eligibility": "ineligible"}' >/dev/null; }
+run_asks() {
+  local ON waiting
+  "$ROOT/dev" cargo build -q --locked -p xtask
+  isolated_prepare
+  server_up "$RAW" calls
+  caller_up
+  wait_for "a leader" holds status/leader 'length > 0'
+  : >"$RAW/events.jsonl"
+  # Node b is written last.
+  calls nodes null
+  made_up .
+  another second
+  wait_for "a later allocation" holds allocations 'length == 2'
+  # shellcheck disable=SC2016 # jq expands these
+  ON=$({ api allocations; api nodes; cat "$RAW/nodes.jsonl"; } | caller jq -sc --argjson on "$ON" '$on + {
+    highest: (.[0] | map(.ModifyIndex) | max), highest_node: (.[1] | map(.ModifyIndex) | max),
+    node: (.[1][] | select(.Name == "node-1") | .ModifyIndex), first: (.[] | objects | select(.name == "register") | .answer.SignedIdentity)}')
+  echo "$ON" >"$RAW/on.json"
+  calls beats null
+  calls get "$ON"
+  calls beats null
+  at waiting
+  LIMIT=60 calls get-waiting "$ON" &
+  waiting=$!
+  sleep 3
+  at "a new allocation"
+  another third
+  sleep 3
+  at "a report for the allocation"
+  calls write "$ON"
+  calls beats null
+  sleep 3
+  at "another node"
+  eligible 2
+  sleep 3
+  at "the node"
+  eligible 1
+  wait "$waiting"
+}
+
 one_run() { # name of the run
   new_raw "$1"
   mkdir -p "$RAW/conns-2"
@@ -277,11 +448,17 @@ facts() {
     for name in "${RUNS[@]}"; do cat "$OUT/$name$time"/conns{,-2}/calls.jsonl; done >"$2/conns/calls.jsonl"
     for name in events.jsonl marks.txt conns-2/calls.jsonl; do : >"$2/$name"; done
   fi
-  "$ROOT/dev" jq -n --arg run "$1" --slurpfile events "$2/events.jsonl" --slurpfile calls "$2/conns/calls.jsonl" \
-    --slurpfile calls2 "$2/conns-2/calls.jsonl" --rawfile marks "$2/marks.txt" -f devenv/scripts/alloc-interop.jq
+  local calls=$2/conns/calls.jsonl calls2=$2/conns-2/calls.jsonl
+  if [ "$1" = asks ]; then
+    calls=$2/asked.jsonl calls2=$2/answered.jsonl
+    cat "$2"/get{,-waiting}.calls.jsonl >"$calls"
+    cat "$2"/get{,-waiting}.jsonl >"$calls2"
+  fi
+  "$ROOT/dev" jq -n --arg run "$1" --slurpfile events "$2/events.jsonl" --slurpfile calls "$calls" \
+    --slurpfile calls2 "$calls2" --rawfile marks "$2/marks.txt" -f devenv/scripts/alloc-interop.jq
 }
 
 OUT=target/alloc-interop
-RUNS=(fails lost cannot-fetch migrates)
+RUNS=(fails lost cannot-fetch migrates replaces asks)
 make_runs "$@"
 make_fixture allocs.json "Nomad 2.0.7 server and clients, ACLs off, no TLS" updates
