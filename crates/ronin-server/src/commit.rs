@@ -1131,12 +1131,20 @@ fn plan(
                 a
             }
             // The same on each server: it follows from the state.
-            None => Allocation {
-                signing_key_id: identities::key(txn.state())
-                    .map(|key| key.key_id().to_owned())
-                    .unwrap_or_default(),
-                ..a
-            },
+            None => {
+                let mut a = Allocation {
+                    signing_key_id: identities::key(txn.state())
+                        .map(|key| key.key_id().to_owned())
+                        .unwrap_or_default(),
+                    ..a
+                };
+                let status = a.deployment_status.as_mut();
+                if let Some(s) = status.filter(|s| checked && s.canary) {
+                    // The promotion may have come after the plan was made.
+                    s.canary = !promoted(txn.state(), &a.deployment_id, &a.task_group);
+                }
+                a
+            }
         };
         allocs_written.push(key);
         write_alloc(txn, a, checked, applied);
@@ -2445,6 +2453,13 @@ fn set_health(a: &mut Allocation, healthy: bool, timestamp: GoTime, index: u64) 
         modify_index: index,
         canary,
     }));
+}
+
+/// Whether the canaries of `group` in the deployment `id` are promoted.
+fn promoted(state: &State, id: &str, group: &str) -> bool {
+    let groups = state.deployment(id).and_then(|d| d.task_groups.as_ref());
+    let group = groups.and_then(|g| g.get(group)?.as_ref());
+    group.is_some_and(|g| g.promoted)
 }
 
 /// Makes normal allocations of the live canaries of the deployment `id` in the

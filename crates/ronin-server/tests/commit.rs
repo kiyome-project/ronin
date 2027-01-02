@@ -6375,6 +6375,38 @@ mod deployment_counts {
         }
     }
 
+    // req: STS-4, spec 05 §3 (a canary that is placed by a plan from before the promotion
+    // of its group is none any more; an entry of an earlier build places it as one)
+    #[test]
+    fn a_canary_that_comes_after_the_promotion_is_none() {
+        for (checked, left) in [(true, vec!["other"]), (false, vec!["late", "other"])] {
+            let mut store = empty();
+            let mut promoted = deployment();
+            let g = promoted.task_groups.as_mut().unwrap().get_mut("g");
+            g.unwrap().as_mut().unwrap().promoted = true;
+            write(&mut store, plan(vec![], vec![], Some(promoted)));
+            let other = Allocation {
+                task_group: "other".into(),
+                ..new("other", true)
+            };
+            let mut late = plan(vec![new("late", true), other], vec![], None);
+            match &mut late {
+                Write::Plan(_, result) => result.checked = checked,
+                other => panic!("{other:?}"),
+            }
+            write(&mut store, late);
+            let state = store.snapshot();
+            let canary = |a: &&Arc<Allocation>| a.deployment_status.as_ref().unwrap().canary;
+            let canaries = state.allocs_by_deployment("d1").filter(canary);
+            let mut canaries: Vec<_> = canaries.map(|a| a.id.clone()).collect();
+            canaries.sort();
+            assert_eq!(canaries, left);
+            assert_eq!(state.allocs_by_deployment("d1").count(), 2);
+            let placed = group(&store, "g").placed_canaries.unwrap_or_default();
+            assert_eq!(placed.len(), left.len() - 1);
+        }
+    }
+
     // req: STS-4, spec 05 §3 (a change that comes too late writes nothing, its
     // evaluation neither; another one goes on)
     #[test]

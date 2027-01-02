@@ -87,8 +87,11 @@
 //! refuse a part. Without it, it is false, and the plan applies as the leader sent it.
 //! It also says that `AllocModifyIndex` moves with all that the plan writes of an
 //! allocation, not only with what is desired, and that `RequireProgressBy` moves, for
-//! which kinds 10 and 43 have the field `progress`. Kind 10 also has `seen_version`, the only version of a job that the
-//! failure of a deployment may roll back; without it, it rolls back any.
+//! which kinds 10 and 43 have the field `progress`; and that a canary of a group that is
+//! promoted already is placed as a normal allocation. Kind 10 also has `seen_version`, the
+//! only version of a job that the failure of a deployment may roll back; without it, it
+//! rolls back any. And it has `canaries`: a promotion makes normal allocations of the
+//! canaries; without it, it changes only the deployment.
 //!
 //! Kind [`GROUP_KIND`], 37, is no [`Write`]: its payload is the 16 bytes of
 //! a Raft group ID the leader of a group without one proposes (raft safety
