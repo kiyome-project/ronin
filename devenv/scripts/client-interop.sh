@@ -626,9 +626,14 @@ by_hand() { # pause, resume, promote or fail the newest deployment of `hand`
   id=$(api 0 job/hand/deployments | "${JQ[@]}" -r 'max_by(.CreateIndex).ID')
   cli deployment "$1" ${2:+"$2"} "$id" >>"$RAW/by-hand.txt" 2>&1 || fail "nomad deployment $1: $(tail -1 "$RAW/by-hand.txt")"
 }
+# no_canary <ID>: the second client got this allocation with a deployment whose canary it is not.
+no_canary() {
+  grep '"dir":"s2c"' "$RAW/conns-2/calls.jsonl" | grep "\"$1\"" |
+    "${JQ[@]}" -se "any(.[].body.Allocs? | arrays | .[]; .ID == \"$1\" and .DeploymentStatus.Canary == false)" >/dev/null
+}
 # Three versions after the first, each changed by hand while it is rolled out.
 hands() {
-  local group='.Count = 3 | .Update = {MaxParallel: 1, HealthCheck: "task_states", MinHealthyTime: 4000000000,
+  local canary group='.Count = 3 | .Update = {MaxParallel: 1, HealthCheck: "task_states", MinHealthyTime: 4000000000,
     HealthyDeadline: 60000000000, ProgressDeadline: 120000000000}'
   job 0 hand service 'sleep 3600' "$group"
   within 60 "hand deployed" deployed hand 1 successful 3 3 0
@@ -642,7 +647,10 @@ hands() {
   within 60 "the resumed hand deployed" deployed hand 2 successful 3 3 0
   job 0 hand service 'sleep 3602' "$group | .Update.Canary = 1"
   within 30 "the canary of hand healthy" deployed hand 3 running 1 1 0
+  canary=$(api 0 job/hand/deployments | "${JQ[@]}" -r 'max_by(.CreateIndex).TaskGroups.g.PlacedCanaries[0]')
+  ! no_canary "$canary" || fail "the canary of hand came to its client as none"
   by_hand promote -detach
+  within 30 "the promoted canary at its client, as none" no_canary "$canary"
   within 60 "the promoted hand deployed" deployed hand 3 successful 3 3 0
   sees 0 job/hand/deployments 'max_by(.CreateIndex).TaskGroups.g | .Promoted and (.PlacedCanaries | length) == 1' ||
     fail "hand has no canary that was promoted"
