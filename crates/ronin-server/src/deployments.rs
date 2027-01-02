@@ -48,8 +48,8 @@
 //!   progress deadline while it waits: nothing it does can make progress;
 //! - a deployment without task groups is left alone;
 //! - auto-revert rolls back to a stable version older than the
-//!   deployment's, and not if a newer one was registered meanwhile: that
-//!   one would be undone;
+//!   deployment's, and not if a newer one was registered meanwhile, also not
+//!   just before the failure is applied: that one would be undone;
 //! - an allocation becoming healthy creates an evaluation of the job
 //!   (`deployment-watcher`, as in the docs' `eval list` sample) so the
 //!   schedulers place the next batch; so do a promotion, a failure, by
@@ -57,7 +57,9 @@
 //!   with healthy allocations (as when a leader takes over, since it may
 //!   have missed a change; plan Q118, provisional). An evaluation whose
 //!   update turns out stale only makes the schedulers look once more;
-//! - a group with no allocation yet has no progress deadline.
+//! - a group with no allocation yet has no progress deadline. Its first allocation
+//!   sets `RequireProgressBy`, and each one that becomes healthy moves it, in the
+//!   write that brings them (recorded, `snapshot.json`), never to an earlier time.
 //!
 //! Recorded against the 2.0.7 reference (`deployments.toml`, jobs HTTP API
 //! plan Q67–Q69):
@@ -170,6 +172,11 @@ pub struct DeploymentUpdate {
     /// the change comes too late.
     #[serde(default)]
     pub evaluation: String,
+    /// With `revert_to`: the version that the job had when the change was decided. If
+    /// it has another one as the change applies, that one stays. None in the log
+    /// entries of earlier builds, which roll back whatever the job has become.
+    #[serde(default)]
+    pub seen_version: Option<u64>,
 }
 
 /// A group to mark promoted.
@@ -224,6 +231,10 @@ pub struct DeploymentWrites {
     /// counts. Set by [`Self::parts`].
     #[serde(default)]
     pub derived: bool,
+    /// Whether the progress deadlines move with the health. Set by [`Self::parts`],
+    /// and false in the entries of earlier builds.
+    #[serde(default)]
+    pub progress: bool,
 }
 
 impl DeploymentWrites {
@@ -272,6 +283,7 @@ impl DeploymentWrites {
         let mut changes = changes.into_iter().map(|units| {
             let mut part = Self {
                 derived: true,
+                progress: true,
                 ..Self::default()
             };
             for unit in units {
@@ -284,11 +296,13 @@ impl DeploymentWrites {
         let shared = Self {
             alloc_health: health.next_back().unwrap_or_default().to_vec(),
             derived: true,
+            progress: true,
             ..changes.next().unwrap_or_default()
         };
         let health = health.map(|c| Self {
             alloc_health: c.to_vec(),
             derived: true,
+            progress: true,
             ..Self::default()
         });
         health.chain([shared]).chain(changes).collect()
@@ -519,9 +533,15 @@ fn revert_target(state: &State, d: &Deployment) -> Option<u64> {
 
 fn failed(description: &str, revert_to: Option<u64>) -> String {
     match revert_to {
-        Some(v) => format!("{description} - rolling back to job version {v}"),
+        Some(v) => format!("{description}{}", rolling_back(v)),
         None => description.to_owned(),
     }
+}
+
+/// What the description of a failed deployment ends with if its job goes back to
+/// `version`.
+pub(crate) fn rolling_back(version: u64) -> String {
+    format!(" - rolling back to job version {version}")
 }
 
 /// No `ModifyIndex`: a request fails the deployment. It may write much health
@@ -774,6 +794,7 @@ impl DeploymentWatcher {
             .flatten();
         DeploymentUpdate {
             revert_to: to,
+            seen_version: to.map(|_| d.job_version),
             evaluation: self.evaluate(state, d),
             ..status(d, DEPLOYMENT_FAILED, failed(why, to))
         }

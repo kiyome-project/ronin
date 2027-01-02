@@ -141,6 +141,7 @@ async fn report(s: &Stack, alloc: &Allocation, status: &str) {
         updates: vec![update],
         seed: format!("{} {status} {}", alloc.id, s.state().index()),
         derived: true,
+        progress: true,
         away: true,
     };
     s.log.write(write).await.unwrap();
@@ -231,7 +232,7 @@ async fn an_allocation_that_is_back_cancels_its_end() {
     quiet(&s).await;
     let back = triggered(&s, "reconnect");
     assert_eq!((back.len(), back[0].status.as_str()), (1, "complete"));
-    assert!(triggered(&s, "max-plan-attempts").is_empty());
+    assert_eq!(triggered(&s, "max-plan-attempts"), []);
     assert_eq!(beat(&s, &first).await, "ready");
     quiet(&s).await;
     let states = states(&s, &first.id);
@@ -382,6 +383,7 @@ async fn one_that_is_back_as_failed_waits_for_its_delay() {
         }],
         seed: "fails".into(),
         derived: true,
+        progress: true,
         away: true,
     };
     s.log.write(write).await.unwrap();

@@ -29,16 +29,17 @@ use ronin_state::{Object, State, Table, Txn};
 use ronin_structs::go::{Bytes, GoTime};
 use ronin_structs::secret::{Secret, SecretBytes};
 use ronin_structs::{
-    AllocDeploymentStatus, AllocNetworkStatus, AllocState, Allocation, Deployment, DrainMetadata,
-    DrainSpec, DrainStrategy, Evaluation, Job, JobSubmission, Namespace, Node, NodeEvent, NodePool,
-    SchedulerConfiguration, TaskState,
+    AllocDeploymentStatus, AllocNetworkStatus, AllocState, Allocation, Deployment, DeploymentState,
+    DrainMetadata, DrainSpec, DrainStrategy, Evaluation, Job, JobSubmission, Namespace, Node,
+    NodeEvent, NodePool, SchedulerConfiguration, TaskState,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::Leader;
 use crate::applier::{self, PlanResult, Ticket, no_placement};
 use crate::deployments::{
-    DEPLOYMENT_RUNNING, DeploymentWrites, TERMINAL as DEPLOYMENT_TERMINAL, canary, go_nanos, health,
+    DEPLOYMENT_RUNNING, DeploymentWrites, TERMINAL as DEPLOYMENT_TERMINAL, canary, go_nanos,
+    health, rolling_back,
 };
 use crate::dispatch::{DispatchRequest, dispatched_child};
 use crate::drainer::DrainWrites;
@@ -449,6 +450,9 @@ pub enum Write {
         /// As [`PlanResult::derived`]: here the counts.
         #[serde(default)]
         derived: bool,
+        /// As [`DeploymentWrites::progress`].
+        #[serde(default)]
+        progress: bool,
         /// As in [`Write::NodesExpired`].
         #[serde(default)]
         away: bool,
@@ -611,11 +615,13 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         Write::NodesExpired { .. } | Write::NodeStatus { .. } | Write::RegisterNode { .. }
     );
     // The only writes that place allocations or change their health.
-    let derived = match &write {
-        Write::Plan(_, result) | Write::PlanJobOnce(_, result) => result.derived,
-        Write::Deployments(writes) => writes.derived,
-        Write::ClientUpdates { derived, .. } => *derived,
-        _ => false,
+    let (derived, progress) = match &write {
+        Write::Plan(_, result) | Write::PlanJobOnce(_, result) => (result.derived, result.checked),
+        Write::Deployments(writes) => (writes.derived, writes.progress),
+        Write::ClientUpdates {
+            derived, progress, ..
+        } => (*derived, *progress),
+        _ => (false, false),
     };
     match write {
         Write::Plan(ticket, result) => {
@@ -700,6 +706,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             updates,
             seed,
             derived: _,
+            progress: _,
             away,
         } => client_updates(
             txn,
@@ -941,7 +948,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
     }
     debug_assert_eq!(txn.index(), index);
     if derived {
-        count(txn, &before, now);
+        count(txn, &before, now, progress);
     }
     refresh_touched(txn, &before, allocs_written, of_nodes, &mut applied);
     Ok(applied)
@@ -1363,7 +1370,10 @@ fn deployment(txn: &mut Txn<'_>, mut d: Deployment) {
 /// state before it. Each new allocation and each change of health counts once.
 /// Nothing else does: a count is not taken back when an allocation stops (recorded:
 /// `docs/protocol/rpc.md` §4) or is deleted.
-fn count(txn: &mut Txn<'_>, before: &State, now: i64) {
+///
+/// With `progress` the first allocation of a group sets the time by which the group
+/// must make progress, and each one that becomes healthy moves it (recorded).
+fn count(txn: &mut Txn<'_>, before: &State, now: i64, progress: bool) {
     // Each deployment is written once, however many allocations changed.
     let mut counted: IndexMap<String, Deployment> = IndexMap::new();
     for change in txn.changes() {
@@ -1388,6 +1398,9 @@ fn count(txn: &mut Txn<'_>, before: &State, now: i64) {
         };
         if old.is_none() {
             g.placed_allocs += 1;
+            if progress && g.require_progress_by == GoTime::default() {
+                progressed(g, a.create_time);
+            }
             if canary(a) {
                 let canaries = g.placed_canaries.get_or_insert_default();
                 canaries.push(a.id.clone());
@@ -1400,7 +1413,12 @@ fn count(txn: &mut Txn<'_>, before: &State, now: i64) {
             None => {}
         }
         match is {
-            Some(true) => g.healthy_allocs += 1,
+            Some(true) => {
+                g.healthy_allocs += 1;
+                if let Some(d) = a.deployment_status.as_deref().filter(|_| progress) {
+                    progressed(g, go_nanos(&d.timestamp));
+                }
+            }
             Some(false) => g.unhealthy_allocs += 1,
             None => {}
         }
@@ -1408,6 +1426,15 @@ fn count(txn: &mut Txn<'_>, before: &State, now: i64) {
     for mut d in counted.into_values() {
         d.modify_time = now;
         deployment(txn, d);
+    }
+}
+
+/// The group `g` made progress `at` (Unix nanoseconds), which restarts its progress
+/// deadline, if it has one. One that is set to a later time stays.
+fn progressed(g: &mut DeploymentState, at: i64) {
+    let by = at.saturating_add(g.progress_deadline);
+    if g.progress_deadline > 0 && by > go_nanos(&g.require_progress_by) {
+        g.require_progress_by = now_time(by);
     }
 }
 
@@ -1487,7 +1514,7 @@ fn go_time(t: jiff::Timestamp) -> GoTime {
     )
 }
 
-fn now_time(now: i64) -> GoTime {
+pub(crate) fn now_time(now: i64) -> GoTime {
     GoTime::from_unix(
         now.div_euclid(NANOS),
         u32::try_from(now.rem_euclid(NANOS)).unwrap_or(0),
@@ -2352,7 +2379,13 @@ fn deployments(
             mark_stable(txn, &d, applied);
         }
         if let Some(version) = u.revert_to {
-            revert(txn, &d, version, applied);
+            let current = txn.state().job(&d.namespace, &d.job_id);
+            let seen = |v: u64| current.is_some_and(|j| j.version == v);
+            if u.seen_version.is_none_or(seen) {
+                revert(txn, &d, version, applied);
+            } else {
+                d.status_description = d.status_description.replace(&rolling_back(version), "");
+            }
         }
         deployment(txn, d);
     }

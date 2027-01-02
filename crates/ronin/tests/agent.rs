@@ -1166,6 +1166,7 @@ async fn report(agent: &Agent, ids: &[String], client_status: &str) {
         updates: ids.iter().map(update).collect(),
         seed: "seed".into(),
         derived: true,
+        progress: true,
         away: true,
     };
     agent.log().write(write).await.unwrap();

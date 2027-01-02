@@ -611,6 +611,7 @@ fn reported(updates: &[(&str, &str)]) -> Write {
         updates: updates.iter().map(of).collect(),
         seed: "reported".into(),
         derived: true,
+        progress: true,
         away: true,
     }
 }
@@ -1642,6 +1643,7 @@ impl Leading {
             updates: vec![update],
             seed: "seed".into(),
             derived: true,
+            progress: true,
             away: true,
         })
         .await;
@@ -1760,6 +1762,7 @@ async fn a_failed_allocation_is_replaced() {
             updates: vec![update],
             seed: "another seed".into(),
             derived: true,
+            progress: true,
             away: true,
         })
         .await;

@@ -202,6 +202,7 @@ fn every_write() -> Vec<Write> {
                 stable: true,
                 unless_ended: true,
                 evaluation: s("e9"),
+                seen_version: Some(3),
             }],
             alloc_health: vec![AllocHealth {
                 alloc_id: s("a1"),
@@ -211,6 +212,7 @@ fn every_write() -> Vec<Write> {
             reschedule: IndexMap::from([(s("d1"), vec![s("a2")])]),
             evals: vec![Arc::new(eval("e9"))],
             derived: true,
+            progress: true,
         }),
         Write::Register {
             job: Box::new(job()),
@@ -422,6 +424,7 @@ fn every_write() -> Vec<Write> {
             }],
             seed: s("seed"),
             derived: true,
+            progress: true,
             away: true,
         },
         Write::SigningKey(KEY.to_vec().into()),
@@ -551,13 +554,16 @@ fn an_old_change_of_a_node_has_no_seed() {
 }
 
 /// The field that says that an entry has the meaning of this build, and what came with it.
-const NEW_FIELDS: [&str; 6] = [
+const NEW_FIELDS: [&str; 9] = [
     "derived",
     "away",
     "recorded",
     "unless_ended",
     "evaluation",
     "reschedule",
+    "checked",
+    "progress",
+    "seen_version",
 ];
 
 /// `write` as an earlier build wrote it: without [`NEW_FIELDS`].
@@ -612,7 +618,11 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
         create_index: 0,
         ..alloc("a1")
     };
-    let group = (s("g"), Some(DeploymentState::default()));
+    let group = DeploymentState {
+        progress_deadline: 600,
+        ..DeploymentState::default()
+    };
+    let group = (s("g"), Some(group));
     let plan = PlanRequest {
         upsert: IndexMap::from([(s("n1"), vec![placed])]),
         deployment: Some(Deployment {
@@ -621,7 +631,7 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
             job_id: s("web"),
             job_version: 1,
             status: s("running"),
-            task_groups: Some(IndexMap::from([group])),
+            task_groups: Some(IndexMap::from([group.clone()])),
             ..Deployment::default()
         }),
         ..PlanRequest::default()
@@ -629,6 +639,7 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
     let plan = PlanResult {
         committed: plan,
         derived: true,
+        checked: true,
         ..PlanResult::default()
     };
     let report = |healthy| Write::ClientUpdates {
@@ -644,6 +655,7 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
         }],
         seed: s("seed"),
         derived: true,
+        progress: true,
         away: true,
     };
     for (healthy, status) in [(true, "successful"), (false, "failed")] {
@@ -654,6 +666,8 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
                 status: s(status),
                 stable: healthy,
                 revert_to: (!healthy).then_some(0),
+                // That one is refused only with the field.
+                seen_version: Some(0),
                 ..DeploymentUpdate::default()
             }],
             derived: true,
@@ -678,7 +692,7 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
             let d = state.deployment("d1").unwrap();
             assert_eq!((d.status.as_str(), d.modify_index), (status, 6));
             let groups = d.task_groups.as_ref().unwrap();
-            assert_eq!(groups["g"], Some(DeploymentState::default()));
+            assert_eq!(groups["g"], group.1);
             let job = state.job("default", "web").unwrap();
             let want = if healthy {
                 (1, 41, true)

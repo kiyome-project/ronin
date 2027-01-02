@@ -16,6 +16,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use kiyome_core::{Clock, Env};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
+use ronin_server::commit::{Applied, report};
 use ronin_server::{BrokerConfig, Leader, LeaderConfig, Outbox};
 use ronin_state::{Snapshot, StateStore, Table};
 use ronin_structs::{Allocation, Evaluation, Node};
@@ -509,8 +510,12 @@ mod plans {
             let why = vec![("n1".to_owned(), "node is not ready".to_owned())];
             // Another ticket is no plan that is out.
             l.refused(Ticket(999), &why, 11);
-            l.refused(ticket, &why, 11);
-            l.committed(ticket, 11);
+            let applied = Applied {
+                tickets: vec![ticket],
+                refused: why.clone(),
+                ..Applied::default()
+            };
+            report(&mut l, &applied, 11);
             let (r, _) = l.plan_outcome(ticket).unwrap();
             assert_eq!((r.refresh_index, r.rejected), (Some(11), why.clone()));
             assert_eq!(r.committed.is_empty(), all_at_once);

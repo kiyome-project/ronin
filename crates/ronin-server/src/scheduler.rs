@@ -62,7 +62,8 @@ use crate::view::StateView;
 use crate::worker::BoxFuture;
 use crate::{Delivery, LeaderHandle, ProcessError, Processor};
 
-/// Plans submitted for one evaluation before it fails (recorded for a service job).
+/// Plans submitted for one evaluation before it fails (recorded for a service job;
+/// that system jobs have as many is ronin's own).
 pub const MAX_PLANS: usize = 5;
 /// The same for a batch job (recorded).
 pub const MAX_PLANS_BATCH: usize = 2;
@@ -73,6 +74,15 @@ const DEFAULT_POOL: &str = "default";
 /// Evaluation statuses a worker runs: new ones, and blocked ones released
 /// by a capacity change.
 const RUNNABLE: [&str; 2] = [EVAL_PENDING, EVAL_BLOCKED];
+
+/// Plans submitted for one evaluation of a job of this type before it fails.
+fn most_plans(job_type: &str) -> usize {
+    if job_type == "batch" {
+        MAX_PLANS_BATCH
+    } else {
+        MAX_PLANS
+    }
+}
 
 /// Where a worker sends plans and evaluation writes: the leader.
 pub trait PlanSink: Send + Sync + Debug + 'static {
@@ -221,33 +231,14 @@ impl SchedulerProcessor {
                 next = next.or_else(|| made.map(|e| e.id.clone()));
                 if let Some(refresh) = result.refresh_index {
                     refused += 1;
-                    let most = if eval.r#type == "batch" {
-                        MAX_PLANS_BATCH
-                    } else {
-                        MAX_PLANS
-                    };
+                    let most = most_plans(&eval.r#type);
                     if refused == most {
                         let job = job.as_deref();
                         let deployment = completion_deployment(&snapshot, job, &result.committed);
-                        let index = snapshot.index();
-                        let id = self.ids.generate().to_string();
-                        let again = refused_eval(&eval, &id, index, now);
-                        let next = next.as_deref();
-                        let mut update =
-                            eval_writes(&eval, &outcome, index, Some(&id), next, &deployment, now);
-                        update.status_description = format!("maximum attempts reached ({most})");
-                        EvalStatus::Failed.as_str().clone_into(&mut update.status);
-                        // On its own, as the blocked evaluation of a run (Q117).
-                        let again = EvalWrites {
-                            update: None,
-                            create: vec![again],
-                        };
-                        self.sink.write_evals(token, again).await?;
-                        let update = EvalWrites {
-                            update: Some(update),
-                            create: Vec::new(),
-                        };
-                        return self.sink.write_evals(token, update).await.map(drop);
+                        let (index, next) = (snapshot.index(), next.as_deref());
+                        let update =
+                            eval_writes(&eval, &outcome, index, None, next, &deployment, now);
+                        return self.give_up(token, update, most).await;
                     }
                     snapshot = self.fresh(refresh).await;
                     continue;
@@ -327,6 +318,30 @@ impl SchedulerProcessor {
             )
             .await
             .map(drop)
+    }
+
+    /// Fails the evaluation with its completion `update` after `plans` refused ones.
+    /// Another one that tries again later is written before, on its own (as the
+    /// blocked evaluation of a run, Q117).
+    async fn give_up(
+        &self,
+        token: &str,
+        mut update: Evaluation,
+        plans: usize,
+    ) -> Result<(), ProcessError> {
+        let id = self.ids.generate().to_string();
+        let again = refused_eval(&update, &id, update.snapshot_index, update.modify_time);
+        let again = EvalWrites {
+            update: None,
+            create: vec![again],
+        };
+        self.sink.write_evals(token, again).await?;
+        update.blocked_eval = id;
+        let (why, now) = (
+            format!("maximum attempts reached ({plans})"),
+            update.modify_time,
+        );
+        self.fail(&update, token, why, now).await
     }
 
     /// The state at `index` or later, or the latest after [`REFRESH_WAIT`].

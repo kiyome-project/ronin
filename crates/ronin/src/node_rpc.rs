@@ -1140,6 +1140,7 @@ impl NodeRpc {
             updates: client_updates(sent, body.len())?,
             seed: self.api.ids.generate().to_string(),
             derived: true,
+            progress: true,
             away: true,
         })
     }

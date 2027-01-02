@@ -930,6 +930,7 @@ async fn a_large_report_does_not_keep_a_job_from_being_stopped() {
         }],
         seed: "seed".into(),
         derived: true,
+        progress: true,
         away: true,
     };
     log.write(report).await.unwrap();

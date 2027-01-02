@@ -124,6 +124,7 @@ async fn fail_in(s: &Stack, clock: &FakeClock, alloc: &str, derived: bool) {
         updates: vec![update],
         seed: format!("{alloc} fails"),
         derived,
+        progress: derived,
         away: derived,
     };
     s.log.write(write).await.unwrap();

@@ -915,6 +915,7 @@ mod outbox_parts {
                 reschedule: IndexMap::new(),
                 evals: vec![Arc::new(eval("w1", "pending", 0))],
                 derived: true,
+                progress: true,
             }),
         );
         let s = store.reader().snapshot();
@@ -1489,6 +1490,7 @@ mod outbox_parts {
                 .collect(),
             evals: (0..3_000).map(of_deployment).collect(),
             derived: true,
+            progress: true,
         };
         let outbox = Outbox {
             drain: drainer.take(),
@@ -5251,6 +5253,7 @@ mod client_updates {
             updates,
             seed: "seed".into(),
             derived: true,
+            progress: true,
             away: true,
         }
     }
@@ -5701,6 +5704,7 @@ mod client_updates {
                 updates: ["1", "2", "3", "4"].map(|id| says(id, "failed")).into(),
                 seed: seed.into(),
                 derived: true,
+                progress: true,
                 away: true,
             };
             let applied = try_at(&mut store, 10, write).unwrap();
@@ -5838,6 +5842,7 @@ mod deployment_counts {
             updates: of.iter().map(one).collect(),
             seed: "seed".into(),
             derived: true,
+            progress: true,
             away: true,
         }
     }
@@ -5872,6 +5877,7 @@ mod deployment_counts {
         txn.upsert_node(Node {
             id: "n1".into(),
             status: "ready".into(),
+            scheduling_eligibility: "eligible".into(),
             ..Default::default()
         });
         txn.upsert_job(job());
@@ -5927,6 +5933,133 @@ mod deployment_counts {
         assert_eq!((counts(&store), modified(&store)), ((2, 0, 2), 8));
         write(&mut store, reports(&[("b", Some(true)), ("a", Some(true))]));
         assert_eq!((counts(&store), modified(&store)), ((2, 2, 0), 9));
+    }
+
+    // req: STS-4, WIRE-001 (as recorded: `RequireProgressBy` is the time of the first
+    // placement plus `progress_deadline`, then that of each health that becomes good;
+    // ronin's own: it never goes back. An old entry leaves it)
+    #[test]
+    fn the_progress_deadline_moves_with_the_progress() {
+        const S: i64 = 1_000_000_000;
+        let placed = |id: &str, at: i64, deployment: Option<Deployment>, checked: bool| {
+            let alloc = Allocation {
+                create_time: at * S,
+                ..new(id, false)
+            };
+            let Write::Plan(ticket, mut result) = plan(vec![alloc], vec![], deployment) else {
+                unreachable!()
+            };
+            result.checked = checked;
+            Write::Plan(ticket, result)
+        };
+        let said = |id: &str, healthy: bool, at: i64, moves: bool| {
+            let mut report = reports(&[(id, Some(healthy))]);
+            let Write::ClientUpdates {
+                updates, progress, ..
+            } = &mut report
+            else {
+                unreachable!()
+            };
+            updates[0].health.as_mut().unwrap().timestamp = GoTime::from_unix(at, 0);
+            *progress = moves;
+            report
+        };
+        let hand = |id: &str, at: i64, progress: bool| {
+            Write::Deployments(DeploymentWrites {
+                alloc_health: vec![AllocHealth {
+                    at: jiff::Timestamp::from_second(at).unwrap(),
+                    ..by_hand(id, true)
+                }],
+                derived: true,
+                progress,
+                ..Default::default()
+            })
+        };
+        let of = |limit: i64| {
+            let mut d = deployment();
+            d.task_groups.as_mut().unwrap()["g"]
+                .as_mut()
+                .unwrap()
+                .progress_deadline = limit * S;
+            Some(d)
+        };
+        let by = |store: &StateStore| group(store, "g").require_progress_by;
+        for (limit, now, want) in [
+            (600, true, [605, 605, 605, 677, 677, 690]),
+            (600, false, [0; 6]),
+            (0, true, [0; 6]),
+        ] {
+            let mut store = empty();
+            let steps = [
+                placed("a", 5, of(limit), now),
+                placed("b", 9, None, now),
+                said("a", false, 50, now),
+                said("a", true, 77, now),
+                said("b", true, 60, now),
+                hand("c", 90, now),
+            ];
+            write(&mut store, placed("c", 9, of(limit), false));
+            let mut txn = store.next_txn();
+            txn.upsert_deployment(of(limit).unwrap());
+            txn.commit();
+            for (step, want) in steps.into_iter().zip(want) {
+                let what = format!("{limit} {now} {want}: {step:?}");
+                write(&mut store, step);
+                let want = match want {
+                    0 => GoTime::default(),
+                    want => GoTime::from_unix(want, 0),
+                };
+                assert_eq!(by(&store), want, "{what}");
+            }
+            assert_eq!(
+                group(&store, "other").require_progress_by,
+                GoTime::default()
+            );
+        }
+    }
+
+    // req: STS-4 (ronin's own: a failure that was decided on another version of the
+    // job does not undo the one that it has now; an old entry does)
+    #[test]
+    fn a_failure_rolls_back_only_the_version_it_saw() {
+        for (seen, now, rolled_back) in [(Some(1), 1, true), (Some(1), 2, false), (None, 2, true)] {
+            let mut store = empty();
+            let mut txn = store.next_txn();
+            for version in 0..=now {
+                let job = Job { version, ..job() };
+                txn.upsert_job_version(job.clone());
+                txn.upsert_job(job);
+            }
+            txn.upsert_deployment(Deployment {
+                job_version: 1,
+                modify_index: 4,
+                ..deployment()
+            });
+            txn.commit();
+            let why = "Failed due to progress deadline";
+            let fails = DeploymentUpdate {
+                status_description: format!("{why} - rolling back to job version 0"),
+                revert_to: Some(0),
+                seen_version: seen,
+                ..change(4, "failed")
+            };
+            let fails = DeploymentWrites {
+                updates: vec![fails],
+                derived: true,
+                ..Default::default()
+            };
+            write(&mut store, Write::Deployments(fails.clone()));
+            let state = store.snapshot();
+            let version = state.job("default", "web").unwrap().version;
+            let d = state.deployment("d1").unwrap();
+            assert_eq!(d.status, "failed");
+            let (left, says) = if rolled_back {
+                (now + 1, &fails.updates[0].status_description[..])
+            } else {
+                (now, why)
+            };
+            assert_eq!((version, &d.status_description[..]), (left, says));
+        }
     }
 
     // req: STS-4, WIRE-001 (a follower may pass the same report on twice, each time

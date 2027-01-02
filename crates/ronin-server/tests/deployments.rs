@@ -301,6 +301,7 @@ fn without_a_progress_deadline_an_unhealthy_allocation_fails_and_auto_revert_rol
         let u = update(&mut w, &s).unwrap();
         assert_eq!(u.status, "failed", "{name}");
         assert_eq!(u.revert_to, to, "{name}");
+        assert_eq!(u.seen_version.is_some(), to.is_some(), "{name}");
         let description = match to {
             Some(v) => {
                 format!("Failed due to unhealthy allocations - rolling back to job version {v}")
@@ -1328,14 +1329,17 @@ fn small_writes_stay_whole() {
         reschedule: marks("d2", 2),
         evals: vec![eval_of("e2", "d2"), eval_of("e3", "d3")],
         derived: true,
+        progress: true,
     };
     let none = DeploymentWrites {
         derived: true,
+        progress: true,
         ..Default::default()
     };
     for writes in [small, none] {
         let asked = DeploymentWrites {
             derived: false,
+            progress: false,
             ..writes.clone()
         };
         assert_eq!(asked.parts(), [writes]);
@@ -1365,6 +1369,7 @@ fn large_writes_are_split_into_parts() {
         reschedule: marks("marked", 1_500),
         evals,
         derived: false,
+        progress: false,
     };
     let parts = writes.clone().parts();
     let sizes: Vec<_> = parts

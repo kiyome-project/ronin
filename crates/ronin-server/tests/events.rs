@@ -781,6 +781,7 @@ fn every_write() -> Vec<Write> {
             updates: vec![],
             seed: s(),
             derived: true,
+            progress: true,
             away: true,
         },
         Write::SigningKey(vec![].into()),
@@ -922,6 +923,7 @@ fn a_report_sends_no_node() {
         updates: vec![],
         seed: "seed".into(),
         derived: true,
+        progress: true,
         away: true,
     };
     let changes = [
