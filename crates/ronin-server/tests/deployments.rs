@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use kiyome_core::{Clock, Env};
+use kiyome_core::{Clock, Env, SystemClock};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::commit::{Write, apply};
 use ronin_server::{
@@ -334,6 +334,33 @@ fn a_group_without_progress_fails_at_its_progress_deadline() {
         (u.status.as_str(), u.status_description.as_str()),
         ("failed", "Failed due to progress deadline")
     );
+}
+
+// req: spec 05 §3 (deployment watcher: progress deadline; a clock that runs,
+// unlike the fake one)
+#[test]
+fn a_passed_progress_deadline_is_seen_by_a_clock_that_runs() {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let env = Env::new(
+        Arc::clone(&clock),
+        Arc::new(SeededRng::new(7)),
+        Arc::new(SeqIdGen::default()),
+    );
+    let mut l = Leader::new(LeaderConfig::default(), &env);
+    let group = DeploymentState {
+        progress_deadline: 50_000_000,
+        ..group(2)
+    };
+    let started = Allocation {
+        create_time: i64::try_from(clock.now().as_nanosecond()).unwrap(),
+        ..alloc("a1", "web", None)
+    };
+    let s = state(deployment(vec![("web", group)]), vec![started], vec![]);
+    l.establish(&s);
+    std::thread::sleep(Duration::from_millis(60));
+    l.tick_with(&s);
+    let writes = l.take_outbox().deployments;
+    assert_eq!(writes.updates[0].status, "failed");
 }
 
 // req: spec 05 §3 (deployment watcher: progress deadline)

@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use kiyome_core::{Clock, Env};
+use kiyome_core::{Clock, Env, SystemClock};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::leader::WALL_CLOCK_RECHECK;
 use ronin_server::{DrainWrites, Drainer, Leader, LeaderConfig, TRIGGER_NODE_DRAIN};
@@ -782,6 +782,32 @@ fn the_leaders_next_deadline_includes_the_drain_deadline() {
         l.next_deadline(),
         Some(clock.monotonic() + WALL_CLOCK_RECHECK)
     );
+}
+
+// req: spec 05 §3 (drainer: deadline; a clock that runs, unlike the fake one)
+#[test]
+fn a_passed_deadline_is_seen_by_a_clock_that_runs() {
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    let env = Env::new(
+        Arc::clone(&clock),
+        Arc::new(SeededRng::new(7)),
+        Arc::new(SeqIdGen::default()),
+    );
+    let mut l = Leader::new(LeaderConfig::default(), &env);
+    let drain = DrainStrategy {
+        started_at: go_time(clock.now()),
+        ..strategy(50_000_000)
+    };
+    let report = job("report", "batch", None);
+    let s = state(
+        vec![node("n1", Some(drain))],
+        vec![alloc("b1", "n1", &report)],
+        vec![],
+    );
+    l.establish(&s);
+    std::thread::sleep(Duration::from_millis(60));
+    l.tick_with(&s);
+    assert_eq!(l.take_outbox().drain[0].migrate, ["b1"]);
 }
 
 // req: spec 05 §3 (drainer: deadline)

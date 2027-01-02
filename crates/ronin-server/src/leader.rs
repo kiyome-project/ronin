@@ -715,11 +715,15 @@ impl Leader {
     /// collections run.
     pub fn tick_with(&mut self, state: &State) {
         self.tick();
+        // A passed deadline is answered as now, so the clock is read after it: a time
+        // read before is always earlier, and nothing would ever be due.
+        let drains = self.drainer.next_deadline();
+        let deployments = self.deployments.next_deadline();
         let now = self.clock.monotonic();
-        if self.drainer.next_deadline().is_some_and(|d| d <= now) {
+        if drains.is_some_and(|d| d <= now) {
             self.drainer.update(state);
         }
-        if self.deployments.next_deadline().is_some_and(|d| d <= now) {
+        if deployments.is_some_and(|d| d <= now) {
             self.deployments.update(state);
         }
         self.periodic.tick(state);
