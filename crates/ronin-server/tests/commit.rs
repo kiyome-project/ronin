@@ -212,7 +212,7 @@ fn a_plan_places_and_stops() {
     assert_eq!(
         (a2.create_index, a2.modify_index, a2.alloc_modify_index),
         (5, 10, 5),
-        "an in-place update keeps its AllocModifyIndex"
+        "in an old entry an in-place update keeps its AllocModifyIndex"
     );
     let d1 = s.deployment("d1").unwrap();
     assert_eq!((d1.create_index, d1.modify_index), (10, 10));
@@ -4467,7 +4467,10 @@ mod jobs_once {
     /// entry of the same kind with whole allocations; its bytes before Q5 and now.
     fn same_state(allocs: &[Allocation], plan: &PlanRequest) -> (usize, usize) {
         let [mut then, mut whole, mut now] = [(); 3].map(|()| store_with(allocs));
-        let (old, new) = (as_before(plan.clone()), from_outbox(plan.clone()));
+        let (mut old, new) = (as_before(plan.clone()), from_outbox(plan.clone()));
+        if let Write::Plan(_, result) = &mut old {
+            result.checked = true;
+        }
         let [before, after] = [replay(&mut then, &old), replay(&mut now, &new)];
         let now = bytes(&now);
         assert!(bytes(&then) == now, "{before} bytes");
@@ -4905,6 +4908,63 @@ mod jobs_once {
         let [now, old] = marked(&back, "ready", &plan);
         assert_eq!(now.alloc_states, None);
         assert_eq!(old.alloc_states, back.alloc_states);
+    }
+
+    // req: WIRE-001, RFT-002 (as recorded, `allocs.json` and `identity.json`: what a plan
+    // writes of an allocation moves its `AllocModifyIndex`, as without that its client
+    // does not fetch it, and never says that one that was `unknown` runs; an old entry
+    // moves it only with what is desired)
+    #[test]
+    fn what_a_plan_writes_is_news_for_the_client() {
+        let with = |client: &str, waits_for: &str| Allocation {
+            client_status: client.into(),
+            followup_eval_id: waits_for.into(),
+            ..alloc("a", 4)
+        };
+        let back = Allocation {
+            alloc_states: Some(vec![AllocState {
+                value: "unknown".into(),
+                ..AllocState::default()
+            }]),
+            ..with("running", "")
+        };
+        for (what, node, current, planned) in [
+            (
+                "away",
+                "disconnected",
+                with("running", ""),
+                with("unknown", ""),
+            ),
+            ("back", "ready", back.clone(), back),
+            (
+                "waits for its delay",
+                "ready",
+                with("failed", ""),
+                with("failed", "e"),
+            ),
+            (
+                "changed in place",
+                "ready",
+                with("running", ""),
+                with("running", ""),
+            ),
+        ] {
+            let plan = PlanRequest {
+                upsert: by_node(vec![planned]),
+                ..Default::default()
+            };
+            let [now, old] = marked(&current, node, &plan);
+            assert_eq!(
+                (now.modify_index, now.alloc_modify_index),
+                (10, 10),
+                "{what}"
+            );
+            assert_eq!(
+                (old.modify_index, old.alloc_modify_index),
+                (10, 4),
+                "{what}"
+            );
+        }
     }
 
     // req: SCH-001, RFT-002 (ronin's own: a mark that comes too late, as the node is

@@ -97,8 +97,9 @@ pub struct PlanResult {
     #[serde(default)]
     pub away: bool,
     /// Whether each server checks the plan again ([`apply`]) as it applies the entry,
-    /// against the state that the entries before it left. Set for the log, and false in
-    /// the entries of earlier builds.
+    /// against the state that the entries before it left. Also whether all that it writes
+    /// of an allocation moves its `AllocModifyIndex`. Set for the log, and false in the
+    /// entries of earlier builds.
     #[serde(default)]
     pub checked: bool,
 }

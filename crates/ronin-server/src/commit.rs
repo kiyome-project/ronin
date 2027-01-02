@@ -1093,8 +1093,8 @@ fn plan(
     applied: &mut Applied,
     allocs_written: &mut Vec<(String, String)>,
 ) {
-    let (derived, away) = (result.derived, result.away);
-    let request = if result.checked {
+    let (derived, away, checked) = (result.derived, result.away, result.checked);
+    let request = if checked {
         // Other entries may have come between the leader's check and this one.
         let again = applier::apply(txn.state(), result.committed);
         applied.refused = again.rejected;
@@ -1136,7 +1136,7 @@ fn plan(
             },
         };
         allocs_written.push(key);
-        alloc(txn, a, applied);
+        write_alloc(txn, a, checked, applied);
     }
     // Those that the plan replaces and does not change otherwise.
     for (previous, next_allocation) in links {
@@ -1189,9 +1189,15 @@ fn plan(
     }
 }
 
+/// [`write_alloc`] of what is news for the client only if it changes what is desired.
+fn alloc(txn: &mut Txn<'_>, a: Allocation, applied: &mut Applied) {
+    write_alloc(txn, a, false, applied);
+}
+
 /// Writes `a` with its indexes stamped. One that is live no more frees room on
-/// its node, whatever wrote it.
-fn alloc(txn: &mut Txn<'_>, mut a: Allocation, applied: &mut Applied) {
+/// its node, whatever wrote it. `news`: whether its `AllocModifyIndex` moves in any
+/// case, without which its client does not fetch it.
+fn write_alloc(txn: &mut Txn<'_>, mut a: Allocation, news: bool, applied: &mut Applied) {
     let index = txn.index();
     match txn.state().alloc(&a.id) {
         None => {
@@ -1200,7 +1206,7 @@ fn alloc(txn: &mut Txn<'_>, mut a: Allocation, applied: &mut Applied) {
         }
         Some(old) => {
             a.create_index = old.create_index;
-            a.alloc_modify_index = if desired_changed(old, &a) {
+            a.alloc_modify_index = if news || desired_changed(old, &a) {
                 index
             } else {
                 old.alloc_modify_index

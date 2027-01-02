@@ -85,8 +85,9 @@
 //! server checks the plan again as it applies the entry
 //! ([`apply`](crate::applier::apply)), so what the entries before it changed can still
 //! refuse a part. Without it, it is false, and the plan applies as the leader sent it.
-//! It also says that `RequireProgressBy` moves, for which kinds 10 and 43 have the field
-//! `progress`. Kind 10 also has `seen_version`, the only version of a job that the
+//! It also says that `AllocModifyIndex` moves with all that the plan writes of an
+//! allocation, not only with what is desired, and that `RequireProgressBy` moves, for
+//! which kinds 10 and 43 have the field `progress`. Kind 10 also has `seen_version`, the only version of a job that the
 //! failure of a deployment may roll back; without it, it rolls back any.
 //!
 //! Kind [`GROUP_KIND`], 37, is no [`Write`]: its payload is the 16 bytes of
