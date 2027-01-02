@@ -40,6 +40,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
+use ronin_scheduler::reschedule::NO_PLACEMENT;
 use ronin_scheduler::verify::node_takes;
 use ronin_state::State;
 use ronin_structs::{Allocation, RescheduleTracker};
@@ -48,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use crate::commit::ALLOC_FAILED;
 use crate::eval_writes::TRIGGER_PREEMPTION;
 use crate::leader::NODE_READY;
-use crate::plan_request::{CLIENT_LOST, CLIENT_UNKNOWN, DESIRED_RUN, NO_PLACEMENT, PlanRequest};
+use crate::plan_request::{CLIENT_LOST, CLIENT_UNKNOWN, DESIRED_RUN, PlanRequest};
 
 /// Rejection reason: the node is not in the state.
 pub const REJECT_NO_NODE: &str = "node not found";

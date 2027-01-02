@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use ronin_structs::{Allocation, Job, Node};
+use ronin_structs::{Allocation, Evaluation, Job, Node};
 
 use std::cell::Cell;
 
@@ -18,6 +18,8 @@ pub struct MemView {
     pub allocs: Vec<Arc<Allocation>>,
     /// The jobs.
     pub jobs: Vec<Arc<Job>>,
+    /// The evaluations.
+    pub evals: Vec<Arc<Evaluation>>,
     /// The region.
     pub region: String,
 }
@@ -52,6 +54,13 @@ impl MemView {
         self.jobs.push(Arc::new(job));
         self
     }
+
+    /// Adds an evaluation.
+    #[must_use]
+    pub fn with_eval(mut self, eval: Evaluation) -> Self {
+        self.evals.push(Arc::new(eval));
+        self
+    }
 }
 
 impl ClusterView for MemView {
@@ -83,6 +92,10 @@ impl ClusterView for MemView {
         self.jobs
             .iter()
             .find(|j| j.namespace == namespace && j.id == id)
+    }
+
+    fn eval(&self, id: &str) -> Option<&Arc<Evaluation>> {
+        self.evals.iter().find(|e| e.id == id)
     }
 
     fn region(&self) -> &str {

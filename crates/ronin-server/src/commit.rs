@@ -26,7 +26,7 @@ use kiyome_core::IdGen;
 use ronin_jobspec::validate::multierror_texts;
 use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
 use ronin_scheduler::diff::same_job;
-use ronin_scheduler::reschedule::{Policy, Reschedule, decide};
+use ronin_scheduler::reschedule::{Policy, Reschedule, decide, has_attempt};
 use ronin_state::{Object, State, Table, Txn};
 use ronin_structs::go::{Bytes, GoTime};
 use ronin_structs::secret::{Secret, SecretBytes};
@@ -1134,7 +1134,8 @@ fn client_updates(
         let key = (a.namespace.clone(), a.job_id.clone());
         if fails
             && !failed.contains_key(&key)
-            && let Some(job) = to_reschedule(txn.state(), &a, now)
+            && let Some((job, policy)) = reschedules(txn.state(), &a)
+            && has_attempt(&a, &policy, now)
         {
             let id = nodes::eval_id(seed, node_id, job);
             let e = job_eval(id, job, TRIGGER_ALLOC_FAILURE, now);
@@ -1149,13 +1150,18 @@ fn client_updates(
     Ok(())
 }
 
-/// The job of `a`, which failed, if the scheduler replaces it at `now` or later.
-pub(crate) fn to_reschedule<'a>(state: &'a State, a: &Allocation, now: i64) -> Option<&'a Job> {
+/// Whether the scheduler replaces `a`, which failed, at `now` or later.
+pub(crate) fn to_reschedule(state: &State, a: &Allocation, now: i64) -> bool {
+    reschedules(state, a).is_some_and(|(_, p)| decide(a, &p, now) != Reschedule::Never)
+}
+
+/// The job of `a` and its group's policy, if the job still wants `a` and reschedules.
+fn reschedules<'a>(state: &'a State, a: &Allocation) -> Option<(&'a Job, Policy)> {
     let job = state.job(&a.namespace, &a.job_id)?;
     let mut groups = job.task_groups.iter().flatten();
     let policy = Policy::of(groups.find(|g| g.name == a.task_group)?, &job.r#type)?;
     let wanted = a.desired_status == DESIRED_RUN && !job.stop;
-    (wanted && decide(a, &policy, now) != Reschedule::Never).then_some(job)
+    wanted.then_some((job, policy))
 }
 
 fn desired_changed(old: &Allocation, new: &Allocation) -> bool {

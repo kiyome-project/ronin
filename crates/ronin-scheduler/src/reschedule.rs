@@ -17,7 +17,11 @@ const KEPT: usize = 6;
 
 /// What may be left of a delay for the replacement to be placed at once, in
 /// nanoseconds: recorded is that 1 s is little enough, and 2 s is not.
-const SOON: i64 = 1_000_000_000;
+pub(crate) const SOON: i64 = 1_000_000_000;
+
+/// `LastReschedule` of an allocation that is due and has no replacement for want
+/// of a place (recorded).
+pub const NO_PLACEMENT: &str = "no placement";
 
 /// How the delay grows from one reschedule to the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +143,17 @@ pub enum Reschedule {
     Never,
 }
 
+/// Whether `policy` has an attempt left for `alloc`, which failed, or
+/// `-force-reschedule` asks for none. The apply of a client's report decides by this
+/// alone: another rule there would give the entries of old logs another meaning.
+#[must_use]
+pub fn has_attempt(alloc: &Allocation, policy: &Policy, now: i64) -> bool {
+    alloc.desired_transition.force_reschedule == Some(true)
+        || policy.unlimited
+        || policy.events_of(alloc, now).len()
+            < usize::try_from(policy.attempts).unwrap_or(usize::MAX)
+}
+
 /// When to replace `alloc`, which failed, under `policy` at `now` (Unix
 /// nanoseconds). `-force-reschedule` replaces at once, past the limit; the mark of
 /// the deployment watcher (transition `reschedule`) changes nothing here.
@@ -148,11 +163,8 @@ pub fn decide(alloc: &Allocation, policy: &Policy, now: i64) -> Reschedule {
         return Reschedule::Now;
     }
     let delay = policy.delay_of(alloc);
-    if !policy.unlimited {
-        let attempts = usize::try_from(policy.attempts).unwrap_or(usize::MAX);
-        if policy.events_of(alloc, now).len() >= attempts || delay > policy.interval {
-            return Reschedule::Never;
-        }
+    if !has_attempt(alloc, policy, now) || !policy.unlimited && delay > policy.interval {
+        return Reschedule::Never;
     }
     let due = failed_at(alloc).saturating_add(as_nanos(delay));
     if due <= now.saturating_add(SOON) {
@@ -186,11 +198,16 @@ fn ran_for(alloc: &Allocation) -> Option<i64> {
 /// The times `of` the tasks of `alloc` that are set, in Unix nanoseconds.
 fn times(alloc: &Allocation, of: fn(&TaskState) -> GoTime) -> impl Iterator<Item = i64> {
     let states = alloc.task_states.iter().flat_map(|m| m.values()).flatten();
-    states.map(of).filter(|t| !is_go_zero(t)).map(|t| {
-        t.unix_secs()
-            .saturating_mul(1_000_000_000)
-            .saturating_add(i64::from(t.nsec))
-    })
+    states
+        .map(of)
+        .filter(|t| !is_go_zero(t))
+        .map(|t| unix_nanos(&t))
+}
+
+pub(crate) fn unix_nanos(t: &GoTime) -> i64 {
+    t.unix_secs()
+        .saturating_mul(1_000_000_000)
+        .saturating_add(i64::from(t.nsec))
 }
 
 fn nanos(n: i64) -> Duration {

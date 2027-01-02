@@ -627,6 +627,10 @@ impl ClusterView for Counting {
         self.0.job(namespace, id)
     }
 
+    fn eval(&self, id: &str) -> Option<&Arc<ronin_structs::Evaluation>> {
+        self.0.eval(id)
+    }
+
     fn region(&self) -> &str {
         self.0.region()
     }

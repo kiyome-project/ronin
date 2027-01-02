@@ -325,6 +325,30 @@ fn delayed_reschedules_become_followups() {
     assert_eq!(o.queued["g"], 0);
 }
 
+// req: SCH-001 (ronin's own: what is due within the second after the first waits for
+// the same evaluation, so that many failures make few)
+#[test]
+fn failures_close_together_share_a_followup() {
+    let j = job(vec![group("g", 103, 1)]);
+    let at = |i: i64| {
+        let mut a = failed(&format!("a{i:03}"), usize::try_from(i).unwrap(), &j, NOW);
+        a.task_states = None;
+        a.modify_time = NOW + i * S / 100;
+        a
+    };
+    // The last but one is due just within the second, the last one just beyond.
+    let mut beyond = at(102);
+    beyond.modify_time = NOW + S + 1;
+    let v = (0..=100).rev().fold(nodes(1), |v, i| v.with_alloc(at(i)));
+    let (_, o) = ok(&v.with_alloc(beyond), Some(&j));
+    let waits: Vec<_> = o
+        .followups
+        .iter()
+        .map(|f| (f.at, f.alloc_ids.len()))
+        .collect();
+    assert_eq!(waits, [(NOW + 30 * S, 101), (NOW + 31 * S + 1, 1)]);
+}
+
 // req: SCH-001 (as recorded: a failed allocation whose replacement finds no place
 // keeps running and says so)
 #[test]

@@ -32,7 +32,7 @@ use ronin_scheduler::alloc::is_live;
 use ronin_scheduler::capacity::Capacity;
 use ronin_scheduler::plan::{Plan, PlannedAlloc, stop_description};
 use ronin_scheduler::reconcile::StopReason;
-use ronin_scheduler::reschedule::Policy;
+use ronin_scheduler::reschedule::{NO_PLACEMENT, Policy};
 use ronin_scheduler::select::Placement;
 use ronin_state::State;
 use ronin_structs::{
@@ -56,9 +56,6 @@ pub const CLIENT_PENDING: &str = "pending";
 pub const CLIENT_LOST: &str = "lost";
 /// Client status: its node missed heartbeats.
 pub const CLIENT_UNKNOWN: &str = "unknown";
-/// `LastReschedule` of an allocation that is due and has no replacement for want
-/// of a place (recorded).
-pub const NO_PLACEMENT: &str = "no placement";
 /// Status description of a new deployment (recorded API fixture).
 pub const DEPLOYMENT_DESC_RUNNING: &str = "Deployment is running";
 

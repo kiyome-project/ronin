@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ronin_structs::{Allocation, Job, Node};
+use ronin_structs::{Allocation, Evaluation, Job, Node};
 
 use crate::view::ClusterView;
 
@@ -86,6 +86,10 @@ impl<V: ClusterView> ClusterView for Overlay<'_, V> {
 
     fn job(&self, namespace: &str, id: &str) -> Option<&Arc<Job>> {
         self.inner.job(namespace, id)
+    }
+
+    fn eval(&self, id: &str) -> Option<&Arc<Evaluation>> {
+        self.inner.eval(id)
     }
 
     fn region(&self) -> &str {

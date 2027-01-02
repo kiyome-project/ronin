@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ronin_scheduler::view::ClusterView;
 use ronin_state::State;
-use ronin_structs::{Allocation, Job, Node};
+use ronin_structs::{Allocation, Evaluation, Job, Node};
 
 /// A [`ClusterView`] over a committed [`State`].
 #[derive(Debug, Clone, Copy)]
@@ -44,6 +44,10 @@ impl ClusterView for StateView<'_> {
 
     fn job(&self, namespace: &str, id: &str) -> Option<&Arc<Job>> {
         self.state.job(namespace, id)
+    }
+
+    fn eval(&self, id: &str) -> Option<&Arc<Evaluation>> {
+        self.state.eval(id)
     }
 
     fn region(&self) -> &str {

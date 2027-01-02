@@ -32,7 +32,8 @@ use crate::plan::{
     stop_description,
 };
 use crate::random::Random;
-use crate::reconcile::{DEPLOYMENT_TERMINAL, Later, Reconciled, StopReason, reconcile};
+use crate::reconcile::{DEPLOYMENT_TERMINAL, Delayed, Later, Reconciled, StopReason, reconcile};
+use crate::reschedule::SOON;
 use crate::select::SchedulerParams;
 use crate::steps::TEXT;
 use crate::system::reconcile_system;
@@ -342,19 +343,26 @@ fn annotations<V: ClusterView>(
     }
 }
 
-/// One follow-up per distinct time and reason, in time order (plan Q21).
+/// The follow-ups in time order, one for what is due within [`SOON`] of its first: by
+/// then the others are due too.
 fn followups(r: &Reconciled) -> Vec<FollowUp> {
-    let mut by_time: BTreeMap<(i64, Later), Vec<String>> = BTreeMap::new();
-    for d in &r.delayed {
-        let waiting = by_time.entry((d.at, d.reason)).or_default();
-        waiting.push(d.alloc_id.clone());
+    let mut delayed: Vec<&Delayed> = r.delayed.iter().collect();
+    delayed.sort_by_key(|d| d.at);
+    let mut waiting: BTreeMap<(Later, i64), Vec<String>> = BTreeMap::new();
+    for d in delayed {
+        let near = (d.reason, d.at.saturating_sub(SOON))..=(d.reason, d.at);
+        let first = waiting.range(near).next().map_or(d.at, |((_, at), _)| *at);
+        let first = waiting.entry((d.reason, first)).or_default();
+        first.push(d.alloc_id.clone());
     }
-    by_time
+    let mut out: Vec<FollowUp> = waiting
         .into_iter()
-        .map(|((at, reason), alloc_ids)| FollowUp {
+        .map(|((reason, at), alloc_ids)| FollowUp {
             at,
             reason,
             alloc_ids,
         })
-        .collect()
+        .collect();
+    out.sort_by_key(|f| f.at);
+    out
 }

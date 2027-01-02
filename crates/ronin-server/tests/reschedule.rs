@@ -1,6 +1,6 @@
 //! A failed allocation from its client's report to its replacement: the evaluations
 //! in between and the time that they wait for (SCH-001, as recorded in
-//! `docs/protocol/scheduler.md`, "How long a failed allocation waits").
+//! `docs/protocol/scheduler.md`, "When an allocation ends or its node is away").
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // test-only
 
@@ -17,7 +17,8 @@ use ronin_state::StateStore;
 use ronin_structs::go::{GoTime, is_go_zero};
 use ronin_structs::{
     Allocation, DriverInfo, Evaluation, Job, Node, NodeCpuResources, NodeDiskResources,
-    NodeMemoryResources, NodeResources, ReschedulePolicy, TaskState,
+    NodeMemoryResources, NodeResources, RescheduleEvent, ReschedulePolicy, RescheduleTracker,
+    TaskState,
 };
 
 #[path = "support/stack.rs"]
@@ -80,12 +81,7 @@ async fn running(job: Job) -> (Stack, FakeClock) {
     txn.upsert_node(node());
     txn.commit();
     let s = stack::start_from(store, Arc::new(clock.clone()), |sink| sink).await;
-    let write = Write::Register {
-        job: Box::new(job),
-        eval_id: Some("registered".into()),
-        submission: Submission::Carried,
-    };
-    s.log.write(write).await.unwrap();
+    register(&s, job, "registered").await;
     until("placed", || allocs(&s).len() == 1).await;
     s.settle().await;
     (s, clock)
@@ -105,6 +101,11 @@ fn waiting(s: &Stack) -> Option<Evaluation> {
 
 /// The client says that `alloc` has failed now.
 async fn fail(s: &Stack, clock: &FakeClock, alloc: &str) {
+    fail_in(s, clock, alloc, true).await;
+}
+
+/// The same in an entry of this build, or with `derived` false of an earlier one.
+async fn fail_in(s: &Stack, clock: &FakeClock, alloc: &str, derived: bool) {
     let end = clock.now();
     let state = TaskState {
         state: "dead".into(),
@@ -122,7 +123,17 @@ async fn fail(s: &Stack, clock: &FakeClock, alloc: &str) {
         node_id: "n1".into(),
         updates: vec![update],
         seed: format!("{alloc} fails"),
-        derived: true,
+        derived,
+    };
+    s.log.write(write).await.unwrap();
+}
+
+/// Registers `job`.
+async fn register(s: &Stack, job: Job, eval_id: &str) {
+    let write = Write::Register {
+        job: Box::new(job),
+        eval_id: Some(eval_id.into()),
+        submission: Submission::Carried,
     };
     s.log.write(write).await.unwrap();
 }
@@ -285,5 +296,121 @@ async fn an_evaluation_of_an_earlier_build_still_runs() {
     until("replaced", || allocs(&s).len() == 2).await;
     s.settle().await;
     assert_eq!(s.evals_with("complete").len(), 1);
+    s.stop().await;
+}
+
+// req: SCH-001 (what was due and found no place is replaced as soon as there is one,
+// also if its policy has a longer delay by then)
+#[tokio::test]
+async fn what_found_no_place_does_not_wait_again() {
+    let (s, clock) = running(job(false)).await;
+    let first = allocs(&s).remove(0);
+    fail(&s, &clock, &first.id).await;
+    until("waiting", || waiting(&s).is_some()).await;
+    // Another job takes the room.
+    let mut other = job(false);
+    other.id = "other".into();
+    let task = &mut other.task_groups.as_mut().unwrap()[0]
+        .tasks
+        .as_mut()
+        .unwrap()[0];
+    task.resources.as_mut().unwrap().cpu = 980;
+    register(&s, other, "other").await;
+    let others = || -> Vec<String> {
+        let state = s.state();
+        let allocs = state.allocs_by_job("default", "other");
+        allocs.map(|a| a.id.clone()).collect()
+    };
+    until("the other", || others().len() == 1).await;
+    let mut slow = job(false);
+    let policy = &mut slow.task_groups.as_mut().unwrap()[0].reschedule_policy;
+    policy.as_mut().unwrap().delay = 3_600 * SECOND;
+    register(&s, slow, "slower").await;
+    until("slower", || {
+        s.state()
+            .eval("slower")
+            .is_some_and(|e| e.status == "complete")
+    })
+    .await;
+    clock.advance(Duration::from_secs(10));
+    until("no place", || {
+        let state = s.state();
+        let tracker = &state.alloc(&first.id).unwrap().reschedule_tracker;
+        tracker
+            .as_ref()
+            .is_some_and(|t| t.last_reschedule == "no placement")
+    })
+    .await;
+    until("blocked", || s.evals_with("blocked").len() == 1).await;
+    assert_eq!(allocs(&s).len(), 1);
+    let write = Write::Deregister {
+        namespace: "default".into(),
+        job_id: "other".into(),
+        purge: false,
+        eval_id: "stopped".into(),
+    };
+    s.log.write(write).await.unwrap();
+    until("stopped", || {
+        s.state().alloc(&others()[0]).unwrap().desired_status == "stop"
+    })
+    .await;
+    fail(&s, &clock, &others()[0]).await;
+    until("replaced", || allocs(&s).len() == 2).await;
+    s.stop().await;
+}
+
+// req: SCH-001, RFT-002 (as recorded, `exponential-drops`, and as an earlier build
+// applied it: a failure makes its evaluation also if the next delay is longer than the
+// interval, which then places nothing)
+#[tokio::test]
+async fn a_delay_beyond_the_interval_ends_with_its_evaluation() {
+    let clock = FakeClock::default();
+    let now = i64::try_from(clock.now().as_nanosecond()).unwrap();
+    let mut job = job(false);
+    job.task_groups.as_mut().unwrap()[0].reschedule_policy = Some(Box::new(ReschedulePolicy {
+        attempts: 3,
+        interval: 40 * SECOND,
+        delay: 2 * SECOND,
+        delay_function: "exponential".into(),
+        max_delay: 3_600 * SECOND,
+        unlimited: false,
+    }));
+    let event = RescheduleEvent {
+        reschedule_time: now - 14 * SECOND,
+        delay: 32 * SECOND,
+        ..Default::default()
+    };
+    let running = Allocation {
+        id: "a1".into(),
+        name: "cf.g[0]".into(),
+        namespace: "default".into(),
+        job_id: "cf".into(),
+        task_group: "g".into(),
+        node_id: "n1".into(),
+        job: Some(Arc::new(job.clone())),
+        desired_status: "run".into(),
+        client_status: "running".into(),
+        reschedule_tracker: Some(Box::new(RescheduleTracker {
+            events: Some(vec![event]),
+            last_reschedule: "ok".into(),
+        })),
+        ..Default::default()
+    };
+    let mut store = StateStore::new();
+    let mut txn = store.txn(1).unwrap();
+    txn.upsert_node(node());
+    txn.upsert_job(job);
+    txn.upsert_alloc(running);
+    txn.commit();
+    let s = stack::start_from(store, Arc::new(clock.clone()), |sink| sink).await;
+    fail_in(&s, &clock, "a1", false).await;
+    until("complete", || s.evals_with("complete").len() == 1).await;
+    s.settle().await;
+    let by = s.evals_with("complete").remove(0);
+    assert_eq!(
+        (by.triggered_by.as_str(), by.next_eval.as_str()),
+        ("alloc-failure", "")
+    );
+    assert_eq!((allocs(&s).len(), waiting(&s)), (1, None));
     s.stop().await;
 }

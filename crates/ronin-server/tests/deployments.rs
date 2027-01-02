@@ -1660,6 +1660,34 @@ fn a_failure_at_the_end_of_a_deployment_is_evaluated() {
     }
 }
 
+// req: spec 05 §3 (deployment watcher: a new leader evaluates once what failed without
+// a mark in a deployment that has ended, if nothing waits for it)
+#[test]
+fn a_new_leader_looks_for_failures_without_a_mark() {
+    let waiting = Allocation {
+        followup_eval_id: "f1".into(),
+        ..failed("a1", Some(true))
+    };
+    let lost = failed("a1", Some(true));
+    for (status, last, evals) in [
+        ("successful", lost.clone(), 1),
+        ("failed", lost, 1),
+        ("successful", waiting, 0),
+        ("successful", healthy_at("a1", "web", 1), 0),
+    ] {
+        let (mut w, _) = watcher();
+        let ended = Deployment {
+            status: status.into(),
+            ..deployment(vec![("web", group(1))])
+        };
+        let s = state(ended, vec![last], vec![job(2, false, 1)]);
+        for evals in [evals, 0] {
+            w.update(&s);
+            assert_eq!(w.take().evals.len(), evals, "{status}");
+        }
+    }
+}
+
 // req: spec 05 §3 (deployment watcher: a write has a limited number of marks, and the
 // next one has the rest)
 #[test]
@@ -1670,6 +1698,9 @@ fn many_failed_allocations_are_marked_one_write_after_another() {
     w.update(&state(d(), allocs.clone(), vec![job(2, false, 5_001)]));
     let first = w.take().reschedule.swap_remove("d1").unwrap();
     assert_eq!(first.len(), 5_000);
+    // Not before they are written.
+    w.update(&state(d(), allocs.clone(), vec![job(2, false, 5_001)]));
+    assert!(w.take().is_empty());
     for a in &mut allocs {
         a.desired_transition.reschedule = first.contains(&a.id).then_some(true);
     }

@@ -18,8 +18,8 @@ use ronin_scheduler::testing::MemView;
 use ronin_structs::go::GoTime;
 use ronin_structs::{
     AllocDeploymentStatus, AllocMetric, Allocation, Deployment, DeploymentState, DesiredUpdates,
-    DisconnectStrategy, Evaluation, Job, Node, NodeScoreMeta, ReschedulePolicy, Task, TaskGroup,
-    TaskState, UpdateStrategy,
+    DisconnectStrategy, Evaluation, Job, Node, NodeScoreMeta, ReschedulePolicy, RescheduleTracker,
+    Task, TaskGroup, TaskState, UpdateStrategy,
 };
 
 const S: i64 = 1_000_000_000;
@@ -944,14 +944,62 @@ fn a_dead_disconnect_replacement_is_replaced() {
     assert_eq!(places(&r), vec![(name(0), Some("r".into()), false, true)]);
 }
 
-// req: SCH-001 (a follow-up evaluation is requested once per failure)
+// req: SCH-001 (ronin's own: a follow-up evaluation is requested once per failure,
+// and again if it is gone, has ended or comes later than the delay is over)
 #[test]
-fn delayed_reschedules_are_requested_once() {
+fn delayed_reschedules_are_requested_while_nothing_waits() {
     let mut later = failed("later", 0, NOW - 10 * S);
-    later.followup_eval_id = "e1".into();
-    let r = run(&cluster(vec![later]), Some(&job(1)), None);
-    assert_eq!(r.delayed, vec![]);
-    assert_eq!(r.place, vec![]);
+    later.followup_eval_id = "f1".into();
+    let due = NOW + 20 * S;
+    let followup = |status: &str, at: i64| Evaluation {
+        id: "f1".into(),
+        status: status.into(),
+        wait_until: GoTime::from_unix(at / S, 0),
+        ..Default::default()
+    };
+    for (waits, asked) in [
+        (None, 1),
+        (Some(followup("pending", due)), 0),
+        (Some(followup("pending", due - S)), 0),
+        (Some(followup("pending", due + S)), 1),
+        (Some(followup("complete", due)), 1),
+        (Some(followup("canceled", due)), 1),
+    ] {
+        let mut v = cluster(vec![later.clone()]);
+        v.evals.extend(waits.clone().map(Arc::new));
+        let r = run(&v, Some(&job(1)), None);
+        assert_eq!(r.delayed.len(), asked, "{waits:?}");
+        assert!(r.delayed.iter().all(|d| d.at == due));
+        assert_eq!(r.place, vec![]);
+    }
+}
+
+// req: SCH-001 (one that was due and found no place stays due, whatever its policy
+// says by then)
+#[test]
+fn what_found_no_place_stays_due() {
+    let mut f = failed("f", 0, NOW - 10 * S);
+    f.followup_eval_id = "f1".into();
+    let policies = [
+        ReschedulePolicy {
+            delay: 3_600 * S,
+            unlimited: true,
+            ..Default::default()
+        },
+        ReschedulePolicy::default(),
+    ];
+    for (last, placed) in [("no placement", 1), ("ok", 0)] {
+        f.reschedule_tracker = Some(Box::new(RescheduleTracker {
+            last_reschedule: last.into(),
+            ..Default::default()
+        }));
+        for policy in &policies {
+            let mut j = job(1);
+            group(&mut j).reschedule_policy = Some(Box::new(policy.clone()));
+            let r = run(&cluster(vec![f.clone()]), Some(&j), None);
+            assert_eq!(r.place.len(), placed, "{last} {policy:?}");
+        }
+    }
 }
 
 fn waiting_canary(id: &str, node: &str, j: &Job) -> Allocation {
@@ -1339,7 +1387,6 @@ fn the_followup_evaluation_replaces_what_waited_for_it() {
         f.followup_eval_id = waits_for.into();
         let r = run(&cluster(vec![f.clone()]), Some(&job(1)), None);
         assert_eq!(r.place.len(), replaced, "{waits_for}");
-        assert!(r.delayed.is_empty());
     }
 }
 

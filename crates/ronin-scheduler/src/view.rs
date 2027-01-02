@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use ronin_structs::{Allocation, Job, Node};
+use ronin_structs::{Allocation, Evaluation, Job, Node};
 
 /// What the scheduler reads from the cluster.
 pub trait ClusterView {
@@ -33,6 +33,8 @@ pub trait ClusterView {
     ) -> impl Iterator<Item = &Arc<Allocation>>;
     /// The job `id` in `namespace`.
     fn job(&self, namespace: &str, id: &str) -> Option<&Arc<Job>>;
+    /// The evaluation `id`.
+    fn eval(&self, id: &str) -> Option<&Arc<Evaluation>>;
     /// The region the servers run in (`${node.region}`).
     fn region(&self) -> &str;
 }

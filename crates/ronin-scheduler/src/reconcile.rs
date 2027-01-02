@@ -28,7 +28,7 @@ use crate::classify::classify;
 use crate::names::{Indexes, alloc_index, alloc_name};
 use crate::place::JobBytes;
 use crate::reconnect::{Keep, keep};
-use crate::reschedule::{Policy, Reschedule, decide};
+use crate::reschedule::{NO_PLACEMENT, Policy, Reschedule, decide, unix_nanos};
 use crate::rollout::{Progress, plan};
 use crate::steps::Steps;
 use crate::update::{Change, Changes};
@@ -149,6 +149,9 @@ pub struct Reconciled {
     /// What was decided, per group.
     pub desired: IndexMap<String, DesiredUpdates>,
 }
+
+/// The states of an evaluation that has ended.
+pub const EVAL_TERMINAL: [&str; 3] = ["complete", "failed", "canceled"];
 
 pub(crate) const DEPLOYMENT_TERMINAL: [&str; 3] = ["successful", "failed", "cancelled"];
 
@@ -281,8 +284,8 @@ enum Role {
     Disconnected,
     /// Reconnects.
     Reconnect,
-    /// Failed, replaced later.
-    Delayed(i64),
+    /// Failed, replaced later: at this time, if an evaluation is to be made for it.
+    Delayed(Option<i64>),
     /// Failed, of an older version: updated, not rescheduled, or stopped if it
     /// is above the count (recorded).
     Outdated,
@@ -392,7 +395,7 @@ impl GroupCtx<'_> {
                 acc.slots.push(Slot::New(a, Why::Migrate));
             }
         }
-        self.reschedule(&sets.failed, out, &mut acc, changes, steps);
+        self.reschedule(view, &sets.failed, out, &mut acc, changes, steps);
         if self.job.r#type == "batch" {
             acc.slots
                 .extend(sets.complete.iter().map(|&a| Slot::Keep(a, Role::Idle)));
@@ -478,8 +481,9 @@ impl GroupCtx<'_> {
     /// Replaces failed allocations now or later, per the reschedule policy.
     /// Where an update may start, one of an older version is updated in its
     /// place, whatever the policy says (recorded: `allocs.json`, `reverted`).
-    fn reschedule<'a>(
+    fn reschedule<'a, V: ClusterView>(
         &self,
+        view: &V,
         failed: &[&'a Allocation],
         out: &mut Reconciled,
         acc: &mut Acc<'a>,
@@ -502,10 +506,16 @@ impl GroupCtx<'_> {
                 acc.slots.push(Slot::Keep(a, Role::Outdated));
                 continue;
             }
-            let decision = policy
-                .as_ref()
-                .filter(|_| !self.waits_for_mark(a))
-                .map_or(Reschedule::Never, |p| decide(a, p, self.now));
+            let tracker = a.reschedule_tracker.as_ref();
+            let decision = if tracker.is_some_and(|t| t.last_reschedule == NO_PLACEMENT) {
+                // It has waited already, whatever the policy says by now.
+                Reschedule::Now
+            } else {
+                policy
+                    .as_ref()
+                    .filter(|_| !self.waits_for_mark(a))
+                    .map_or(Reschedule::Never, |p| decide(a, p, self.now))
+            };
             let slot = match decision {
                 Reschedule::Now => Slot::New(a, Why::Reschedule),
                 // Its evaluation runs once: what it waited for is over, also if
@@ -513,7 +523,13 @@ impl GroupCtx<'_> {
                 Reschedule::Later(_) if live || a.followup_eval_id == self.eval_id => {
                     Slot::New(a, Why::Reschedule)
                 }
-                Reschedule::Later(at) => Slot::Keep(a, Role::Delayed(at)),
+                Reschedule::Later(at) => {
+                    let waits = view.eval(&a.followup_eval_id).is_some_and(|e| {
+                        !EVAL_TERMINAL.contains(&e.status.as_str())
+                            && unix_nanos(&e.wait_until) <= at
+                    });
+                    Slot::Keep(a, Role::Delayed((!waits).then_some(at)))
+                }
                 Reschedule::Never => Slot::Keep(a, Role::Idle),
             };
             if self.waiting_canary(a) {
@@ -720,8 +736,7 @@ impl GroupCtx<'_> {
                     out.desired_mut(&name).reconnect += 1;
                 }
                 Slot::Keep(a, Role::Delayed(at)) => {
-                    // A follow-up evaluation is requested once.
-                    if a.followup_eval_id.is_empty() {
+                    if let Some(at) = at {
                         out.delayed.push(Delayed {
                             alloc_id: a.id.clone(),
                             at,

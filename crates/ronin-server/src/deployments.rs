@@ -445,25 +445,25 @@ fn unmarked<'a>(
     state: &State,
     groups: &[Group<'a>],
     now: Timestamp,
-) -> impl Iterator<Item = &'a str> {
+) -> impl Iterator<Item = &'a Allocation> {
     let allocs = groups.iter().flat_map(|g| g.allocs.iter().copied());
-    let waiting = allocs.filter(move |a| {
+    allocs.map(AsRef::as_ref).filter(move |a: &&Allocation| {
         a.client_status == ALLOC_FAILED
             && a.desired_transition.reschedule != Some(true)
-            && to_reschedule(state, a, unix_nanos(now)).is_some()
-    });
-    waiting.map(|a| a.id.as_str())
+            && to_reschedule(state, a, unix_nanos(now))
+    })
 }
 
 /// Whether `alloc`, unhealthy in `d`, has failed for good: the schedulers of the
 /// version of `d` do not replace it.
 fn given_up(state: &State, d: &Deployment, alloc: &Allocation, now: Timestamp) -> bool {
-    let job = state.job(&d.namespace, &d.job_id);
     health(alloc) == Some(false)
         && alloc.client_status == ALLOC_FAILED
         && alloc.desired_status == DESIRED_RUN
-        && job.is_some_and(|j| !j.stop && j.version == d.job_version)
-        && to_reschedule(state, alloc, unix_nanos(now)).is_none()
+        && state
+            .job(&d.namespace, &d.job_id)
+            .is_some_and(|j| !j.stop && j.version == d.job_version)
+        && !to_reschedule(state, alloc, unix_nanos(now))
 }
 
 fn nanos(n: i64) -> Timestamp {
@@ -540,6 +540,8 @@ pub struct DeploymentWatcher {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGen>,
     enabled: bool,
+    /// Whether the next update is the first one since then.
+    new: bool,
     /// Deployment → `ModifyIndex` of the last update asked for, or [`FAILING`].
     asked: HashMap<String, u64>,
     /// Deployment → healthy allocations last seen.
@@ -559,6 +561,7 @@ impl DeploymentWatcher {
             clock,
             ids,
             enabled: false,
+            new: false,
             asked: HashMap::new(),
             healthy_seen: HashMap::new(),
             marked: HashSet::new(),
@@ -570,6 +573,7 @@ impl DeploymentWatcher {
     /// Enables or disables the watcher. Disabling drops everything.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
+        self.new = enabled;
         self.asked.clear();
         self.healthy_seen.clear();
         self.marked.clear();
@@ -616,15 +620,17 @@ impl DeploymentWatcher {
             .filter(|d| d.status == DEPLOYMENT_RUNNING)
             .collect();
         let ids: BTreeSet<&str> = running.iter().map(|d| d.id.as_str()).collect();
-        // One that has ended since may have left a failure without its mark, for which
-        // the schedulers still waited: nobody would replace it.
-        let seen = self
-            .healthy_seen
-            .keys()
-            .filter(|id| !ids.contains(id.as_str()));
-        let ended: Vec<&Arc<Deployment>> = seen.filter_map(|id| state.deployment(id)).collect();
+        // One that does not run any more may have left a failure without its mark, for
+        // which the schedulers still waited: nobody would replace it. A new leader
+        // knows of none that ran, so it looks at all.
+        let new = std::mem::take(&mut self.new);
+        let ended: Vec<&Arc<Deployment>> = state
+            .deployments()
+            .filter(|d| !ids.contains(d.id.as_str()))
+            .filter(|d| new || self.healthy_seen.contains_key(&d.id))
+            .collect();
         for d in ended {
-            if unmarked(state, &groups(state, d), now).next().is_some() {
+            if unmarked(state, &groups(state, d), now).any(|a| a.followup_eval_id.is_empty()) {
                 self.evaluate(state, d);
             }
         }
@@ -667,9 +673,11 @@ impl DeploymentWatcher {
         asked: &HashSet<String>,
         now: Timestamp,
     ) -> bool {
-        let (before, new): (Vec<&str>, Vec<&str>) =
-            unmarked(state, groups, now).partition(|id| asked.contains(*id));
-        let new = new.iter().take(MARKS_PER_DEPLOYMENT);
+        let waiting = unmarked(state, groups, now).map(|a| a.id.as_str());
+        let (before, new): (Vec<&str>, Vec<&str>) = waiting.partition(|id| asked.contains(*id));
+        // Those of before may still wait for the same entry.
+        let room = MARKS_PER_DEPLOYMENT.saturating_sub(before.len());
+        let new = new.iter().take(room);
         let new: Vec<String> = new.map(|id| (*id).to_owned()).collect();
         self.marked.extend(before.into_iter().map(str::to_owned));
         self.marked.extend(new.iter().cloned());
