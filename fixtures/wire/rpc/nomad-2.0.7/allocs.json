@@ -6575,6 +6575,1956 @@
         "came": "with a write: a report for the allocation"
       }
     },
+    "again": {
+      "jobs": {
+        "batch": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: alloc-failure new: pending, next alloc-reschedule; first: run, failed",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous alloc-failure, until 5 s after the end of first",
+            "PlanResult: first: waits for alloc-reschedule",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: first: stop, failed, next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 2 new: pending; replacement: run, failed",
+            "EvaluationUpdated: alloc-reschedule 2 new: pending (created for delayed rescheduling), previous alloc-failure 2, until 10 s after the end of replacement",
+            "PlanResult: alloc-failure 2: next alloc-reschedule 2; replacement: waits for alloc-reschedule 2",
+            "EvaluationUpdated: alloc-failure 2: complete, did {\"g\":{\"Ignore\":2,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2 new: run, pending, last reschedule ok; replacement: stop, failed, next replacement 2",
+            "EvaluationUpdated: alloc-reschedule 2: complete, did {\"g\":{\"Ignore\":1,\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 2: run, failed"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 10 s"
+                ]
+              }
+            }
+          }
+        },
+        "canary-again": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "JobRegistered: job-register 2 new: pending",
+            "PlanResult: deployment 1 new: running (Deployment is running but requires manual promotion); replacement new: run, pending, health open canary",
+            "EvaluationUpdated: job-register 2: complete, did {\"g\":{\"Canary\":1,\"Ignore\":1}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy canary",
+            "AllocationUpdateDesiredStatus: deployment-watcher 2 new: pending",
+            "EvaluationUpdated: deployment-watcher 2: complete, did {\"g\":{\"Ignore\":2}}",
+            "AllocationUpdated: alloc-failure new: pending; first: run, failed",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous alloc-failure, until 5 s after the end of first",
+            "PlanResult: alloc-failure: next alloc-reschedule; first: waits for alloc-reschedule",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":2,\"RescheduleLater\":1}}",
+            "PlanResult: first: stop, failed, next replacement 2; replacement 2 new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Ignore\":1,\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 2: run, running",
+            "AllocationUpdated: replacement 2: healthy",
+            "AllocationUpdated: alloc-failure 2 new: pending; replacement 2: run, failed",
+            "EvaluationUpdated: alloc-reschedule 2 new: pending (created for delayed rescheduling), previous alloc-failure 2, until 5 s after the end of replacement 2",
+            "PlanResult: alloc-failure 2: next alloc-reschedule 2; replacement 2: waits for alloc-reschedule 2",
+            "EvaluationUpdated: alloc-failure 2: complete, did {\"g\":{\"Ignore\":2,\"RescheduleLater\":1}}",
+            "DeploymentPromotion: deployment 1: running (Deployment is running); deployment-watcher 3 new: pending; replacement: healthy",
+            "PlanResult: deployment 1: successful (Deployment completed successfully); replacement 2: stop (alloc not needed due to job update), failed",
+            "EvaluationUpdated: deployment-watcher 3: complete, did {\"g\":{\"Ignore\":1,\"Stop\":1}}",
+            "EvaluationUpdated: alloc-reschedule 2: complete, did {\"g\":{\"Ignore\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1"
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              }
+            }
+          }
+        },
+        "canary-failed": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "JobRegistered: job-register 2 new: pending",
+            "PlanResult: deployment 1 new: running (Deployment is running but requires manual promotion); replacement new: run, pending, health open canary",
+            "EvaluationUpdated: job-register 2: complete, did {\"g\":{\"Canary\":1,\"Ignore\":1}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy canary",
+            "AllocationUpdateDesiredStatus: deployment-watcher 2 new: pending",
+            "EvaluationUpdated: deployment-watcher 2: complete, did {\"g\":{\"Ignore\":2}}",
+            "DeploymentStatusUpdate: deployment 1: failed (Deployment marked as failed); deployment-watcher 3 new: pending",
+            "PlanResult: replacement: stop (alloc not needed due to job update), running",
+            "EvaluationUpdated: deployment-watcher 3: complete, did {\"g\":{\"Ignore\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement: stop (alloc not needed due to job update), complete"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1"
+            }
+          }
+        },
+        "canary-never": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "JobRegistered: job-register 2 new: pending",
+            "PlanResult: deployment 1 new: running (Deployment is running but requires manual promotion); replacement new: run, pending, health open canary",
+            "EvaluationUpdated: job-register 2: complete, did {\"g\":{\"Canary\":1,\"Ignore\":1}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy canary",
+            "AllocationUpdateDesiredStatus: deployment-watcher 2 new: pending",
+            "EvaluationUpdated: deployment-watcher 2: complete, did {\"g\":{\"Ignore\":2}}",
+            "AllocationUpdated: first: run, failed",
+            "DeploymentPromotion: deployment 1: running (Deployment is running); deployment-watcher 3 new: pending; replacement: healthy",
+            "PlanResult: deployment 1: successful (Deployment completed successfully); first: stop (alloc not needed due to job update), failed",
+            "EvaluationUpdated: deployment-watcher 3: complete, did {\"g\":{\"Ignore\":1,\"Stop\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1"
+            }
+          }
+        },
+        "canary-newer": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "JobRegistered: job-register 2 new: pending",
+            "PlanResult: deployment 1 new: running (Deployment is running but requires manual promotion); replacement new: run, pending, health open canary",
+            "EvaluationUpdated: job-register 2: complete, did {\"g\":{\"Canary\":1,\"Ignore\":1}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy canary",
+            "AllocationUpdateDesiredStatus: deployment-watcher 2 new: pending",
+            "EvaluationUpdated: deployment-watcher 2: complete, did {\"g\":{\"Ignore\":2}}",
+            "JobRegistered: job-register 3 new: pending",
+            "PlanResult: deployment 1: cancelled (Cancelled due to newer version of job); deployment 2 new: running (Deployment is running but requires manual promotion); replacement 2 new: run, pending, health open canary; replacement: stop (alloc not needed due to job update), running",
+            "EvaluationUpdated: job-register 3: complete, did {\"g\":{\"Canary\":1,\"Ignore\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 2: run, running",
+            "AllocationUpdated: replacement: stop (alloc not needed due to job update), complete",
+            "AllocationUpdated: replacement 2: healthy canary",
+            "AllocationUpdateDesiredStatus: deployment-watcher 3 new: pending",
+            "EvaluationUpdated: deployment-watcher 3: complete, did {\"g\":{\"Ignore\":2}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1"
+            },
+            "replacement 2": {
+              "node": "client-1"
+            }
+          }
+        },
+        "capped": {
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "previous": "replacement 2",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s"
+                ]
+              }
+            },
+            "replacement 4": {
+              "node": "client-1",
+              "previous": "replacement 3",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s"
+                ]
+              }
+            },
+            "replacement 5": {
+              "node": "client-1",
+              "previous": "replacement 4",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 8 s"
+                ]
+              }
+            },
+            "replacement 6": {
+              "node": "client-1",
+              "previous": "replacement 5",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 8 s",
+                  "replacement 5 on client-1, 1 s, placed 0 s after the end"
+                ]
+              }
+            },
+            "replacement 7": {
+              "node": "client-1",
+              "previous": "replacement 6",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 8 s",
+                  "replacement 5 on client-1, 1 s, placed 0 s after the end",
+                  "replacement 6 on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 8": {
+              "node": "client-1",
+              "previous": "replacement 7",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 8 s",
+                  "replacement 5 on client-1, 1 s, placed 0 s after the end",
+                  "replacement 6 on client-1, 2 s",
+                  "replacement 7 on client-1, 4 s"
+                ]
+              }
+            }
+          }
+        },
+        "capped-10": {
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "previous": "replacement 2",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s"
+                ]
+              }
+            },
+            "replacement 4": {
+              "node": "client-1",
+              "previous": "replacement 3",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s"
+                ]
+              }
+            },
+            "replacement 5": {
+              "node": "client-1",
+              "previous": "replacement 4",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 1 s, placed 0 s after the end"
+                ]
+              }
+            },
+            "replacement 6": {
+              "node": "client-1",
+              "previous": "replacement 5",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 1 s, placed 0 s after the end",
+                  "replacement 5 on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 7": {
+              "node": "client-1",
+              "previous": "replacement 6",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 1 s, placed 0 s after the end",
+                  "replacement 5 on client-1, 2 s",
+                  "replacement 6 on client-1, 4 s"
+                ]
+              }
+            }
+          }
+        },
+        "capped-6": {
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "previous": "replacement 2",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s"
+                ]
+              }
+            },
+            "replacement 4": {
+              "node": "client-1",
+              "previous": "replacement 3",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s"
+                ]
+              }
+            },
+            "replacement 5": {
+              "node": "client-1",
+              "previous": "replacement 4",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 8 s"
+                ]
+              }
+            },
+            "replacement 6": {
+              "node": "client-1",
+              "previous": "replacement 5",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 8 s",
+                  "replacement 5 on client-1, 8 s"
+                ]
+              }
+            },
+            "replacement 7": {
+              "node": "client-1",
+              "previous": "replacement 6",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 8 s",
+                  "replacement 5 on client-1, 8 s",
+                  "replacement 6 on client-1, 8 s"
+                ]
+              }
+            }
+          }
+        },
+        "constant": {
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "previous": "replacement 2",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 5 s",
+                  "replacement 2 on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 4": {
+              "node": "client-1",
+              "previous": "replacement 3",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 5 s",
+                  "replacement 2 on client-1, 5 s",
+                  "replacement 3 on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 5": {
+              "node": "client-1",
+              "previous": "replacement 4",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 5 s",
+                  "replacement 2 on client-1, 5 s",
+                  "replacement 3 on client-1, 5 s",
+                  "replacement 4 on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 6": {
+              "node": "client-1",
+              "previous": "replacement 5",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 5 s",
+                  "replacement 2 on client-1, 5 s",
+                  "replacement 3 on client-1, 5 s",
+                  "replacement 4 on client-1, 5 s",
+                  "replacement 5 on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 7": {
+              "node": "client-1",
+              "previous": "replacement 6",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement on client-1, 5 s",
+                  "replacement 2 on client-1, 5 s",
+                  "replacement 3 on client-1, 5 s",
+                  "replacement 4 on client-1, 5 s",
+                  "replacement 5 on client-1, 5 s",
+                  "replacement 6 on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 8": {
+              "node": "client-1",
+              "previous": "replacement 7",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement 2 on client-1, 5 s",
+                  "replacement 3 on client-1, 5 s",
+                  "replacement 4 on client-1, 5 s",
+                  "replacement 5 on client-1, 5 s",
+                  "replacement 6 on client-1, 5 s",
+                  "replacement 7 on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 9": {
+              "node": "client-1",
+              "previous": "replacement 8",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement 3 on client-1, 5 s",
+                  "replacement 4 on client-1, 5 s",
+                  "replacement 5 on client-1, 5 s",
+                  "replacement 6 on client-1, 5 s",
+                  "replacement 7 on client-1, 5 s",
+                  "replacement 8 on client-1, 5 s"
+                ]
+              }
+            }
+          }
+        },
+        "counted": {
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 2 s",
+                  "replacement on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "previous": "replacement 2",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 2 s",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 4": {
+              "node": "client-1",
+              "previous": "replacement 3",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 2 s",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 5": {
+              "node": "client-1",
+              "previous": "replacement 4",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 2 s",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 2 s",
+                  "replacement 4 on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 6": {
+              "node": "client-1",
+              "previous": "replacement 5",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 2 s",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 2 s",
+                  "replacement 4 on client-1, 2 s",
+                  "replacement 5 on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 7": {
+              "node": "client-1",
+              "previous": "replacement 6",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 2 s",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 2 s",
+                  "replacement 4 on client-1, 2 s",
+                  "replacement 5 on client-1, 2 s",
+                  "replacement 6 on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 8": {
+              "node": "client-1",
+              "previous": "replacement 7",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 2 s",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 2 s",
+                  "replacement 4 on client-1, 2 s",
+                  "replacement 5 on client-1, 2 s",
+                  "replacement 6 on client-1, 2 s",
+                  "replacement 7 on client-1, 2 s"
+                ]
+              }
+            }
+          }
+        },
+        "deployed": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdated: alloc-failure new: pending; first: run, failed",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous alloc-failure, until 5 s after the end of first",
+            "PlanResult: alloc-failure: next alloc-reschedule; first: waits for alloc-reschedule",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: first: stop, failed, next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 2 new: pending; replacement: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule 2 new: pending (created for delayed rescheduling), previous alloc-failure 2, until 10 s after the end of replacement",
+            "PlanResult: alloc-failure 2: next alloc-reschedule 2; replacement: waits for alloc-reschedule 2",
+            "EvaluationUpdated: alloc-failure 2: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2 new: run, pending, last reschedule ok; replacement: stop, failed, next replacement 2",
+            "EvaluationUpdated: alloc-reschedule 2: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 2: run, failed, unhealthy"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 10 s"
+                ]
+              }
+            }
+          }
+        },
+        "exponential": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: alloc-failure new: pending; first: run, failed, unhealthy",
+            "PlanResult: first: stop, failed, next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 2 new: pending; replacement: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous alloc-failure 2, until 2 s after the end of replacement",
+            "PlanResult: alloc-failure 2: next alloc-reschedule; replacement: waits for alloc-reschedule",
+            "EvaluationUpdated: alloc-failure 2: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2 new: run, pending, last reschedule ok; replacement: stop, failed, next replacement 2",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 3 new: pending; replacement 2: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule 2 new: pending (created for delayed rescheduling), previous alloc-failure 3, until 4 s after the end of replacement 2",
+            "PlanResult: alloc-failure 3: next alloc-reschedule 2; replacement 2: waits for alloc-reschedule 2",
+            "EvaluationUpdated: alloc-failure 3: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2: stop, failed, next replacement 3; replacement 3 new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule 2: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 4 new: pending; replacement 3: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule 3 new: pending (created for delayed rescheduling), previous alloc-failure 4, until 8 s after the end of replacement 3",
+            "PlanResult: alloc-failure 4: next alloc-reschedule 3; replacement 3: waits for alloc-reschedule 3",
+            "EvaluationUpdated: alloc-failure 4: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 3: stop, failed, next replacement 4; replacement 4 new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule 3: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 5 new: pending; replacement 4: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule 4 new: pending (created for delayed rescheduling), previous alloc-failure 5, until 16 s after the end of replacement 4",
+            "PlanResult: alloc-failure 5: next alloc-reschedule 4; replacement 4: waits for alloc-reschedule 4",
+            "EvaluationUpdated: alloc-failure 5: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 4: stop, failed, next replacement 5; replacement 5 new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule 4: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 6 new: pending; replacement 5: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule 5 new: pending (created for delayed rescheduling), previous alloc-failure 6, until 32 s after the end of replacement 5",
+            "PlanResult: alloc-failure 6: next alloc-reschedule 5; replacement 5: waits for alloc-reschedule 5",
+            "EvaluationUpdated: alloc-failure 6: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 5: stop, failed, next replacement 6; replacement 6 new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule 5: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 7 new: pending; replacement 6: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule 6 new: pending (created for delayed rescheduling), previous alloc-failure 7, until 64 s after the end of replacement 6",
+            "PlanResult: alloc-failure 7: next alloc-reschedule 6; replacement 6: waits for alloc-reschedule 6",
+            "EvaluationUpdated: alloc-failure 7: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 6: stop, failed, next replacement 7; replacement 7 new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule 6: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 7: run, running",
+            "AllocationUpdated: replacement 7: healthy",
+            "AllocationUpdated: alloc-failure 8 new: pending; replacement 7: run, failed",
+            "EvaluationUpdated: alloc-reschedule 7 new: pending (created for delayed rescheduling), previous alloc-failure 8, until 128 s after the end of replacement 7",
+            "PlanResult: alloc-failure 8: next alloc-reschedule 7; replacement 7: waits for alloc-reschedule 7",
+            "EvaluationUpdated: alloc-failure 8: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "previous": "replacement 2",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s"
+                ]
+              }
+            },
+            "replacement 4": {
+              "node": "client-1",
+              "previous": "replacement 3",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s"
+                ]
+              }
+            },
+            "replacement 5": {
+              "node": "client-1",
+              "previous": "replacement 4",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 16 s"
+                ]
+              }
+            },
+            "replacement 6": {
+              "node": "client-1",
+              "previous": "replacement 5",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 16 s",
+                  "replacement 5 on client-1, 32 s"
+                ]
+              }
+            },
+            "replacement 7": {
+              "node": "client-1",
+              "previous": "replacement 6",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement on client-1, 2 s",
+                  "replacement 2 on client-1, 4 s",
+                  "replacement 3 on client-1, 8 s",
+                  "replacement 4 on client-1, 16 s",
+                  "replacement 5 on client-1, 32 s",
+                  "replacement 6 on client-1, 64 s"
+                ]
+              }
+            }
+          }
+        },
+        "fibonacci": {
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 1 s, placed 0 s after the end"
+                ]
+              }
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "previous": "replacement 2",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 1 s, placed 0 s after the end",
+                  "replacement 2 on client-1, 2 s"
+                ]
+              }
+            },
+            "replacement 4": {
+              "node": "client-1",
+              "previous": "replacement 3",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 1 s, placed 0 s after the end",
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 3 s"
+                ]
+              }
+            },
+            "replacement 5": {
+              "node": "client-1",
+              "previous": "replacement 4",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 1 s, placed 0 s after the end",
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 3 s",
+                  "replacement 4 on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 6": {
+              "node": "client-1",
+              "previous": "replacement 5",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 1 s, placed 0 s after the end",
+                  "replacement on client-1, 1 s, placed 0 s after the end",
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 3 s",
+                  "replacement 4 on client-1, 5 s",
+                  "replacement 5 on client-1, 8 s"
+                ]
+              }
+            },
+            "replacement 7": {
+              "node": "client-1",
+              "previous": "replacement 6",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement on client-1, 1 s, placed 0 s after the end",
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 3 s",
+                  "replacement 4 on client-1, 5 s",
+                  "replacement 5 on client-1, 8 s",
+                  "replacement 6 on client-1, 13 s"
+                ]
+              }
+            },
+            "replacement 8": {
+              "node": "client-1",
+              "previous": "replacement 7",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement 2 on client-1, 2 s",
+                  "replacement 3 on client-1, 3 s",
+                  "replacement 4 on client-1, 5 s",
+                  "replacement 5 on client-1, 8 s",
+                  "replacement 6 on client-1, 13 s",
+                  "replacement 7 on client-1, 21 s"
+                ]
+              }
+            },
+            "replacement 9": {
+              "node": "client-1",
+              "previous": "replacement 8",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement 3 on client-1, 3 s",
+                  "replacement 4 on client-1, 5 s",
+                  "replacement 5 on client-1, 8 s",
+                  "replacement 6 on client-1, 13 s",
+                  "replacement 7 on client-1, 21 s",
+                  "replacement 8 on client-1, 34 s"
+                ]
+              }
+            }
+          }
+        },
+        "limited": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: alloc-failure new: pending; first: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous alloc-failure, until 5 s after the end of first",
+            "PlanResult: alloc-failure: next alloc-reschedule; first: waits for alloc-reschedule",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: first: stop, failed, next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 2 new: pending; replacement: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule 2 new: pending (created for delayed rescheduling), previous alloc-failure 2, until 10 s after the end of replacement",
+            "PlanResult: alloc-failure 2: next alloc-reschedule 2; replacement: waits for alloc-reschedule 2",
+            "EvaluationUpdated: alloc-failure 2: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2 new: run, pending, last reschedule ok; replacement: stop, failed, next replacement 2",
+            "EvaluationUpdated: alloc-reschedule 2: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 2: run, failed, unhealthy"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 10 s"
+                ]
+              }
+            }
+          }
+        },
+        "no-room": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: alloc-failure new: pending; first: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous alloc-failure, until 15 s after the end of first",
+            "PlanResult: alloc-failure: next alloc-reschedule; first: waits for alloc-reschedule",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "EvaluationUpdated: queued-allocs new: blocked (created to place remaining allocations), previous alloc-reschedule, no place: {\"g\":{\"cpu\":1}}",
+            "PlanResult: first: last reschedule no placement",
+            "EvaluationUpdated: alloc-reschedule: complete, blocked queued-allocs, queued {\"g\":1}, no place: {\"g\":{\"cpu\":1}}, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "PlanResult: first: stop, failed, next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: queued-allocs: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}, no longer `no place: {\"g\":{\"cpu\":1}}`",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "tracker": {
+                "last": "no placement",
+                "events": []
+              }
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 15 s, placed 22 s after the end"
+                ]
+              }
+            }
+          }
+        },
+        "rolling": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: alloc-failure new: pending; first: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending; first: marked Reschedule",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous deployment-watcher, until 5 s after the end of first",
+            "PlanResult: deployment-watcher: next alloc-reschedule; first: waits for alloc-reschedule",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: first: stop, failed, next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 2 new: pending; replacement: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-failure 2: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdateDesiredStatus: deployment-watcher 2 new: pending; replacement: marked Reschedule",
+            "EvaluationUpdated: alloc-reschedule 2 new: pending (created for delayed rescheduling), previous deployment-watcher 2, until 10 s after the end of replacement",
+            "PlanResult: deployment-watcher 2: next alloc-reschedule 2; replacement: waits for alloc-reschedule 2",
+            "EvaluationUpdated: deployment-watcher 2: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2 new: run, pending, last reschedule ok; replacement: stop, failed, next replacement 2",
+            "EvaluationUpdated: alloc-reschedule 2: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: alloc-failure 3 new: pending; replacement 2: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-failure 3: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdateDesiredStatus: deployment-watcher 3 new: pending; replacement 2: marked Reschedule",
+            "EvaluationUpdated: alloc-reschedule 3 new: pending (created for delayed rescheduling), previous deployment-watcher 3, until 20 s after the end of replacement 2",
+            "PlanResult: deployment-watcher 3: next alloc-reschedule 3; replacement 2: waits for alloc-reschedule 3",
+            "EvaluationUpdated: deployment-watcher 3: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2: stop, failed, next replacement 3; replacement 3 new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule 3: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 3: run, running",
+            "AllocationUpdated: replacement 3: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher 4 new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher 4: complete, did {\"g\":{\"Ignore\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 10 s"
+                ]
+              }
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "previous": "replacement 2",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 10 s",
+                  "replacement 2 on client-1, 20 s"
+                ]
+              }
+            }
+          }
+        },
+        "spaced": {
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 3": {
+              "node": "client-1",
+              "previous": "replacement 2",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement on client-1, 5 s",
+                  "replacement 2 on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 4": {
+              "node": "client-1",
+              "previous": "replacement 3",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement 2 on client-1, 5 s",
+                  "replacement 3 on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 5": {
+              "node": "client-1",
+              "previous": "replacement 4",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement 3 on client-1, 5 s",
+                  "replacement 4 on client-1, 5 s"
+                ]
+              }
+            }
+          }
+        },
+        "stop-counts": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: alloc-stop new: pending; first: marked Migrate",
+            "PlanResult: first: stop (alloc is being migrated), running, next replacement; replacement new: run, pending",
+            "EvaluationUpdated: alloc-stop: complete, did {\"g\":{\"Migrate\":1}}",
+            "AllocationUpdated: first: stop (alloc is being migrated), complete; replacement: run, running",
+            "AllocationUpdated: alloc-failure new: pending; replacement: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous alloc-failure, until 5 s after the end of replacement",
+            "PlanResult: alloc-failure: next alloc-reschedule; replacement: waits for alloc-reschedule",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2 new: run, pending, last reschedule ok; replacement: stop, failed, next replacement 2",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 2: run, failed, unhealthy"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first"
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "replacement on client-1, 5 s"
+                ]
+              }
+            }
+          }
+        },
+        "stop-never": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: run, failed, unhealthy",
+            "AllocationUpdateDesiredStatus: alloc-stop new: pending; first: marked Migrate",
+            "EvaluationUpdated: alloc-stop: complete, did {\"g\":{\"Ignore\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            }
+          }
+        },
+        "stop-running": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdateDesiredStatus: alloc-stop new: pending; first: marked Migrate",
+            "PlanResult: first: stop (alloc is being migrated), running, next replacement; replacement new: run, pending",
+            "EvaluationUpdated: alloc-stop: complete, did {\"g\":{\"Migrate\":1}}",
+            "AllocationUpdated: first: stop (alloc is being migrated), complete; replacement: run, running",
+            "AllocationUpdated: replacement: healthy"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first"
+            }
+          }
+        },
+        "stop-waiting": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: alloc-failure new: pending; first: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous alloc-failure, until 60 s after the end of first",
+            "PlanResult: alloc-failure: next alloc-reschedule; first: waits for alloc-reschedule",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":1,\"RescheduleLater\":1}}",
+            "AllocationUpdateDesiredStatus: alloc-stop new: pending; first: marked Migrate",
+            "EvaluationUpdated: alloc-stop: complete, did {\"g\":{\"Ignore\":1}}",
+            "PlanResult: first: stop, failed, next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-1",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 60 s"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "refused": {
+        "delay=0s": "Error submitting job: Unexpected response code: 500 (1 error occurred: * Task group g validation failed: 1 error occurred: * Delay cannot be less than 1s (got 0s))",
+        "delay=1s": "taken",
+        "attempts=1 delay=1s": "taken",
+        "delay=5s max_delay=4s function=exponential": "Error submitting job: Unexpected response code: 500 (1 error occurred: * Task group g validation failed: 1 error occurred: * Max Delay cannot be less than Delay 5s (got 4s))",
+        "attempts=1 interval=14s": "Error submitting job: Unexpected response code: 500 (1 error occurred: * Task group g validation failed: 1 error occurred: * Interval cannot be less than 15s (got 14s))",
+        "attempts=1 interval=15s": "taken",
+        "attempts=3 interval=15s delay=10s": "Error submitting job: Unexpected response code: 500 (1 error occurred: * Task group g validation failed: 2 errors occurred: * Nomad can only make 1 attempts in 15s with initial delay 10s and delay function \"constant\" * Set the interval to at least 30s to accommodate 3 attempts)"
+      }
+    },
+    "away": {
+      "jobs": {
+        "batch-plain": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "EvaluationUpdated: node-update new: pending",
+            "PlanResult: first: stop (alloc is lost since its node is down), lost, next replacement; replacement new: run, pending",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: first: stop (alloc is lost since its node is down), complete"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-2",
+              "previous": "first"
+            }
+          }
+        },
+        "batch-waits": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "EvaluationUpdated: node-update new: pending",
+            "EvaluationUpdated: max-disconnect-timeout new: pending (created for delayed disconnect timeout), previous node-update, until 3600 s after it was made",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous node-update, until 5 s after it was made",
+            "PlanResult: first: run, unknown, waits for alloc-reschedule, states unknown; node-update: next alloc-reschedule",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1,\"RescheduleLater\":1}}",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdated: alloc-reschedule: canceled (allocs reconnected); first: run, running, no longer `waits for alloc-reschedule`; reconnect new: pending",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "EvaluationUpdated: max-plan-attempts new: blocked (created due to placement conflicts), previous reconnect",
+            "EvaluationUpdated: reconnect: failed (maximum attempts reached (2)), blocked max-plan-attempts, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}",
+            "EvaluationUpdated: node-update 3: canceled (canceled after more recent eval was processed)",
+            "PlanResult: first: states unknown, running",
+            "EvaluationUpdated: max-plan-attempts: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            }
+          }
+        },
+        "chain-original": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update new: pending",
+            "EvaluationUpdated: max-disconnect-timeout new: pending (created for delayed disconnect timeout), previous node-update, until 3600 s after it was made",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous node-update, until 5 s after it was made",
+            "PlanResult: first: run, unknown, waits for alloc-reschedule, states unknown; node-update: next alloc-reschedule",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: first: next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: alloc-failure new: pending; replacement: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule 2 new: pending (created for delayed rescheduling), previous alloc-failure, until 5 s after the end of replacement",
+            "PlanResult: alloc-failure: next alloc-reschedule 2; replacement: waits for alloc-reschedule 2",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":2,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2 new: run, pending, last reschedule ok; replacement: stop, failed, next replacement 2",
+            "EvaluationUpdated: alloc-reschedule 2: complete, did {\"g\":{\"Ignore\":1,\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 2: run, running",
+            "AllocationUpdated: replacement 2: healthy",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Ignore\":2}}",
+            "AllocationUpdated: alloc-reschedule: canceled (allocs reconnected); first: run, running, no longer `waits for alloc-reschedule`; reconnect new: pending",
+            "PlanResult: replacement 2: stop (alloc not needed due to job update), running",
+            "EvaluationUpdated: max-plan-attempts new: blocked (created due to placement conflicts), previous reconnect",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "EvaluationUpdated: reconnect: failed (maximum attempts reached (5)), blocked max-plan-attempts, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}",
+            "EvaluationUpdated: max-plan-attempts: canceled (canceled after more recent eval was processed)",
+            "PlanResult: first: states unknown, running",
+            "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}",
+            "AllocationUpdated: replacement 2: stop (alloc not needed due to job update), complete"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-2",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-2",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-2, 5 s"
+                ]
+              }
+            }
+          }
+        },
+        "chain-replacement": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update new: pending",
+            "EvaluationUpdated: max-disconnect-timeout new: pending (created for delayed disconnect timeout), previous node-update, until 3600 s after it was made",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous node-update, until 5 s after it was made",
+            "PlanResult: first: run, unknown, waits for alloc-reschedule, states unknown; node-update: next alloc-reschedule",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: first: next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: alloc-failure new: pending; replacement: run, failed, unhealthy",
+            "EvaluationUpdated: alloc-reschedule 2 new: pending (created for delayed rescheduling), previous alloc-failure, until 5 s after the end of replacement",
+            "PlanResult: alloc-failure: next alloc-reschedule 2; replacement: waits for alloc-reschedule 2",
+            "EvaluationUpdated: alloc-failure: complete, did {\"g\":{\"Ignore\":2,\"RescheduleLater\":1}}",
+            "PlanResult: replacement 2 new: run, pending, last reschedule ok; replacement: stop, failed, next replacement 2",
+            "EvaluationUpdated: alloc-reschedule 2: complete, did {\"g\":{\"Ignore\":1,\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement 2: run, running",
+            "AllocationUpdated: replacement 2: healthy",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Ignore\":2}}",
+            "AllocationUpdated: alloc-reschedule: canceled (allocs reconnected); first: run, running, no longer `waits for alloc-reschedule`; reconnect new: pending",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "PlanResult: first: states unknown, running; replacement 2: stop (alloc not needed due to job update), running",
+            "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1,\"Stop\":1}}",
+            "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdated: replacement 2: stop (alloc not needed due to job update), complete"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-2",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              }
+            },
+            "replacement 2": {
+              "node": "client-2",
+              "previous": "replacement",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s",
+                  "replacement on client-2, 5 s"
+                ]
+              }
+            }
+          }
+        },
+        "healthy-failed": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "EvaluationUpdated: queued-allocs new: blocked (created to place remaining allocations), previous job-register, no place: {\"second\":{\"${node.unique.name} = client-2\":1}}",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, blocked queued-allocs, queued {\"second\":1}, no place: {\"second\":{\"${node.unique.name} = client-2\":1}}, did {\"g\":{\"Place\":1},\"second\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "EvaluationUpdated: queued-allocs 2 new: blocked (created to place remaining allocations), previous deployment-watcher, no place: {\"second\":{\"${node.unique.name} = client-2\":1}}",
+            "EvaluationUpdated: deployment-watcher: complete, blocked queued-allocs 2, queued {\"second\":1}, no place: {\"second\":{\"${node.unique.name} = client-2\":1}}, did {\"g\":{\"Ignore\":1},\"second\":{\"Place\":1}}",
+            "EvaluationUpdated: queued-allocs: canceled (existing blocked evaluation exists for job \"healthy-failed\")",
+            "PlanResult: second first new: run, pending",
+            "EvaluationUpdated: queued-allocs 2: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Place\":1}}, no longer `no place: {\"second\":{\"${node.unique.name} = client-2\":1}}`",
+            "AllocationUpdated: second first: run, running",
+            "EvaluationUpdated: node-update new: pending",
+            "EvaluationUpdated: max-disconnect-timeout new: pending (created for delayed disconnect timeout), previous node-update, until 3600 s after it was made",
+            "PlanResult: first: run, unknown, waits for max-disconnect-timeout, states unknown; node-update: next max-disconnect-timeout",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1},\"second\":{\"Ignore\":1}}",
+            "DeploymentStatusUpdate: deployment 0: failed (Deployment marked as failed); deployment-watcher 2 new: pending",
+            "EvaluationUpdated: deployment-watcher 2: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Ignore\":1}}",
+            "AllocationUpdateDesiredStatus: job-register 2 new: pending",
+            "EvaluationUpdated: job-register 2: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Ignore\":1}}",
+            "AllocationUpdated: first: run, running, no longer `waits for max-disconnect-timeout`; max-disconnect-timeout: canceled (allocs reconnected); reconnect new: pending",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "PlanResult: first: states unknown, running",
+            "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1},\"second\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Ignore\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "second first": {
+              "node": "client-2"
+            }
+          }
+        },
+        "healthy-succeeded": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "EvaluationUpdated: queued-allocs new: blocked (created to place remaining allocations), previous job-register, no place: {\"second\":{\"${node.unique.name} = client-2\":1}}",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, blocked queued-allocs, queued {\"second\":1}, no place: {\"second\":{\"${node.unique.name} = client-2\":1}}, did {\"g\":{\"Place\":1},\"second\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "EvaluationUpdated: queued-allocs 2 new: blocked (created to place remaining allocations), previous deployment-watcher, no place: {\"second\":{\"${node.unique.name} = client-2\":1}}",
+            "EvaluationUpdated: deployment-watcher: complete, blocked queued-allocs 2, queued {\"second\":1}, no place: {\"second\":{\"${node.unique.name} = client-2\":1}}, did {\"g\":{\"Ignore\":1},\"second\":{\"Place\":1}}",
+            "EvaluationUpdated: queued-allocs: canceled (existing blocked evaluation exists for job \"healthy-succeeded\")",
+            "PlanResult: second first new: run, pending",
+            "EvaluationUpdated: queued-allocs 2: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Place\":1}}, no longer `no place: {\"second\":{\"${node.unique.name} = client-2\":1}}`",
+            "AllocationUpdated: second first: run, running",
+            "EvaluationUpdated: node-update new: pending",
+            "EvaluationUpdated: max-disconnect-timeout new: pending (created for delayed disconnect timeout), previous node-update, until 3600 s after it was made",
+            "PlanResult: first: run, unknown, waits for max-disconnect-timeout, states unknown; node-update: next max-disconnect-timeout",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1},\"second\":{\"Ignore\":1}}",
+            "DeploymentAllocHealth: deployment-watcher 2 new: pending; second first: healthy",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher 2: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Ignore\":1}}",
+            "AllocationUpdateDesiredStatus: job-register 2 new: pending",
+            "EvaluationUpdated: job-register 2: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Ignore\":1}}",
+            "AllocationUpdated: first: run, running, no longer `waits for max-disconnect-timeout`; max-disconnect-timeout: canceled (allocs reconnected); reconnect new: pending",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "PlanResult: first: states unknown, running",
+            "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1},\"second\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1},\"second\":{\"Ignore\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "second first": {
+              "node": "client-2"
+            }
+          }
+        },
+        "likes-1": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update new: pending",
+            "EvaluationUpdated: max-disconnect-timeout new: pending (created for delayed disconnect timeout), previous node-update, until 3600 s after it was made",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous node-update, until 5 s after it was made",
+            "PlanResult: first: run, unknown, waits for alloc-reschedule, states unknown; node-update: next alloc-reschedule",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: first: next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "PlanResult: replacement: stop (alloc not needed due to disconnected client reconnect), running",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Ignore\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement: stop (alloc not needed due to disconnected client reconnect), complete",
+            "AllocationUpdated: alloc-reschedule: canceled (allocs reconnected); first: run, running, no longer `waits for alloc-reschedule`; reconnect new: pending",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "PlanResult: first: states unknown, running",
+            "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}",
+            "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "score": 0.566
+            },
+            "replacement": {
+              "node": "client-2",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              },
+              "score": 0.066
+            }
+          }
+        },
+        "likes-2": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update new: pending",
+            "EvaluationUpdated: max-disconnect-timeout new: pending (created for delayed disconnect timeout), previous node-update, until 3600 s after it was made",
+            "EvaluationUpdated: alloc-reschedule new: pending (created for delayed rescheduling), previous node-update, until 5 s after it was made",
+            "PlanResult: first: run, unknown, waits for alloc-reschedule, states unknown; node-update: next alloc-reschedule",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1,\"RescheduleLater\":1}}",
+            "PlanResult: first: next replacement; replacement new: run, pending, last reschedule ok",
+            "EvaluationUpdated: alloc-reschedule: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "PlanResult: first: stop (alloc not needed due to job update), unknown, no longer `states unknown`",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Ignore\":1,\"Stop\":1}}",
+            "AllocationUpdated: first: stop (alloc not needed due to job update), complete; reconnect new: pending",
+            "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1",
+              "score": 0.073
+            },
+            "replacement": {
+              "node": "client-2",
+              "previous": "first",
+              "tracker": {
+                "last": "ok",
+                "events": [
+                  "first on client-1, 5 s"
+                ]
+              },
+              "score": 0.558
+            }
+          }
+        },
+        "old-word": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "AllocationUpdated: first: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update new: pending",
+            "PlanResult: first: stop (alloc is lost since its node is down), lost, next replacement; replacement new: run, pending",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Place\":1,\"Stop\":1}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy",
+            "AllocationUpdated: first: stop (alloc is lost since its node is down), complete"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-2",
+              "previous": "first"
+            }
+          }
+        },
+        "open-failed": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "EvaluationUpdated: node-update new: pending",
+            "EvaluationUpdated: max-disconnect-timeout new: pending (created for delayed disconnect timeout), previous node-update, until 3600 s after it was made",
+            "PlanResult: first: run, unknown, waits for max-disconnect-timeout, states unknown; node-update: next max-disconnect-timeout",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1}}",
+            "DeploymentStatusUpdate: deployment 0: failed (Deployment marked as failed); deployment-watcher new: pending",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdateDesiredStatus: job-register 2 new: pending",
+            "EvaluationUpdated: job-register 2: complete, did {\"g\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdated: first: run, running, no longer `waits for max-disconnect-timeout`; max-disconnect-timeout: canceled (allocs reconnected); reconnect new: pending",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "PlanResult: first: states unknown, running",
+            "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}",
+            "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            }
+          }
+        },
+        "open-succeeded": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "EvaluationUpdated: node-update new: pending",
+            "EvaluationUpdated: max-disconnect-timeout new: pending (created for delayed disconnect timeout), previous node-update, until 3600 s after it was made",
+            "PlanResult: first: run, unknown, waits for max-disconnect-timeout, states unknown; node-update: next max-disconnect-timeout",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1}}",
+            "DeploymentAllocHealth: deployment-watcher new: pending; first: healthy",
+            "PlanResult: deployment 0: successful (Deployment completed successfully)",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdateDesiredStatus: job-register 2 new: pending",
+            "EvaluationUpdated: job-register 2: complete, did {\"g\":{\"Ignore\":1}}",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Ignore\":1}}",
+            "AllocationUpdated: first: run, running, no longer `waits for max-disconnect-timeout`; max-disconnect-timeout: canceled (allocs reconnected); reconnect new: pending",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "PlanResult: first: states unknown, running",
+            "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}",
+            "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            }
+          }
+        },
+        "sysbatch-plain": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            }
+          }
+        },
+        "sysbatch-waits": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            }
+          }
+        },
+        "system-plain": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "EvaluationUpdated: node-update new: pending",
+            "PlanResult: replacement new: run, pending",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Ignore\":1,\"Place\":2}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":2,\"Place\":2}}",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully); first: run, unknown, states unknown",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1,\"Place\":1}}",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "PlanResult: first: stop (alloc is lost since its node is down), lost, no longer `states unknown`",
+            "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1,\"Place\":1}}",
+            "AllocationUpdated: first: stop (alloc is lost since its node is down), complete, healthy",
+            "EvaluationUpdated: node-update 4 new: pending",
+            "PlanResult: first: next replacement 2; replacement 2 new: run, pending",
+            "EvaluationUpdated: node-update 4: complete, did {\"g\":{\"Ignore\":1,\"Place\":2}}",
+            "AllocationUpdated: replacement 2: run, running",
+            "AllocationUpdated: replacement 2: healthy"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-2"
+            },
+            "replacement 2": {
+              "node": "client-1",
+              "previous": "first"
+            }
+          }
+        },
+        "system-waits": {
+          "writes": [
+            "JobRegistered: job-register new: pending",
+            "PlanResult: deployment 0 new: running (Deployment is running); first new: run, pending",
+            "EvaluationUpdated: job-register: complete, did {\"g\":{\"Place\":1}}",
+            "AllocationUpdated: first: run, running",
+            "EvaluationUpdated: node-update new: pending",
+            "PlanResult: replacement new: run, pending",
+            "EvaluationUpdated: node-update: complete, did {\"g\":{\"Ignore\":1,\"Place\":2}}",
+            "AllocationUpdated: replacement: run, running",
+            "AllocationUpdated: replacement: healthy",
+            "AllocationUpdateDesiredStatus: deployment-watcher new: pending",
+            "EvaluationUpdated: deployment-watcher: complete, did {\"g\":{\"Ignore\":2,\"Place\":2}}",
+            "EvaluationUpdated: node-update 2 new: pending",
+            "PlanResult: deployment 0: successful (Deployment completed successfully); first: run, unknown, states unknown",
+            "EvaluationUpdated: node-update 2: complete, did {\"g\":{\"Disconnect\":1,\"Ignore\":1,\"Place\":1}}",
+            "EvaluationUpdated: node-update 3 new: pending",
+            "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":2,\"Place\":2}}",
+            "AllocationUpdated: first: run, running, healthy; reconnect new: pending",
+            "EvaluationUpdated: node-update 4 new: pending",
+            "PlanResult: first: states unknown, running, no longer `healthy`",
+            "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"InPlaceUpdate\":1,\"Place\":2,\"Reconnect\":1}}",
+            "EvaluationUpdated: node-update 4: complete, did {\"g\":{\"Ignore\":2,\"Place\":2}}"
+          ],
+          "allocations": {
+            "first": {
+              "node": "client-1"
+            },
+            "replacement": {
+              "node": "client-2"
+            }
+          }
+        }
+      },
+      "refused": {}
+    },
     "updates": {
       "request": [
         {
@@ -6998,6 +8948,119 @@
     }
   },
   "differs_the_second_time": {
+    "again.jobs.batch.writes": {
+      "only_first": [
+        "AllocationUpdated: alloc-failure new: pending, next alloc-reschedule; first: run, failed",
+        "PlanResult: first: waits for alloc-reschedule"
+      ],
+      "only_second": [
+        "AllocationUpdated: first: run, running",
+        "AllocationUpdated: alloc-failure new: pending; first: run, failed",
+        "PlanResult: alloc-failure: next alloc-reschedule; first: waits for alloc-reschedule"
+      ]
+    },
+    "again.jobs.exponential.writes": {
+      "only_first": [
+        "AllocationUpdated: alloc-failure 2 new: pending; replacement: run, failed, unhealthy",
+        "PlanResult: alloc-failure 2: next alloc-reschedule; replacement: waits for alloc-reschedule"
+      ],
+      "only_second": [
+        "AllocationUpdated: first: run, running",
+        "AllocationUpdated: replacement: run, running",
+        "AllocationUpdated: alloc-failure 2 new: pending, next alloc-reschedule; replacement: run, failed, unhealthy",
+        "PlanResult: replacement: waits for alloc-reschedule"
+      ]
+    },
+    "again.jobs.limited.writes": {
+      "only_first": [
+        "AllocationUpdated: alloc-failure new: pending; first: run, failed, unhealthy",
+        "PlanResult: alloc-failure: next alloc-reschedule; first: waits for alloc-reschedule"
+      ],
+      "only_second": [
+        "AllocationUpdated: alloc-failure new: pending, next alloc-reschedule; first: run, failed, unhealthy",
+        "PlanResult: first: waits for alloc-reschedule"
+      ]
+    },
+    "again.jobs.stop-counts.writes": {
+      "only_first": [
+        "AllocationUpdated: first: stop (alloc is being migrated), complete; replacement: run, running"
+      ],
+      "only_second": [
+        "AllocationUpdated: first: stop (alloc is being migrated), complete",
+        "AllocationUpdated: replacement: run, running"
+      ]
+    },
+    "again.jobs.stop-never.writes": {
+      "only_first": [
+        "AllocationUpdated: first: run, failed, unhealthy"
+      ],
+      "only_second": [
+        "AllocationUpdated: first: run, failed, healthy"
+      ]
+    },
+    "again.jobs.stop-running.writes": {
+      "only_first": [
+        "AllocationUpdated: first: stop (alloc is being migrated), complete; replacement: run, running"
+      ],
+      "only_second": [
+        "AllocationUpdated: first: stop (alloc is being migrated), complete",
+        "AllocationUpdated: replacement: run, running"
+      ]
+    },
+    "again.jobs.stop-waiting.writes": {
+      "only_first": [
+        "AllocationUpdated: alloc-failure new: pending; first: run, failed, unhealthy"
+      ],
+      "only_second": [
+        "AllocationUpdated: alloc-failure new: pending; first: run, failed, healthy"
+      ]
+    },
+    "away.jobs.batch-waits.writes": {
+      "only_first": [
+        "EvaluationUpdated: max-plan-attempts new: blocked (created due to placement conflicts), previous reconnect",
+        "EvaluationUpdated: reconnect: failed (maximum attempts reached (2)), blocked max-plan-attempts, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}",
+        "EvaluationUpdated: node-update 3: canceled (canceled after more recent eval was processed)",
+        "EvaluationUpdated: max-plan-attempts: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}"
+      ],
+      "only_second": [
+        "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}",
+        "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1}}"
+      ]
+    },
+    "away.jobs.chain-original.writes": {
+      "only_first": [
+        "PlanResult: replacement 2: stop (alloc not needed due to job update), running",
+        "EvaluationUpdated: max-plan-attempts new: blocked (created due to placement conflicts), previous reconnect",
+        "EvaluationUpdated: reconnect: failed (maximum attempts reached (5)), blocked max-plan-attempts, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}",
+        "EvaluationUpdated: max-plan-attempts: canceled (canceled after more recent eval was processed)",
+        "PlanResult: first: states unknown, running",
+        "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}"
+      ],
+      "only_second": [
+        "PlanResult: first: states unknown, running; replacement 2: stop (alloc not needed due to job update), running",
+        "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1,\"Stop\":1}}",
+        "EvaluationUpdated: node-update 3: complete, did {\"g\":{\"Ignore\":1}}"
+      ]
+    },
+    "away.jobs.chain-replacement.writes": {
+      "only_first": [
+        "PlanResult: first: states unknown, running; replacement 2: stop (alloc not needed due to job update), running",
+        "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1,\"Stop\":1}}"
+      ],
+      "only_second": [
+        "PlanResult: replacement 2: stop (alloc not needed due to job update), running",
+        "PlanResult: first: states unknown, running",
+        "EvaluationUpdated: reconnect: complete, did {\"g\":{\"Ignore\":1,\"Reconnect\":1}}"
+      ]
+    },
+    "away.jobs.healthy-succeeded.writes": {
+      "only_first": [],
+      "only_second": []
+    },
+    "away.jobs.likes-1.allocations.replacement.score": {
+      "only_first": 0.066,
+      "only_second": 0.08
+    },
     "cannot-fetch.fetches.client-1.MaxQueryTime": {
       "only_first": [
         "265 s",

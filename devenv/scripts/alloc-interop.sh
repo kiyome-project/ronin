@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a 2.0.7 server and its 2.0.7 clients say to each other when allocations
-# go wrong, in nine runs. Each client reaches the server only through a
+# go wrong, in eleven runs. Each client reaches the server only through a
 # recording proxy (spikes/codec-msgpack). Runs on the host: it starts
 # containers, isolated by spikes/codec-msgpack/capture/isolated.sh.
 #   fails         one client: tasks that end with 1, with each restart mode, a
@@ -32,13 +32,21 @@
 #   asks          no client: a made-up node asks for its own allocation
 #                 (`Alloc.GetAlloc`), for itself (`Node.GetNode`), and for IDs
 #                 that nothing has
+#   again         one client: tasks that fail again and again without a running
+#                 deployment, with each delay function and with a limit, without
+#                 room for the next one, and while a canary waits; `alloc stop`;
+#                 canaries that are given up; `reschedule` blocks that are refused
+#   away          two clients; the first is out of reach and comes back: meanwhile
+#                 deployments end and a replacement is replaced; also a `batch`
+#                 and `system` jobs, `max_client_disconnect`, and jobs that like
+#                 one of the nodes better
 # Every proxy but that one changes nothing; the second renames the server's
 # address, which is the first proxy, to its own (mode `as`). In `replaces` it
 # also renames IDs, or has a third one behind it that makes up errors.
-#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|drains|returns|systems|replaces|asks][-2] ... | facts
-# Without a name it makes each run twice, in about 50 minutes; `-2` is the
+#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|drains|returns|systems|replaces|asks|again|away][-2] ... | facts
+# Without a name it makes each run twice, in about 70 minutes; `-2` is the
 # second time. Raw output in target/alloc-interop/<run>/, with tokens; an older
-# one is kept beside it. Once all eighteen are there it writes their facts, and in
+# one is kept beside it. Once all twenty-two are there it writes their facts, and in
 # what the two times differ, to fixtures/wire/rpc/nomad-2.0.7/allocs.json;
 # `facts` does only that.
 set -euo pipefail
@@ -312,9 +320,10 @@ run_drains() {
   wait_for "the evaluations done" quiet
 }
 
+deployment() { api "job/$1/deployments" | caller jq -r 'max_by(.CreateIndex).ID'; }
 fail_deployment() { # job
-  nomad deployment fail -detach "$(api "job/$1/deployments" | caller jq -r '.[0].ID')" >/dev/null
-  wait_for "the deployment of $1 failed" holds "job/$1/deployments" '.[0].Status == "failed"'
+  nomad deployment fail -detach "$(deployment "$1")" >/dev/null
+  wait_for "the deployment of $1 failed" holds "job/$1/deployments" 'max_by(.CreateIndex).Status == "failed"'
 }
 runs() { allocs "$1" "map(select(.DesiredStatus == \"run\" and .ClientStatus == \"running\")) | length == $2"; }
 run_returns() {
@@ -584,6 +593,165 @@ run_asks() {
   wait "$waiting"
 }
 
+# broken <job> <times>: so many tasks of its first version fail on client-1 from now on.
+broken() { podman exec codec-client sh -c "echo $2 >/tmp/fail-$1-0"; }
+# newest <job> <number> <status>: it has so many allocations, and the newest is that.
+newest() { allocs "$1" "length == $2 and .[-1].ClientStatus == \"$3\""; }
+stop_last() { nomad alloc stop -detach "$(api "job/$1/allocations" | caller jq -r 'max_by(.CreateIndex).ID')" >/dev/null; }
+promote() { nomad deployment promote -detach "$(deployment "$1")" >/dev/null; }
+# refused <variable=value...>: what the server says to such a `reschedule` block.
+refused() {
+  local said flags=() flag
+  for flag in "$@"; do flags+=(-var "$flag"); done
+  if said=$(job refused again "${flags[@]}" 2>&1); then
+    said='taken'
+    nomad job stop -purge -detach refused >/dev/null
+  fi
+  mark "refused $*: $(tr -s '\n\t ' ' ' <<<"$said")"
+}
+run_again() {
+  local name
+  up calls
+  refused delay=0s
+  refused delay=1s
+  refused attempts=1 delay=1s
+  refused delay=5s max_delay=4s function=exponential
+  refused attempts=1 interval=14s
+  refused attempts=1 interval=15s
+  refused attempts=3 interval=15s delay=10s
+
+  broken exponential 7
+  broken capped 5
+  broken fibonacci 9
+  broken constant 9
+  broken spaced 5
+  broken counted 12
+  for name in 6 10; do broken "capped-$name" 7; done
+  for name in limited batch rolling; do broken "$name" 3; done
+  broken no-room 1
+  job exponential again -var delay=1s -var function=exponential
+  job capped again -var delay=1s -var function=exponential -var max_delay=8s
+  job fibonacci again -var delay=1s -var function=fibonacci
+  job constant again
+  job limited again -var function=exponential -var attempts=2
+  job counted again -var delay=2s -var attempts=8
+  # Its tasks last so long that only two attempts are ever within the interval.
+  job spaced again -var attempts=3 -var interval=30s -var lasts=15
+  # Theirs last a little less and more than `max_delay`.
+  for name in 6 10; do job "capped-$name" again -var delay=1s -var function=exponential -var max_delay=8s -var "lasts=$name"; done
+  job batch again -var type=batch -var function=exponential -var attempts=2
+  job rolling again -var tracked=true -var function=exponential
+  job no-room again -var cpu=2000 -var delay=15s
+  wait_for "no-room failed" newest no-room 1 failed
+  job filler again -var cpu=2500
+  job deployed again -var tracked=true -var function=exponential -var attempts=2
+  job canary-again again -var tracked=true
+  job canary-never again -var tracked=true -var attempts=-1
+  for name in canary-{newer,failed}; do job "$name" again -var tracked=true; done
+  job stop-running again -var tracked=true -var delay=1m
+  job stop-waiting again -var delay=1m
+  job stop-never again -var attempts=-1
+  job stop-counts again -var attempts=1
+  for name in deployed canary-{again,never,newer,failed} stop-running; do wait_for "$name deployed" deployed "$name"; done
+  for name in stop-{waiting,never,counts}; do wait_for "$name running" runs "$name" 1; done
+
+  broken deployed 3
+  for name in canary-{again,newer,failed}; do job "$name" again -var tracked=true -var canary=1 -var v=1; done
+  job canary-never again -var tracked=true -var canary=1 -var v=1 -var attempts=-1
+  for name in canary-{again,never,newer,failed}; do wait_for "the canary of $name healthy" healthy "$name" 2; done
+  broken canary-again 1
+  broken canary-never 1
+  job canary-newer again -var tracked=true -var canary=1 -var v=2
+  fail_deployment canary-failed
+
+  for name in stop-{waiting,never}; do broken "$name" 1; done
+  for name in stop-{waiting,never}; do wait_for "$name failed" newest "$name" 1 failed; done
+  for name in stop-{running,waiting,never,counts}; do stop_last "$name"; done
+  wait_for "stop-counts again" newest stop-counts 2 running
+  broken stop-counts 2
+
+  wait_for "no-room blocked" holds "job/no-room/evaluations" 'any(.[]; .Status == "blocked")'
+  sleep 5
+  nomad job stop -detach filler >/dev/null
+  # The promotion comes while the next failed one waits for its delay.
+  wait_for "canary-again placed again" newest canary-again 3 running
+  broken canary-again 1
+  wait_for "canary-again failed again" newest canary-again 3 failed
+  promote canary-again
+  promote canary-never
+
+  # These two run for longer than they were waited for, and fail then.
+  wait_for "capped running" newest capped 6 running
+  sleep 15
+  broken capped 3
+  wait_for "exponential running" newest exponential 8 running
+  sleep 70
+  broken exponential 1
+  wait_for "exponential failed" newest exponential 8 failed
+  wait_for "capped running again" newest capped 9 running
+  wait_for "constant running" newest constant 10 running
+  wait_for "fibonacci running" newest fibonacci 10 running
+  wait_for "spaced running" newest spaced 6 running
+  for name in 6 10; do wait_for "capped-$name running" newest "capped-$name" 8 running; done
+  wait_for "the evaluations done" quiet
+}
+
+# healthy_by_hand <job> <group>: a call says so of the newest allocation there.
+healthy_by_hand() {
+  local deployment
+  deployment=$(deployment "$1")
+  # shellcheck disable=SC2016 # jq expands these
+  api "job/$1/allocations" | caller jq -c --arg group "$2" --arg id "$deployment" 'map(select(.TaskGroup == $group)) | max_by(.CreateIndex)
+    | {DeploymentID: $id, HealthyAllocationIDs: [.ID]}' |
+    api "deployment/allocation-health/$deployment" -X POST -d @- >/dev/null
+  wait_for "the deployment of $1 successful" deployed "$1"
+}
+run_away() {
+  local TWO name
+  up calls
+  second_client
+  TWO=$(node_id client-2)
+  only_first
+  job open-failed away -var lost_after=1h -var health=manual
+  job open-succeeded away -var lost_after=1h -var health=manual
+  for name in failed succeeded; do job "healthy-$name" away -var lost_after=1h -var second=true; done
+  for name in original replacement; do job "chain-$name" away -var lost_after=1h -var "reconcile=keep_$name"; done
+  job old-word old-word
+  for name in 1 2; do job "likes-$name" away -var lost_after=1h -var "likes=client-$name"; done
+  for name in batch system sysbatch; do
+    job "$name-plain" away -var "type=$name"
+    job "$name-waits" away -var "type=$name" -var lost_after=1h
+  done
+  for name in chain-{original,replacement} old-word likes-{1,2}; do wait_for "$name deployed" deployed "$name"; done
+  for name in open-{failed,succeeded} {batch,system,sysbatch}-{plain,waits}; do wait_for "$name running" runs "$name" 1; done
+  both
+  for name in failed succeeded; do
+    wait_for "healthy-$name running" runs "healthy-$name" 2
+    wait_for "healthy-$name healthy in one group" healthy "healthy-$name" 1
+  done
+  for name in chain-{original,replacement}; do podman exec codec-client-2 touch "/tmp/fail-$name"; done
+  wait_for "the evaluations done" quiet
+  mark gone
+  podman pause codec-proxy >/dev/null
+  wait_for "client-1 disconnected" node_is client-1 disconnected
+  for name in chain-{original,replacement}; do wait_for "$name replaced twice" allocs "$name" 'length == 3 and .[-1].ClientStatus == "running"'; done
+  mark "deployments end"
+  fail_deployment open-failed
+  fail_deployment healthy-failed
+  healthy_by_hand open-succeeded g
+  healthy_by_hand healthy-succeeded second
+  wait_for "the evaluations done" quiet
+  # One more evaluation, now that no deployment runs.
+  for name in {open,healthy}-{failed,succeeded}; do nomad job eval -detach "$name" >/dev/null; done
+  wait_for "the evaluations done" quiet
+  sleep 20
+  mark back
+  podman unpause codec-proxy >/dev/null
+  wait_for "client-1 ready again" node_is client-1 ready
+  sleep 20
+  wait_for "the evaluations done" quiet
+}
+
 one_run() { # name of the run
   new_raw "$1"
   mkdir -p "$RAW/conns-2"
@@ -614,6 +782,6 @@ facts() {
 }
 
 OUT=target/alloc-interop
-RUNS=(fails lost cannot-fetch migrates drains returns systems replaces asks)
+RUNS=(fails lost cannot-fetch migrates drains returns systems replaces asks again away)
 make_runs "$@"
 make_fixture allocs.json "Nomad 2.0.7 server and clients, ACLs off, no TLS" updates

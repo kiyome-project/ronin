@@ -28,18 +28,24 @@ def lines: split("\n") | map(select(. != ""));
 | def text: uuids | sub("restarting in (?<s>[0-9.]+)s$";
     "restarting in <\(if (.s | tonumber) >= 1 and (.s | tonumber) <= 1.25 then "1 s and up to a quarter more" else "what is left of the interval" end)>");
 def health: if . == null then "no health" elif .Healthy then "healthy" elif .Healthy == false then "unhealthy" else "health open" end;
-def one_job($job):
-  # By name, in the order in which they were made.
-  (job("Allocation"; $job) | map(.is) | unique_by(.ID) | sort_by(.CreateIndex) | map(.ID)) as $allocs
-  | (job("Evaluation"; $job) | map(.is) | unique_by(.ID) | sort_by(.CreateIndex, .TriggeredBy, .CreateTime)) as $evals
+# The names of a job's allocations and evaluations by ID, in the order in which
+# they were made.
+def alloc_names($job):
   # Those of a group other than `g` with its name before.
-  | (job("Allocation"; $job) | map(.is) | unique_by(.ID) | group_by(.TaskGroup) | map(sort_by(.CreateIndex) | to_entries | map({key: .value.ID, value: (
+  job("Allocation"; $job) | map(.is) | unique_by(.ID) | group_by(.TaskGroup) | map(sort_by(.CreateIndex) | to_entries | map({key: .value.ID, value: (
       (if .value.TaskGroup == "g" then "" else "\(.value.TaskGroup) " end)
-      + (if .key == 0 then "first" elif .key == 1 then "replacement" else "replacement \(.key)" end))})) | add // [] | from_entries) as $alloc
+      + (if .key == 0 then "first" elif .key == 1 then "replacement" else "replacement \(.key)" end))})) | add // [] | from_entries;
+def evals_of($job): job("Evaluation"; $job) | map(.is) | unique_by(.ID) | sort_by(.CreateIndex, .TriggeredBy, .CreateTime);
+def eval_names($job):
   # An evaluation that an allocation of such a group waits for has it too.
-  | (job("Allocation"; $job) | map(.is | select(.TaskGroup != "g" and (.FollowupEvalID // "") != "") | {key: .FollowupEvalID, value: "\(.TaskGroup) "}) | from_entries) as $group
-  | (reduce $evals[] as $e ({n: {}, names: {}}; (($group[$e.ID] // "") + $e.TriggeredBy) as $name | .n[$name] += 1
-      | .names[$e.ID] = $name + (if .n[$name] > 1 then " \(.n[$name])" else "" end)) | .names) as $eval
+  (job("Allocation"; $job) | map(.is | select(.TaskGroup != "g" and (.FollowupEvalID // "") != "") | {key: .FollowupEvalID, value: "\(.TaskGroup) "}) | from_entries) as $group
+  | reduce evals_of($job)[] as $e ({n: {}, names: {}}; (($group[$e.ID] // "") + $e.TriggeredBy) as $name | .n[$name] += 1
+      | .names[$e.ID] = $name + (if .n[$name] > 1 then " \(.n[$name])" else "" end)) | .names;
+def one_job($job):
+  (job("Allocation"; $job) | map(.is) | unique_by(.ID) | sort_by(.CreateIndex) | map(.ID)) as $allocs
+  | evals_of($job) as $evals
+  | alloc_names($job) as $alloc
+  | eval_names($job) as $eval
   | (job("Allocation"; $job) | map(.is.TaskStates[]?.FinishedAt // empty) | unique) as $ends
   | {allocations: ($allocs | map(. as $id | {key: $alloc[$id], value: (
       ($updates | map(select(.is.ID == $id and .ms < ($stops[$job].ms // infinite)))) as $sent
@@ -70,6 +76,54 @@ def one_job($job):
     deployments: (job("Deployment"; $job) | group_by(.is.JobVersion) | map({version: .[0].is.JobVersion,
       went: (map("\(.is.Status) (\(.is.StatusDescription))") | changes),
       counts: (map(.is.TaskGroups | map_values("placed \(.PlacedAllocs), healthy \(.HealthyAllocs), unhealthy \(.UnhealthyAllocs)")) | changes)}))};
+# The runs `again` and `away`: a job as the writes that changed it, one after
+# another, each with what it changed; and its allocations as they were in the end.
+def story($job):
+  alloc_names($job) as $alloc
+  | eval_names($job) as $eval
+  | (job("Allocation"; $job) | map(.is | select(.TaskStates != null) | {key: .ID, value: ([.TaskStates[].FinishedAt | select(. != null)] | max)})
+    | map(select(.value)) | from_entries) as $ended
+  | (job("Deployment"; $job) | map(.is) | unique_by(.ID) | sort_by(.CreateIndex) | to_entries | map({key: .value.ID, value: "deployment \(.key)"}) | from_entries) as $deployment
+  | def sorted: to_entries | sort_by(.key) | from_entries | tojson;
+  def said: if . then " (\(.))" else "" end;
+  # An event whose time is not its delay after the end of the task says so, unless the task
+  # ended later, on a node that was away.
+  def tracker: if . then {last: .LastReschedule, events: (.Events | map(
+      (if $ended[.PrevAllocID] then (.RescheduleTime / 1e9 - ($ended[.PrevAllocID] | whole + fraction) | round) else null end) as $after
+      | "\($alloc[.PrevAllocID]) on \($nodes[.PrevNodeID]), \(.Delay | seconds)"
+        + (if $after and $after >= 0 and $after != (.Delay / 1e9 | round) then ", placed \($after) s after the end" else "" end)))} else null end;
+  # What one event says of its object; the parts that are new make the line.
+  def parts: .is as $is | if .topic == "Allocation" then {
+      status: "\($is.DesiredStatus)\($is.DesiredDescription | said), \($is.ClientStatus)",
+      health: ($is.DeploymentStatus | if . then health + (if .Canary then " canary" else "" end) else null end),
+      marked: ($is.DesiredTransition // {} | filled | keys | if . == [] then null else "marked \(join(", "))" end),
+      follow_up: ($eval[$is.FollowupEvalID // ""] // null | if . then "waits for \(.)" else null end),
+      next: ($alloc[$is.NextAllocation // ""] // null | if . then "next \(.)" else null end),
+      last: ($is.RescheduleTracker.LastReschedule | if . then "last reschedule \(.)" else null end),
+      states: ($is.AllocStates | if . then "states \(map(.Value) | join(", "))" else null end)}
+    elif .topic == "Evaluation" then {
+      status: "\($is.Status)\($is.StatusDescription | said)",
+      previous: ($eval[$is.PreviousEval // ""] // null | if . then "previous \(.)" else null end),
+      waits: (if $is.WaitUntil then ($is.WaitUntil | whole + fraction) as $until
+        | first(($ended | to_entries[] | select((.value | fraction) == ($is.WaitUntil | fraction)) | "until \($until - (.value | whole + fraction) | round) s after the end of \($alloc[.key])"),
+          "until \($until - $is.CreateTime / 1e9 | round) s after it was made") else null end),
+      next: ($eval[$is.NextEval // ""] // null | if . then "next \(.)" else null end),
+      blocked: ($eval[$is.BlockedEval // ""] // null | if . then "blocked \(.)" else null end),
+      queued: ($is.QueuedAllocations // {} | filled | if . == {} then null else "queued \(tojson)" end),
+      without_a_place: ($is.FailedTGAllocs // {} | if . == {} then null else "no place: \(map_values(.DimensionExhausted // .ConstraintFiltered // {}) | tojson)" end),
+      did: ($is.PlanAnnotations.DesiredTGUpdates // {} | map_values(filled) | filled | if . == {} then null else "did \(sorted)" end)}
+    else {status: "\($is.Status)\($is.StatusDescription | said)"} end;
+  ([of("Allocation"), of("Evaluation"), of("Deployment")] | add | map(select(.is.JobID == $job)) | sort_by(.index)) as $seen
+  | {writes: ([foreach $seen[] as $e ({had: {}}; ($e | parts) as $now | .had[$e.is.ID] as $was | .had[$e.is.ID] = $now
+        | .line = (if $was == $now then null else {index: $e.index, by: $e.by, what: "\(
+            $alloc[$e.is.ID] // $eval[$e.is.ID] // $deployment[$e.is.ID])\(if $was then "" else " new" end): \(
+            [$now | to_entries[] | select(.value != null and .value != ($was // {})[.key]) | .value] + [$was // {} | to_entries[] | select(.value != null and $now[.key] == null) | "no longer `\(.value)`"] | join(", "))"} end);
+        .line | select(.))]
+      | group_by(.index) | map("\(.[0].by): \(map(.what) | sort | join("; "))")),
+    allocations: (job("Allocation"; $job) | map(.is) | group_by(.ID) | map(.[-1]) | sort_by(.CreateIndex) | map({key: $alloc[.ID], value: ({
+        node: $nodes[.NodeID], previous: $alloc[.PreviousAllocation // ""], tracker: (.RescheduleTracker | tracker),
+        score: (if $job | startswith("likes-") then .NodeID as $node | .Metrics.ScoreMetaData // [] | map(select(.NodeID == $node).NormScore * 1000 | round / 1000) | first else null end)
+      } | filled)}) | from_entries)};
 # What each write made of a node.
 def went: map("\(.is.Status) by \(.by), last event \(.is.Events[-1].Message)") | changes;
 # Seconds between times in milliseconds, as a class.
@@ -189,7 +243,12 @@ if $run == "updates" then {updates:
           | "with a write: " + ([$marks[] | select(.what != "end" and .at - $from <= $g.ms + 1000)][-1].what)
         elif $g.ms < 1000 then "at once" else "after MaxQueryTime and up to a sixteenth more" end)}}) | from_entries)
 } elif $run | IN("drains", "returns", "systems") then {($run): drains
-} elif $run == "replaces" then {replaces: before_replacements
+} elif $run | IN("again", "away") then {($run): {
+  # The writes of `limited` stand for those of the other chains.
+  jobs: (of("Job") | map(.is.ID) | unique - ["refused", "filler"] | map(. as $name | {key: ., value: (story(.)
+    | if $run == "again" and ($name | IN("capped", "capped-6", "capped-10", "constant", "counted", "fibonacci", "spaced")) then del(.writes) else . end)}) | from_entries),
+  refused: ([$marks[].what | select(startswith("refused ")) | ltrimstr("refused ") | split(": ") | {key: .[0], value: (.[1:] | join(": ") | rtrimstr(" "))}] | from_entries)
+}} elif $run == "replaces" then {replaces: before_replacements
 } else {($run): ({
   jobs: (of("Job") | map(.is.ID) | unique | map({key: ., value: one_job(.)}) | from_entries),
   fetches: ({"client-1": $calls, "client-2": $calls2} | map_values(select(length > 0) | fetches))

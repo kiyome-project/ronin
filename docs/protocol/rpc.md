@@ -432,7 +432,7 @@ Its own secret, its identity and an empty one are taken ("How identities are ren
 
 ### Allocations that go wrong
 
-`devenv/scripts/alloc-interop.sh` ran a 2.0.7 server with one or two 2.0.7 clients, each behind a proxy of its own, in the four runs of this section, each made twice. ACLs and TLS off, all tasks `raw_exec`. The facts are in `fixtures/wire/rpc/nomad-2.0.7/allocs.json`, by run and job; `differs_the_second_time` there names each value in which the two times differ. The evaluations, the texts of `DesiredDescription` and what ronin does otherwise are in `scheduler.md` ("When an allocation ends or its node is away").
+`devenv/scripts/alloc-interop.sh` ran a 2.0.7 server with one or two 2.0.7 clients, each behind a proxy of its own, in the four runs of this section, each made twice. ACLs and TLS off, all tasks `raw_exec`. The facts are in `fixtures/wire/rpc/nomad-2.0.7/allocs.json`, by run and job; `differs_the_second_time` there names each value in which the two times differ. The evaluations, the texts of `DesiredDescription`, the runs `again` and `away` with tasks that fail again and again and more jobs on a node that is away, and what ronin does otherwise are in `scheduler.md` ("When an allocation ends or its node is away").
 
 **The request of a client** for its allocations, `Alloc.GetAllocs` (`fetches`, by run and client). There were 219 in the two passes. The server answered 195; to 20 the proxy answered with an error, and 4 got no answer (`cannot-fetch`).
 
@@ -806,14 +806,13 @@ A rejection has the fields of the entry and `Reason`.
 | How long `Alloc.SignIdentities` and `Alloc.GetAllocs` wait with a `MaxQueryTime` of 0, beyond the 20 s seen; whether the first is answered when the allocation that it names is made meanwhile | M3b; until then ronin waits as for `Node.GetClientAllocs`, and a new allocation ends it | recording, with a call of more than 5 minutes, and with a server that is behind |
 | Which `system` and `sysbatch` jobs are evaluated when a node becomes `ready` or gets another class; a `system` job of another pool, or whose constraints refuse the node, when it is made eligible | M3b | recording, over HTTP with made-up nodes |
 | What decides between 0 and `Index` plus one as `EvalCreateIndex` without evaluations (`http-api.md`) | M3b | recording, over HTTP |
-| An `unknown` allocation whose deployment ends: does a replacement come then | M3b | recording |
-| A service without a running deployment that fails: which evaluation reschedules it | M3b | recording |
-| Whether the events of a `RescheduleTracker` add up; a `LastReschedule` other than `ok` | M3b | recording, with two attempts |
-| The `DesiredDescription` for a node that no longer fits, a preemption, `alloc stop` with a place for the replacement (without one it is recorded, `scheduler.md`) and a canary that is cancelled | M3b | recording, over HTTP |
+| The `DesiredDescription` for a node that no longer fits, and for a preemption | M3b | recording, over HTTP |
 | Why a `system` job stays, and the drain with it, if the last other job on the node is a `sysbatch` one that ends by itself (`scheduler.md`) | not needed: ronin ends the drain | older source |
-| `batch` and `system` jobs on a node that is away, canaries, `max_client_disconnect`, `stop_on_client_after`, a drain that finds no place for a `batch` job (for services it is recorded: `scheduler.md`, "A drain without another node") | M3b; the client's side M6 | recording |
+| Canaries on a node that is away, `batch` and `system` jobs on one that is `down`, `stop_on_client_after`, a drain that finds no place for a `batch` job (for services it is recorded: `scheduler.md`, "A drain without another node") | M3b; the client's side M6 | recording |
+| For how long an allocation has to run until the delays of its `reschedule` block start again, once `max_delay` is reached: with 8 s it is between 6 s and 10 s (`scheduler.md`) | M3b: `max_delay` itself fits | recording, with a longer `max_delay` |
+| How little of a delay must be left for `alloc-failure` to place the replacement itself (1 s is little enough, 2 s is not) | not needed: nobody sees less than 2 s | recording |
+| P is `unknown`, its replacement has failed and the next one runs: which of the two is stopped when P is back. It went both ways, whatever `reconcile` says | M3b | older source, or more runs |
 | Why `reconnect` ends as `failed`, with a `max-plan-attempts` after it, in some cases and not in others | M3b: the end is the same, so ronin can do without | older source |
-| What `best_score` compares | M3b | recording, with nodes that differ clearly; else older source |
 | While a client waits for the allocation before its own: nil, since that one is purged or collected meanwhile, and an error. ronin answers nil. For a *collected* one the client was seen to start the replacement then (`ronin-moves`); for a purged one it was not run | M3b | recording, as `replaces` |
 | A chain: P stops slowly on node A, its replacement R waits for it on B and is drained, and R2 on C waits for R alone. Could R2 start while the task of P still runs | M3b, second part | recording, as `replaces`, with three clients |
 | `Alloc.GetAlloc` or `Node.GetNode` without an answer; a client that is restarted while it waits for the allocation before its own; a replacement that is stopped while the client gets errors | M3b | recording, as `replaces` |
