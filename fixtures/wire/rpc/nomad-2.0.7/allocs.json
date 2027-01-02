@@ -5246,6 +5246,887 @@
         }
       }
     ],
+    "systems": [
+      {
+        "start": "Node drain strategy set",
+        "node": [
+          "Node drain strategy set, at once",
+          "Node drain complete, after about 10 s"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "job-register: complete, queued 0, did {\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 1,
+            "stopped": {
+              "alloc is being migrated, at once": 1
+            },
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "node-drain: complete, queued 1, did {\"Migrate\":1}",
+              "queued-allocs: complete, queued 0, did {\"Place\":1}",
+              "deployment-watcher: complete, queued 0, did {\"Ignore\":1}"
+            ],
+            "deployments_made": 1
+          },
+          "sys": {
+            "marked": 1,
+            "stopped": {
+              "alloc not needed as node is tainted, after about 10 s": 1
+            },
+            "placed": 1,
+            "with_a_previous_one": 1,
+            "with_a_next_one": 1,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "node-drain: complete, queued 0, did {\"Migrate\":1}",
+              "node-update: complete, queued 0, did {\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          }
+        }
+      },
+      {
+        "start": "Node drain strategy set",
+        "node": [
+          "Node drain strategy set, at once",
+          "Node drain complete, after about 20 s"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "job-register: complete, queued 0, did {\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 1,
+            "stopped": {
+              "alloc is being migrated, at once": 1
+            },
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "node-drain: complete, queued 1, did {\"Migrate\":1}",
+              "queued-allocs: complete, queued 0, did {\"Place\":1}",
+              "deployment-watcher: complete, queued 0, did {\"Ignore\":1}"
+            ],
+            "deployments_made": 1
+          },
+          "sys": {
+            "marked": 1,
+            "stopped": {
+              "alloc not needed as node is tainted, after about 20 s": 1
+            },
+            "placed": 1,
+            "with_a_previous_one": 1,
+            "with_a_next_one": 2,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "node-drain: complete, queued 0, did {\"Migrate\":1}",
+              "node-update: complete, queued 0, did {\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          }
+        }
+      },
+      {
+        "start": "Node drain strategy set",
+        "node": [
+          "Node drain strategy set, at once"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 1,
+            "stopped": {
+              "alloc is being migrated, at once": 1
+            },
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [
+              "node-drain: complete, queued 1, did {\"Migrate\":1}",
+              "queued-allocs: blocked (created to place remaining allocations), queued null, did {}"
+            ],
+            "deployments_made": 1
+          },
+          "sys": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          }
+        }
+      },
+      {
+        "start": "Node drain disabled",
+        "node": [
+          "Node drain disabled, at once"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "queued-allocs: complete, queued 0, did {\"Place\":1}",
+              "deployment-watcher: complete, queued 0, did {\"Ignore\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "sys": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "node-update: complete, queued 0, did {\"Ignore\":1,\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "job-register: complete, queued 0, did {\"Place\":1}"
+            ],
+            "deployments_made": 0
+          }
+        }
+      },
+      {
+        "start": "Node drain strategy set",
+        "node": [
+          "Node drain strategy set, at once",
+          "Node drain complete {\"deadline_reached\":\"true\"}, after about 30 s"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 1,
+            "stopped": {
+              "alloc is being migrated, at once": 1
+            },
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [
+              "node-drain: complete, queued 1, did {\"Migrate\":1}",
+              "queued-allocs: blocked (created to place remaining allocations), queued null, did {}"
+            ],
+            "deployments_made": 1
+          },
+          "sys": {
+            "marked": 1,
+            "stopped": {
+              "alloc not needed as node is tainted, after about 30 s": 1
+            },
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 1,
+            "wanted_at_the_end": 0,
+            "evaluations": [
+              "node-drain: complete, queued 0, did {\"Migrate\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 1,
+            "stopped": {
+              "alloc not needed as node is tainted, after about 30 s": 1
+            },
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [
+              "node-drain: complete, queued 0, did {\"Migrate\":1}"
+            ],
+            "deployments_made": 0
+          }
+        }
+      },
+      {
+        "start": "Node marked as eligible for scheduling",
+        "node": [
+          "Node marked as eligible for scheduling, at once"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "job-register: complete, queued 0, did {\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "queued-allocs: complete, queued 0, did {\"Place\":1}",
+              "deployment-watcher: complete, queued 0, did {\"Ignore\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "sys": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 1,
+            "with_a_next_one": 1,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "node-update: complete, queued 0, did {\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          }
+        }
+      },
+      {
+        "start": "Node drain strategy set",
+        "node": [
+          "Node drain strategy set, at once",
+          "Node drain complete {\"deadline_reached\":\"true\"}, at once"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 1,
+            "stopped": {
+              "alloc not needed as node is tainted, at once": 1
+            },
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [
+              "node-drain: complete, queued 0, did {\"Migrate\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 1,
+            "stopped": {
+              "alloc is being migrated, after about 0 s": 1
+            },
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [
+              "node-drain: complete, queued 1, did {\"Migrate\":1}",
+              "queued-allocs: canceled (existing blocked evaluation exists for job \"one\"), queued null, did {}",
+              "node-drain: complete, queued 1, did {\"Place\":1}",
+              "queued-allocs: blocked (created to place remaining allocations), queued null, did {}"
+            ],
+            "deployments_made": 1
+          },
+          "sys": {
+            "marked": 1,
+            "stopped": {
+              "alloc not needed as node is tainted, at once": 1
+            },
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 1,
+            "wanted_at_the_end": 0,
+            "evaluations": [
+              "node-drain: complete, queued 0, did {\"Migrate\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          }
+        }
+      },
+      {
+        "start": "Node marked as eligible for scheduling",
+        "node": [
+          "Node marked as eligible for scheduling, at once"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "job-register: complete, queued 0, did {\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "queued-allocs: complete, queued 0, did {\"Place\":1}",
+              "deployment-watcher: complete, queued 0, did {\"Ignore\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "sys": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 1,
+            "with_a_next_one": 1,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "node-update: complete, queued 0, did {\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          }
+        }
+      },
+      {
+        "start": "Node drain strategy set",
+        "node": [
+          "Node drain strategy set, at once",
+          "Node drain complete {\"deadline_reached\":\"true\"}, after about 30 s"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 1,
+            "stopped": {
+              "alloc not needed as node is tainted, after about 30 s": 1
+            },
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [
+              "node-drain: complete, queued 0, did {\"Migrate\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 1,
+            "stopped": {
+              "alloc is being migrated, at once": 1
+            },
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [
+              "node-drain: complete, queued 1, did {\"Migrate\":1}",
+              "queued-allocs: blocked (created to place remaining allocations), queued null, did {}"
+            ],
+            "deployments_made": 1
+          },
+          "sys": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 1,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          }
+        }
+      },
+      {
+        "start": "Node marked as eligible for scheduling",
+        "node": [
+          "Node marked as eligible for scheduling, at once"
+        ],
+        "jobs": {
+          "ends-batch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ends-sysbatch": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "forced": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "ignored": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          },
+          "one": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 1,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "queued-allocs: complete, queued 0, did {\"Place\":1}",
+              "deployment-watcher: complete, queued 0, did {\"Ignore\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "sys": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 1,
+            "evaluations": [
+              "node-update: complete, queued 0, did {\"Ignore\":1,\"Place\":1}"
+            ],
+            "deployments_made": 0
+          },
+          "until-the-deadline": {
+            "marked": 0,
+            "stopped": {},
+            "placed": 0,
+            "with_a_previous_one": 0,
+            "with_a_next_one": 0,
+            "wanted_at_the_end": 0,
+            "evaluations": [],
+            "deployments_made": 0
+          }
+        }
+      }
+    ],
     "replaces": {
       "drained-both": {
         "asked": [
@@ -5739,6 +6620,25 @@
             "All tasks have completed"
           ],
           "DeploymentStatus": [
+            "absent"
+          ],
+          "task": [
+            {
+              "State": "dead",
+              "Failed": false,
+              "StartedAt": "set",
+              "FinishedAt": "set",
+              "LastRestart": "zero",
+              "Paused": ""
+            }
+          ]
+        },
+        {
+          "status": "complete",
+          "descriptions": [
+            "All tasks have completed"
+          ],
+          "DeploymentStatus": [
             {
               "Canary": false,
               "Healthy": false,
@@ -5980,6 +6880,13 @@
             ],
             "DisplayMessage": "Sent interrupt. Waiting 20s before force killing",
             "KillTimeout": 20000000000
+          },
+          {
+            "Details": [
+              "kill_timeout"
+            ],
+            "DisplayMessage": "Sent interrupt. Waiting 30s before force killing",
+            "KillTimeout": 30000000000
           },
           {
             "Details": [
@@ -6843,6 +7750,200 @@
       "only_first": "256 s after the last answer",
       "only_second": "261 s after the last answer"
     },
+    "systems": {
+      "only_first": [
+        {
+          "start": "Node drain strategy set",
+          "node": [
+            "Node drain strategy set, at once",
+            "Node drain complete {\"deadline_reached\":\"true\"}, at once"
+          ],
+          "jobs": {
+            "ends-batch": {
+              "marked": 0,
+              "stopped": {},
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 1,
+              "evaluations": [],
+              "deployments_made": 0
+            },
+            "ends-sysbatch": {
+              "marked": 0,
+              "stopped": {},
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 1,
+              "evaluations": [],
+              "deployments_made": 0
+            },
+            "forced": {
+              "marked": 1,
+              "stopped": {
+                "alloc not needed as node is tainted, at once": 1
+              },
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 0,
+              "evaluations": [
+                "node-drain: complete, queued 0, did {\"Migrate\":1}"
+              ],
+              "deployments_made": 0
+            },
+            "ignored": {
+              "marked": 0,
+              "stopped": {},
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 0,
+              "evaluations": [],
+              "deployments_made": 0
+            },
+            "one": {
+              "marked": 1,
+              "stopped": {
+                "alloc is being migrated, after about 0 s": 1
+              },
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 0,
+              "evaluations": [
+                "node-drain: complete, queued 1, did {\"Migrate\":1}",
+                "queued-allocs: canceled (existing blocked evaluation exists for job \"one\"), queued null, did {}",
+                "node-drain: complete, queued 1, did {\"Place\":1}",
+                "queued-allocs: blocked (created to place remaining allocations), queued null, did {}"
+              ],
+              "deployments_made": 1
+            },
+            "sys": {
+              "marked": 1,
+              "stopped": {
+                "alloc not needed as node is tainted, at once": 1
+              },
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 1,
+              "wanted_at_the_end": 0,
+              "evaluations": [
+                "node-drain: complete, queued 0, did {\"Migrate\":1}"
+              ],
+              "deployments_made": 0
+            },
+            "until-the-deadline": {
+              "marked": 0,
+              "stopped": {},
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 0,
+              "evaluations": [],
+              "deployments_made": 0
+            }
+          }
+        }
+      ],
+      "only_second": [
+        {
+          "start": "Node drain strategy set",
+          "node": [
+            "Node drain strategy set, at once",
+            "Node drain complete {\"deadline_reached\":\"true\"}, after about 0 s"
+          ],
+          "jobs": {
+            "ends-batch": {
+              "marked": 0,
+              "stopped": {},
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 1,
+              "evaluations": [],
+              "deployments_made": 0
+            },
+            "ends-sysbatch": {
+              "marked": 0,
+              "stopped": {},
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 1,
+              "evaluations": [],
+              "deployments_made": 0
+            },
+            "forced": {
+              "marked": 1,
+              "stopped": {
+                "alloc not needed as node is tainted, after about 0 s": 1
+              },
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 0,
+              "evaluations": [
+                "node-drain: complete, queued 0, did {\"Migrate\":1}"
+              ],
+              "deployments_made": 0
+            },
+            "ignored": {
+              "marked": 0,
+              "stopped": {},
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 0,
+              "evaluations": [],
+              "deployments_made": 0
+            },
+            "one": {
+              "marked": 1,
+              "stopped": {
+                "alloc is being migrated, at once": 1
+              },
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 0,
+              "evaluations": [
+                "node-drain: complete, queued 1, did {\"Migrate\":1}",
+                "queued-allocs: canceled (existing blocked evaluation exists for job \"one\"), queued null, did {}",
+                "node-drain: complete, queued 1, did {\"Place\":1}",
+                "queued-allocs: blocked (created to place remaining allocations), queued null, did {}"
+              ],
+              "deployments_made": 1
+            },
+            "sys": {
+              "marked": 1,
+              "stopped": {
+                "alloc not needed as node is tainted, after about 0 s": 1
+              },
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 1,
+              "wanted_at_the_end": 0,
+              "evaluations": [
+                "node-drain: complete, queued 0, did {\"Migrate\":1}"
+              ],
+              "deployments_made": 0
+            },
+            "until-the-deadline": {
+              "marked": 0,
+              "stopped": {},
+              "placed": 0,
+              "with_a_previous_one": 0,
+              "with_a_next_one": 0,
+              "wanted_at_the_end": 0,
+              "evaluations": [],
+              "deployments_made": 0
+            }
+          }
+        }
+      ]
+    },
     "updates.kinds": {
       "only_first": [
         {
@@ -6893,25 +7994,6 @@
         }
       ],
       "only_second": [
-        {
-          "status": "complete",
-          "descriptions": [
-            "All tasks have completed"
-          ],
-          "DeploymentStatus": [
-            "absent"
-          ],
-          "task": [
-            {
-              "State": "dead",
-              "Failed": false,
-              "StartedAt": "set",
-              "FinishedAt": "set",
-              "LastRestart": "zero",
-              "Paused": ""
-            }
-          ]
-        },
         {
           "status": "failed",
           "descriptions": [

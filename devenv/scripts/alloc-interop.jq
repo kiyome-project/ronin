@@ -126,7 +126,7 @@ def before_replacements:
       + ([$marks[] | select(.what | startswith("\($job) data ")) | .what | split(" ")[2] | tonumber] | if . == [] then {} else {starts_that_the_data_has_seen: .[0]} end)
       | with_entries(select(.value != null)))})
   | from_entries;
-# The runs `drains` and `returns`, from one change of the node to the next: what became of each
+# The runs `drains`, `returns` and `systems`, from one change of the node to the next: what became of each
 # job's allocations, by number, and its evaluations as the phase left them.
 def drains:
   def after($from): . - $from | if . < 2 then "at once" else "after about \((. / 10 | round) * 10) s" end;
@@ -188,7 +188,7 @@ if $run == "updates" then {updates:
           # The calls start a moment after the mark.
           | "with a write: " + ([$marks[] | select(.what != "end" and .at - $from <= $g.ms + 1000)][-1].what)
         elif $g.ms < 1000 then "at once" else "after MaxQueryTime and up to a sixteenth more" end)}}) | from_entries)
-} elif $run | IN("drains", "returns") then {($run): drains
+} elif $run | IN("drains", "returns", "systems") then {($run): drains
 } elif $run == "replaces" then {replaces: before_replacements
 } else {($run): ({
   jobs: (of("Job") | map(.is.ID) | unique | map({key: ., value: one_job(.)}) | from_entries),

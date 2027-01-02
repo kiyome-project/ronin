@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a 2.0.7 server and its 2.0.7 clients say to each other when allocations
-# go wrong, in eight runs. Each client reaches the server only through a
+# go wrong, in nine runs. Each client reaches the server only through a
 # recording proxy (spikes/codec-msgpack). Runs on the host: it starts
 # containers, isolated by spikes/codec-msgpack/capture/isolated.sh.
 #   fails         one client: tasks that end with 1, with each restart mode, a
@@ -20,6 +20,11 @@
 #                 has failed, whose health is not known, without a deployment,
 #                 with `max_parallel` 2, and with fewer allocations than wanted;
 #                 before that the node is ineligible and `alloc stop` stops some
+#   systems       one client, the only node, with a `system` job and a service: the
+#                 node drains without a deadline, also with a `batch` and with a
+#                 `sysbatch` job that ends meanwhile; then with a `sysbatch` job
+#                 until its deadline, at once (`-force`) and with
+#                 `-ignore-system`; and is made eligible after each
 #   replaces      two clients: what the second asks before it starts an
 #                 allocation in place of one of the first, job after job: that
 #                 one is drained, fails, or its client is paused or killed; the
@@ -30,10 +35,10 @@
 # Every proxy but that one changes nothing; the second renames the server's
 # address, which is the first proxy, to its own (mode `as`). In `replaces` it
 # also renames IDs, or has a third one behind it that makes up errors.
-#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|drains|returns|replaces|asks][-2] ... | facts
-# Without a name it makes each run twice, in about 40 minutes; `-2` is the
+#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|drains|returns|systems|replaces|asks][-2] ... | facts
+# Without a name it makes each run twice, in about 50 minutes; `-2` is the
 # second time. Raw output in target/alloc-interop/<run>/, with tokens; an older
-# one is kept beside it. Once all sixteen are there it writes their facts, and in
+# one is kept beside it. Once all eighteen are there it writes their facts, and in
 # what the two times differ, to fixtures/wire/rpc/nomad-2.0.7/allocs.json;
 # `facts` does only that.
 set -euo pipefail
@@ -361,6 +366,64 @@ run_returns() {
   wait_for "the evaluations done" quiet
 }
 
+# until_told <job> <type>: runs until the node has its file.
+until_told() {
+  job "$1" system -var type="$2"
+  wait_for "$1 running" runs "$1" 1
+}
+# refilled: what comes back once the node is eligible again does.
+refilled() {
+  wait_for "one back" healthy one 1
+  wait_for "the evaluations done" quiet
+  sleep 10
+}
+# looked <seconds>: what a drain without a deadline does in that time; it need not end.
+looked() {
+  sleep "$1"
+  mark cancel
+  nomad node drain -disable -detach -yes "$ONE" >/dev/null
+  refilled
+}
+# emptied <flags of the drain...>: the node drains until the drain ends.
+emptied() {
+  nomad node drain -enable -detach -yes "$@" "$ONE" >/dev/null
+  wait_for "the drain done" holds "node/$ONE" '.DrainStrategy == null'
+  wait_for "the evaluations done" quiet
+  sleep 5
+  mark eligible
+  nomad node eligibility -enable "$ONE" >/dev/null
+  refilled
+}
+run_systems() {
+  local ONE type
+  up calls
+  ONE=$(node_id client-1)
+  job sys system -var type=system -var stops=20
+  job one replaced
+  wait_for "sys running" runs sys 1
+  wait_for "one deployed" deployed one
+  mark "drain with one"
+  nomad node drain -enable -detach -yes -no-deadline "$ONE" >/dev/null
+  looked 60
+  for type in batch sysbatch; do
+    until_told "ends-$type" "$type"
+    mark "drain with ends-$type"
+    nomad node drain -enable -detach -yes -no-deadline "$ONE" >/dev/null
+    sleep 20
+    podman exec codec-client touch "/tmp/end-ends-$type"
+    looked 60
+  done
+  until_told until-the-deadline sysbatch
+  mark "drain with a deadline"
+  emptied -deadline 30s
+  until_told forced sysbatch
+  mark "drain at once"
+  emptied -force
+  until_told ignored sysbatch
+  mark "drain without sys"
+  emptied -ignore-system -deadline 30s
+}
+
 # begin <job>: it runs on client-1, and may go to client-2 from then on. The end
 # of its name says what its disk is.
 begin() {
@@ -551,6 +614,6 @@ facts() {
 }
 
 OUT=target/alloc-interop
-RUNS=(fails lost cannot-fetch migrates drains returns replaces asks)
+RUNS=(fails lost cannot-fetch migrates drains returns systems replaces asks)
 make_runs "$@"
 make_fixture allocs.json "Nomad 2.0.7 server and clients, ACLs off, no TLS" updates
