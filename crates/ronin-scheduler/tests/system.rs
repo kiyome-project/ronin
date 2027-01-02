@@ -138,8 +138,7 @@ fn rec(v: &MemView, j: Option<&Job>, sysbatch: bool) -> Reconciled {
     reconcile_system(
         v,
         j,
-        "default",
-        "sys",
+        &eval("system"),
         sysbatch,
         NOW,
         &mut Matcher::default(),
@@ -654,7 +653,7 @@ fn it_stops_once_the_steps_are_spent() {
     let rec = |limit| {
         let mut m = Matcher::default();
         m.steps.limit(limit);
-        let r = reconcile_system(&v, Some(&j), "default", &j.id, false, NOW, &mut m);
+        let r = reconcile_system(&v, Some(&j), &eval("system"), false, NOW, &mut m);
         (r.place.len(), m.steps)
     };
     let (placed, all) = rec(u64::MAX);

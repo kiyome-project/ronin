@@ -650,7 +650,12 @@ fn one_that_is_back_is_updated() {
 fn run_system(v: &MemView, j: &Job, now: i64) -> Reconciled {
     let sysbatch = j.r#type == "sysbatch";
     let mut matcher = Matcher::default();
-    reconcile_system(v, Some(j), "default", "web", sysbatch, now, &mut matcher)
+    let eval = Evaluation {
+        namespace: "default".into(),
+        job_id: "web".into(),
+        ..Evaluation::default()
+    };
+    reconcile_system(v, Some(j), &eval, sysbatch, now, &mut matcher)
 }
 
 /// The one node `n` with `status`, which any job may use.

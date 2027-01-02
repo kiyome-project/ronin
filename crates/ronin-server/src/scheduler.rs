@@ -44,16 +44,17 @@ use std::time::Duration;
 use kiyome_core::{Clock, IdGen, Rng};
 use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::generic::{EvalInput, Unsupported, process};
-use ronin_scheduler::plan::{EvalStatus, Outcome, Plan};
+use ronin_scheduler::plan::{EvalStatus, FollowUp, Outcome, Plan};
 use ronin_scheduler::random::Random;
+use ronin_scheduler::reconcile::Later;
 use ronin_scheduler::select::{SchedulerParams, nomad_defaults};
 use ronin_state::{Snapshot, State, StateReader, Table, WatchSet};
 use ronin_structs::{Evaluation, Job};
 
 use crate::applier::PlanResult;
 use crate::eval_writes::{
-    EvalWrites, blocked_eval, eval_writes, followup_evals, followup_ids, preemption_evals,
-    refused_eval, stale_blocked,
+    EvalWrites, TRIGGER_ROLLING_UPDATE, blocked_eval, eval_writes, followup_evals, followup_ids,
+    preemption_evals, refused_eval, stale_blocked,
 };
 use crate::leader::{EVAL_BLOCKED, EVAL_PENDING};
 use crate::plan_request::{PlanRequest, materialize};
@@ -284,7 +285,7 @@ impl SchedulerProcessor {
         matcher: &mut Matcher,
     ) -> Result<(Option<Arc<Job>>, Plan, Outcome), Unsupported> {
         let job = state.job(&eval.namespace, &eval.job_id).cloned();
-        let (plan, outcome) = run_scheduler(
+        let (plan, mut outcome) = run_scheduler(
             state,
             &self.region,
             eval,
@@ -293,6 +294,9 @@ impl SchedulerProcessor {
             &*self.rng,
             matcher,
         )?;
+        // One that waits is enough: with two the update would be twice as fast.
+        let wanted = |f: &FollowUp| f.reason != Later::RollingUpdate || !rolls_on(state, eval);
+        outcome.followups.retain(wanted);
         Ok((job, plan, outcome))
     }
 
@@ -425,6 +429,14 @@ pub(crate) fn run_scheduler(
         &AgentRandom(rng),
         matcher,
     )
+}
+
+/// Whether another evaluation than `eval` waits for the next batch of its job's update.
+fn rolls_on(state: &State, eval: &Evaluation) -> bool {
+    let mut evals = state.evals_by_job(&eval.namespace, &eval.job_id);
+    evals.any(|e| {
+        e.status == EVAL_PENDING && e.triggered_by == TRIGGER_ROLLING_UPDATE && e.id != eval.id
+    })
 }
 
 /// The deployment a completion names (jobs HTTP API plan Q117, recorded at

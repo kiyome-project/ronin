@@ -16,12 +16,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use kiyome_core::{Env, Supervisor};
+use kiyome_core::{Clock, Env, IdGen, Supervisor};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::applier::{PlanResult, apply};
-use ronin_server::commit::{Submission, Write};
+use ronin_server::commit::{ClientUpdate, Submission, Write, writes_of};
 use ronin_server::eval_writes::EvalWrites;
-use ronin_server::log::Log;
+use ronin_server::log::{LocalLog, Log};
 use ronin_server::plan_request::PlanRequest;
 use ronin_server::scheduler::{PlanSink, SchedulerProcessor};
 use ronin_server::worker::BoxFuture;
@@ -191,6 +191,8 @@ enum Mode {
     Ahead,
     /// Apply, but fail every evaluation write.
     NoEvalWrites,
+    /// Apply, but the first targeted node is full for so many plans.
+    Full(usize),
 }
 
 /// A plan sink over a store: the leader's applier plus a committing
@@ -230,11 +232,20 @@ impl Sink {
 impl PlanSink for Sink {
     fn submit(&self, plan: PlanRequest) -> BoxFuture<'_, Result<(PlanResult, u64), ProcessError>> {
         let mut store = self.store.lock().unwrap();
-        let first = {
+        let nth = {
             let mut plans = self.plans.lock().unwrap();
             plans.push(plan.clone());
-            plans.len() == 1
+            plans.len()
         };
+        let first = nth == 1;
+        let mut plan = plan;
+        if matches!(self.mode, Mode::Full(n) if nth <= n)
+            && let Some(list) = plan.upsert.values_mut().next()
+        {
+            for a in list.iter_mut().filter(|a| a.create_index == 0) {
+                a.allocated_resources = other("", "", 1_000_000).allocated_resources;
+            }
+        }
         if self.mode == Mode::Race
             && first
             && let Some(node) = plan.upsert.keys().next()
@@ -480,6 +491,111 @@ async fn a_refused_update_is_planned_again_with_its_link() {
     assert_eq!(s.alloc("a0").unwrap().desired_status, "stop");
     let after = job_allocs(&s).into_iter().find(|a| a.id != "a0").unwrap();
     assert_eq!(after.previous_allocation, "a0");
+}
+
+/// A system job of version 1, two at a time, whose version 0 runs on `n` nodes.
+fn rolling(n: usize, mode: Mode) -> Arc<Sink> {
+    let old = job("system", 1, 100);
+    let mut new = job("system", 1, 200);
+    new.version = 1;
+    new.update.max_parallel = 2;
+    new.update.stagger = 30 * SECOND;
+    let ids: Vec<String> = (0..n).map(|i| format!("n{i}")).collect();
+    let allocs = ids.iter().map(|id| Allocation {
+        job_id: "web".into(),
+        name: "web.g[0]".into(),
+        task_group: "g".into(),
+        job: Some(Arc::new(old.clone())),
+        ..other(&format!("a-{id}"), id, 100)
+    });
+    let nodes: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut store = store(&nodes, Some(new), allocs.collect());
+    let mut txn = store.txn(11).unwrap();
+    txn.upsert_eval(Evaluation {
+        r#type: "system".into(),
+        ..eval("pending")
+    });
+    txn.commit();
+    Sink::new(store, mode)
+}
+
+fn with_trigger(s: &Snapshot, trigger: &str) -> Vec<Evaluation> {
+    let evals = s.evals().filter(|e| e.triggered_by == trigger);
+    evals.map(|e| e.as_ref().clone()).collect()
+}
+
+/// How many allocations of the job have been updated.
+fn updated(s: &Snapshot) -> usize {
+    let new = |a: &&Arc<Allocation>| a.job.as_ref().is_some_and(|j| j.version == 1);
+    s.allocs_by_job("default", "web").filter(new).count()
+}
+
+// req: STS-4, SCH-001 (ronin's own: a job has one evaluation that waits for the next
+// batch of its update, however often its plans are refused, so the pace stays)
+#[tokio::test]
+async fn refused_plans_of_a_rolling_update_keep_its_pace() {
+    // The first batch is refused in part, and the rest of it placed in the second try.
+    let sink = rolling(7, Mode::Full(1));
+    let clock = FakeClock::default();
+    let p = processor(&sink, &clock);
+    let run = |e: Evaluation| p.process(delivery(e), sink.snapshot());
+    run(eval("pending")).await.unwrap();
+    for done in [2, 4, 6] {
+        let s = sink.snapshot();
+        assert_eq!(updated(&s), done);
+        let waiting = with_trigger(&s, "rolling-update");
+        let waiting: Vec<_> = waiting.iter().filter(|e| e.status == "pending").collect();
+        assert_eq!(waiting.len(), 1);
+        clock.advance(Duration::from_secs(30));
+        run(waiting[0].clone()).await.unwrap();
+    }
+    assert_eq!(updated(&sink.snapshot()), 7);
+
+    // Refused to the last plan, and again: still one.
+    let sink = rolling(5, Mode::Full(usize::MAX));
+    let p = processor(&sink, &clock);
+    let run = |e: Evaluation| p.process(delivery(e), sink.snapshot());
+    run(eval("pending")).await.unwrap();
+    let s = sink.snapshot();
+    let rolling = with_trigger(&s, "rolling-update");
+    assert_eq!((rolling.len(), updated(&s)), (1, 1));
+    let first = s.eval("e1").unwrap();
+    assert_eq!(first.status, "failed");
+    assert_eq!(first.next_eval, rolling[0].id);
+    let again = with_trigger(&s, "max-plan-attempts").remove(0);
+    run(again).await.unwrap();
+    assert_eq!(with_trigger(&sink.snapshot(), "rolling-update").len(), 1);
+}
+
+// req: STS-4, SCH-001 (what is refused for a `distinct_*` constraint is placed by the
+// next plan, and the constraint holds)
+#[tokio::test]
+async fn a_distinct_job_is_placed_after_a_refusal() {
+    for (operand, value) in [("distinct_hosts", "true"), ("distinct_property", "1")] {
+        let (old, mut new) = (job("service", 2, 600), job("service", 2, 700));
+        new.version = 1;
+        new.constraints = Some(vec![Constraint {
+            l_target: "${node.unique.id}".into(),
+            operand: operand.into(),
+            r_target: value.into(),
+        }]);
+        let allocs = ["n1", "n2"].map(|node| Allocation {
+            job_id: "web".into(),
+            name: format!("web.g[{}]", usize::from(node == "n2")),
+            task_group: "g".into(),
+            job: Some(Arc::new(old.clone())),
+            ..other(&format!("a-{node}"), node, 600)
+        });
+        let nodes = ["n1", "n2", "n3"];
+        let sink = Sink::new(store(&nodes, Some(new), allocs.into()), Mode::Full(1));
+        run_eval(&sink, eval("pending")).await.unwrap();
+        assert_eq!(sink.plans.lock().unwrap().len(), 2, "{operand}");
+        let s = sink.snapshot();
+        let live = job_allocs(&s);
+        let live: Vec<_> = live.iter().filter(|a| a.desired_status == "run").collect();
+        assert_eq!((live.len(), updated(&s)), (2, 2), "{operand}");
+        assert_ne!(live[0].node_id, live[1].node_id, "{operand}");
+    }
 }
 
 // req: STS-4, SCH-001 (retries are bounded, as recorded: 5 plans, for a batch job 2;
@@ -1509,4 +1625,122 @@ async fn a_redelivered_run_that_places_everything_leaves_no_blocked_eval() {
     let blocked = s.handle.read(|l| l.blocked().stats());
     assert_eq!((blocked.total_blocked, blocked.total_duplicates), (0, 0));
     s.stop().await;
+}
+
+/// Runs `e1` with the real scheduler, leader and log. What `between` makes of the first
+/// plan is written after the leader has let the plan through and before the plan is.
+/// The state at the end, and how many nodes each plan was refused by as it was applied.
+async fn raced(
+    store: StateStore,
+    between: impl FnOnce(&PlanResult) -> Write,
+) -> (Snapshot, Vec<usize>) {
+    let clock: Arc<dyn Clock> = Arc::new(FakeClock::default());
+    let ids: Arc<dyn IdGen> = Arc::new(SeqIdGen::default());
+    let rng = Arc::new(SeededRng::new(1));
+    let env = Env::new(Arc::clone(&clock), rng.clone(), Arc::clone(&ids));
+    let leader = Leader::new(LeaderConfig::default(), &env);
+    let handle = LeaderHandle::new(leader, Arc::clone(&clock));
+    let log = LocalLog::new(store, handle.clone(), Arc::clone(&clock), Arc::clone(&ids));
+    handle.with(|l| l.establish(&log.reader().snapshot()));
+    let e1 = handle.dequeue(&["service"], Duration::ZERO).await.unwrap();
+    let sink = Arc::new(handle.clone());
+    let region = "global".to_owned();
+    let p = SchedulerProcessor::new(sink, log.reader(), Arc::clone(&ids), clock, rng, region);
+    let mut between = Some(between);
+    let mut refused = Vec::new();
+    let writer = async {
+        loop {
+            handle.with(|l| l.apply_plans(&log.reader().snapshot()));
+            for write in writes_of(handle.with(Leader::take_outbox), &*ids) {
+                let plan = match &write {
+                    Write::Plan(_, plan) | Write::PlanJobOnce(_, plan) => Some(plan.clone()),
+                    _ => None,
+                };
+                if let Some(plan) = &plan {
+                    assert!(plan.rejected.is_empty(), "the leader lets it through");
+                    if let Some(between) = between.take() {
+                        log.write(between(plan)).await.unwrap();
+                    }
+                }
+                let (_, applied) = log.write(write).await.unwrap();
+                refused.extend(plan.map(|_| applied.refused.len()));
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        done = p.process(e1, log.reader().snapshot()) => done.unwrap(),
+        () = writer => {}
+    }
+    (log.reader().snapshot(), refused)
+}
+
+// req: STS-4, RFT-002 (what changes between the leader's check and the apply is seen by
+// the second check only: the worker hears of it and plans again)
+#[tokio::test]
+async fn only_the_second_check_refuses_a_plan() {
+    let fresh = || store(&["n1", "n2"], Some(job("service", 1, 100)), vec![]);
+    let closes = |plan: &PlanResult| {
+        let target = plan.committed.upsert.keys().next().unwrap();
+        Write::UpsertNode(Box::new(Node {
+            scheduling_eligibility: "ineligible".into(),
+            ..node(target)
+        }))
+    };
+    let (s, refused) = raced(fresh(), closes).await;
+    assert_eq!(refused, [1, 0]);
+    let placed = job_allocs(&s);
+    assert_eq!(placed.len(), 1);
+    let on = s.node(&placed[0].node_id).unwrap();
+    assert_eq!(on.scheduling_eligibility, "eligible");
+    assert_eq!(s.eval("e1").unwrap().status, "complete");
+
+    // The job is stopped.
+    let stops = |_: &PlanResult| Write::Deregister {
+        namespace: "default".into(),
+        job_id: "web".into(),
+        purge: false,
+        eval_id: "e2".into(),
+    };
+    let (s, refused) = raced(fresh(), stops).await;
+    assert_eq!(refused, [1]);
+    assert!(job_allocs(&s).is_empty());
+    assert_eq!(s.eval("e1").unwrap().status, "complete");
+}
+
+// req: STS-4, SCH-001 (a batch allocation that ends between the leader's check and the
+// apply of its update stays done: no second run)
+#[tokio::test]
+async fn one_that_ends_before_its_update_is_applied_stays_done() {
+    let (old, mut new) = (job("batch", 1, 100), job("batch", 1, 200));
+    new.version = 1;
+    let first = Allocation {
+        job_id: "web".into(),
+        name: "web.g[0]".into(),
+        task_group: "g".into(),
+        job: Some(Arc::new(old)),
+        ..other("a0", "n1", 100)
+    };
+    let ends = |plan: &PlanResult| {
+        assert_eq!(plan.committed.stop["n1"][0].id, "a0");
+        Write::ClientUpdates {
+            node_id: "n1".into(),
+            updates: vec![ClientUpdate {
+                id: "a0".into(),
+                client_status: "complete".into(),
+                ..ClientUpdate::default()
+            }],
+            seed: "seed".into(),
+            derived: true,
+            progress: true,
+            away: true,
+        }
+    };
+    let store = store(&["n1", "n2"], Some(new), vec![first]);
+    let (s, refused) = raced(store, ends).await;
+    assert_eq!(refused, [0]);
+    let all = job_allocs(&s);
+    assert_eq!(all.len(), 1);
+    let (desired, client) = (&all[0].desired_status, &all[0].client_status);
+    assert_eq!((&**desired, &**client), ("run", "complete"));
 }

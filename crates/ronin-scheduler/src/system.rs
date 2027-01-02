@@ -25,7 +25,7 @@
 use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
-use ronin_structs::{Allocation, Job, TaskGroup};
+use ronin_structs::{Allocation, Evaluation, Job, TaskGroup};
 
 use crate::alloc::{is_live, lost_at, returned};
 use crate::classify::classify;
@@ -40,21 +40,20 @@ use crate::steps::{Steps, TEXT};
 use crate::update::{Change, Changes};
 use crate::view::ClusterView;
 
-/// Reconciles `system` (or, with `sysbatch`, `sysbatch`) job `job_id` in
-/// `namespace` (`job` is `None` once purged) with its allocations at `now`
+/// Reconciles the `system` (or, with `sysbatch`, `sysbatch`) job of `eval`
+/// (`job` is `None` once purged) with its allocations at `now`
 /// (Unix nanoseconds); it stops once the steps of `matcher` are spent.
 pub fn reconcile_system<V: ClusterView>(
     view: &V,
     job: Option<&Job>,
-    namespace: &str,
-    job_id: &str,
+    eval: &Evaluation,
     sysbatch: bool,
     now: i64,
     matcher: &mut Matcher,
 ) -> Reconciled {
     let mut out = Reconciled::default();
     let allocs: Vec<&Allocation> = view
-        .allocs_by_job(namespace, job_id)
+        .allocs_by_job(&eval.namespace, &eval.job_id)
         .map(AsRef::as_ref)
         .collect();
     let Some(job) = job.filter(|j| !j.stop) else {
@@ -84,6 +83,7 @@ pub fn reconcile_system<V: ClusterView>(
         GroupRun {
             job,
             group,
+            eval_id: &eval.id,
             sysbatch,
             now,
         }
@@ -108,6 +108,7 @@ struct Kept<'a, 'c> {
 struct GroupRun<'a> {
     job: &'a Job,
     group: &'a TaskGroup,
+    eval_id: &'a str,
     sysbatch: bool,
     now: i64,
 }
@@ -169,7 +170,7 @@ impl GroupRun<'_> {
                 }
             }
         }
-        self.pace(&destructive, out);
+        self.pace(mine, &destructive, out);
         // Node → its latest allocation that ended, or that a drain or the loss of
         // its node stops or has stopped: what comes after it waits for its end
         // (recorded). A sysbatch job's that is lost has not ended.
@@ -272,14 +273,15 @@ impl GroupRun<'_> {
     }
 
     /// Replaces `max_parallel` of `destructive` on their nodes and delays
-    /// the rest (plan Q25).
-    fn pace(&self, destructive: &[&Allocation], out: &mut Reconciled) {
+    /// the rest (plan Q25). What an earlier try of the same evaluation has replaced
+    /// of `mine` counts.
+    fn pace(&self, mine: &[&Allocation], destructive: &[&Allocation], out: &mut Reconciled) {
         let name = &self.group.name;
         let update = self.group.update.as_deref().unwrap_or(&self.job.update);
         let limit = usize::try_from(update.max_parallel)
             .ok()
             .filter(|n| *n > 0)
-            .unwrap_or(destructive.len());
+            .map_or(destructive.len(), |n| n.saturating_sub(self.replaced(mine)));
         let wait = if update.stagger > 0 {
             update.stagger
         } else {
@@ -307,6 +309,16 @@ impl GroupRun<'_> {
                 out.desired_mut(name).ignore += 1;
             }
         }
+    }
+
+    /// How many of `mine` this evaluation has updated, with its plans before this one.
+    fn replaced(&self, mine: &[&Allocation]) -> usize {
+        let updated = stop_description(StopReason::Destructive);
+        let old = mine.iter().filter(|a| a.desired_description == updated);
+        let old: HashSet<&str> = old.map(|a| a.id.as_str()).collect();
+        let own = mine.iter().filter(|a| a.eval_id == self.eval_id);
+        own.filter(|a| old.contains(a.previous_allocation.as_str()))
+            .count()
     }
 
     /// An allocation of an older job version.

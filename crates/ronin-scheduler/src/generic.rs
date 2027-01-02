@@ -239,8 +239,7 @@ fn reconciled<V: ClusterView>(
         reconcile_system(
             view,
             input.job,
-            &eval.namespace,
-            &eval.job_id,
+            eval,
             kind == "sysbatch",
             input.now,
             matcher,
