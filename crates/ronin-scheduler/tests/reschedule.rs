@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use ronin_scheduler::reschedule::{DelayFunction, Policy, Reschedule, decide};
+use ronin_scheduler::reschedule::{DelayFunction, Policy, Reschedule, decide, has_attempt};
 use ronin_structs::go::GoTime;
 use ronin_structs::{
     Allocation, RescheduleEvent, ReschedulePolicy, RescheduleTracker, TaskGroup, TaskState,
@@ -406,4 +406,23 @@ fn only_force_reschedule_skips_delay_and_limit() {
         a.desired_transition.force_reschedule = Some(true);
         assert_eq!(decide(a, &p, NOW), Reschedule::Now);
     }
+}
+
+// req: SCH-001, RFT-002 (what the apply of a client's report asks: whether an attempt is
+// left or -force-reschedule needs none; not how long the delay is)
+#[test]
+fn a_report_asks_for_the_attempts_only() {
+    let p = Policy {
+        attempts: 1,
+        interval: Duration::from_secs(600),
+        unlimited: false,
+        ..policy("constant", 900, 3600)
+    };
+    let first = failed(NOW, &[]);
+    assert!(has_attempt(&first, &p, NOW));
+    assert_eq!(decide(&first, &p, NOW), Reschedule::Never);
+    let mut used = failed(NOW, &[NOW - S]);
+    assert!(!has_attempt(&used, &p, NOW));
+    used.desired_transition.force_reschedule = Some(true);
+    assert!(has_attempt(&used, &p, NOW));
 }

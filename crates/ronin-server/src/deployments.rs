@@ -626,9 +626,11 @@ impl DeploymentWatcher {
             .collect();
         for d in ended {
             // As of the failure: later the attempts that it had used up count no more.
-            // Its `ModifyTime` is not that, as each report of the client sets it.
+            // Its `ModifyTime` is later, as each report of the client sets it, or earlier
+            // than an end by a clock that is ahead.
             let left = |a: &Allocation| {
-                a.followup_eval_id.is_empty() && to_reschedule(state, a, failed_at(a))
+                let at = failed_at(a).min(a.modify_time);
+                a.followup_eval_id.is_empty() && to_reschedule(state, a, at)
             };
             if unmarked(&groups(state, d)).any(left) {
                 self.evaluate(state, d);

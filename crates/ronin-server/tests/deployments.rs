@@ -1691,20 +1691,20 @@ fn a_new_leader_looks_for_failures_without_a_mark() {
 
 // req: spec 05 §3 (deployment watcher: an allocation whose attempts were used up when
 // it failed is not looked at again once the interval is over, also if its client has
-// reported it since)
+// reported it since or has a clock that is ahead)
 #[test]
 fn a_new_leader_revives_nothing_that_was_given_up() {
-    let used = |rescheduled: i64| {
+    let used = |rescheduled: i64, end: i64, reported: i64| {
         let event = RescheduleEvent {
             reschedule_time: at(rescheduled),
             ..Default::default()
         };
         let task = TaskState {
-            finished_at: go(at(0)),
+            finished_at: go(at(end)),
             ..Default::default()
         };
         Allocation {
-            modify_time: at(70),
+            modify_time: at(reported),
             task_states: Some(IndexMap::from([("t".to_owned(), Some(task))])),
             reschedule_tracker: Some(Box::new(RescheduleTracker {
                 events: Some(vec![event]),
@@ -1714,15 +1714,28 @@ fn a_new_leader_revives_nothing_that_was_given_up() {
         }
     };
     // Its one attempt an hour: within the hour before it failed, and before that.
-    for (rescheduled, evals) in [(-5, 0), (-65, 1)] {
+    for (rescheduled, end, reported, evals) in [
+        (-5, 0, 70, 0),
+        (-5, 70, 0, 0),
+        (-65, 0, 70, 1),
+        (-65, 70, 0, 1),
+    ] {
         let (mut w, clock) = watcher();
         clock.advance(Duration::from_mins(120));
         let ended = Deployment {
             status: "successful".into(),
             ..deployment(vec![("web", group(1))])
         };
-        w.update(&state(ended, vec![used(rescheduled)], vec![limited(2, 1)]));
-        assert_eq!(w.take().evals.len(), evals, "{rescheduled}");
+        w.update(&state(
+            ended,
+            vec![used(rescheduled, end, reported)],
+            vec![limited(2, 1)],
+        ));
+        assert_eq!(
+            w.take().evals.len(),
+            evals,
+            "{rescheduled} {end} {reported}"
+        );
     }
 }
 

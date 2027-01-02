@@ -12,7 +12,7 @@ use std::sync::Arc;
 use ronin_scheduler::overlay::Overlay;
 use ronin_scheduler::testing::MemView;
 use ronin_scheduler::view::ClusterView;
-use ronin_structs::{Allocation, Job, Node};
+use ronin_structs::{Allocation, Evaluation, Job, Node};
 
 fn node(id: &str) -> Node {
     Node {
@@ -67,7 +67,12 @@ fn stopped_allocations_vanish_from_both_indexes() {
 // req: SCH-001 (the overlay changes nothing else)
 #[test]
 fn everything_else_delegates() {
-    let base = view();
+    let mut base = view();
+    base.evals.push(Arc::new(Evaluation {
+        id: "e1".into(),
+        status: "pending".into(),
+        ..Default::default()
+    }));
     let o = Overlay::new(&base);
     let all: Vec<&str> = o.nodes().map(|n| n.id.as_str()).collect();
     assert_eq!(all, ["n1", "n2"]);
@@ -76,5 +81,7 @@ fn everything_else_delegates() {
     assert_eq!(o.job("default", "web").unwrap().id, "web");
     assert!(o.job("other", "web").is_none());
     assert_eq!(o.region(), "global");
+    assert_eq!(o.eval("e1").unwrap().status, "pending");
+    assert!(o.eval("e2").is_none());
     assert_eq!(ids(o.allocs_by_job("default", "web")), ["a1", "a2", "a3"]);
 }
