@@ -1,11 +1,15 @@
-# What the reference says to a `reschedule` block where ronin differs on purpose or does
-# not check yet (docs/protocol/scheduler.md, "What a `reschedule` block may say"): only
-# `/v1/validate/job`. compat-api does not replay it. The names are as in `reschedule`. Routes:
+# What the reference says to a `reschedule` block about what ronin does not check
+# (docs/protocol/scheduler.md, "What a `reschedule` block may say"): only
+# `/v1/validate/job`. Most of the answers differ. Both take `exp-31-in-86400s-by-30s-to-3600s`
+# and `con-1000000000-in-15s-by-10s-to-3600s`, where an overflow does not show; both refuse
+# `exp-3-in-0s-by-0s-to-5s-unl` and `som-3-in-15s-by-10s-to-60s-unl`, ronin with fewer
+# errors; and `exp-0-in-0s-by-0s-to-0s-unl` and `som-0-in-0s-by-0s-to-0s-unl` only lack the
+# warning. So compat-api does not replay it. The names are as in `reschedule`. Routes:
 # https://developer.hashicorp.com/nomad/api-docs/jobs and
 # https://developer.hashicorp.com/nomad/api-docs/validate.
 # Recorded against a server without -dev (`reference-server`), client-free.
 name = "reschedule-deviations"
-description = "job validation: reschedule blocks that ronin answers otherwise"
+description = "job validation: reschedule blocks with what ronin does not check"
 profile = "reference-server"
 
 [normalize]

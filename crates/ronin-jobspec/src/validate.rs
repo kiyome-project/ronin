@@ -211,7 +211,8 @@ fn group_item(group: &TaskGroup, kind: &str) -> Option<Problem> {
     })
 }
 
-/// The least `Delay` (and `MaxDelay`) and `Interval` of a `reschedule` block, in nanoseconds (recorded).
+/// The least `Delay` (and `MaxDelay`) and `Interval` of a `reschedule` block, in
+/// nanoseconds (recorded).
 const MIN_DELAY: i64 = 1_000_000_000;
 const MIN_INTERVAL: i64 = 15 * MIN_DELAY;
 
@@ -296,7 +297,7 @@ fn too_many_attempts(policy: &ReschedulePolicy) -> Option<[String; 2]> {
         2_i64.checked_pow(doublings)?.checked_mul(delay)?;
     }
     // The attempts that `max_delay` does not hold back, those of them that fit, and the
-    // time that the last one needs. An overflow ends this after some 90 steps.
+    // time that the last one needs. An overflow ends this after at most 49 steps.
     let (mut free, mut fit, mut last) = (0, 0, 0);
     let mut next = delay;
     while function != "constant" && free < attempts && next <= max_delay {
