@@ -16,7 +16,7 @@
 //!
 //! Warnings do not reject a job. Recorded: a task with services and no
 //! `ShutdownDelay` (`search` step `runner`), and a `reschedule` block without a limit
-//! and with a low delay (`reschedule.toml`). Observed on the 2.0.7
+//! and with a low delay (`job-warnings`). Observed on the 2.0.7
 //! reference (docs/protocol/http-api.md "Search"): a `ShutdownDelay` of 0
 //! counts as unset; a group with services and no group `ShutdownDelay`
 //! warns after its tasks. Provisional (plan Q142): a task's delay
@@ -223,6 +223,8 @@ const NO_RESCHEDULE: &str = "System or sysbatch jobs should not have a reschedul
 /// nanoseconds (recorded).
 const MIN_DELAY: i64 = 1_000_000_000;
 const MIN_INTERVAL: i64 = 15 * MIN_DELAY;
+/// Without a limit, a `Delay` below this gets a warning (recorded `job-warnings`).
+const LOW_DELAY: i64 = 5 * MIN_DELAY;
 
 /// What is wrong with a `reschedule` block, if it reschedules at all (recorded in
 /// `reschedule.toml` and the run `again` of `allocs.json`).
@@ -379,14 +381,18 @@ fn task_item(task: &Task) -> Option<Problem> {
 }
 
 /// What the servers warn about in the canonicalized `job`, one item per
-/// problem; empty when nothing is. Each group gives its tasks' items in
-/// task order, then its own (recorded task text: `search` step `runner`;
-/// the group's text and the order observed; plan Q142), then that of its
-/// `reschedule` block (its place is provisional).
+/// problem; empty when nothing is. First those of the `reschedule` blocks (recorded
+/// `job-warnings`; for several groups inferred from one). Then each group gives its
+/// tasks' items in task order, then its own (recorded task text: `search` step
+/// `runner`; the order observed; plan Q142).
 #[must_use]
 pub fn warnings(job: &Job) -> Vec<String> {
     let mut items = Vec::new();
-    for group in job.task_groups.iter().flatten() {
+    let groups = job.task_groups.as_deref().unwrap_or_default();
+    if ["service", "batch"].contains(&job.r#type.as_str()) {
+        items.extend(groups.iter().filter_map(low_delay));
+    }
+    for group in groups {
         let tasks = group.tasks.as_deref().unwrap_or_default();
         for task in tasks {
             if has_services(task.services.as_deref()) && task.shutdown_delay == 0 {
@@ -405,18 +411,20 @@ pub fn warnings(job: &Job) -> Vec<String> {
                 group.name
             ));
         }
-        // Inferred is where a delay stops being low: recorded are 0 and 10 s.
-        let policy = group.reschedule_policy.as_deref();
-        let policy = policy.filter(|_| ["service", "batch"].contains(&job.r#type.as_str()));
-        if policy.is_some_and(|p| p.unlimited && p.delay < MIN_DELAY) {
-            items.push(format!(
-                "Group {} has warnings: 1 error occurred:\n\t* Reschedule policy has unlimited \
-                 attempts enabled and a low delay; reschedule thrashing possible",
-                quote(&group.name)
-            ));
-        }
     }
     items
+}
+
+/// The warning for a `reschedule` block of `group` without a limit and with a low delay.
+fn low_delay(group: &TaskGroup) -> Option<String> {
+    let policy = group.reschedule_policy.as_deref()?;
+    (policy.unlimited && policy.delay < LOW_DELAY).then(|| {
+        format!(
+            "Group {} has warnings: 1 error occurred:\n\t* Reschedule policy has unlimited \
+             attempts enabled and a low delay; reschedule thrashing possible",
+            quote(&group.name)
+        )
+    })
 }
 
 /// Whether `services` names any.

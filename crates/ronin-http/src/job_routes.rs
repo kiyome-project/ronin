@@ -440,8 +440,7 @@ pub struct JobValidateResponse {
     /// The text of each top-level item, nested frames included; `null`
     /// when there are none.
     pub validation_errors: Option<Vec<String>>,
-    /// The job's warnings, as register answers them (recorded for a `reschedule`
-    /// block; `reschedule`).
+    /// The job's warnings, as register answers them (recorded `job-warnings`).
     pub warnings: String,
 }
 

@@ -181,6 +181,31 @@ async fn a_job_read_back_registers_again() {
     }
 }
 
+// req: API-002 (as recorded, `job-warnings` `both`: a validation has the warnings of a
+// registration, that of the `reschedule` block first)
+#[tokio::test]
+async fn both_routes_answer_the_warnings() {
+    let (api, _log) = writable_api();
+    let body = json!({"Job": {"ID": "both", "Type": "service", "TaskGroups": [{
+        "Name": "grp",
+        "ReschedulePolicy": {"Attempts": 0, "Delay": 1_000_000_000, "Unlimited": true},
+        "Tasks": [{"Name": "tk", "Driver": "raw_exec",
+            "Services": [{"Name": "svc", "Provider": "nomad"}]}],
+    }]}});
+    for uri in ["/v1/validate/job", "/v1/jobs"] {
+        let r = send(api.clone(), "PUT", uri, &body).await;
+        assert_eq!(r.status(), StatusCode::OK, "{uri}");
+        assert_eq!(
+            json_of(r).await["Warnings"],
+            "2 warnings:\n\n* Group \"grp\" has warnings: 1 error occurred:\n\t* Reschedule \
+             policy has unlimited attempts enabled and a low delay; reschedule thrashing \
+             possible\n* task \"tk\" in group \"grp\" defines services, but has no \
+             shutdown_delay set",
+            "{uri}"
+        );
+    }
+}
+
 /// The request body of the `backlog` scenario's step `step`, as recorded.
 fn backlog_request(step: &str) -> Value {
     common::recording("backlog")["steps"]

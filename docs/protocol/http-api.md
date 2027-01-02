@@ -486,7 +486,7 @@ Recorded 2026-12-20 (plan H23, Task 112, Q143–Q146), against a 2.0.7 server wi
 - **`PUT /v1/validate/job`** answers 200 `application/json`, without index headers, for valid and invalid jobs alike:
   - a valid job: `{"DriverConfigValidated": true, "Error": "", "ValidationErrors": null, "Warnings": ""}` (`validate-valid`);
   - an invalid job: `Error` is register's text, and `ValidationErrors` holds the text of each job-level item, nested frames included: `["Missing job task groups"]` (`validate-no-groups`); for groups `a` and `b`, two strings, `Task group a validation failed: 1 error occurred:\n\t* Task tk validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n` and the same for `b` (`validate-two-groups`). `DriverConfigValidated` stays `true` and `Warnings` `""`;
-  - `Warnings` has the text that a registration answers, also beside errors: recorded for a `reschedule` block (`reschedule`, `scheduler.md`), inferred for the other warnings.
+  - `Warnings` has the text that a registration answers, also beside errors: recorded for a `reschedule` block (`scheduler.md`), for the services of a task and of a group, and for a block and a task's service together, where the block's comes first (`job-warnings`).
 - **Replay.** ronin's dev agent answers every step as recorded: `validation` is a `compat-api` default since 2026-12-20 (plan H23, Task 116), with 0 violations on each of five runs. `nothing-registered` reads `[]` at index 0 only from an agent nothing has written to; `compat-api` starts a fresh agent for each scenario, so the step holds there.
 
 ## Limits

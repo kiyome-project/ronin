@@ -310,6 +310,43 @@ fn a_low_delay_warns_where_jobs_are_rescheduled() {
     }
 }
 
+const LOW_DELAY: &str = "Group \"g\" has warnings: 1 error occurred:\n\t* Reschedule policy has unlimited attempts enabled and a low delay; reschedule thrashing possible";
+
+// req: JS-004 (without a limit a delay below 5 s is low, as recorded: `job-warnings`)
+#[test]
+fn a_delay_below_five_seconds_warns() {
+    for kind in ["service", "batch"] {
+        for (millis, warns) in [(1000, true), (4999, true), (5000, false), (9000, false)] {
+            let delay = json!({"Attempts": 0, "Delay": millis * 1_000_000_i64, "Unlimited": true});
+            let want: &[&str] = if warns { &[LOW_DELAY] } else { &[] };
+            assert_eq!(warned(&rescheduling(kind, &delay)), want, "{kind} {millis}");
+        }
+        // With a limit none is.
+        let limited =
+            json!({"Attempts": 1, "Interval": 3600 * SECOND, "Delay": SECOND, "Unlimited": false});
+        assert_eq!(warned(&rescheduling(kind, &limited)), [""; 0], "{kind}");
+    }
+}
+
+// req: JS-004 (the warning for a low delay comes before those for services, as recorded:
+// `job-warnings`, `both`; that it does so across groups is ronin's own)
+#[test]
+fn a_low_delay_is_the_first_warning() {
+    let mut raw = rescheduling(
+        "service",
+        &json!({"Attempts": 0, "Delay": SECOND, "Unlimited": true}),
+    );
+    let low = raw["TaskGroups"][0].clone();
+    raw["TaskGroups"][0]["Name"] = json!("a");
+    raw["TaskGroups"][0]["ReschedulePolicy"] = Value::Null;
+    raw["TaskGroups"][0]["Tasks"][0]["Services"] = json!([{"Name": "s", "Provider": "nomad"}]);
+    raw["TaskGroups"].as_array_mut().unwrap().push(low);
+    raw["TaskGroups"][1]["Tasks"][0]["Services"] = json!([{"Name": "s", "Provider": "nomad"}]);
+    let task =
+        |g| format!("task \"t\" in group \"{g}\" defines services, but has no shutdown_delay set");
+    assert_eq!(warned(&raw), [LOW_DELAY, &task("a"), &task("g")]);
+}
+
 // req: JS-004 (no services or an empty list of them: no warning)
 #[test]
 fn other_jobs_get_no_warning() {
