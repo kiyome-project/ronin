@@ -10,7 +10,8 @@
 //! Index stamping (from the recordings, plan Q23): every object a write
 //! creates or changes gets `ModifyIndex` = the write's index; a new one
 //! also gets `CreateIndex`. An allocation's `AllocModifyIndex` is set on
-//! creation and whenever its desired status, description or transition
+//! creation, with all that a plan writes of it but the link to its
+//! replacement, and whenever its desired status, description or transition
 //! changes; client updates leave it.
 //!
 //! An allocation that ended on its client stays so: nothing writes another
