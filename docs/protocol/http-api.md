@@ -175,7 +175,7 @@ Recorded 2026-12-14 with the reference's client. Routes and bodies: https://deve
 
   Where it is not 0 there was a write for it, with nothing in it. `PUT /v1/node/:id/evaluate` makes one write, so with evaluations too `EvalCreateIndex` is `Index`; their `NodeModifyIndex` is the older one of the node, and the answer has a `HeartbeatTTL` of 0.
 
-  **ronin:** it does not serve `PUT /v1/node/:id/evaluate`. The others answer as these tables say.
+  **ronin** answers as these tables say. `PUT /v1/node/:id/evaluate` evaluates the jobs that the node would if it became eligible; of one that is `down` or `disconnected` also each `system` job that still has an allocation there, as with a purge. Recorded is only a `ready` node. Its errors are those of a purge (provisional).
 - Purge answers a node update response with `EvalIDs` and `EvalCreateIndex` the index plus one (at ronin the index), or without an evaluation as above; the node is then 404 `node not found`.
 - A node's `SecretID` is empty in every answer, as recorded, and in the events. A `filter` on a list of nodes reads it as empty too (provisional): it could else be asked for it a few characters at a time.
 - A node ID that is not 36 characters is 500 `node lookup failed: index error: UUID must be 36 characters` on drain, purge and eligibility; an unknown full ID is 500 `node not found` on drain and purge.
@@ -485,7 +485,8 @@ Recorded 2026-12-20 (plan H23, Task 112, Q143–Q146), against a 2.0.7 server wi
   - Counts over the server's `job_max_count` together: `total count was greater than configured job_max_count: 50001 > 50000`, a job item, for every job type; the documentation exempts `system` jobs, the recording does not (`job-limits` `*-50001-*`).
 - **`PUT /v1/validate/job`** answers 200 `application/json`, without index headers, for valid and invalid jobs alike:
   - a valid job: `{"DriverConfigValidated": true, "Error": "", "ValidationErrors": null, "Warnings": ""}` (`validate-valid`);
-  - an invalid job: `Error` is register's text, and `ValidationErrors` holds the text of each job-level item, nested frames included: `["Missing job task groups"]` (`validate-no-groups`); for groups `a` and `b`, two strings, `Task group a validation failed: 1 error occurred:\n\t* Task tk validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n` and the same for `b` (`validate-two-groups`). `DriverConfigValidated` stays `true` and `Warnings` `""`.
+  - an invalid job: `Error` is register's text, and `ValidationErrors` holds the text of each job-level item, nested frames included: `["Missing job task groups"]` (`validate-no-groups`); for groups `a` and `b`, two strings, `Task group a validation failed: 1 error occurred:\n\t* Task tk validation failed: 1 error occurred:\n\t* Missing task driver\n\n\n\n` and the same for `b` (`validate-two-groups`). `DriverConfigValidated` stays `true` and `Warnings` `""`;
+  - `Warnings` has the text that a registration answers, also beside errors: recorded for a `reschedule` block (`scheduler.md`), for the services of a task and of a group, and for a block and a task's service together, where the block's comes first (`job-warnings`).
 - **Replay.** ronin's dev agent answers every step as recorded: `validation` is a `compat-api` default since 2026-12-20 (plan H23, Task 116), with 0 violations on each of five runs. `nothing-registered` reads `[]` at index 0 only from an agent nothing has written to; `compat-api` starts a fresh agent for each scenario, so the step holds there.
 
 ## Limits

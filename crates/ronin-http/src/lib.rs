@@ -700,6 +700,30 @@ fn slash_and_deployment_routes() -> Router<Api> {
         )
 }
 
+/// The routes of the nodes.
+fn node_routes() -> Router<Api> {
+    Router::new()
+        .route("/v1/nodes", get(nodes::list))
+        .route("/v1/node/{node_id}", get(nodes::read))
+        .route(
+            "/v1/node/{node_id}/drain",
+            post(nodes::drain).put(nodes::drain),
+        )
+        .route(
+            "/v1/node/{node_id}/purge",
+            post(nodes::purge).put(nodes::purge),
+        )
+        .route(
+            "/v1/node/{node_id}/evaluate",
+            post(nodes::evaluate).put(nodes::evaluate),
+        )
+        .route(
+            "/v1/node/{node_id}/eligibility",
+            post(writes::eligibility).put(writes::eligibility),
+        )
+        .route("/v1/node/{node_id}/allocations", get(nodes::allocations))
+}
+
 /// The routes and the conventions of every route.
 fn routes(api: Api) -> Router {
     let others = Router::new()
@@ -716,21 +740,6 @@ fn routes(api: Api) -> Router {
             "/v1/evaluation/{eval_id}/allocations",
             get(evals::allocations),
         )
-        .route("/v1/nodes", get(nodes::list))
-        .route("/v1/node/{node_id}", get(nodes::read))
-        .route(
-            "/v1/node/{node_id}/drain",
-            post(nodes::drain).put(nodes::drain),
-        )
-        .route(
-            "/v1/node/{node_id}/purge",
-            post(nodes::purge).put(nodes::purge),
-        )
-        .route(
-            "/v1/node/{node_id}/eligibility",
-            post(writes::eligibility).put(writes::eligibility),
-        )
-        .route("/v1/node/{node_id}/allocations", get(nodes::allocations))
         .route("/v1/status/leader", get(status::leader))
         .route("/v1/status/peers", get(status::peers))
         .route(
@@ -784,6 +793,7 @@ fn routes(api: Api) -> Router {
             "/v1/validate/job",
             post(job_routes::validate).put(job_routes::validate),
         )
+        .merge(node_routes())
         .merge(slash_and_deployment_routes())
         .merge(operator_and_agent_routes());
     // In this order: the fallback of the router merged last stays, and that

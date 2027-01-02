@@ -15,7 +15,8 @@
 //! negative `ShutdownDelay`, at job level.
 //!
 //! Warnings do not reject a job. Recorded: a task with services and no
-//! `ShutdownDelay` (`search` step `runner`). Observed on the 2.0.7
+//! `ShutdownDelay` (`search` step `runner`), and a `reschedule` block without a limit
+//! and with a low delay (`job-warnings`). Observed on the 2.0.7
 //! reference (docs/protocol/http-api.md "Search"): a `ShutdownDelay` of 0
 //! counts as unset; a group with services and no group `ShutdownDelay`
 //! warns after its tasks. Provisional (plan Q142): a task's delay
@@ -199,10 +200,13 @@ fn group_item(group: &TaskGroup, kind: &str) -> Option<Problem> {
             )));
         }
     }
-    // Jobs of the other types are not rescheduled.
-    let policy = group.reschedule_policy.as_deref();
-    if let Some(policy) = policy.filter(|_| ["service", "batch"].contains(&kind)) {
-        problems.extend(reschedule_problems(policy).into_iter().map(Problem::Text));
+    if let Some(policy) = group.reschedule_policy.as_deref() {
+        let found = match kind {
+            "service" | "batch" => reschedule_problems(policy),
+            "system" | "sysbatch" => vec![NO_RESCHEDULE.to_owned()],
+            _ => Vec::new(),
+        };
+        problems.extend(found.into_iter().map(Problem::Text));
     }
     problems.extend(tasks.iter().filter_map(task_item));
     (!problems.is_empty()).then(|| Problem::Group {
@@ -211,14 +215,19 @@ fn group_item(group: &TaskGroup, kind: &str) -> Option<Problem> {
     })
 }
 
+/// A `system` or `sysbatch` job with a `reschedule` block, also an empty one (recorded
+/// `empty-system`).
+const NO_RESCHEDULE: &str = "System or sysbatch jobs should not have a reschedule policy";
+
 /// The least `Delay` (and `MaxDelay`) and `Interval` of a `reschedule` block, in
 /// nanoseconds (recorded).
 const MIN_DELAY: i64 = 1_000_000_000;
 const MIN_INTERVAL: i64 = 15 * MIN_DELAY;
+/// Without a limit, a `Delay` below this gets a warning (recorded `job-warnings`).
+const LOW_DELAY: i64 = 5 * MIN_DELAY;
 
 /// What is wrong with a `reschedule` block, if it reschedules at all (recorded in
-/// `reschedule.toml` and the run `again` of `allocs.json`). Not checked is whether
-/// `Unlimited` comes with attempts, which the reference refuses (`reschedule-deviations`).
+/// `reschedule.toml` and the run `again` of `allocs.json`).
 fn reschedule_problems(policy: &ReschedulePolicy) -> Vec<String> {
     let ReschedulePolicy {
         attempts,
@@ -228,7 +237,8 @@ fn reschedule_problems(policy: &ReschedulePolicy) -> Vec<String> {
         ..
     } = *policy;
     let limited = !policy.unlimited;
-    if limited && attempts <= 0 {
+    let counted = attempts > 0;
+    if limited && !counted {
         return Vec::new();
     }
     let less = |what: &str, least: String, got: i64| {
@@ -238,8 +248,17 @@ fn reschedule_problems(policy: &ReschedulePolicy) -> Vec<String> {
     let time = format_go_signed;
     let function = policy.delay_function.as_str();
     let mut problems = Vec::new();
-    if limited && interval <= 0 {
+    if counted && interval <= 0 {
         problems.push("Interval must be a non zero value if Attempts > 0".to_owned());
+    }
+    // Also `Attempts` alone in a `service` job, whose default is `Unlimited`.
+    if counted && !limited {
+        problems.push(format!(
+            "Reschedule Policy with Attempts = {attempts}, Interval = {}, and Unlimited = true \
+             is ambiguous",
+            time(interval)
+        ));
+        problems.push("If Attempts >0, Unlimited cannot also be set to true".to_owned());
     }
     let before = problems.len();
     if delay < MIN_DELAY {
@@ -362,13 +381,18 @@ fn task_item(task: &Task) -> Option<Problem> {
 }
 
 /// What the servers warn about in the canonicalized `job`, one item per
-/// problem; empty when nothing is. Each group gives its tasks' items in
-/// task order, then its own (recorded task text: `search` step `runner`;
-/// the group's text and the order observed; plan Q142).
+/// problem; empty when nothing is. First those of the `reschedule` blocks (recorded
+/// `job-warnings`; for several groups inferred from one). Then each group gives its
+/// tasks' items in task order, then its own (recorded task text: `search` step
+/// `runner`; the order observed; plan Q142).
 #[must_use]
 pub fn warnings(job: &Job) -> Vec<String> {
     let mut items = Vec::new();
-    for group in job.task_groups.iter().flatten() {
+    let groups = job.task_groups.as_deref().unwrap_or_default();
+    if ["service", "batch"].contains(&job.r#type.as_str()) {
+        items.extend(groups.iter().filter_map(low_delay));
+    }
+    for group in groups {
         let tasks = group.tasks.as_deref().unwrap_or_default();
         for task in tasks {
             if has_services(task.services.as_deref()) && task.shutdown_delay == 0 {
@@ -389,6 +413,18 @@ pub fn warnings(job: &Job) -> Vec<String> {
         }
     }
     items
+}
+
+/// The warning for a `reschedule` block of `group` without a limit and with a low delay.
+fn low_delay(group: &TaskGroup) -> Option<String> {
+    let policy = group.reschedule_policy.as_deref()?;
+    (policy.unlimited && policy.delay < LOW_DELAY).then(|| {
+        format!(
+            "Group {} has warnings: 1 error occurred:\n\t* Reschedule policy has unlimited \
+             attempts enabled and a low delay; reschedule thrashing possible",
+            quote(&group.name)
+        )
+    })
 }
 
 /// Whether `services` names any.

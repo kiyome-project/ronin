@@ -321,6 +321,56 @@ fn a_ready_node_evaluates_its_jobs_and_the_system_jobs() {
     }
 }
 
+// req: WIRE-001, spec 05 §3 (a follower that passes a call on may do it twice: the same
+// registration or heartbeat, committed again, evaluates nothing more, and of the node it
+// moves only the `ModifyIndex`. Not so a registration of a node that is `down`, which
+// stays so and evaluates each time, as recorded)
+#[test]
+fn a_call_that_is_committed_twice_changes_nothing() {
+    let away = || unknown("a1", "runs", 0);
+    let runs = || alloc("a1", "runs", "n", "running");
+    let registers = || registered_as(node("n", "ready"), "s");
+    let changed = Node {
+        attributes: Some(IndexMap::from([("a".into(), "b".into())])),
+        ..node("n", "ready")
+    };
+    let beats = || status_of("n", SECRET, "ready");
+    for (before, a, sent, after, evals) in [
+        (None, runs(), registers(), "ready", 1),
+        (Some("ready"), runs(), registers(), "ready", 0),
+        (
+            Some("ready"),
+            runs(),
+            registered_as(changed, "s"),
+            "ready",
+            1,
+        ),
+        (Some("initializing"), runs(), beats(), "ready", 1),
+        (Some("ready"), runs(), beats(), "ready", 0),
+        (Some("down"), runs(), beats(), "ready", 1),
+        // It owes the report of its allocation, so the second one does not make it `ready`.
+        (Some("disconnected"), away(), beats(), "initializing", 1),
+    ] {
+        let name = format!("{before:?}, kind {}, {evals}", sent.kind());
+        let nodes = before.map(|status| node("n", status)).into_iter().collect();
+        let mut store = store(nodes, vec![job("runs", "service", 3600)], vec![a]);
+        let once = write(&mut store, sent.clone()).unwrap();
+        assert_eq!(once.nodes[0].status, after, "{name}");
+        assert_eq!(once.evals.len(), evals, "{name}");
+        let first = store.snapshot();
+        let twice = write(&mut store, sent).unwrap();
+        assert_eq!(evaluated(&twice), [""; 0], "{name}");
+        let want = Node {
+            modify_index: first.index() + 1,
+            ..Node::clone(&once.nodes[0])
+        };
+        assert_eq!(*twice.nodes[0], want, "{name}");
+        let second = store.snapshot();
+        assert!(first.evals().eq(second.evals()), "{name}");
+        assert!(first.allocs().eq(second.allocs()), "{name}");
+    }
+}
+
 /// A change of a node: what it is, whether it counts, and how it is made.
 type NodeChange = (&'static str, bool, Box<dyn Fn(&mut Node)>);
 

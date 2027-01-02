@@ -624,6 +624,26 @@ const MATCH_COST: usize = 16_000_000;
 /// from before it.
 const MAX_OPEN: usize = 2;
 
+/// Whether `node` is `down` or away.
+fn is_gone(node: &Node) -> bool {
+    [NODE_STATUS_DOWN, NODE_STATUS_DISCONNECTED].contains(&&*node.status)
+}
+
+/// The evaluations of the jobs of `node`, which did not change, made `now` with IDs of
+/// `seed`: `PUT /v1/node/:id/evaluate`, whatever the status of the node (recorded of one
+/// that is `ready`).
+#[must_use]
+pub fn evaluated(state: &State, node: &Node, seed: &str, now: i64) -> Vec<Arc<Evaluation>> {
+    let mut changes = NodeChanges::new(seed, true, true);
+    let evals = changes.whatever_changed(state, node, is_gone(node), node.modify_index);
+    let made = evals.into_iter().map(|e| Evaluation {
+        create_time: now,
+        modify_time: now,
+        ..e
+    });
+    made.map(Arc::new).collect()
+}
+
 /// The evaluations that an entry asks for as it changes nodes, as every server makes
 /// them: from the state, with IDs from the entry's `seed`.
 pub(crate) struct NodeChanges<'a> {
@@ -667,8 +687,7 @@ impl<'a> NodeChanges<'a> {
             return Vec::new();
         }
         if self.away {
-            let gone = [NODE_STATUS_DOWN, NODE_STATUS_DISCONNECTED].contains(&&*node.status);
-            return self.jobs_of(state, node, gone);
+            return self.jobs_of(state, node, is_gone(node));
         }
         let mut jobs: Vec<_> = jobs_on(state, &node.id).into_iter().cloned().collect();
         if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {

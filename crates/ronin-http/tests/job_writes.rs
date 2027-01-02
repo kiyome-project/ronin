@@ -154,6 +154,58 @@ async fn versions_follow_changes() {
     );
 }
 
+// req: JS-004 (a job read from the API is taken again as it is, and is unchanged. No
+// type of job is given a `reschedule` block that the next registration would refuse)
+#[tokio::test]
+async fn a_job_read_back_registers_again() {
+    for kind in ["batch", "service", "system", "sysbatch"] {
+        let (api, log) = writable_api();
+        let mut body = request_body("register");
+        body["Job"]["Type"] = json!(kind);
+        register(&api, &body).await;
+        let uri = "/v1/job/fixture-jobs";
+        let job = json_of(send(api.clone(), "GET", uri, &Value::Null).await).await;
+        let policy = &job["TaskGroups"][0]["ReschedulePolicy"];
+        assert_eq!(
+            policy.is_null(),
+            kind.starts_with("sys"),
+            "{kind}: {policy}"
+        );
+        register(&api, &json!({"Job": job})).await;
+        let s = log.reader().snapshot();
+        assert_eq!(
+            s.job("default", "fixture-jobs").unwrap().version,
+            0,
+            "{kind}"
+        );
+    }
+}
+
+// req: API-002 (as recorded, `job-warnings` `both`: a validation has the warnings of a
+// registration, that of the `reschedule` block first)
+#[tokio::test]
+async fn both_routes_answer_the_warnings() {
+    let (api, _log) = writable_api();
+    let body = json!({"Job": {"ID": "both", "Type": "service", "TaskGroups": [{
+        "Name": "grp",
+        "ReschedulePolicy": {"Attempts": 0, "Delay": 1_000_000_000, "Unlimited": true},
+        "Tasks": [{"Name": "tk", "Driver": "raw_exec",
+            "Services": [{"Name": "svc", "Provider": "nomad"}]}],
+    }]}});
+    for uri in ["/v1/validate/job", "/v1/jobs"] {
+        let r = send(api.clone(), "PUT", uri, &body).await;
+        assert_eq!(r.status(), StatusCode::OK, "{uri}");
+        assert_eq!(
+            json_of(r).await["Warnings"],
+            "2 warnings:\n\n* Group \"grp\" has warnings: 1 error occurred:\n\t* Reschedule \
+             policy has unlimited attempts enabled and a low delay; reschedule thrashing \
+             possible\n* task \"tk\" in group \"grp\" defines services, but has no \
+             shutdown_delay set",
+            "{uri}"
+        );
+    }
+}
+
 /// The request body of the `backlog` scenario's step `step`, as recorded.
 fn backlog_request(step: &str) -> Value {
     common::recording("backlog")["steps"]

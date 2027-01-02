@@ -9,7 +9,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::Response;
 use ronin_jobspec::limits::{MAX_NAME, check_total};
-use ronin_jobspec::validate::{Problem, multierror};
+use ronin_jobspec::validate::{Problem, multierror, warnings};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::PoisonError;
@@ -31,7 +31,7 @@ use crate::jobs::{ERR_BAD_BODY, PLAN_ID_MISMATCH, problems_of, submitted_job};
 use crate::query::Query;
 use crate::reads::{ReadQuery, read_index};
 use crate::response::{ApiError, Scope, json_read, json_write, with_leader};
-use crate::writes::refused;
+use crate::writes::{refused, warnings_text};
 use crate::{Api, Dispatching};
 
 /// 400: a revert names both a version and a tag (provisional text, plan
@@ -440,7 +440,7 @@ pub struct JobValidateResponse {
     /// The text of each top-level item, nested frames included; `null`
     /// when there are none.
     pub validation_errors: Option<Vec<String>>,
-    /// Always empty (provisional, plan Q145).
+    /// The job's warnings, as register answers them (recorded `job-warnings`).
     pub warnings: String,
 }
 
@@ -481,6 +481,7 @@ pub async fn validate(
         },
         validation_errors: (!problems.is_empty())
             .then(|| problems.iter().map(Problem::text).collect()),
+        warnings: warnings_text(&warnings(&job)),
         ..JobValidateResponse::default()
     };
     api.answers.json(&body)

@@ -400,18 +400,21 @@ mod drain {
         }
     }
 
-    // req: API-002, RFT-002 (that a node is eligible already is said by a leader that a
-    // majority has confirmed: nothing is written that would show it)
+    // req: API-002, RFT-002 (that a node is eligible already, or has nothing to evaluate,
+    // is said by a leader that a majority has confirmed: nothing is written that would
+    // show it)
     #[tokio::test]
     async fn an_answer_without_a_write_needs_the_lead() {
         for (index, status) in [(Ok(1), 200), (Err("no majority".to_owned()), 500)] {
             let (mut api, log) = with_node().await;
             api.forwarder = Some(Arc::new(Leads(index)));
-            let path = format!("/v1/node/{NODE}/eligibility");
-            let r = send(api, "PUT", &path, &body("eligible")).await;
-            assert_eq!(r.status(), status);
-            if status == 500 {
-                assert_eq!(text(r).await, "no majority");
+            for route in ["eligibility", "evaluate"] {
+                let path = format!("/v1/node/{NODE}/{route}");
+                let r = send(api.clone(), "PUT", &path, &body("eligible")).await;
+                assert_eq!(r.status(), status, "{route}");
+                if status == 500 {
+                    assert_eq!(text(r).await, "no majority");
+                }
             }
             assert_eq!(log.reader().snapshot().index(), 1);
         }
@@ -518,6 +521,143 @@ mod drain {
         assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let r = send(api, "GET", &uri(NODE), &Value::Null).await;
         assert_eq!(r.status(), StatusCode::METHOD_NOT_ALLOWED);
+    }
+}
+
+mod evaluate {
+    use super::*;
+    use ronin_server::commit::Submission;
+    use ronin_structs::Job;
+
+    fn uri(id: &str) -> String {
+        format!("/v1/node/{id}/evaluate")
+    }
+
+    /// Registers the system job `id` for the datacenters `dc`, without an evaluation.
+    async fn system(log: &LocalLog, id: &str, dc: &str) {
+        let job = Job {
+            id: id.into(),
+            namespace: "default".into(),
+            r#type: "system".into(),
+            datacenters: Some(vec![dc.into()]),
+            node_pool: "all".into(),
+            ..Default::default()
+        };
+        log.write(Write::Register {
+            job: Box::new(job),
+            eval_id: None,
+            submission: Submission::Carried,
+        })
+        .await
+        .unwrap();
+    }
+
+    // req: API-002 (as recorded, `index` of `nodes.json`: the evaluations are the only
+    // write, also if there are none but the state has an allocation of the node; without
+    // either nothing is written, and all is 0)
+    #[tokio::test]
+    async fn evaluate_answers_as_recorded() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/wire/rpc/nomad-2.0.7/nodes.json"
+        );
+        let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for (round, method) in [
+            ("no-job", "PUT"),
+            ("service-stopped", "POST"),
+            ("service-runs", "PUT"),
+            ("system-refuses", "PUT"),
+        ] {
+            let want = &all["runs"]["index"][round]["evaluate"]["answers"]["evaluate"];
+            let (api, log) = if round.starts_with("service") {
+                super::drain::with_alloc().await
+            } else {
+                with_node().await
+            };
+            if round == "service-stopped" {
+                let stop = Write::Deregister {
+                    namespace: "default".into(),
+                    job_id: "web".into(),
+                    purge: true,
+                    eval_id: "gone".into(),
+                };
+                log.write(stop).await.unwrap();
+            }
+            if round == "system-refuses" {
+                system(&log, "sys", "*").await;
+            }
+            let before = log.reader().snapshot();
+            let r = send(api, method, &uri(NODE), &Value::Null).await;
+            assert_eq!(r.status(), StatusCode::OK, "{round}");
+            let index = if want["Index"] == "new" {
+                before.index() + 1
+            } else {
+                0
+            };
+            assert_eq!(r.headers()["x-nomad-index"], index.to_string().as_str());
+            let answer = json_of(r).await;
+            let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+            assert_eq!(
+                keys(&answer),
+                keys(&recorded("node_drain", "purge")["body"])
+            );
+            assert_eq!(answer["Index"], index, "{round}");
+            assert_eq!(answer["EvalCreateIndex"], index, "{round}");
+            assert_eq!(answer["NodeModifyIndex"], want["NodeModifyIndex"]);
+            assert_eq!(answer["HeartbeatTTL"], 0);
+            let ids = answer["EvalIDs"].as_array();
+            assert_eq!(json!(ids.map(Vec::len)), want["EvalIDs"], "{round}");
+            let s = log.reader().snapshot();
+            assert_eq!(s.index(), before.index().max(index), "{round}");
+            let node = s.node(NODE).unwrap();
+            assert_eq!(node, before.node(NODE).unwrap(), "{round}");
+            for id in ids.into_iter().flatten() {
+                let e = s.eval(id.as_str().unwrap()).unwrap();
+                assert_eq!((&*e.triggered_by, &*e.node_id), ("node-update", NODE));
+                assert_eq!(e.create_index, index);
+                assert_eq!(e.node_modify_index, node.modify_index);
+                assert!(e.create_time > 0 && e.create_time == e.modify_time);
+            }
+        }
+    }
+
+    // req: API-002, SCH-001 (ronin's own: of a node that is `down` also the system job is
+    // evaluated that has an allocation there and does not take it any more)
+    #[tokio::test]
+    async fn a_node_that_is_down_is_evaluated_as_one() {
+        for (status, evals) in [("ready", 0), ("down", 1)] {
+            let (api, log) = super::drain::with_alloc().await;
+            system(&log, "web", "elsewhere").await;
+            let node = Node {
+                status: status.into(),
+                ..Node::clone(log.reader().snapshot().node(NODE).unwrap())
+            };
+            log.write(Write::UpsertNode(Box::new(node))).await.unwrap();
+            let answer = json_of(send(api, "PUT", &uri(NODE), &Value::Null).await).await;
+            let ids = answer["EvalIDs"].as_array().map_or(0, Vec::len);
+            assert_eq!(ids, evals, "{status}");
+        }
+    }
+
+    // req: API-003 (a short ID, an unknown one and a log that takes nothing, as with the
+    // other writes of a node; GET is refused)
+    #[tokio::test]
+    async fn evaluate_errors() {
+        let (api, log) = super::drain::with_alloc().await;
+        for (path, step) in [
+            (uri("nope"), "purge-short-id"),
+            (uri("00000000-0000-0000-0000-000000000000"), "purge-unknown"),
+        ] {
+            let r = send(api.clone(), "PUT", &path, &Value::Null).await;
+            assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR, "{step}");
+            let want = recorded("node_drain", step);
+            assert_eq!(text(r).await, want["body"]["raw"].as_str().unwrap());
+        }
+        let r = send(api.clone(), "GET", &uri(NODE), &Value::Null).await;
+        assert_eq!(r.status(), StatusCode::METHOD_NOT_ALLOWED);
+        log.halt("stopped");
+        let r = send(api, "PUT", &uri(NODE), &Value::Null).await;
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }
 

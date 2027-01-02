@@ -9,6 +9,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
+use std::hash::{BuildHasher as _, RandomState};
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -109,7 +111,7 @@ impl Server {
     /// Server `node` over `dir`, snapshotting by `policy` (threshold,
     /// trailing logs), with a clock of its own time; node 1 bootstraps.
     pub async fn start(node: u64, dir: &Path, policy: (u64, u64)) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = own_listener().await;
         let addr = listener.local_addr().unwrap().to_string();
         let clock = Arc::new(FakeClock::new(
             jiff::Timestamp::from_second(1_800_000_000 + i64::try_from(node).unwrap() * 1000)
@@ -256,6 +258,37 @@ pub async fn try_open_log(
     Ok((log, leadership, handle))
 }
 
+/// A listener on a port that this process has until it ends, also while nobody listens:
+/// for a server that may be opened again. One that the system hands out would get to
+/// another socket meanwhile, of another test or of the same one, which could keep it for
+/// longer than [`once_closed`] tries. The ports and who holds them are as in `own_ports`
+/// of the tests of `ronin`, which run at the same time.
+pub async fn own_listener() -> TcpListener {
+    loop {
+        let at = RandomState::new().hash_one(()) % 5_000;
+        let pair = u16::try_from(at).unwrap();
+        // Nothing dials this one: who holds it has the port.
+        let held = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 20_000 + pair));
+        let Some(held) = unless_taken(held) else {
+            continue;
+        };
+        let own = TcpListener::bind((Ipv4Addr::LOCALHOST, 10_000 + 2 * pair)).await;
+        if let Some(own) = unless_taken(own) {
+            std::mem::forget(held);
+            return own;
+        }
+    }
+}
+
+/// What was bound, or `None` if the port is taken: with any other error each further
+/// try would fail too.
+fn unless_taken<T>(bound: std::io::Result<T>) -> Option<T> {
+    match bound {
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => None,
+        bound => Some(bound.unwrap()),
+    }
+}
+
 /// A listener on `addr`, which a stopped one freed; tokio binds with
 /// `SO_REUSEADDR`.
 pub async fn bind_again(addr: &str) -> TcpListener {
@@ -268,8 +301,8 @@ pub async fn bind_again(addr: &str) -> TcpListener {
 /// - redb still has the log's file open. openraft's shutdown does not wait
 ///   for its replication tasks: while a peer is unreachable, one keeps the
 ///   file open a little longer.
-/// - The port is taken. It was handed out for port 0, so once it is free
-///   another test's socket may get it for a moment.
+/// - The port is taken, if it is not one of [`own_listener`]: once it is free, another
+///   test's socket may get it.
 pub async fn once_closed<T, E: Display, F>(mut open: impl FnMut() -> F) -> T
 where
     F: Future<Output = Result<T, E>>,

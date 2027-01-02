@@ -118,8 +118,9 @@ fn a_reschedule_block_is_checked_as_recorded() {
     assert_eq!(recorded.len(), 7);
 }
 
-// req: JS-004 (each block of the recorded scenario `reschedule`, with its texts and their
-// order; what ronin answers otherwise is in `reschedule-deviations`)
+// req: JS-004 (each block of the recorded scenario `reschedule`, with its texts, their
+// order and its warnings; the two that ronin answers otherwise are in
+// `reschedule-deviations`)
 #[test]
 fn a_reschedule_block_is_answered_as_recorded() {
     let recording = recording("reschedule");
@@ -128,19 +129,52 @@ fn a_reschedule_block_is_answered_as_recorded() {
         let body = &step["response"]["body"];
         // `register` answers the bare text, or the evaluation if it took the job.
         let want = body["Error"].as_str().or(body["raw"].as_str()).unwrap();
-        let got = validate(&canonicalize(&step["request"]["body"]["Job"], "global").unwrap());
+        let job = canonicalize(&step["request"]["body"]["Job"], "global").unwrap();
+        let got = validate(&job);
         let got = if got.is_empty() {
             String::new()
         } else {
             multierror(&got)
         };
         assert_eq!(got, want, "{}", step["name"]);
+        if let Some(want) = body["Warnings"].as_str() {
+            let want = want.strip_prefix("1 warning:\n\n* ");
+            let got = warnings(&job);
+            let got: Vec<_> = got.iter().map(String::as_str).collect();
+            assert_eq!(got, Vec::from_iter(want), "{}", step["name"]);
+        }
     }
-    assert_eq!(steps.len(), 101);
+    assert_eq!(steps.len(), 114);
+}
+
+// req: JS-004 (a job that is read back, as `job inspect` prints it, is taken again,
+// with and without a block where its type may have one)
+#[test]
+fn a_job_read_back_is_taken_again() {
+    let limited = json!({"Attempts": 2, "Interval": 3600 * SECOND, "Unlimited": false});
+    for raw in [
+        rescheduling("batch", &limited),
+        rescheduling("service", &limited),
+        rescheduling("batch", &json!({})),
+        rescheduling("service", &json!({})),
+        rescheduling("batch", &json!({"Attempts": 0})),
+        rescheduling("service", &json!({"Unlimited": false})),
+        rescheduling("batch", &Value::Null),
+        rescheduling("service", &Value::Null),
+        // What one without a block is read as.
+        rescheduling("system", &Value::Null),
+        rescheduling("sysbatch", &Value::Null),
+    ] {
+        let job = canonicalize(&raw, "global").unwrap();
+        let read = serde_json::to_value(&job).unwrap();
+        assert_eq!(problems(&raw), [""; 0], "{raw}");
+        assert_eq!(problems(&read), [""; 0], "{read}");
+        assert_eq!(canonicalize(&read, "global").unwrap(), job);
+    }
 }
 
 // req: JS-004 (attempts that no 64 bits of nanoseconds hold are not compared with the
-// interval, and take no time; a job of a type that is not rescheduled may say anything)
+// interval, and take no time; nor is what a job of a type that no scheduler runs says)
 #[test]
 fn a_reschedule_block_that_is_not_checked() {
     let block = |attempts: i64, interval: i64, function: &str, max: i64| {
@@ -156,12 +190,12 @@ fn a_reschedule_block_that_is_not_checked() {
         ("batch", block(i64::MAX, 15, "fibonacci", hour)),
         ("batch", block(100, 15, "fibonacci", ages)),
         ("batch", block(i64::MAX, 15, "constant", hour)),
-        ("system", block(1, 0, "sometimes", 0)),
-        ("sysbatch", block(1, 0, "sometimes", 0)),
     ] {
         let got = problems(&rescheduling(kind, &policy));
         assert_eq!(got, [""; 0], "{kind}: {policy}");
     }
+    let got = problems(&rescheduling("cron", &block(1, 0, "sometimes", 0)));
+    assert_eq!(got, ["Invalid job type: \"cron\""]);
     // The last that is checked: 10 s, doubled 29 times.
     let got = problems(&rescheduling("batch", &block(30, 15, "exponential", ages)));
     assert!(got[0].contains("at least 1491308h5m20s to accommodate 30 attempts"));
@@ -265,6 +299,52 @@ fn the_task_items_come_before_the_group_item() {
             GROUP_ITEM,
         ]
     );
+}
+
+// req: JS-004 (the warning for a low delay is for the types that reschedule)
+#[test]
+fn a_low_delay_warns_where_jobs_are_rescheduled() {
+    let low = json!({"Attempts": 0, "Delay": 0, "Unlimited": true});
+    for (kind, items) in [("service", 1), ("batch", 1), ("system", 0), ("sysbatch", 0)] {
+        assert_eq!(warned(&rescheduling(kind, &low)).len(), items, "{kind}");
+    }
+}
+
+const LOW_DELAY: &str = "Group \"g\" has warnings: 1 error occurred:\n\t* Reschedule policy has unlimited attempts enabled and a low delay; reschedule thrashing possible";
+
+// req: JS-004 (without a limit a delay below 5 s is low, as recorded: `job-warnings`)
+#[test]
+fn a_delay_below_five_seconds_warns() {
+    for kind in ["service", "batch"] {
+        for (millis, warns) in [(1000, true), (4999, true), (5000, false), (9000, false)] {
+            let delay = json!({"Attempts": 0, "Delay": millis * 1_000_000_i64, "Unlimited": true});
+            let want: &[&str] = if warns { &[LOW_DELAY] } else { &[] };
+            assert_eq!(warned(&rescheduling(kind, &delay)), want, "{kind} {millis}");
+        }
+        // With a limit none is.
+        let limited =
+            json!({"Attempts": 1, "Interval": 3600 * SECOND, "Delay": SECOND, "Unlimited": false});
+        assert_eq!(warned(&rescheduling(kind, &limited)), [""; 0], "{kind}");
+    }
+}
+
+// req: JS-004 (the warning for a low delay comes before those for services, as recorded:
+// `job-warnings`, `both`; that it does so across groups is ronin's own)
+#[test]
+fn a_low_delay_is_the_first_warning() {
+    let mut raw = rescheduling(
+        "service",
+        &json!({"Attempts": 0, "Delay": SECOND, "Unlimited": true}),
+    );
+    let low = raw["TaskGroups"][0].clone();
+    raw["TaskGroups"][0]["Name"] = json!("a");
+    raw["TaskGroups"][0]["ReschedulePolicy"] = Value::Null;
+    raw["TaskGroups"][0]["Tasks"][0]["Services"] = json!([{"Name": "s", "Provider": "nomad"}]);
+    raw["TaskGroups"].as_array_mut().unwrap().push(low);
+    raw["TaskGroups"][1]["Tasks"][0]["Services"] = json!([{"Name": "s", "Provider": "nomad"}]);
+    let task =
+        |g| format!("task \"t\" in group \"{g}\" defines services, but has no shutdown_delay set");
+    assert_eq!(warned(&raw), [LOW_DELAY, &task("a"), &task("g")]);
 }
 
 // req: JS-004 (no services or an empty list of them: no warning)

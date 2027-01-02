@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** planned 2027-01-02. Follows `2027-01-01-replacements-on-other-nodes.md`. The third part of M3b takes limits, streaming, the lifecycle suite and the 8 `compat-api` scenarios that wait for a client.
+**Status:** done 2027-01-02. Follows `2027-01-01-replacements-on-other-nodes.md`. The third part of M3b takes limits, streaming, the lifecycle suite and the 8 `compat-api` scenarios that wait for a client.
 
 **Goal:** A failed allocation is replaced after the delay and by the evaluations that the reference has; a client that is away for a while is waited for as its group says, and the pair is settled when it returns; an election delays a client by seconds, not half a minute; data of an allocation moves with it.
 

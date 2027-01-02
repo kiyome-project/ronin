@@ -713,23 +713,25 @@ mod validate {
     // req: API-002 (the recorded validations, byte for byte: `validation`
     // steps `validate-valid`, `validate-no-groups`, `validate-two-groups`;
     // `ValidationErrors` holds the top-level items with their nested
-    // frames; plan Q145)
+    // frames; plan Q145; and `reschedule`, with a warning)
     #[tokio::test]
     async fn validate_answers_as_recorded() {
         let (api, _log) = writable_api();
-        for step in [
-            "validate-valid",
-            "validate-no-groups",
-            "validate-two-groups",
+        for (scenario, step) in [
+            ("validation", "validate-valid"),
+            ("validation", "validate-no-groups"),
+            ("validation", "validate-two-groups"),
+            ("reschedule", "exp-0-in-0s-by-0s-to-0s-unl"),
+            ("reschedule", "empty-system"),
         ] {
-            let request = common::recording("validation")["steps"]
+            let request = common::recording(scenario)["steps"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .find(|s| s["name"] == step)
                 .unwrap()["request"]
                 .clone();
-            let want = common::recorded("validation", step);
+            let want = common::recorded(scenario, step);
             let r = send(
                 api.clone(),
                 request["method"].as_str().unwrap(),

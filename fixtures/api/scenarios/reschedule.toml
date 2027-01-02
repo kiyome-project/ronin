@@ -3,7 +3,9 @@
 # is `exponential` with 3 attempts, an interval of 44 s, a delay of 10 s and a
 # `max_delay` of 25 s; `fib` is `fibonacci`, `con` `constant`. Around the interval that
 # the reference asks for there is one just below it, the same, and one just above it.
-# What ronin does not serve is in `reschedule-deviations`. Routes:
+# The last ones have what may not stand together (`unl` is `unlimited`), a low delay, and
+# blocks in `system` and `sysbatch` jobs. What ronin answers otherwise is in
+# `reschedule-deviations`. Routes:
 # https://developer.hashicorp.com/nomad/api-docs/jobs and
 # https://developer.hashicorp.com/nomad/api-docs/validate.
 # Recorded against a server without -dev (`reference-server`), client-free.
@@ -725,4 +727,95 @@ name = "limited"
 method = "PUT"
 path = "/v1/validate/job"
 body = '{"Job":{"ID":"limited","Name":"limited","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Unlimited":false},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "exp-31-in-86400s-by-30s-to-3600s"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"exp-31-in-86400s-by-30s-to-3600s","Name":"exp-31-in-86400s-by-30s-to-3600s","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":31,"Interval":86400000000000,"Delay":30000000000,"DelayFunction":"exponential","MaxDelay":3600000000000,"Unlimited":false},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "con-1000000000-in-15s-by-10s-to-3600s"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"con-1000000000-in-15s-by-10s-to-3600s","Name":"con-1000000000-in-15s-by-10s-to-3600s","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":1000000000,"Interval":15000000000,"Delay":10000000000,"DelayFunction":"constant","MaxDelay":3600000000000,"Unlimited":false},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "exp-3-in-15s-by-10s-to-60s-unl"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"exp-3-in-15s-by-10s-to-60s-unl","Name":"exp-3-in-15s-by-10s-to-60s-unl","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":3,"Interval":15000000000,"Delay":10000000000,"DelayFunction":"exponential","MaxDelay":60000000000,"Unlimited":true},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "exp-3-in-0s-by-0s-to-5s-unl"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"exp-3-in-0s-by-0s-to-5s-unl","Name":"exp-3-in-0s-by-0s-to-5s-unl","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":3,"Interval":0,"Delay":0,"DelayFunction":"exponential","MaxDelay":5000000000,"Unlimited":true},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "som-3-in-15s-by-10s-to-60s-unl"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"som-3-in-15s-by-10s-to-60s-unl","Name":"som-3-in-15s-by-10s-to-60s-unl","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":3,"Interval":15000000000,"Delay":10000000000,"DelayFunction":"sometimes","MaxDelay":60000000000,"Unlimited":true},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "exp-0-in-0s-by-0s-to-0s-unl"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"exp-0-in-0s-by-0s-to-0s-unl","Name":"exp-0-in-0s-by-0s-to-0s-unl","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":0,"Interval":0,"Delay":0,"DelayFunction":"exponential","MaxDelay":0,"Unlimited":true},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "som-0-in-0s-by-0s-to-0s-unl"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"som-0-in-0s-by-0s-to-0s-unl","Name":"som-0-in-0s-by-0s-to-0s-unl","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":0,"Interval":0,"Delay":0,"DelayFunction":"sometimes","MaxDelay":0,"Unlimited":true},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "only-attempts"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"only-attempts","Name":"only-attempts","Type":"service","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":3},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "unlimited-batch"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"unlimited-batch","Name":"unlimited-batch","Type":"batch","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Unlimited":true},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "empty-system"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"empty-system","Name":"empty-system","Type":"system","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "con-0-in-0s-by-10s-to-60s-system-unl"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"con-0-in-0s-by-10s-to-60s-system-unl","Name":"con-0-in-0s-by-10s-to-60s-system-unl","Type":"system","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":0,"Interval":0,"Delay":10000000000,"DelayFunction":"constant","MaxDelay":60000000000,"Unlimited":true},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "empty-sysbatch"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"empty-sysbatch","Name":"empty-sysbatch","Type":"sysbatch","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
+expect_status = 200
+
+[[step]]
+name = "con-0-in-0s-by-10s-to-60s-sysbatch-unl"
+method = "PUT"
+path = "/v1/validate/job"
+body = '{"Job":{"ID":"con-0-in-0s-by-10s-to-60s-sysbatch-unl","Name":"con-0-in-0s-by-10s-to-60s-sysbatch-unl","Type":"sysbatch","Datacenters":["*"],"TaskGroups":[{"Name":"grp","Count":1,"ReschedulePolicy":{"Attempts":0,"Interval":0,"Delay":10000000000,"DelayFunction":"constant","MaxDelay":60000000000,"Unlimited":true},"Tasks":[{"Name":"tk","Driver":"raw_exec","Config":{"command":"/bin/sleep","args":["3600"]},"Resources":{"CPU":50,"MemoryMB":32}}]}]}}'
 expect_status = 200
