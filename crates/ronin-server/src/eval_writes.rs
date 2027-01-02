@@ -29,6 +29,7 @@ use indexmap::IndexMap;
 use kiyome_core::IdGen;
 use ronin_scheduler::plan::{Outcome, Plan};
 use ronin_scheduler::reconcile::Later;
+pub use ronin_scheduler::reconcile::TRIGGER_ALLOC_RESCHEDULE;
 use ronin_state::State;
 use ronin_structs::go::GoTime;
 use ronin_structs::{AllocMetric, Evaluation};
@@ -43,10 +44,15 @@ pub const TRIGGER_QUEUED_ALLOCS: &str = "queued-allocs";
 /// (recorded). In the log of an earlier build also the evaluation that waits for
 /// the delay.
 pub const TRIGGER_ALLOC_FAILURE: &str = "alloc-failure";
-/// Triggered by: the end of a reschedule's delay (recorded).
-pub const TRIGGER_ALLOC_RESCHEDULE: &str = "alloc-reschedule";
 /// Status description of an evaluation that waits for that end (recorded).
 pub const DESC_ALLOC_RESCHEDULE: &str = "created for delayed rescheduling";
+/// Triggered by: the end of the `lost_after` of an allocation whose node is away
+/// (recorded).
+pub const TRIGGER_MAX_DISCONNECT_TIMEOUT: &str = "max-disconnect-timeout";
+/// Status description of an evaluation that waits for that end (recorded).
+pub const DESC_MAX_DISCONNECT_TIMEOUT: &str = "created for delayed disconnect timeout";
+/// Triggered by: a client's report of an allocation that was `unknown` (recorded).
+pub const TRIGGER_RECONNECT: &str = "reconnect";
 /// Triggered by: the next batch of a system job's update (provisional,
 /// plan Q34).
 pub const TRIGGER_ROLLING_UPDATE: &str = "rolling-update";
@@ -233,6 +239,7 @@ pub fn followup_evals(
             let (trigger, description) = match f.reason {
                 Later::Reschedule => (TRIGGER_ALLOC_RESCHEDULE, DESC_ALLOC_RESCHEDULE),
                 Later::RollingUpdate => (TRIGGER_ROLLING_UPDATE, ""),
+                Later::Disconnect => (TRIGGER_MAX_DISCONNECT_TIMEOUT, DESC_MAX_DISCONNECT_TIMEOUT),
             };
             Evaluation {
                 id: id.clone(),

@@ -4,7 +4,8 @@
 //! Such a job runs one allocation of each group "on all clients that meet
 //! the job's constraints". Per group, allocations are sorted by
 //! [`crate::classify`]: lost ones stop without a replacement (system jobs
-//! have no rescheduling), disconnecting and reconnecting ones are marked.
+//! have no rescheduling), disconnecting and returned ones are marked; what is
+//! `unknown` waits for its node, and no evaluation for the end of it (recorded).
 //! The live ones hold their node: on a node that no longer takes the group
 //! they stop (plan Q28), a second one on a node stops, and one of an older
 //! version is updated in place, or destructively on its node, at most
@@ -25,13 +26,14 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexMap;
 use ronin_structs::{Allocation, Job, TaskGroup};
 
-use crate::alloc::is_live;
+use crate::alloc::{is_live, returned};
 use crate::classify::classify;
 use crate::constraint::Matcher;
 use crate::feasible::Feasibility;
 use crate::filters::ready;
 use crate::names::alloc_name;
 use crate::place::JobBytes;
+use crate::plan::stop_description;
 use crate::reconcile::{Delayed, Later, Place, Reconciled, StopReason, by_group};
 use crate::steps::{Steps, TEXT};
 use crate::update::{Change, Changes};
@@ -95,7 +97,6 @@ pub fn reconcile_system<V: ClusterView>(
 /// What [`GroupRun::keep`] needs to know of the others.
 struct Kept<'a, 'c> {
     disconnecting: HashSet<&'a str>,
-    reconnecting: HashSet<&'a str>,
     changes: &'c mut Changes<'a>,
 }
 
@@ -116,7 +117,7 @@ impl GroupRun<'_> {
         matcher: &mut Matcher,
     ) {
         let name = &self.group.name;
-        let sets = classify(view, self.group, mine);
+        let sets = classify(view, self.job, mine, self.now);
         for a in &sets.lost {
             out.stop(a, StopReason::Lost, true);
         }
@@ -138,7 +139,6 @@ impl GroupRun<'_> {
         let ids = |list: &[&'a Allocation]| list.iter().map(|a| a.id.as_str()).collect();
         let mut kept = Kept {
             disconnecting: ids(&sets.disconnecting),
-            reconnecting: ids(&sets.reconnecting),
             changes,
         };
         let mut destructive = Vec::new();
@@ -164,12 +164,17 @@ impl GroupRun<'_> {
             }
         }
         self.pace(&destructive, out);
-        // Node → its latest allocation that ended, or that a drain stops or has
-        // stopped: what comes after it waits for its end (recorded).
+        // Node → its latest allocation that ended, or that a drain or the loss of
+        // its node stops or has stopped: what comes after it waits for its end
+        // (recorded). A sysbatch job's that is lost has not ended.
         let mut ended: HashMap<&str, &Allocation> = HashMap::new();
-        let drained = |a: &&&Allocation| a.desired_transition.migrate == Some(true);
-        let drained = sets.ignore.iter().filter(drained).chain(&sets.migrate);
-        for a in sets.failed.iter().chain(&sets.complete).chain(drained) {
+        let stopped = |a: &&&Allocation| {
+            a.desired_transition.migrate == Some(true)
+                || a.desired_description == stop_description(StopReason::Lost)
+        };
+        let stopped = sets.ignore.iter().filter(stopped).chain(&sets.migrate);
+        let stopped = stopped.chain(sets.lost.iter().filter(|_| !self.sysbatch));
+        for a in sets.failed.iter().chain(&sets.complete).chain(stopped) {
             let latest = ended.entry(a.node_id.as_str()).or_insert(a);
             if a.create_index >= latest.create_index {
                 *latest = a;
@@ -203,8 +208,8 @@ impl GroupRun<'_> {
         }
     }
 
-    /// Settles the allocation a node keeps: a disconnecting or reconnecting
-    /// one is marked and waits; otherwise its version is kept, updated in
+    /// Settles the allocation a node keeps: a disconnecting one is marked and
+    /// waits, as an `unknown` one does; otherwise its version is kept, updated in
     /// place, or queued in `destructive`. A node that takes no new work
     /// (`takes_new` false: ineligible, draining) keeps an old version
     /// running, since its replacement could not be placed there (final
@@ -224,20 +229,24 @@ impl GroupRun<'_> {
             out.desired_mut(name).disconnect += 1;
             return;
         }
-        if kept.reconnecting.contains(alloc.id.as_str()) {
-            out.reconnect.push(alloc.id.clone());
-            out.desired_mut(name).reconnect += 1;
+        if alloc.client_status == "unknown" {
+            out.desired_mut(name).ignore += 1;
             return;
         }
         let how = alloc.job.as_ref().map_or(Change::None, |old| {
             kept.changes.of(old, self.job, self.group, steps)
         });
+        let replaced = how == Change::Destructive && takes_new;
+        if !replaced && returned(alloc) {
+            out.reconnect.push(alloc.id.clone());
+            out.desired_mut(name).reconnect += 1;
+        }
         match how {
             Change::InPlace => {
                 out.in_place.push(alloc.id.clone());
                 out.desired_mut(name).in_place_update += 1;
             }
-            Change::Destructive if takes_new => destructive.push(alloc),
+            Change::Destructive if replaced => destructive.push(alloc),
             Change::None | Change::Destructive => out.desired_mut(name).ignore += 1,
         }
     }

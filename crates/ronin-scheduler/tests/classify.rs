@@ -7,9 +7,9 @@
     clippy::indexing_slicing
 )] // test-only
 
-use ronin_scheduler::classify::{Sets, classify};
+use ronin_scheduler::classify::{self, Sets};
 use ronin_scheduler::testing::MemView;
-use ronin_structs::{Allocation, DesiredTransition, DisconnectStrategy, Node, TaskGroup};
+use ronin_structs::{Allocation, DesiredTransition, DisconnectStrategy, Job, Node, TaskGroup};
 
 fn node(id: &str, status: &str) -> Node {
     Node {
@@ -22,6 +22,7 @@ fn node(id: &str, status: &str) -> Node {
 fn alloc(id: &str, node: &str, desired: &str, client: &str) -> Allocation {
     Allocation {
         id: id.into(),
+        task_group: "g".into(),
         node_id: node.into(),
         desired_status: desired.into(),
         client_status: client.into(),
@@ -72,6 +73,16 @@ fn set_of(sets: &Sets<'_>, id: &str) -> &'static str {
     hits[0]
 }
 
+/// The allocations of `g`, the group of a service, at time 0.
+fn classify<'a>(v: &MemView, g: &TaskGroup, allocs: &[&'a Allocation]) -> Sets<'a> {
+    let job = Job {
+        r#type: "service".into(),
+        task_groups: Some(vec![g.clone()]),
+        ..Default::default()
+    };
+    classify::classify(v, &job, allocs, 0)
+}
+
 fn one(a: &Allocation, g: &TaskGroup) -> &'static str {
     let v = view();
     let sets = classify(&v, g, &[a]);
@@ -104,14 +115,19 @@ fn classification_follows_the_documented_states() {
         ("down", "run", "unknown", &lost_after, "lost"),
         ("disc", "run", "running", &lost_after, "disconnecting"),
         ("disc", "run", "pending", &lost_after, "disconnecting"),
-        ("disc", "run", "running", &legacy, "disconnecting"),
+        ("disc", "run", "running", &legacy, "lost"),
         ("disc", "run", "unknown", &lost_after, "untainted"),
         ("disc", "run", "running", &plain, "lost"),
         ("disc", "run", "running", &zero, "lost"),
-        ("disc", "run", "running", &zero_legacy, "disconnecting"),
+        ("disc", "run", "running", &zero_legacy, "lost"),
         ("disc", "run", "running", &legacy_zero, "lost"),
         ("disc", "run", "failed", &lost_after, "failed"),
+        ("disc", "run", "lost", &lost_after, "lost"),
+        ("disc", "run", "odd", &lost_after, "untainted"),
         ("init", "run", "running", &plain, "untainted"),
+        ("init", "run", "unknown", &lost_after, "reconnecting"),
+        // Its job has no `disconnect` any more: its client will say.
+        ("init", "run", "unknown", &plain, "reconnecting"),
     ];
     for (n, desired, client, g, want) in cases {
         let a = alloc("a", n, desired, client);

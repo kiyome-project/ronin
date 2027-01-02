@@ -5,6 +5,9 @@
 //! now or later; it places nothing itself (the generic scheduler does that
 //! with [`crate::select`]).
 //!
+//! An allocation whose node is away is `unknown` until its own `lost_after` is over.
+//! Its replacement is a reschedule, which waits for its delay (recorded).
+//!
 //! Per group, in order: allocations are sorted ([`crate::classify`]); lost
 //! ones are stopped and replaced, disconnected ones marked and replaced,
 //! reconnect pairs settled ([`crate::reconnect`]), migrations stopped and
@@ -23,12 +26,12 @@ use ronin_structs::{
     UpdateStrategy,
 };
 
-use crate::alloc::is_live;
+use crate::alloc::{is_live, lost_after, lost_at, returned, unix_nanos};
 use crate::classify::classify;
 use crate::names::{Indexes, alloc_index, alloc_name};
 use crate::place::JobBytes;
 use crate::reconnect::{Keep, keep};
-use crate::reschedule::{NO_PLACEMENT, Policy, Reschedule, decide, unix_nanos};
+use crate::reschedule::{NO_PLACEMENT, Policy, Reschedule, decide, decide_from};
 use crate::rollout::{Progress, plan};
 use crate::steps::Steps;
 use crate::update::{Change, Changes};
@@ -107,6 +110,8 @@ pub enum Later {
     Reschedule,
     /// The next batch of an update (system schedulers).
     RollingUpdate,
+    /// The end of the `lost_after` of its group: it is lost then.
+    Disconnect,
 }
 
 /// An allocation to replace later.
@@ -138,7 +143,7 @@ pub struct Reconciled {
     pub in_place: Vec<String>,
     /// Allocations whose client status becomes `unknown`.
     pub disconnect: Vec<String>,
-    /// Allocations that reconnect and keep running.
+    /// Allocations that were `unknown` and whose client has reported them.
     pub reconnect: Vec<String>,
     /// Allocations to replace later.
     pub delayed: Vec<Delayed>,
@@ -153,11 +158,15 @@ pub struct Reconciled {
 /// The states of an evaluation that has ended.
 pub const EVAL_TERMINAL: [&str; 3] = ["complete", "failed", "canceled"];
 
+/// Triggered by: the end of a reschedule's delay (recorded).
+pub const TRIGGER_ALLOC_RESCHEDULE: &str = "alloc-reschedule";
+
 pub(crate) const DEPLOYMENT_TERMINAL: [&str; 3] = ["successful", "failed", "cancelled"];
 
 /// Reconciles the job of `eval` (`job` is `None` once purged) with its
 /// allocations, given its latest `deployment`, at `now` (Unix nanoseconds), as
-/// far as `steps` allow.
+/// far as `steps` allow. What `eval` waited for is over, also if the clock of this
+/// server is behind.
 pub fn reconcile<V: ClusterView>(
     view: &V,
     job: Option<&Job>,
@@ -166,6 +175,7 @@ pub fn reconcile<V: ClusterView>(
     now: i64,
     steps: &mut Steps,
 ) -> Reconciled {
+    let now = now.max(unix_nanos(&eval.wait_until));
     let mut out = Reconciled::default();
     let allocs: Vec<&Allocation> = view
         .allocs_by_job(&eval.namespace, &eval.job_id)
@@ -278,15 +288,12 @@ enum Why {
 enum Role {
     /// Nothing; maybe an update.
     Running,
-    /// Waiting on a disconnected node, or failed and not replaced.
+    /// `unknown`, or about to be, or ended and not replaced.
     Idle,
-    /// Disconnected now, not replaced.
-    Disconnected,
-    /// Reconnects.
-    Reconnect,
-    /// Failed, replaced later: at this time, if an evaluation is to be made for it.
+    /// Failed, or about to be `unknown`; replaced later: at this time, if an evaluation is
+    /// to be made for it.
     Delayed(Option<i64>),
-    /// Failed, of an older version: updated, not rescheduled, or stopped if it
+    /// Failed or `unknown`, of an older version: updated, not rescheduled, or stopped if it
     /// is above the count (recorded).
     Outdated,
 }
@@ -359,7 +366,7 @@ impl GroupCtx<'_> {
             out.stop(a, StopReason::Canceled, false);
         }
         let allocs = allocs.as_slice();
-        let sets = classify(view, self.group, allocs);
+        let sets = classify(view, self.job, allocs, self.now);
         let mut acc = Acc::default();
 
         for &a in &sets.lost {
@@ -368,22 +375,18 @@ impl GroupCtx<'_> {
                 acc.slots.push(Slot::New(a, Why::Lost));
             }
         }
-        let replace = self
-            .group
-            .disconnect
-            .as_ref()
-            .and_then(|d| d.replace)
-            .unwrap_or(true);
         for &a in &sets.disconnecting {
             out.disconnect.push(a.id.clone());
             out.desired_mut(name).disconnect += 1;
-            if sets.superseded.contains(a.id.as_str()) || self.waiting_canary(a) {
-                // Its replacement already runs and counts, or the rollout
-                // replaces the canary.
-            } else if replace {
-                acc.slots.push(Slot::New(a, Why::Disconnect));
-            } else {
-                acc.slots.push(Slot::Keep(a, Role::Disconnected));
+            let after = lost_after(a, Some(self.job));
+            out.delayed.extend(after.map(|after| Delayed {
+                alloc_id: a.id.clone(),
+                at: self.now.saturating_add(after),
+                reason: Later::Disconnect,
+            }));
+            // Its replacement already counts, or the rollout replaces the canary.
+            if !sets.replaced.contains(a.id.as_str()) && !self.waiting_canary(a) {
+                acc.slots.push(self.disconnecting(a));
             }
         }
         self.reconnect(&sets.reconnecting, allocs, out, &mut acc);
@@ -396,7 +399,7 @@ impl GroupCtx<'_> {
             }
         }
         self.reschedule(view, &sets.failed, out, &mut acc, changes, steps);
-        if self.job.r#type == "batch" {
+        if self.batch() {
             acc.slots
                 .extend(sets.complete.iter().map(|&a| Slot::Keep(a, Role::Idle)));
         }
@@ -404,13 +407,24 @@ impl GroupCtx<'_> {
             if acc.handled.contains(a.id.as_str()) {
                 continue;
             }
+            let unknown = a.client_status == "unknown";
+            if unknown && a.followup_eval_id.is_empty() {
+                // An earlier build called it so: no evaluation waits for it.
+                let at = lost_at(a, Some(self.job));
+                out.delayed.extend(at.map(|at| Delayed {
+                    alloc_id: a.id.clone(),
+                    at,
+                    reason: Later::Disconnect,
+                }));
+            }
             if self.waiting_canary(a) {
+                self.returned(a, out);
                 acc.canaries.push(a);
-            } else if a.client_status == "unknown" {
-                // Waiting on a disconnected node: with `replace` its
-                // replacement holds the slot (or is placed now).
-                if !replace && !sets.superseded.contains(a.id.as_str()) {
-                    acc.slots.push(Slot::Keep(a, Role::Idle));
+            } else if unknown {
+                // Otherwise its replacement holds the place.
+                if !sets.replaced.contains(a.id.as_str()) {
+                    let slot = self.unknown(view, a, changes, steps);
+                    acc.slots.push(slot);
                 }
             } else {
                 acc.slots.push(Slot::Keep(a, Role::Running));
@@ -423,7 +437,63 @@ impl GroupCtx<'_> {
         self.finish(&acc, fill, out, changes, steps)
     }
 
-    /// Settles reconnect pairs: the kept one reconnects, the other stops.
+    /// What becomes of `a`, whose node has just gone away: its replacement is a
+    /// reschedule, and waits as one. There is none if a deployment runs now, also
+    /// not after that one has ended (recorded): then `a` waits for nothing but the
+    /// end of its `lost_after`, which its `FollowupEvalID` says ([`Self::unknown`]).
+    fn disconnecting<'a>(&self, a: &'a Allocation) -> Slot<'a> {
+        let disconnect = self.group.disconnect.as_ref();
+        let replace = disconnect.and_then(|d| d.replace).unwrap_or(true);
+        let policy = Policy::of(self.group, &self.job.r#type);
+        let policy = policy.filter(|_| replace && self.active_current.is_none());
+        match policy.map(|p| decide_from(a, &p, self.now, self.now)) {
+            Some(Reschedule::Now) if !self.batch() => Slot::New(a, Why::Disconnect),
+            Some(Reschedule::Later(at)) => Slot::Keep(a, Role::Delayed(Some(at))),
+            _ => Slot::Keep(a, Role::Idle),
+        }
+    }
+
+    /// What becomes of `a`, which is `unknown` and has no replacement. One is placed
+    /// if the evaluation that `a` waits for is an `alloc-reschedule` whose time is
+    /// over, or is gone: collected, since its replacement found no place for long.
+    /// Any evaluation does it then, as the one that waits for room.
+    fn unknown<'a, V: ClusterView>(
+        &self,
+        view: &V,
+        a: &'a Allocation,
+        changes: &mut Changes<'a>,
+        steps: &mut Steps,
+    ) -> Slot<'a> {
+        let due = || match view.eval(&a.followup_eval_id) {
+            Some(e) => {
+                e.triggered_by == TRIGGER_ALLOC_RESCHEDULE && unix_nanos(&e.wait_until) <= self.now
+            }
+            None => !a.followup_eval_id.is_empty(),
+        };
+        if self.updates() && self.outdated(a, changes, steps) {
+            Slot::Keep(a, Role::Outdated)
+        } else if !self.batch() && due() {
+            Slot::New(a, Why::Disconnect)
+        } else {
+            Slot::Keep(a, Role::Idle)
+        }
+    }
+
+    /// A batch job replaces an allocation only once it is lost (recorded).
+    fn batch(&self) -> bool {
+        self.job.r#type == "batch"
+    }
+
+    /// Notes that `a` is back, if no plan has said so yet.
+    fn returned(&self, a: &Allocation, out: &mut Reconciled) {
+        if returned(a) {
+            out.reconnect.push(a.id.clone());
+            out.desired_mut(&self.group.name).reconnect += 1;
+        }
+    }
+
+    /// Settles reconnect pairs: one is kept, the other stops. The kept one may still
+    /// be `unknown`: its client has not reported it yet.
     fn reconnect<'a>(
         &self,
         reconnecting: &[&'a Allocation],
@@ -469,11 +539,12 @@ impl GroupCtx<'_> {
                 continue;
             }
             if self.waiting_canary(a) {
-                out.reconnect.push(a.id.clone());
-                out.desired_mut(&self.group.name).reconnect += 1;
+                self.returned(a, out);
                 acc.canaries.push(a);
+            } else if a.client_status == "unknown" {
+                acc.slots.push(Slot::Keep(a, Role::Idle));
             } else {
-                acc.slots.push(Slot::Keep(a, Role::Reconnect));
+                acc.slots.push(Slot::Keep(a, Role::Running));
             }
         }
     }
@@ -497,12 +568,7 @@ impl GroupCtx<'_> {
             if live {
                 out.stop(a, StopReason::Reschedule, false);
             }
-            let outdated = updates
-                && !live
-                && a.job.as_ref().is_some_and(|j| {
-                    changes.of(j, self.job, self.group, steps) == Change::Destructive
-                });
-            if outdated {
+            if updates && !live && self.outdated(a, changes, steps) {
                 acc.slots.push(Slot::Keep(a, Role::Outdated));
                 continue;
             }
@@ -535,6 +601,17 @@ impl GroupCtx<'_> {
                 acc.slots.push(slot);
             }
         }
+    }
+
+    /// Whether the job's version takes another allocation than `a`.
+    fn outdated<'a>(
+        &self,
+        a: &'a Allocation,
+        changes: &mut Changes<'a>,
+        steps: &mut Steps,
+    ) -> bool {
+        let job = a.job.as_ref();
+        job.is_some_and(|j| changes.of(j, self.job, self.group, steps) == Change::Destructive)
     }
 
     /// Whether `alloc`, which failed, is of the running deployment, whose watcher
@@ -598,8 +675,9 @@ impl GroupCtx<'_> {
 
     /// Cuts `slots` to `count`. Slots sharing an index go first (so a
     /// rollout ends with indexes `0..count`), then the highest indexes; at
-    /// the same index a planned replacement goes before an allocation of an
-    /// older version, which goes before one of the current version. The first
+    /// the same index a planned replacement goes before an allocation that has
+    /// failed, that before one of an older version, and that before one of the
+    /// current version. The first
     /// `others` stops are those of other groups.
     fn shrink(&self, slots: &mut Vec<Slot<'_>>, count: usize, others: usize, out: &mut Reconciled) {
         if slots.len() <= count {
@@ -616,8 +694,9 @@ impl GroupCtx<'_> {
             let shared = uses.get(&index).is_some_and(|n| *n > 1);
             let rank = match slots.get(i) {
                 Some(Slot::New(..)) => 0,
-                Some(Slot::Keep(a, _)) if self.is_old(a) => 1,
-                _ => 2,
+                Some(Slot::Keep(a, _)) if a.client_status == "failed" => 1,
+                Some(Slot::Keep(a, _)) if self.is_old(a) => 2,
+                _ => 3,
             };
             (!shared, std::cmp::Reverse(index), rank, i)
         });
@@ -701,7 +780,8 @@ impl GroupCtx<'_> {
         for slot in acc.slots.iter().chain(&acc.failed_canaries) {
             match *slot {
                 Slot::New(a, why) => {
-                    out.place.push(self.replacement(a, why == Why::Reschedule));
+                    let reschedule = matches!(why, Why::Reschedule | Why::Disconnect);
+                    out.place.push(self.replacement(a, reschedule));
                     // One that still runs was stopped before.
                     if why == Why::Reschedule && !is_live(a) {
                         out.stop(a, StopReason::Failed, false);
@@ -718,6 +798,9 @@ impl GroupCtx<'_> {
                         .job
                         .as_ref()
                         .map_or(Change::None, |j| changes.of(j, self.job, self.group, steps));
+                    if version != Change::Destructive {
+                        self.returned(a, out);
+                    }
                     match version {
                         Change::None => out.desired_mut(&name).ignore += 1,
                         Change::InPlace => {
@@ -728,10 +811,6 @@ impl GroupCtx<'_> {
                     }
                 }
                 Slot::Keep(a, Role::Outdated) => old.push(a),
-                Slot::Keep(a, Role::Reconnect) => {
-                    out.reconnect.push(a.id.clone());
-                    out.desired_mut(&name).reconnect += 1;
-                }
                 Slot::Keep(a, Role::Delayed(at)) => {
                     if let Some(at) = at {
                         out.delayed.push(Delayed {
@@ -744,10 +823,10 @@ impl GroupCtx<'_> {
                     d.reschedule_later += 1;
                     d.ignore += 1;
                 }
-                Slot::Keep(a, Role::Idle) if a.client_status == "failed" => {
-                    out.desired_mut(&name).ignore += 1;
+                Slot::Keep(a, Role::Idle) => {
+                    let counts = a.client_status != "complete";
+                    out.desired_mut(&name).ignore += u64::from(counts);
                 }
-                Slot::Keep(_, Role::Idle | Role::Disconnected) => {}
             }
         }
         // One that failed holds its place too: its version is not rolled out

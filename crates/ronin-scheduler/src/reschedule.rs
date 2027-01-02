@@ -12,6 +12,8 @@ use std::time::Duration;
 use ronin_structs::go::{GoTime, is_go_zero};
 use ronin_structs::{Allocation, RescheduleEvent, TaskGroup, TaskState};
 
+use crate::alloc::unix_nanos;
+
 /// The most events that a tracker has without a limit of attempts (recorded).
 const KEPT: usize = 6;
 
@@ -162,11 +164,17 @@ pub fn decide(alloc: &Allocation, policy: &Policy, now: i64) -> Reschedule {
     if alloc.desired_transition.force_reschedule == Some(true) {
         return Reschedule::Now;
     }
+    decide_from(alloc, policy, failed_at(alloc), now)
+}
+
+/// As [`decide`], for an `alloc` whose delay counts from `from`.
+#[must_use]
+pub fn decide_from(alloc: &Allocation, policy: &Policy, from: i64, now: i64) -> Reschedule {
     let delay = policy.delay_of(alloc);
     if !has_attempt(alloc, policy, now) || !policy.unlimited && delay > policy.interval {
         return Reschedule::Never;
     }
-    let due = failed_at(alloc).saturating_add(as_nanos(delay));
+    let due = from.saturating_add(as_nanos(delay));
     if due <= now.saturating_add(SOON) {
         Reschedule::Now
     } else {
@@ -199,16 +207,8 @@ fn ran_for(alloc: &Allocation) -> Option<i64> {
 /// The times `of` the tasks of `alloc` that are set, in Unix nanoseconds.
 fn times(alloc: &Allocation, of: fn(&TaskState) -> GoTime) -> impl Iterator<Item = i64> {
     let states = alloc.task_states.iter().flat_map(|m| m.values()).flatten();
-    states
-        .map(of)
-        .filter(|t| !is_go_zero(t))
-        .map(|t| unix_nanos(&t))
-}
-
-pub(crate) fn unix_nanos(t: &GoTime) -> i64 {
-    t.unix_secs()
-        .saturating_mul(1_000_000_000)
-        .saturating_add(i64::from(t.nsec))
+    let set = states.map(of).filter(|t| !is_go_zero(t));
+    set.map(|t| unix_nanos(&t))
 }
 
 fn nanos(n: i64) -> Duration {

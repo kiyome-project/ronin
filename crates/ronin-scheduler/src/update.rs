@@ -147,7 +147,8 @@ fn runs_alike(old: &TaskGroup, new: &TaskGroup) -> bool {
         disconnect,
         ephemeral_disk,
         has_per_alloc_volumes,
-        max_client_disconnect,
+        // It does nothing (recorded).
+        max_client_disconnect: _,
         max_run_duration,
         meta: _,
         migrate: _,
@@ -171,7 +172,6 @@ fn runs_alike(old: &TaskGroup, new: &TaskGroup) -> bool {
         && *disconnect == new.disconnect
         && *ephemeral_disk == new.ephemeral_disk
         && *has_per_alloc_volumes == new.has_per_alloc_volumes
-        && *max_client_disconnect == new.max_client_disconnect
         && *max_run_duration == new.max_run_duration
         && *networks == new.networks
         && *prevent_reschedule_on_lost == new.prevent_reschedule_on_lost

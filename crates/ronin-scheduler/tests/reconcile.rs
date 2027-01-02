@@ -99,8 +99,16 @@ fn eval(job_id: &str) -> Evaluation {
     }
 }
 
+/// Reconciles `j`, whose own version the allocations of that version have.
 fn run(v: &MemView, j: Option<&Job>, d: Option<&Deployment>) -> Reconciled {
-    reconcile(v, j, &eval("web"), d, NOW, &mut Steps::default())
+    let mut v = v.clone();
+    for a in &mut v.allocs {
+        let own = j.filter(|j| a.job.as_ref().is_some_and(|own| own.version == j.version));
+        if let Some(own) = own {
+            Arc::make_mut(a).job = Some(Arc::new(own.clone()));
+        }
+    }
+    reconcile(&v, j, &eval("web"), d, NOW, &mut Steps::default())
 }
 
 fn desired(r: &Reconciled) -> &DesiredUpdates {
@@ -306,17 +314,18 @@ fn with_lost_after(mut j: Job, replace: Option<bool>, reconcile: &str) -> Job {
     j
 }
 
-// req: SCH-001 (disconnected allocations go unknown and get a replacement)
+// req: SCH-001 (disconnected allocations go unknown and get a replacement later)
 #[test]
-fn disconnected_allocations_go_unknown_and_get_a_replacement() {
+fn disconnected_allocations_go_unknown_and_get_a_replacement_later() {
     let v = cluster(vec![alloc("a", 0, 1, "n1"), alloc("b", 1, 1, "disc")]);
     let j = with_lost_after(job(2), None, "");
     let r = run(&v, Some(&j), None);
     assert_eq!(r.disconnect, ["b"]);
     assert!(r.stop.is_empty());
-    assert_eq!(places(&r), vec![(name(1), Some("b".into()), false, false)]);
+    // After the delay of its `reschedule`, 30 s (`away.rs` has the rest).
+    assert!(r.place.is_empty());
+    assert_eq!(r.delayed[1].at, NOW + 30 * S);
     assert_eq!(desired(&r).disconnect, 1);
-    assert_eq!(desired(&r).place, 1);
     // replace = false: no replacement, the allocation still counts.
     let j = with_lost_after(job(2), Some(false), "");
     let r = run(&v, Some(&j), None);
@@ -328,6 +337,7 @@ fn disconnected_allocations_go_unknown_and_get_a_replacement() {
     // Already unknown and waiting: nothing more to do.
     let mut waiting = alloc("b", 1, 1, "disc");
     waiting.client_status = "unknown".into();
+    waiting.modify_time = NOW;
     let mut repl = alloc("r", 1, 1, "n1");
     repl.previous_allocation = "b".into();
     let v = cluster(vec![alloc("a", 0, 1, "n1"), waiting, repl]);
@@ -353,19 +363,20 @@ fn scored(mut a: Allocation, score: f64) -> Allocation {
 fn reconnects_keep_one_of_each_pair() {
     let mut original = scored(alloc("o", 1, 1, "n1"), 0.9);
     original.client_status = "unknown".into();
+    original.modify_time = NOW;
     let mut replacement = scored(alloc("r", 1, 1, "n1"), 0.5);
     replacement.previous_allocation = "o".into();
     let v = cluster(vec![alloc("a", 0, 1, "n1"), original, replacement]);
     // best_score: the original scored higher.
     let j = with_lost_after(job(2), None, "best_score");
     let r = run(&v, Some(&j), None);
-    assert_eq!(r.reconnect, ["o"]);
+    assert!(r.reconnect.is_empty());
     assert_eq!(
         stops(&r),
         vec![("r".into(), StopReason::ReconnectLoser, false)]
     );
     assert!(r.place.is_empty());
-    assert_eq!(desired(&r).reconnect, 1);
+    assert_eq!(desired(&r).ignore, 2);
     assert_eq!(desired(&r).stop, 1);
     // keep_replacement: the original stops.
     let j = with_lost_after(job(2), None, "keep_replacement");
@@ -379,9 +390,10 @@ fn reconnects_keep_one_of_each_pair() {
     // No replacement was placed: the original simply reconnects.
     let mut alone = alloc("o", 1, 1, "n1");
     alone.client_status = "unknown".into();
+    alone.modify_time = NOW;
     let v = cluster(vec![alloc("a", 0, 1, "n1"), alone]);
     let r = run(&v, Some(&j), None);
-    assert_eq!(r.reconnect, ["o"]);
+    assert!(r.reconnect.is_empty());
     assert!(r.stop.is_empty() && r.place.is_empty());
 }
 
@@ -765,6 +777,7 @@ fn disconnected_allocations_are_replaced_once() {
     let k = with_lost_after(job(2), Some(false), "");
     let mut waiting = alloc("b", 1, 1, "disc");
     waiting.client_status = "unknown".into();
+    waiting.modify_time = NOW;
     let v = cluster(vec![alloc("a", 0, 1, "n1"), waiting]);
     let r = run(&v, Some(&k), None);
     assert_eq!(r.place, vec![]);
@@ -797,13 +810,14 @@ fn canaries_outside_a_running_deployment_count() {
 fn stopped_replacements_do_not_pair() {
     let mut original = alloc("o", 1, 1, "n1");
     original.client_status = "unknown".into();
+    original.modify_time = NOW;
     let mut gone = alloc("r", 1, 1, "n1");
     gone.previous_allocation = "o".into();
     gone.client_status = "complete".into();
     let v = cluster(vec![alloc("a", 0, 1, "n1"), original, gone]);
     let j = with_lost_after(job(2), None, "keep_replacement");
     let r = run(&v, Some(&j), None);
-    assert_eq!(r.reconnect, ["o"]);
+    assert!(r.reconnect.is_empty());
     assert_eq!(r.stop, vec![]);
     assert_eq!(r.place, vec![]);
 }
@@ -874,6 +888,7 @@ fn a_replaced_allocation_on_a_down_node_is_stopped_as_lost() {
     let j = with_lost_after(job(1), None, "keep_original");
     let mut original = alloc("o", 0, 1, "down");
     original.client_status = "unknown".into();
+    original.modify_time = NOW;
     original.next_allocation = "r".into();
     let mut replacement = alloc("r", 0, 1, "n1");
     replacement.previous_allocation = "o".into();
@@ -911,10 +926,11 @@ fn reconnects_are_found_by_their_replacements() {
         stops(&r),
         vec![("r".into(), StopReason::ReconnectLoser, false)]
     );
-    assert_eq!(r.reconnect, ["o"]);
+    assert!(r.reconnect.is_empty());
     // The replacement failed and was itself replaced: the pair is o and r2.
     let mut original = alloc("o", 1, 1, "n1");
     original.client_status = "unknown".into();
+    original.modify_time = NOW;
     let mut dead = failed("r", 1, NOW - 3600 * S);
     dead.previous_allocation = "o".into();
     dead.next_allocation = "r2".into();
@@ -927,7 +943,7 @@ fn reconnects_are_found_by_their_replacements() {
         stops(&r),
         vec![("r2".into(), StopReason::ReconnectLoser, false)]
     );
-    assert_eq!(r.reconnect, ["o"]);
+    assert!(r.reconnect.is_empty());
     assert_eq!(r.place, vec![]);
 }
 
@@ -936,6 +952,7 @@ fn reconnects_are_found_by_their_replacements() {
 fn a_dead_disconnect_replacement_is_replaced() {
     let mut waiting = alloc("o", 0, 1, "disc");
     waiting.client_status = "unknown".into();
+    waiting.modify_time = NOW;
     let mut dead = failed("r", 0, NOW - 3600 * S);
     dead.previous_allocation = "o".into();
     let v = cluster(vec![waiting, dead]);
@@ -1055,10 +1072,10 @@ fn canaries_in_other_states_do_not_count() {
     let mut allocs = old();
     let mut back = waiting_canary("c", "n1", &j);
     back.client_status = "unknown".into();
+    back.modify_time = NOW;
     allocs.push(back);
     let r = run(&cluster(allocs), Some(&j), Some(&d));
-    assert_eq!(r.reconnect, ["c"]);
-    assert_eq!(desired(&r).reconnect, 1);
+    assert!(r.reconnect.is_empty());
     assert_eq!(r.stop, vec![]);
     assert_eq!(r.place, vec![]);
 }
@@ -1070,6 +1087,7 @@ fn replaced_unknown_allocations_count_once_without_replace() {
     let k = with_lost_after(job(2), Some(false), "");
     let mut waiting = alloc("b", 1, 1, "disc");
     waiting.client_status = "unknown".into();
+    waiting.modify_time = NOW;
     let mut repl = alloc("r", 1, 1, "n1");
     repl.previous_allocation = "b".into();
     let v = cluster(vec![alloc("a", 0, 1, "n1"), waiting, repl]);
@@ -1083,6 +1101,7 @@ fn replaced_unknown_allocations_count_once_without_replace() {
 fn broken_replacement_chains_do_not_pair() {
     let mut o = alloc("o", 0, 1, "n1");
     o.client_status = "unknown".into();
+    o.modify_time = NOW;
     let mut r = alloc("r", 1, 1, "n1");
     r.previous_allocation = "p1".into();
     let mut p1 = failed("p1", 1, NOW);
@@ -1096,7 +1115,7 @@ fn broken_replacement_chains_do_not_pair() {
     let v = cluster(vec![o, r, p1, p2, x]);
     let j = with_lost_after(job(3), None, "keep_replacement");
     let res = run(&v, Some(&j), None);
-    assert_eq!(res.reconnect, ["o"]);
+    assert!(res.reconnect.is_empty());
     assert_eq!(res.stop, vec![]);
     assert_eq!(res.place, vec![]);
 }
@@ -1107,6 +1126,7 @@ fn replaced_allocations_are_not_replaced_again_when_scaling_up() {
     // Lost on a down node; its replacement runs (no next_allocation).
     let mut lost = alloc("o", 0, 1, "down");
     lost.client_status = "unknown".into();
+    lost.modify_time = NOW;
     let mut repl = alloc("r", 0, 1, "n1");
     repl.previous_allocation = "o".into();
     let r = run(&cluster(vec![lost.clone(), repl]), Some(&job(2)), None);
@@ -1148,12 +1168,13 @@ fn shrinking_at_a_shared_index_follows_the_rank() {
     // A reconnecting allocation and a migrating one share index 0.
     let mut back = alloc("o", 0, 1, "n1");
     back.client_status = "unknown".into();
+    back.modify_time = NOW;
     let mut m = alloc("m", 0, 1, "n1");
     m.desired_transition.migrate = Some(true);
     let r = run(&cluster(vec![back, m]), Some(&job(1)), None);
     assert_eq!(stops(&r), vec![("m".into(), StopReason::Migrate, false)]);
     assert_eq!(r.place, vec![]);
-    assert_eq!(r.reconnect, ["o"]);
+    assert!(r.reconnect.is_empty());
     // The promoted canary listed first: the old allocation at its index goes.
     let j = rolling(3, 1, 1);
     let mut c = alloc("c", 0, 2, "n1");
@@ -1196,6 +1217,7 @@ fn a_job_with_many_allocations_is_reconciled_quickly() {
     for i in 0..N {
         let mut original = alloc(&format!("o{i}"), i, 1, "n1");
         original.client_status = "unknown".into();
+        original.modify_time = NOW;
         let mut replacement = alloc(&format!("r{i}"), i, 1, "n1");
         replacement.previous_allocation = format!("o{}", N - 1 - i);
         pairs.extend([original, replacement]);

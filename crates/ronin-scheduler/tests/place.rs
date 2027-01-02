@@ -23,8 +23,8 @@ use ronin_scheduler::testing::{MemView, Seeded};
 use ronin_scheduler::view::ClusterView;
 use ronin_structs::{
     AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation, Constraint,
-    DriverInfo, EphemeralDisk, Job, Node, NodeCpuResources, NodeDiskResources, NodeMemoryResources,
-    NodeResources, Resources, Task, TaskGroup,
+    DriverInfo, EphemeralDisk, Evaluation, Job, Node, NodeCpuResources, NodeDiskResources,
+    NodeMemoryResources, NodeResources, Resources, Task, TaskGroup,
 };
 
 fn node(id: &str) -> Node {
@@ -627,7 +627,7 @@ impl ClusterView for Counting {
         self.0.job(namespace, id)
     }
 
-    fn eval(&self, id: &str) -> Option<&Arc<ronin_structs::Evaluation>> {
+    fn eval(&self, id: &str) -> Option<&Arc<Evaluation>> {
         self.0.eval(id)
     }
 

@@ -42,14 +42,14 @@ pub struct PlannedStop {
     pub description: &'static str,
 }
 
-/// A follow-up evaluation, for allocations to replace later.
+/// A follow-up evaluation, for allocations to look at later.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowUp {
     /// When it runs (Unix nanoseconds).
     pub at: i64,
     /// What it waits for.
     pub reason: Later,
-    /// The allocations it replaces.
+    /// The allocations that wait for it.
     pub alloc_ids: Vec<String>,
 }
 
@@ -72,7 +72,7 @@ pub struct Plan {
     pub in_place: Vec<String>,
     /// Allocations whose client status becomes `unknown`.
     pub disconnect: Vec<String>,
-    /// Allocations that reconnect and keep running.
+    /// Allocations that were `unknown` and whose client has reported them.
     pub reconnect: Vec<String>,
     /// Failed allocations that are due and whose replacement found no place.
     pub no_place: Vec<String>,

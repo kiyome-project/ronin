@@ -76,6 +76,10 @@ fn count_update_and_meta_are_in_place() {
         ("nothing", Box::new(|_| {})),
         ("count", Box::new(|j| grp(j).count = 5)),
         (
+            "max client disconnect, which does nothing",
+            Box::new(|j| grp(j).max_client_disconnect = Some(1)),
+        ),
+        (
             "group update",
             Box::new(|j| {
                 grp(j).update = Some(Box::new(UpdateStrategy {
@@ -202,10 +206,6 @@ fn other_changes_of_the_group_are_destructive() {
         (
             "volumes per allocation",
             Box::new(|j| grp(j).has_per_alloc_volumes = true),
-        ),
-        (
-            "max client disconnect",
-            Box::new(|j| grp(j).max_client_disconnect = Some(1)),
         ),
         (
             "max run duration",

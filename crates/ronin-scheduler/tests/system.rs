@@ -107,6 +107,7 @@ fn alloc(id: &str, j: &Job, node: &str, client: &str) -> Allocation {
         node_id: node.into(),
         desired_status: "run".into(),
         client_status: client.into(),
+        modify_time: NOW,
         job: Some(Arc::new(j.clone())),
         allocated_resources: Some(Box::new(AllocatedResources {
             tasks: Some(IndexMap::from([(
@@ -327,12 +328,13 @@ fn down_nodes_lose_their_allocations_without_replacement() {
         stops(&r),
         [
             ("a0", StopReason::Lost, true),
-            ("a1", StopReason::Lost, true),
             ("a9", StopReason::Lost, true)
         ]
     );
+    // That of a node that may come back is waited for (recorded).
+    assert_eq!(r.disconnect, ["a1"]);
     assert_eq!(pins(&r), ["n2"]);
-    assert_eq!(r.desired["g"].stop, 3);
+    assert_eq!(r.desired["g"].stop, 2);
 }
 
 // req: SCH-001 (the disconnect block keeps allocations on disconnected nodes)
@@ -355,9 +357,10 @@ fn disconnected_nodes_follow_the_disconnect_block() {
     assert!(r.stop.is_empty(), "{:?}", stops(&r));
     assert!(r.place.is_empty());
     assert_eq!(r.disconnect, ["a0"]);
-    assert_eq!(r.reconnect, ["a1"]);
+    // Its client has not reported it yet.
+    assert!(r.reconnect.is_empty());
     assert_eq!(r.desired["g"].disconnect, 1);
-    assert_eq!(r.desired["g"].reconnect, 1);
+    assert_eq!(r.desired["g"].ignore, 1);
 }
 
 // req: SCH-001 (system jobs run only where the constraints are met, plan Q28)
