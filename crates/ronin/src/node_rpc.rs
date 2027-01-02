@@ -2556,6 +2556,9 @@ pub(crate) mod tests {
 
     type Change = dyn Fn(&mut Moved);
 
+    /// A node without allocations.
+    const THIRD: &str = "00000000-0000-4000-8000-000000000003";
+
     // typos:off (encoded bytes; the first vector of `docs/protocol/migrate-token.md`)
     const OLD_SECRET: &str = "3f1c2d84-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
     const OLD: &str = "b7e6d5c4-1a2b-4f3e-9d8c-7f6e5d4c3b2a";
@@ -2604,6 +2607,11 @@ pub(crate) mod tests {
                     ..Node::default()
                 });
             }
+            txn.upsert_node(Node {
+                id: THIRD.into(),
+                secret_id: "third".into(),
+                ..Node::default()
+            });
         });
         let answer = allocs(&rpc, read(0)).await.unwrap();
         assert!(answer.allocs.unwrap().contains_key("new"));
@@ -2612,7 +2620,8 @@ pub(crate) mod tests {
 
     // req: WIRE-001, SEC-004 (`docs/protocol/migrate-token.md` §2: the node with the
     // replacement alone gets the token for the data of the allocation before it,
-    // whatever the clients say of the two; no `Debug` text has it)
+    // whatever the clients say of the two, also through a follower; no `Debug` text
+    // has it)
     #[tokio::test]
     async fn a_replacement_gets_a_token_for_its_data() {
         let has: [&Change; 3] = [&|_| {}, &|m| m.disk.as_mut().unwrap().sticky = true, &|m| {
@@ -2625,12 +2634,20 @@ pub(crate) mod tests {
             let (rpc, tokens) = moved(change).await;
             assert!(!format!("{tokens:?}").contains(MOVES));
             assert_eq!(tokens, IndexMap::from([("new".into(), MOVES.into())]));
-            let other = NodeSpecificRequest {
-                node_id: OTHER.into(),
-                auth_token: OLD_SECRET.into(),
-                ..read(0)
-            };
-            assert_eq!(allocs(&rpc, other).await, Ok(told(8, &[OLD])));
+            let body = Body::new(encode(&read(0)).unwrap());
+            let passed_on = rpc.asked::<NodeSpecificRequest>(body, Some(Body::new(Vec::new())));
+            let answer: NodeClientAllocsResponse =
+                ronin_rpc::decode(&passed_on.await.unwrap()).unwrap();
+            assert_eq!(answer.migrate_tokens, Some(tokens));
+            let others: [(_, _, &[&str]); 2] = [(OTHER, OLD_SECRET, &[OLD]), (THIRD, "third", &[])];
+            for (id, secret, has) in others {
+                let other = NodeSpecificRequest {
+                    node_id: id.into(),
+                    auth_token: secret.into(),
+                    ..read(0)
+                };
+                assert_eq!(allocs(&rpc, other).await, Ok(told(8, has)), "{id}");
+            }
         }
     }
 
