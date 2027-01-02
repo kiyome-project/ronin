@@ -37,11 +37,13 @@
 #            there is the second node: two tasks fail, one while its deployment
 #            runs; the first node drains; the second client is killed, and comes
 #            back. Each time all run again on the other node, also a job with
-#            `migrate = true`, whose data comes along from the node that drains. Last, an allocation is collected while the other client
-#            waits for its end. No task started before the one before it had
-#            ended. The CLI pauses, resumes, promotes and fails deployments
-#            meanwhile, and the counts of all deployments are right, but for that of
-#            the last job, which nothing looks at.
+#            `migrate = true`, whose data comes along from the node that drains. A
+#            job that is changed in place reaches its client, and its task runs on.
+#            Last, an allocation is collected while the other client waits for its
+#            end. No task started before the one before it had ended. The CLI pauses,
+#            resumes, promotes and fails deployments meanwhile, and the counts of all
+#            deployments are right, but for those of the last two jobs, which nothing
+#            looks at.
 #   ronin-away  three servers and two clients, without a proxy. The first client is
 #            paused three times until its node has missed its heartbeat, and goes on:
 #            in time for its jobs but the one with a short `lost_after`; too late for
@@ -658,10 +660,15 @@ waited_for() {
   grep '"dir":"c2s"' "$RAW/conns-2/calls.jsonl" | grep '"ServiceMethod":"Alloc.GetAlloc"' |
     "${JQ[@]}" -se "any(.[]; .body.AllocID == \"$1\" and .body.MinQueryIndex > 0)" >/dev/null
 }
+# fetched <job> <version>: the first client got its allocation with this version of the job.
+fetched() {
+  grep '"dir":"s2c"' "$RAW/conns/calls.jsonl" | grep "\"$1\"" |
+    "${JQ[@]}" -se "any(.[].body.Allocs? | arrays | .[]; .JobID == \"$1\" and .Job.Version == $2)" >/dev/null
+}
 gone() { [ "$(podman exec codec-server curl -s -m 5 -o /dev/null -w '%{http_code}' "http://10.89.77.10:4646/v1/allocation/$1")" = 404 ]; }
 uptime() { podman exec codec-jq cut -d' ' -f1 /proc/uptime; }
 run_ronin_moves() {
-  local TWO name old
+  local TWO name old since
   ronin_prepare "$1"
   ronin_up 0 1
   within 30 "a leader" leads 0 >/dev/null
@@ -768,8 +775,17 @@ run_ronin_moves() {
     { echo; cli alloc status -verbose "$name"; } >>"$RAW/alloc-status.txt" 2>>"$RAW/alloc-status.err"
   done
 
-  mark collect
+  mark change
   eligible "$TWO" ineligible
+  job 0 kept service 'sleep 3600'
+  within 30 "kept running" allocs 0 kept 'map(.ClientStatus) == ["running"]'
+  since=$(running_since 0 kept)
+  [ -n "$since" ] || fail "no start of kept to compare with"
+  job 0 kept service 'sleep 3600' '.Meta = {changed: "yes"}'
+  within 30 "the change of kept at its client" fetched kept 1
+  runs_on 0 kept "$since" || fail "kept did not run on when its job was changed in place"
+
+  mark collect
   mover collected
   within 30 "collected running" up_on collected client-1 1
   old=$(api 0 job/collected/allocations | "${JQ[@]}" -r '.[0].ID')
