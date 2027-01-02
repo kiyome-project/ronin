@@ -23,8 +23,9 @@ use ronin_scheduler::testing::{MemView, Seeded};
 use ronin_structs::go::GoTime;
 use ronin_structs::{
     AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation, Deployment,
-    DeploymentState, DriverInfo, Evaluation, Job, Node, NodeCpuResources, NodeDiskResources,
-    NodeMemoryResources, NodeResources, Resources, Task, TaskGroup, TaskState, UpdateStrategy,
+    DeploymentState, DisconnectStrategy, DriverInfo, Evaluation, Job, Node, NodeCpuResources,
+    NodeDiskResources, NodeMemoryResources, NodeResources, Resources, Task, TaskGroup, TaskState,
+    UpdateStrategy,
 };
 
 const S: i64 = 1_000_000_000;
@@ -347,6 +348,67 @@ fn failures_close_together_share_a_followup() {
         .map(|f| (f.at, f.alloc_ids.len()))
         .collect();
     assert_eq!(waits, [(NOW + 30 * S, 101), (NOW + 31 * S + 1, 1)]);
+}
+
+// req: SCH-001 (ronin's own: each that is away waits for its own time, as it is lost at
+// that time and no moment before)
+#[test]
+fn absences_close_together_have_a_followup_each() {
+    let waited = |name: &str, lost_after: i64| TaskGroup {
+        disconnect: Some(Box::new(DisconnectStrategy {
+            lost_after,
+            replace: Some(false),
+            ..Default::default()
+        })),
+        ..group(name, 1, 100)
+    };
+    let j = job(vec![waited("g", 60 * S), waited("h", 60 * S + S / 2)]);
+    let gone = Node {
+        status: "disconnected".into(),
+        ..node("n0")
+    };
+    let away = |client_status: &str| {
+        let a = Allocation {
+            client_status: client_status.into(),
+            followup_eval_id: "end".into(),
+            modify_time: NOW,
+            ..alloc("a", 0, &j, "n0", 100)
+        };
+        let b = Allocation {
+            id: "b".into(),
+            name: "web.h[0]".into(),
+            task_group: "h".into(),
+            ..a.clone()
+        };
+        let v = MemView::new("global").with_node(gone.clone());
+        v.with_alloc(a).with_alloc(b)
+    };
+    let (p, o) = ok(&away("running"), Some(&j));
+    assert_eq!(p.disconnect, ["a", "b"]);
+    let waits = |at, id: &str| FollowUp {
+        at,
+        reason: Later::Disconnect,
+        alloc_ids: vec![id.into()],
+    };
+    let want = [waits(NOW + 60 * S, "a"), waits(NOW + 60 * S + S / 2, "b")];
+    assert_eq!(o.followups, want);
+    for (f, lost) in o.followups.iter().zip([&["a"][..], &["a", "b"]]) {
+        let e = eval("service");
+        let input = EvalInput {
+            eval: &e,
+            job: Some(&j),
+            deployment: None,
+            params: params(),
+            now: f.at,
+        };
+        let v = away("unknown");
+        let (p, _) = process(&v, &input, &Seeded::new(1), &mut Matcher::default()).unwrap();
+        let want: Vec<_> = lost
+            .iter()
+            .map(|id| (*id, "n0", StopReason::Lost))
+            .collect();
+        assert_eq!(stops(&p), want);
+    }
 }
 
 // req: SCH-001 (as recorded: a failed allocation whose replacement finds no place

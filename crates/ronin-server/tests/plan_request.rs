@@ -501,6 +501,30 @@ fn a_replacement_without_a_place_is_noted_once() {
     assert!(run(&state(noted.to_vec()), &j, &p, &[]).is_empty());
 }
 
+// req: SCH-001 (ronin's own: one that is away has not failed. Its replacement found no
+// place, and it does not say so: back, it would be replaced without a delay once it fails)
+#[test]
+fn one_that_is_away_is_not_noted() {
+    let j = job();
+    let unknown = Allocation {
+        client_status: "unknown".into(),
+        ..old("a1", "n1", &j)
+    };
+    let s = state(vec![unknown, old("a2", "n2", &j)]);
+    let p = Plan {
+        disconnect: vec!["a2".into()],
+        no_place: vec!["a1".into(), "a2".into()],
+        ..plan()
+    };
+    let r = run(&s, &j, &p, &[]);
+    assert!(upserts(&r, "n1").is_empty());
+    let [a2] = upserts(&r, "n2") else {
+        panic!("{r:?}")
+    };
+    assert_eq!(a2.client_status, "unknown");
+    assert_eq!(a2.reschedule_tracker, None);
+}
+
 // req: SCH-001 (deployments track their placements)
 #[test]
 fn a_new_deployment_tracks_its_placements() {

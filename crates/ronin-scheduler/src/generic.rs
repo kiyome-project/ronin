@@ -344,13 +344,19 @@ fn annotations<V: ClusterView>(
 }
 
 /// The follow-ups in time order, one for what is due within [`SOON`] of its first: by
-/// then the others are due too.
+/// then the others are due too. Not so an end of `lost_after`, which is that time and no
+/// moment before.
 fn followups(r: &Reconciled) -> Vec<FollowUp> {
     let mut delayed: Vec<&Delayed> = r.delayed.iter().collect();
     delayed.sort_by_key(|d| d.at);
     let mut waiting: BTreeMap<(Later, i64), Vec<String>> = BTreeMap::new();
     for d in delayed {
-        let near = (d.reason, d.at.saturating_sub(SOON))..=(d.reason, d.at);
+        let soon = if d.reason == Later::Disconnect {
+            0
+        } else {
+            SOON
+        };
+        let near = (d.reason, d.at.saturating_sub(soon))..=(d.reason, d.at);
         let first = waiting.range(near).next().map_or(d.at, |((_, at), _)| *at);
         let first = waiting.entry((d.reason, first)).or_default();
         first.push(d.alloc_id.clone());
