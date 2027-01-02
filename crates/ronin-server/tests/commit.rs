@@ -4900,6 +4900,11 @@ mod jobs_once {
         let both = vec![said("unknown", 7), said("running", 9)];
         assert_eq!(now.alloc_states, Some(both));
         assert_eq!(old.alloc_states, back.alloc_states);
+        // Away again before a plan has noted that it was back: that has its own time.
+        let [now, old] = marked(&back, "disconnected", &upsert(&back, "unknown", 9));
+        let both = vec![said("unknown", 7), said("unknown", 9)];
+        assert_eq!(now.alloc_states, Some(both));
+        assert_eq!(old.alloc_states, back.alloc_states);
 
         let plan = PlanRequest {
             stop: by_node(vec![stopped(back.clone())]),

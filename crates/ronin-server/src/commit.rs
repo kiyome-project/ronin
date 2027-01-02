@@ -1070,15 +1070,17 @@ fn is_late(state: &State, current: &Allocation, planned: &Allocation) -> bool {
 }
 
 /// Notes in `AllocStates` of the planned `a` that it is `unknown`, or is no more; one
-/// that is to stop has none (recorded).
-fn note_state(a: &mut Allocation) {
+/// that is to stop has none (recorded). `was`: its `ClientStatus` before. Each absence has
+/// its own time, also if no plan has noted the return before it.
+fn note_state(a: &mut Allocation, was: &str) {
     if a.desired_status != DESIRED_RUN {
         a.alloc_states = None;
         return;
     }
     let unknown = a.client_status == CLIENT_UNKNOWN;
     let last = a.alloc_states.iter().flatten().last();
-    if unknown != last.is_some_and(|s| s.value == CLIENT_UNKNOWN) {
+    let noted = last.is_some_and(|s| s.value == CLIENT_UNKNOWN);
+    if unknown != noted || unknown && was != CLIENT_UNKNOWN {
         a.alloc_states.get_or_insert_default().push(AllocState {
             value: a.client_status.clone(),
             time: now_time(a.modify_time),
@@ -1121,7 +1123,7 @@ fn plan(
             Some(current) => {
                 let mut a = planned_onto(current, a, derived);
                 if away {
-                    note_state(&mut a);
+                    note_state(&mut a, &current.client_status);
                 }
                 if let Some(next) = links.swap_remove(&a.id) {
                     a.next_allocation = next;

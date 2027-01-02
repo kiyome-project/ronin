@@ -19,6 +19,7 @@ use ronin_structs::go::{GoTime, is_go_zero};
 use ronin_structs::{
     Allocation, DisconnectStrategy, DriverInfo, Evaluation, Job, Node, NodeCpuResources,
     NodeDiskResources, NodeMemoryResources, NodeResources, ReschedulePolicy, TaskGroup, TaskState,
+    UpdateStrategy,
 };
 
 #[path = "support/stack.rs"]
@@ -281,6 +282,57 @@ async fn a_job_changed_meanwhile_reaches_the_allocation() {
     ];
     assert_eq!(states(&s, &first.id), want);
     assert_eq!(allocs(&s).len(), 1);
+    s.stop().await;
+}
+
+// req: SCH-001 (each absence has its own time, also if no plan has noted the return
+// between them: here the allocation waits for a canary to be promoted)
+#[tokio::test]
+async fn a_second_absence_has_its_own_time() {
+    let (s, clock, first) = running(replacing(false)).await;
+    let mut newer = replacing(false);
+    let group = &mut newer.task_groups.as_mut().unwrap()[0];
+    group.update = Some(Box::new(UpdateStrategy {
+        max_parallel: 1,
+        canary: 1,
+        ..Default::default()
+    }));
+    group.tasks.as_mut().unwrap()[0].user = "x".into();
+    register(&s, newer, "newer").await;
+    until("the canary", || allocs(&s).len() == 2).await;
+    quiet(&s).await;
+
+    let gone = clock.now().as_second();
+    miss(&s, &first).await;
+    quiet(&s).await;
+    clock.advance(Duration::from_secs(5));
+    beat(&s, &first).await;
+    report(&s, &first, "running").await;
+    quiet(&s).await;
+    assert_eq!(states(&s, &first.id), [("unknown".to_owned(), gone)]);
+    assert_eq!(beat(&s, &first).await, "ready");
+
+    clock.advance(Duration::from_secs(45));
+    miss(&s, &first).await;
+    quiet(&s).await;
+    clock.advance(Duration::from_secs(20));
+    quiet(&s).await;
+    // Whatever evaluates the job meanwhile.
+    let write = Write::Evaluate {
+        namespace: "default".into(),
+        job_id: "cf".into(),
+        eval_id: "meanwhile".into(),
+        force_reschedule: false,
+    };
+    s.log.write(write).await.unwrap();
+    quiet(&s).await;
+    let away = now(&s, &first.id);
+    let how = (&*away.desired_status, &*away.client_status);
+    assert_eq!(how, ("run", "unknown"));
+    let want = [gone, gone + 50].map(|at| ("unknown".to_owned(), at));
+    assert_eq!(states(&s, &first.id), want);
+    clock.advance(Duration::from_secs(40));
+    until("lost", || now(&s, &first.id).client_status == "lost").await;
     s.stop().await;
 }
 
