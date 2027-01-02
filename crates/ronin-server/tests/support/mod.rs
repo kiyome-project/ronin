@@ -268,13 +268,24 @@ pub async fn own_listener() -> TcpListener {
         let at = RandomState::new().hash_one(()) % 5_000;
         let pair = u16::try_from(at).unwrap();
         // Nothing dials this one: who holds it has the port.
-        let Ok(held) = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 20_000 + pair)) else {
+        let held = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 20_000 + pair));
+        let Some(held) = unless_taken(held) else {
             continue;
         };
-        if let Ok(own) = TcpListener::bind((Ipv4Addr::LOCALHOST, 10_000 + 2 * pair)).await {
+        let own = TcpListener::bind((Ipv4Addr::LOCALHOST, 10_000 + 2 * pair)).await;
+        if let Some(own) = unless_taken(own) {
             std::mem::forget(held);
             return own;
         }
+    }
+}
+
+/// What was bound, or `None` if the port is taken: with any other error each further
+/// try would fail too.
+fn unless_taken<T>(bound: std::io::Result<T>) -> Option<T> {
+    match bound {
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => None,
+        bound => Some(bound.unwrap()),
     }
 }
 

@@ -21,20 +21,30 @@ pub fn own_ports() -> Ports {
     loop {
         let at = RandomState::new().hash_one(()) % 5_000;
         let pair = u16::try_from(at).unwrap_or_default();
-        let bind = |port| TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+        let bind = |port| unless_taken(TcpListener::bind((Ipv4Addr::LOCALHOST, port)));
         // Nothing dials this one: who holds it has the pair.
-        let Ok(held) = bind(20_000 + pair) else {
+        let Some(held) = bind(20_000 + pair) else {
             continue;
         };
         let rpc = 10_000 + 2 * pair;
         let serf = rpc + 1;
-        if bind(rpc).is_ok()
-            && bind(serf).is_ok()
-            && UdpSocket::bind((Ipv4Addr::LOCALHOST, serf)).is_ok()
+        if bind(rpc).is_some()
+            && bind(serf).is_some()
+            && unless_taken(UdpSocket::bind((Ipv4Addr::LOCALHOST, serf))).is_some()
         {
             std::mem::forget(held);
             return Ports { http: 0, rpc, serf };
         }
+    }
+}
+
+/// What was bound, or `None` if the port is taken: with any other error each further
+/// try would fail too.
+fn unless_taken<T>(bound: std::io::Result<T>) -> Option<T> {
+    match bound {
+        Ok(bound) => Some(bound),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => None,
+        Err(e) => panic!("{e}"),
     }
 }
 

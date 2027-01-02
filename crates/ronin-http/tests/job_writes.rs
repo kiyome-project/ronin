@@ -154,8 +154,8 @@ async fn versions_follow_changes() {
     );
 }
 
-// req: JS-004 (a job read from the API is taken again as it is, and is unchanged: a job
-// of no type is given a `reschedule` block that the next registration would refuse)
+// req: JS-004 (a job read from the API is taken again as it is, and is unchanged. No
+// type of job is given a `reschedule` block that the next registration would refuse)
 #[tokio::test]
 async fn a_job_read_back_registers_again() {
     for kind in ["batch", "service", "system", "sysbatch"] {
