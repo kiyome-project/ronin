@@ -15,6 +15,7 @@ use ronin::agent::Ports;
 /// would get one of these and could keep it for longer than a restart tries.
 /// No other test gets them before this process ends: its agent, of the same
 /// name as one that crashed there, would answer for that one in gossip.
+/// The tests of `ronin-server` take ports in the same way (`own_listener`).
 #[allow(dead_code)] // not used by every binary that takes this module
 pub fn own_ports() -> Ports {
     loop {

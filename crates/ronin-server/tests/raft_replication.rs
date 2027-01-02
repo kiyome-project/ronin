@@ -59,8 +59,8 @@ use support::whole::{autopilot_write, variable_write};
 use support::{
     ArchiveMethods, SPREAD, Server, Serving, WAIT, ask, assert_identical, bind_again, captured,
     default_policy, deps, dialler, dirs, eval, eval_write, first_entry, group, id_of, install_as,
-    leader, log_id, name_of, once_closed, put_archive, restore_entry, restores, serve, settle,
-    single, write_of,
+    leader, log_id, name_of, once_closed, own_listener, put_archive, restore_entry, restores,
+    serve, settle, single, write_of,
 };
 
 fn refused_variable() -> Write {
@@ -746,7 +746,8 @@ struct Small {
 }
 
 impl Small {
-    /// Server `node` over `dir` on `addr`; node 1 bootstraps.
+    /// Server `node` over `dir` on `addr`, or on a port of its own for port 0; node 1
+    /// bootstraps.
     async fn start(node: u64, dir: &Path, addr: &str) -> Self {
         let timers = RaftLogConfig::default().election_timeout_ms;
         Self::start_with(node, dir, addr, timers).await
@@ -754,7 +755,11 @@ impl Small {
 
     /// As [`Small::start`], with these election timers.
     async fn start_with(node: u64, dir: &Path, addr: &str, election: (u64, u64)) -> Self {
-        let listener = bind_again(addr).await;
+        let listener = if addr.ends_with(":0") {
+            own_listener().await
+        } else {
+            bind_again(addr).await
+        };
         let addr = listener.local_addr().unwrap().to_string();
         let clock = Arc::new(FakeClock::new(jiff::Timestamp::UNIX_EPOCH));
         let (log, _) = once_closed(|| {
