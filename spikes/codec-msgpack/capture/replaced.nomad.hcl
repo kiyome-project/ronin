@@ -1,5 +1,5 @@
-# The jobs of the run `replaces` of devenv/scripts/alloc-interop.sh, which gives
-# each its name. The task takes some seconds to stop, so that a wait for its end
+# The jobs of the runs `replaces` and `drains` of devenv/scripts/alloc-interop.sh,
+# which gives each its name. The task takes some seconds to stop, so that a wait for its end
 # shows; and it fails on a node that has the file /tmp/fail-<job>.
 variable "sticky" {
   type    = bool
@@ -9,9 +9,14 @@ variable "migrate" {
   type    = bool
   default = false
 }
+variable "count" {
+  type    = number
+  default = 1
+}
 
 job "replaced" {
   group "g" {
+    count = var.count
     update {
       min_healthy_time = "1s"
     }

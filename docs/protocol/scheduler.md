@@ -140,7 +140,23 @@ Not recorded is the reference's text for a node that no longer fits the job, a p
   still `pending` when the run ended, also after its job was stopped; its time, 1 h later, never came.
 - **What varies.** `reconnect` ends as `complete`, or as `failed` with a `max-plan-attempts` after it; why was not recorded. Where the original stayed it failed in 7 of 13 cases, where the replacement stayed in none of 3. (In two earlier passes, which are not in the file: 10 of 11, and none of 3.) Of the 7 `max-plan-attempts` 1 was `complete` and 6 `canceled`, `canceled after more recent eval was processed` (earlier: 6 and 4). In a later run `reconnect` failed in 2 of 6 cases where the original stayed, in none of 2 where the replacement did; of the 2 `max-plan-attempts` one was `complete`, the other `failed`, with a second one after it that was `complete`. In the end the allocations were the same.
 - **ronin's triggers:** the evaluation that waits for a reschedule has `alloc-failure`, without a description; there is no `alloc-reschedule`, `max-disconnect-timeout`, `reconnect` or `max-plan-attempts` (to change in M3b).
-- **Not recorded:** `batch` jobs on a node that is away, `system` jobs, canaries, `max_client_disconnect`, `stop_on_client_after`, and an allocation that a drain cannot place elsewhere.
+- **Not recorded:** `batch` jobs on a node that is away, `system` jobs, canaries, `max_client_disconnect`, `stop_on_client_after`, and a `batch` job that a drain cannot place elsewhere.
+
+### A drain without another node
+
+Recorded twice, alike, with one client, the only node (run `drains` of `devenv/scripts/alloc-interop.sh`): the service `three` with `count = 3`, the service `one` with `count = 1`, both healthy and with a `migrate.max_parallel` of 1.
+
+| The node | `three` | `one` |
+|---|---|---|
+| drains, with a deadline of 1 h | one allocation is marked and stopped at once, before a place for its replacement is found. The other two run on: in 90 s neither was marked, though the first had ended after 3 s | stopped at once |
+| its drain is cancelled | one is placed, and the two stay | placed again |
+| drains again, with a deadline of 30 s | one is stopped at once; the other two together after 30 s | stopped at once |
+| is made eligible | three are placed | placed again |
+
+- **The end of the drain.** With a deadline of 1 h it was still under way after 90 s, when it was cancelled. At the deadline of 30 s the event is `Node drain complete` with `deadline_reached` `true`, in the write after the marks, before the two had stopped.
+- **The evaluations.** Each `node-drain` is `complete`, with the number of allocations that have no place as `QueuedAllocations`: 1, and 3 at the deadline. Each makes a `queued-allocs` one that is `blocked`, `created to place remaining allocations`. There is one for each job: with the second the first is `canceled`, `existing blocked evaluation exists for job "three"`. It places all that are missing once the node is eligible.
+- **No links:** what is placed from the blocked evaluation has no `PreviousAllocation`.
+- **A deployment** was made for a job all of whose allocations were stopped. ronin was not compared there.
 
 ### Constraint operands
 

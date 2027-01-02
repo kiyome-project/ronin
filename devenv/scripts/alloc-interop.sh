@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a 2.0.7 server and its 2.0.7 clients say to each other when allocations
-# go wrong, in six runs. Each client reaches the server only through a
+# go wrong, in seven runs. Each client reaches the server only through a
 # recording proxy (spikes/codec-msgpack). Runs on the host: it starts
 # containers, isolated by spikes/codec-msgpack/capture/isolated.sh.
 #   fails         one client: tasks that end with 1, with each restart mode, a
@@ -13,6 +13,9 @@
 #                 server is paused; and an error, which its proxy makes up
 #                 (mode `fail`)
 #   migrates      two clients: a job with data moves off a node that drains
+#   drains        one client, the only node: a service with three allocations,
+#                 `max_parallel` 1, and one with one; the node drains, which is
+#                 cancelled, drains until its deadline, and is made eligible
 #   replaces      two clients: what the second asks before it starts an
 #                 allocation in place of one of the first, job after job: that
 #                 one is drained, fails, or its client is paused or killed; the
@@ -23,10 +26,10 @@
 # Every proxy but that one changes nothing; the second renames the server's
 # address, which is the first proxy, to its own (mode `as`). In `replaces` it
 # also renames IDs, or has a third one behind it that makes up errors.
-#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|replaces|asks][-2] ... | facts
+#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|drains|replaces|asks][-2] ... | facts
 # Without a name it makes each run twice, in about 40 minutes; `-2` is the
 # second time. Raw output in target/alloc-interop/<run>/, with tokens; an older
-# one is kept beside it. Once all twelve are there it writes their facts, and in
+# one is kept beside it. Once all fourteen are there it writes their facts, and in
 # what the two times differ, to fixtures/wire/rpc/nomad-2.0.7/allocs.json;
 # `facts` does only that.
 set -euo pipefail
@@ -269,6 +272,37 @@ run_migrates() {
   mark "starts $(podman exec codec-client-2 sh -c 'cat /tmp/nomad/alloc/*/alloc/data/starts' | grep -c started)"
 }
 
+# Its three, or its one, run and are healthy.
+healthy() { allocs "$1" "map(select(.DesiredStatus == \"run\" and .ClientStatus == \"running\" and .DeploymentStatus.Healthy == true)) | length == $2"; }
+run_drains() {
+  local ONE
+  up calls
+  ONE=$(node_id client-1)
+  job three replaced -var count=3
+  job one replaced
+  wait_for "three deployed" deployed three
+  wait_for "one deployed" deployed one
+  mark drain
+  nomad node drain -enable -detach -yes -deadline 1h "$ONE" >/dev/null
+  # It does not end by itself: that is the fact.
+  sleep 90
+  mark cancel
+  nomad node drain -disable -detach -yes "$ONE" >/dev/null
+  wait_for "three back" healthy three 3
+  wait_for "one back" healthy one 1
+  wait_for "the evaluations done" quiet
+  mark "drain again"
+  nomad node drain -enable -detach -yes -deadline 30s "$ONE" >/dev/null
+  wait_for "the drain done" holds "node/$ONE" '.DrainStrategy == null'
+  wait_for "the evaluations done" quiet
+  sleep 5
+  mark eligible
+  nomad node eligibility -enable "$ONE" >/dev/null
+  wait_for "three back again" healthy three 3
+  wait_for "one back again" healthy one 1
+  wait_for "the evaluations done" quiet
+}
+
 # begin <job>: it runs on client-1, and may go to client-2 from then on. The end
 # of its name says what its disk is.
 begin() {
@@ -459,6 +493,6 @@ facts() {
 }
 
 OUT=target/alloc-interop
-RUNS=(fails lost cannot-fetch migrates replaces asks)
+RUNS=(fails lost cannot-fetch migrates drains replaces asks)
 make_runs "$@"
 make_fixture allocs.json "Nomad 2.0.7 server and clients, ACLs off, no TLS" updates

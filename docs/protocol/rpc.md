@@ -782,7 +782,7 @@ A rejection has the fields of the entry and `Reason`.
 | A service without a running deployment that fails: which evaluation reschedules it | M3b | recording |
 | Whether the events of a `RescheduleTracker` add up; a `LastReschedule` other than `ok` | M3b | recording, with two attempts |
 | The `DesiredDescription` for a node that no longer fits, a preemption, `alloc stop` and a canary that is cancelled | M3b | recording, over HTTP |
-| `batch` and `system` jobs on a node that is away, canaries, `max_client_disconnect`, `stop_on_client_after`, a drain that finds no place for more than one allocation or for a `batch` job (for one service it is recorded: §4, "A client with ronin as its server") | M3b; the client's side M6 | recording |
+| `batch` and `system` jobs on a node that is away, canaries, `max_client_disconnect`, `stop_on_client_after`, a drain that finds no place for a `batch` job (for services it is recorded: `scheduler.md`, "A drain without another node") | M3b; the client's side M6 | recording |
 | Why `reconnect` ends as `failed`, with a `max-plan-attempts` after it, in some cases and not in others | M3b: the end is the same, so ronin can do without | older source |
 | What `best_score` compares | M3b | recording, with nodes that differ clearly; else older source |
 | While a client waits for the allocation before its own: nil, since that one is purged or collected meanwhile, and an error | M3b | recording, as `replaces` |

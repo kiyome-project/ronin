@@ -125,6 +125,30 @@ def before_replacements:
       + ([$marks[] | select(.what | startswith("\($job) data ")) | .what | split(" ")[2] | tonumber] | if . == [] then {} else {starts_that_the_data_has_seen: .[0]} end)
       | with_entries(select(.value != null)))})
   | from_entries;
+# The run `drains`, from one change of the node to the next: what became of each
+# job's allocations, by number, and its evaluations as the phase left them.
+def drains:
+  def after($from): . - $from | if . < 2 then "at once" else "after about \((. / 10 | round) * 10) s" end;
+  def count(f): map(select(f)) | length;
+  (of("Node") | map({index, event: .is.Events[-1]}) | unique_by(.event.Timestamp) | map(.at = (.event.Timestamp | whole))) as $changes
+  | ($changes | map(select(.event.Message | IN("Node drain strategy set", "Node drain disabled", "Node marked as eligible for scheduling")))) as $starts
+  | [range($starts | length)] | map(. as $n | $starts[$n] as $start | ($starts[$n + 1].index // infinite) as $end
+    | def here: .index >= $start.index and .index < $end;
+    {start: $start.event.Message,
+      node: ($changes | map(select(here) | "\(.event.Message)\(.event.Details | if . then " \(tojson)" else "" end), \(.at | after($start.at))")),
+      jobs: (of("Job") | map(.is.ID) | unique | map(. as $job | {key: ., value: (
+        # Each allocation before the phase, and its events in it.
+        (job("Allocation"; $job) | group_by(.is.ID) | map({was: (map(select(.index < $start.index)) | last.is), now: map(select(here) | .is)})) as $allocs
+        | ($allocs | map(.was as $was | first(.now[] | select(.DesiredStatus == "stop" and $was.DesiredStatus != "stop")) // empty)) as $stopped
+        | ($allocs | map(select(.was == null and .now != []) | .now[0])) as $placed
+        | {marked: ($allocs | count(.was.DesiredTransition.Migrate != true and any(.now[]; .DesiredTransition.Migrate == true))),
+          stopped: ($stopped | map("\(.DesiredDescription), \(.ModifyTime / 1e9 | after($start.at))") | group_by(.) | map({key: .[0], value: length}) | from_entries),
+          placed: ($placed | length), with_a_previous_one: ($placed | count((.PreviousAllocation // "") != "")),
+          with_a_next_one: ($allocs | count(any(.now[]; (.NextAllocation // "") != ""))),
+          wanted_at_the_end: ($allocs | map(.now[-1] // .was | select(. != null)) | count(.DesiredStatus == "run")),
+          evaluations: (job("Evaluation"; $job) | map(select(here) | .is) | group_by(.ID) | map(.[-1]) | sort_by(.CreateIndex)
+            | map("\(.TriggeredBy): \(.Status)\(if .StatusDescription then " (\(.StatusDescription))" else "" end), queued \(.QueuedAllocations.g), did \(.PlanAnnotations.DesiredTGUpdates.g // {} | filled | tojson)")),
+          deployments_made: (job("Deployment"; $job) | map(select(.is.CreateIndex >= $start.index and .is.CreateIndex < $end) | .is.ID) | unique | length)})}) | from_entries)});
 if $run == "updates" then {updates:
   # What a client fills in a `Node.UpdateAlloc`; a field that is not named is not there.
   ([$calls[], $calls2[]] | map(select(.dir == "c2s" and .header.ServiceMethod == "Node.UpdateAlloc") | .body) | {
@@ -163,6 +187,7 @@ if $run == "updates" then {updates:
           # The calls start a moment after the mark.
           | "with a write: " + ([$marks[] | select(.what != "end" and .at - $from <= $g.ms + 1000)][-1].what)
         elif $g.ms < 1000 then "at once" else "after MaxQueryTime and up to a sixteenth more" end)}}) | from_entries)
+} elif $run == "drains" then {drains: drains
 } elif $run == "replaces" then {replaces: before_replacements
 } else {($run): ({
   jobs: (of("Job") | map(.is.ID) | unique | map({key: ., value: one_job(.)}) | from_entries),
