@@ -7,8 +7,6 @@
     clippy::indexing_slicing
 )] // test-only
 
-use std::collections::HashSet;
-
 use ronin_scheduler::plan::{EvalStatus, Plan, PlannedAlloc, PlannedStop, stop_description};
 use ronin_scheduler::reconcile::{NewDeployment, Place, StopReason};
 use ronin_scheduler::score::Scores;
@@ -22,24 +20,40 @@ fn eval_statuses_have_their_wire_strings() {
     assert_eq!(EvalStatus::Failed.as_str(), "failed");
 }
 
-// req: SCH-001 (stopped allocations carry a description, plan Q19)
+// req: SCH-001 (as recorded: `docs/protocol/scheduler.md`, "When an allocation
+// ends or its node is away"; the last four are ronin's own)
 #[test]
-fn every_stop_reason_has_a_description() {
-    let all = [
-        StopReason::JobStopped,
-        StopReason::Shrink,
-        StopReason::Destructive,
-        StopReason::Migrate,
-        StopReason::Lost,
-        StopReason::ReconnectLoser,
-        StopReason::Reschedule,
-        StopReason::Canceled,
-        StopReason::NodeInfeasible,
-        StopReason::Preempted,
-    ];
-    let texts: HashSet<&str> = all.iter().map(|r| stop_description(*r)).collect();
-    assert_eq!(texts.len(), all.len());
-    assert!(texts.iter().all(|t| !t.is_empty()));
+fn stopped_allocations_say_why() {
+    for (reason, text) in [
+        (StopReason::JobStopped, "alloc not needed due to job update"),
+        (StopReason::Shrink, "alloc not needed due to job update"),
+        (
+            StopReason::ReconnectReplaced,
+            "alloc not needed due to job update",
+        ),
+        (
+            StopReason::ReconnectLoser,
+            "alloc not needed due to disconnected client reconnect",
+        ),
+        (
+            StopReason::Destructive,
+            "alloc is being updated due to job update",
+        ),
+        (StopReason::Migrate, "alloc is being migrated"),
+        (StopReason::Lost, "alloc is lost since its node is down"),
+        (StopReason::Reschedule, "stopped to be rescheduled"),
+        (StopReason::Canceled, "canceled"),
+        (
+            StopReason::NodeInfeasible,
+            "node no longer meets the job's constraints",
+        ),
+        (
+            StopReason::Preempted,
+            "preempted to make room for a higher priority allocation",
+        ),
+    ] {
+        assert_eq!(stop_description(reason), text, "{reason:?}");
+    }
 }
 
 fn placed() -> PlannedAlloc {

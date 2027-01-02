@@ -364,7 +364,7 @@ fn reconnects_keep_one_of_each_pair() {
     assert!(r.reconnect.is_empty());
     assert_eq!(
         stops(&r),
-        vec![("o".into(), StopReason::ReconnectLoser, false)]
+        vec![("o".into(), StopReason::ReconnectReplaced, false)]
     );
     assert!(r.place.is_empty());
     // No replacement was placed: the original simply reconnects.

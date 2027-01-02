@@ -87,25 +87,25 @@ that no recording settles stay provisional (spec 02, CR-1; scheduler plan Q1).
 
 Recorded with `devenv/scripts/alloc-interop.sh`, twice (`fixtures/wire/rpc/nomad-2.0.7/allocs.json`; what the clients send is in `rpc.md` §4, "Allocations that go wrong"). The names are those of the jobs there.
 
-**`DesiredStatus` and `DesiredDescription`** of an allocation that is not wanted any more, as far as recorded. All of ronin's texts are its own (to change in M3b):
+**`DesiredStatus` and `DesiredDescription`** of an allocation that is not wanted any more, as far as recorded:
 
-| Reason | Reference | ronin's text | Seen in |
+| Reason | Reference | ronin | Seen in |
 |---|---|---|---|
-| failed, and rescheduled | `stop`, without a description, when the replacement is placed | it stays `run` | `again-*`, `reverted-late` |
-| failed, not rescheduled | stays `run` | the same | `exits`, `no-command` |
-| its node is `down`; or `disconnected` and the job has no `disconnect`; or its `lost_after` is over | `alloc is lost since its node is down`, `ClientStatus` `lost` | `node down or gone` | `down-plain`, `back-plain`, `back-short`, `late-*` |
-| its node is `disconnected`, within `lost_after` | stays `run`; `ClientStatus` `unknown`, and as `ClientDescription` `alloc is unknown since its node is disconnected` | `unknown`, the `ClientDescription` stays | `back-*` |
-| the node is back and the original is kept: the replacement | `alloc not needed due to disconnected client reconnect` | `the other allocation of a reconnect stays` | `back-original`, `back-longest`, `cut-original`, `back-best` the second time |
-| the node is back and the replacement is kept: the original | `alloc not needed due to job update` | `the other allocation of a reconnect stays` | `back-replacement`, `back-best` the first time |
-| another version, also a reverted one | `alloc is being updated due to job update` | `replaced by a new job version` | `reverted*` |
-| the job is stopped | `alloc not needed due to job update` | `job stopped` | `stopped`, `waits` |
-| its node is drained | `alloc is being migrated` | `migrated off a draining node` | `migrating` |
+| failed, and rescheduled | `stop`, without a description, when the replacement is placed | it stays `run` (to change in M3b) | `again-*`, `reverted-late` |
+| failed, not rescheduled | stays `run` | as recorded | `exits`, `no-command` |
+| its node is `down`; or `disconnected` and the job has no `disconnect`; or its `lost_after` is over | `alloc is lost since its node is down`, `ClientStatus` `lost` | as recorded | `down-plain`, `back-plain`, `back-short`, `late-*` |
+| its node is `disconnected`, within `lost_after` | stays `run`; `ClientStatus` `unknown`, and as `ClientDescription` `alloc is unknown since its node is disconnected` | as recorded | `back-*` |
+| the node is back and the original is kept: the replacement | `alloc not needed due to disconnected client reconnect` | as recorded | `back-original`, `back-longest`, `cut-original`, `back-best` the second time |
+| the node is back and the replacement is kept: the original | `alloc not needed due to job update` | as recorded | `back-replacement`, `back-best` the first time |
+| another version, also a reverted one | `alloc is being updated due to job update` | as recorded | `reverted*` |
+| the job is stopped | `alloc not needed due to job update` | as recorded | `stopped`, `waits` |
+| its node is drained | `alloc is being migrated` | as recorded; without another node it is not stopped | `migrating`, `drains` |
 | its node is drained, and the job is a `sysbatch` one | `alloc not needed as node is tainted` | none: ronin marks it with `DesiredTransition.Migrate`, but its scheduler does not stop it (read from the source) | `fixtures/api/recorded/node_eligibility.json`, `e-sb-allocs`, `f-sb-allocs` |
-| the group's count is lower | `alloc not needed due to job update` | `not needed by the task group count` | `fixtures/cli/recorded/cli-phase1-flags.json`, `status-web-web2` |
+| the group's count is lower | `alloc not needed due to job update` | as recorded | `fixtures/cli/recorded/cli-phase1-flags.json`, `status-web-web2` |
 
-Not recorded is the reference's text for a node that no longer fits the job, a preemption, `alloc stop` and a canary that is cancelled.
+Not recorded is the reference's text for a node that no longer fits the job, a preemption, `alloc stop` and a canary that is cancelled. ronin's are provisional: `node no longer meets the job's constraints`, `preempted to make room for a higher priority allocation`, for `alloc stop` that of a drain, since it sets the same `DesiredTransition.Migrate`, and `canceled`.
 
-- **Links.** The replacement has `PreviousAllocation`; the one that it replaces gets `NextAllocation` in the same write, for each reason but a stop. ronin sets no `NextAllocation` (to change in M3b).
+- **Links.** The replacement has `PreviousAllocation`; the one that it replaces gets `NextAllocation` in the same write, for each reason but a stop. The link alone moves the `ModifyIndex` of that one, not its `AllocModifyIndex`, and it stays when the original is kept after a reconnect. ronin sets no `NextAllocation` (to change in M3b). A replacement that had to wait for room after a drain has no `PreviousAllocation`, and the drained one no `NextAllocation` (`drains`).
 - **`FollowupEvalID`** names the evaluation that waits: `alloc-reschedule`, or `max-disconnect-timeout` for an `unknown` allocation that is not to be replaced before. It stays when that evaluation is done, and is emptied when the client reports the allocation as `running` again.
 - **`RescheduleTracker`** of the replacement has one event, and `LastReschedule` `ok`, after a failure and after a disconnect; there is none for one that takes the place of a `lost` allocation, a migrated or an updated one. No allocation that was rescheduled had a tracker itself, so whether the events add up was not recorded. ronin writes a tracker after a failure only, not for the replacement of an `unknown` allocation, and it writes no `LastReschedule`: its type, from the 1.6.5 schema, has only `Events`, and none of the samples behind `schema/nomad-2.0.7.toml` has an allocation with a tracker. Both are to change in M3b, which needs such a sample.
 - **`AllocStates`** gets `unknown` when the node is disconnected and `running` with an evaluation after the return. It is empty again once the allocation has the `DesiredStatus` `stop`. ronin writes none (to change in M3b).
@@ -140,7 +140,7 @@ Not recorded is the reference's text for a node that no longer fits the job, a p
   still `pending` when the run ended, also after its job was stopped; its time, 1 h later, never came.
 - **What varies.** `reconnect` ends as `complete`, or as `failed` with a `max-plan-attempts` after it; why was not recorded. Where the original stayed it failed in 7 of 13 cases, where the replacement stayed in none of 3. (In two earlier passes, which are not in the file: 10 of 11, and none of 3.) Of the 7 `max-plan-attempts` 1 was `complete` and 6 `canceled`, `canceled after more recent eval was processed` (earlier: 6 and 4). In a later run `reconnect` failed in 2 of 6 cases where the original stayed, in none of 2 where the replacement did; of the 2 `max-plan-attempts` one was `complete`, the other `failed`, with a second one after it that was `complete`. In the end the allocations were the same.
 - **ronin's triggers:** the evaluation that waits for a reschedule has `alloc-failure`, without a description; there is no `alloc-reschedule`, `max-disconnect-timeout`, `reconnect` or `max-plan-attempts` (to change in M3b).
-- **Not recorded:** `batch` jobs on a node that is away, `system` jobs, canaries, `max_client_disconnect`, `stop_on_client_after`, and a `batch` job that a drain cannot place elsewhere.
+- **Not recorded:** `batch` jobs on a node that is away, `system` jobs, canaries, `max_client_disconnect`, `stop_on_client_after`, a `batch` job that a drain cannot place elsewhere, and another version or a failed allocation whose replacement finds no room. ronin keeps the old allocation then: one of an older version runs on, a failed one stays `run`.
 
 ### A drain without another node
 

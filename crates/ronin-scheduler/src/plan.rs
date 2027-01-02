@@ -147,17 +147,19 @@ pub struct Outcome {
     pub annotations: PlanAnnotations,
 }
 
-/// The `DesiredDescription` of a stopped allocation (plan Q19:
-/// provisional text until the protocol docs give the real strings).
+/// The `DesiredDescription` of a stopped allocation, as recorded
+/// (`docs/protocol/scheduler.md`, "When an allocation ends or its node is
+/// away"); the last four are ronin's own (provisional).
 #[must_use]
 pub fn stop_description(reason: StopReason) -> &'static str {
     match reason {
-        StopReason::JobStopped => "job stopped",
-        StopReason::Shrink => "not needed by the task group count",
-        StopReason::Destructive => "replaced by a new job version",
-        StopReason::Migrate => "migrated off a draining node",
-        StopReason::Lost => "node down or gone",
-        StopReason::ReconnectLoser => "the other allocation of a reconnect stays",
+        StopReason::JobStopped | StopReason::Shrink | StopReason::ReconnectReplaced => {
+            "alloc not needed due to job update"
+        }
+        StopReason::Destructive => "alloc is being updated due to job update",
+        StopReason::Migrate => "alloc is being migrated",
+        StopReason::Lost => "alloc is lost since its node is down",
+        StopReason::ReconnectLoser => "alloc not needed due to disconnected client reconnect",
         StopReason::Reschedule => "stopped to be rescheduled",
         StopReason::Canceled => "canceled",
         StopReason::NodeInfeasible => "node no longer meets the job's constraints",

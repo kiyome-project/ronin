@@ -66,9 +66,11 @@ pub enum StopReason {
     Migrate,
     /// Its node is down or gone.
     Lost,
-    /// The other allocation of a reconnect pair stays.
+    /// A replacement whose original is back and stays.
     ReconnectLoser,
-    /// Stopped by an operator to be rescheduled (`alloc stop`).
+    /// An original that is back while its replacement stays.
+    ReconnectReplaced,
+    /// Marked to be rescheduled while it still runs.
     Reschedule,
     /// Canceled.
     Canceled,
@@ -414,7 +416,7 @@ impl GroupCtx<'_> {
                     true
                 }
                 Some((_, Keep::Replacement)) => {
-                    out.stop(a, StopReason::ReconnectLoser, false);
+                    out.stop(a, StopReason::ReconnectReplaced, false);
                     false
                 }
                 None => true,

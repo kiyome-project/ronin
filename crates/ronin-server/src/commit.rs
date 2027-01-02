@@ -918,6 +918,10 @@ fn refresh_all(txn: &mut Txn<'_>, keys: &[(String, String)], applied: &mut Appli
     }
 }
 
+/// The `ClientDescription` of an allocation that a server calls `unknown`
+/// (recorded: `docs/protocol/scheduler.md`).
+const DESC_CLIENT_UNKNOWN: &str = "alloc is unknown since its node is disconnected";
+
 /// The allocation as it stands now with a plan's changes to it: those the
 /// applier rebased it with (its desired status and description, a lost or
 /// unknown client status, its preemption, job and follow-up). What was
@@ -931,6 +935,9 @@ fn planned_onto(current: &Allocation, planned: Allocation) -> Allocation {
     if [CLIENT_LOST, CLIENT_UNKNOWN].contains(&planned.client_status.as_str())
         && !CLIENT_TERMINAL.contains(&current.client_status.as_str())
     {
+        if planned.client_status == CLIENT_UNKNOWN {
+            DESC_CLIENT_UNKNOWN.clone_into(&mut a.client_description);
+        }
         a.client_status = planned.client_status;
     }
     if planned.job.is_some() {

@@ -4553,6 +4553,35 @@ mod jobs_once {
         }
     }
 
+    // req: STS-4 (as recorded, `allocs.json`, `back-*`: what the server says of an
+    // allocation that it cannot reach; one that is lost keeps the client's words)
+    #[test]
+    fn an_unknown_allocation_says_why() {
+        let running = ["away", "gone"].map(|id| {
+            let a = reported(alloc(id, 4));
+            Allocation {
+                client_status: "running".into(),
+                ..a
+            }
+        });
+        let says = |i: usize, client_status: &str| Allocation {
+            client_status: client_status.into(),
+            ..running[i].clone()
+        };
+        let plan = PlanRequest {
+            upsert: by_node(vec![says(0, "unknown")]),
+            stop: by_node(vec![stopped(says(1, "lost"))]),
+            ..Default::default()
+        };
+        let mut store = store_with(&running);
+        replay(&mut store, &from_outbox(plan));
+        let state = store.snapshot();
+        let described = |id| &*state.alloc(id).unwrap().client_description;
+        let away = "alloc is unknown since its node is disconnected";
+        assert_eq!(described("away"), away);
+        assert_eq!(described("gone"), "Tasks are running");
+    }
+
     // req: RFT-002, STS-4 (a job can be stopped whatever its clients reported: a
     // plan carries its changes to an allocation, not the allocation)
     #[test]
