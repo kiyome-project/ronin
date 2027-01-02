@@ -51,7 +51,7 @@ def asked: (map(select(.dir == "s2c")) | INDEX("\(.conn)/\(.stream)/\(.header.Se
         # The length of the token that the client of the replacement got for it, and
         # whether the first client was asked for the data once that was placed.
         token_characters: ([$calls[], $calls2[] | select(.dir == "s2c") | .body.MigrateTokens? | objects | .[$move.to] // empty | length] | first),
-        fetched_from_the_other: ((first($allocations[0][] | select(.ID == $move.to) | .CreateTime) / 1e9) as $placed
+        asked_the_other_for_it: ((first($allocations[0][] | select(.ID == $move.to) | .CreateTime) / 1e9) as $placed
           | any($log | split("\n")[] | select(contains("/v1/client/allocation/\($move.from)/snapshot"))
             | capture("^ *(?<s>[0-9T:-]+)(?<f>\\.[0-9]+)Z \\[DEBUG\\] http: request complete: method=GET ")
             | ("\(.s)Z" | fromdateiso8601) + ("0\(.f)" | tonumber); . >= $placed))} end)

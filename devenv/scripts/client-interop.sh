@@ -46,7 +46,8 @@
 #            looks at.
 #   ronin-away  three servers and two clients, without a proxy. The first client is
 #            paused three times until its node has missed its heartbeat, and goes on:
-#            in time for its jobs but the one with a short `lost_after`; too late for
+#            in time for its jobs but the one with a short `lost_after`, and one of them
+#            is changed in place meanwhile, which its client gets to know; too late for
 #            all of them; and after the leader was killed while two jobs wait for a
 #            replacement and one for the end of its `lost_after`. Meanwhile a task
 #            on the second client fails four times, with longer and longer delays.
@@ -820,7 +821,7 @@ run_ronin_moves() {
   moved '[.moves[] | select(.job == "data") | .data == if .killed then "new" else "as it was, and 2 starts" end] == [true, true]' ||
     fail "the data did not come along, or came from nowhere"
   moved '[.moves[] | select(.job == "data") | .token_characters == 88] == [true, true]' || fail "a client got no token for the data"
-  moved '[.moves[] | select(.job == "data") | .fetched_from_the_other == (.killed | not)] == [true, true]' ||
+  moved '[.moves[] | select(.job == "data") | .asked_the_other_for_it == (.killed | not)] == [true, true]' ||
     fail "the second client did not ask the first one for the data"
   moved '.moves[] | select(.job == "collected") | .asked[-1] == "Alloc.GetAlloc: nil"' || fail "the collected one was still there"
   mark end
@@ -860,11 +861,11 @@ apart() {
       HealthyDeadline: 60000000000, ProgressDeadline: 600000000000}
     | .RestartPolicy = {Attempts: 0, Mode: "fail", Interval: 10000000000, Delay: 1000000000} | '"$2"
 }
-# waits_for <name> <lost_after> <reconcile> <replace> <delay>, both times in seconds:
-# such a service that waits for a client that is away.
+# waits_for <name> <lost_after> <reconcile> <replace> <delay> [more of the filter], both
+# times in seconds: such a service that waits for a client that is away.
 waits_for() {
   apart "$1" ".Disconnect = {LostAfter: ${2}000000000, Reconcile: \"$3\", Replace: $4}
-    | .ReschedulePolicy = {Delay: ${5}000000000, DelayFunction: \"constant\", MaxDelay: 0, Unlimited: true}"
+    | .ReschedulePolicy = {Delay: ${5}000000000, DelayFunction: \"constant\", MaxDelay: 0, Unlimited: true} ${6:-}"
 }
 # The allocations of such a job, the oldest first, while the first client is away ...
 STILL='[["client-1", "run", "unknown"]]'
@@ -919,7 +920,7 @@ returns() {
 # server that is gone. Seen: 1 s, in which the task of `apart` looks for a signal once.
 RETURN='{"in-time": 7, "too-late": 7, "leader": 15}'
 run_ronin_away() {
-  local n name first asked raw TWO
+  local n name first asked raw since TWO
   ronin_prepare "$1"
   for n in 0 1 2; do ronin_up "$n" 3; done
   within 60 "a leader" leads 0 >/dev/null
@@ -930,18 +931,30 @@ run_ronin_away() {
   waits_for replacement 3600 keep_replacement true 5
   waits_for alone 3600 keep_original false 5
   waits_for short 10 keep_original true 5
-  for name in original replacement alone short; do within 30 "$name deployed" deployed "$name" 1 successful 1 1 0; done
+  waits_for edited 3600 keep_original false 5
+  for name in original replacement alone short edited; do within 30 "$name deployed" deployed "$name" 1 successful 1 1 0; done
   client_up codec-client-2 10.89.77.31 /capture/client-three-2.hcl -log-level=DEBUG -node=client-2
   within 30 "the second client ready" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "ready")'
   TWO=$(api 0 nodes | "${JQ[@]}" -r '.[] | select(.Name == "client-2") | .ID')
 
-  leaves in-time short original replacement alone
-  all_are 30 0 original "$BOTH" replacement "$BOTH" short "$LOST" alone "$STILL"
+  since=$(running_since 0 edited)
+  [ -n "$since" ] || fail "no start of edited to compare with"
+  leaves in-time short original replacement alone edited
+  # Changed in place while its client is away.
+  waits_for edited 3600 keep_original false 5 '| .Meta = {edited: "while-it-is-away"}'
+  all_are 30 0 original "$BOTH" replacement "$BOTH" short "$LOST" alone "$STILL" edited "$STILL"
   sleep 10
   is 0 disconnected || fail "the node is not disconnected while jobs wait for it"
-  returns in-time 0 original "$ORIGINAL" replacement "$REPLACEMENT" alone "$ALONE" short "$REPLACEMENT"
+  returns in-time 0 original "$ORIGINAL" replacement "$REPLACEMENT" alone "$ALONE" short "$REPLACEMENT" edited "$ALONE"
+  runs_on 0 edited "$since" || fail "edited did not run on when its job was changed in place"
+  within 10 "edited with its new version" allocs 0 edited 'map(.JobVersion) == [1]'
+  # A plan that wrote it with its old job would leave the change to the next one.
+  sees 0 job/edited/evaluations 'map(.PlanAnnotations.DesiredTGUpdates.g.InPlaceUpdate // 0) | add == 1' ||
+    fail "edited was not changed in place once"
+  # There it keeps the allocations that it has fetched.
+  within 10 "the new version of edited at its client" podman exec codec-client grep -q while-it-is-away /tmp/nomad/client/state.db
   for name in original replacement short; do stopped 0 "$name" 2; done
-  stopped 0 alone
+  for name in alone edited; do stopped 0 "$name"; done
 
   eligible "$TWO" ineligible
   waits_for late-original 10 keep_original true 5
@@ -995,7 +1008,7 @@ run_ronin_away() {
   away '.ran_while_paused == []' || fail "a task of the paused client ran, so nothing is known of two at once"
   # Else nothing would be known of two at once.
   away '.tasks == (["late-alone", "late-original", "late-replacement", "led-original", "led-replacement", "led-short", "original",
-    "replacement", "short"] | map({key: ., value: 2}) | from_entries + {alone: 1, "led-alone": 1, fails: 5})' ||
+    "replacement", "short"] | map({key: ., value: 2}) | from_entries + {alone: 1, edited: 1, "led-alone": 1, fails: 5})' ||
     fail "not each allocation of each job wrote that its task ran"
   away "all(.together[]; .after != null and .until <= (${RETURN})[.after])" || fail "two tasks of a job ran without a return, or too long after it"
   away '.fails | map(.delay) == [5, 10, 20, 40]' || fail "not the delays of fails that were to be"
