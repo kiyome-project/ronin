@@ -250,6 +250,40 @@ async fn an_allocation_that_is_back_cancels_its_end() {
     s.stop().await;
 }
 
+// req: SCH-001 (a job that is changed in place while the client is away reaches the
+// allocation once it is back, with one note of the return)
+#[tokio::test]
+async fn a_job_changed_meanwhile_reaches_the_allocation() {
+    let (s, clock, first) = running(replacing(false)).await;
+    miss(&s, &first).await;
+    quiet(&s).await;
+    let changed = Job {
+        priority: 60,
+        ..replacing(false)
+    };
+    register(&s, changed, "changed").await;
+    quiet(&s).await;
+    assert_eq!(now(&s, &first.id).job.unwrap().version, 0);
+
+    clock.advance(Duration::from_secs(5));
+    let back = clock.now().as_second();
+    beat(&s, &first).await;
+    quiet(&s).await;
+    report(&s, &first, "running").await;
+    quiet(&s).await;
+    let first = now(&s, &first.id);
+    let job = first.job.as_ref().unwrap();
+    assert_eq!((job.version, job.priority), (1, 60));
+    assert_eq!(first.alloc_modify_index, first.modify_index);
+    let want = [
+        ("unknown".to_owned(), back - 5),
+        ("running".to_owned(), back),
+    ];
+    assert_eq!(states(&s, &first.id), want);
+    assert_eq!(allocs(&s).len(), 1);
+    s.stop().await;
+}
+
 // req: SCH-001 (as recorded, `back-original`: the field names the replacement's
 // evaluation, and that one is canceled though it is complete; the replacement is
 // stopped. One that is stopped has no states)

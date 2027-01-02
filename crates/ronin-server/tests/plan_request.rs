@@ -356,6 +356,24 @@ fn disconnects_and_reconnects_are_marked() {
     assert_eq!(a2.modify_time, NOW);
 }
 
+// req: SCH-001 (one that is back and whose job was changed in place meanwhile is written
+// once, with the new job: the copy of the state's would undo it)
+#[test]
+fn one_that_is_back_takes_the_new_job() {
+    let older = Job {
+        version: 2,
+        ..job()
+    };
+    let s = state(vec![old("a1", "n1", &older), old("a2", "n1", &older)]);
+    let mut p = plan();
+    p.reconnect = vec!["a1".into(), "a2".into()];
+    p.in_place.push("a1".into());
+    let r = run(&s, &job(), &p, &[]);
+    let versions = upserts(&r, "n1").iter();
+    let versions = versions.map(|a| (&*a.id, a.job.as_ref().unwrap().version));
+    assert_eq!(versions.collect::<Vec<_>>(), [("a1", 3), ("a2", 2)]);
+}
+
 // req: SCH-001 (as recorded: the mark of an `unknown` allocation names the evaluation
 // that waits for it, the first if there are two; one from an earlier build, which is
 // `unknown` already, gets one too. In one piece, so that the two are written or not)

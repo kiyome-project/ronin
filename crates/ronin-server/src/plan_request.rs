@@ -235,9 +235,12 @@ pub fn materialize(
         }
     }
     // One piece for each allocation: the apply takes a mark and the evaluation that
-    // waits for its end together or not at all.
+    // waits for its end together or not at all. What is updated in place has one: the
+    // apply notes the return on it, and a copy with the old job would undo the update.
     let mut marked: IndexMap<&str, Allocation> = IndexMap::new();
-    for id in plan.disconnect.iter().chain(&plan.reconnect) {
+    let updated: HashSet<&String> = plan.in_place.iter().collect();
+    let back = plan.reconnect.iter().filter(|id| !updated.contains(id));
+    for id in plan.disconnect.iter().chain(back) {
         marked.extend(existing(id).map(|a| (id.as_str(), a)));
     }
     for id in &plan.disconnect {
@@ -250,17 +253,13 @@ pub fn materialize(
         .iter()
         .flat_map(|(eval_id, ids)| ids.iter().map(move |id| (eval_id, id.as_str())));
     for (eval_id, id) in waiting {
-        let Some(a) = marked.get(id).cloned().or_else(|| existing(id)) else {
+        let Some(mut a) = marked.get(id).cloned().or_else(|| existing(id)) else {
             continue;
         };
         // One that runs waits for a batch of a system job's update. Of two that wait
         // for one allocation it names the first (recorded).
         if (!is_live(&a) || a.client_status == CLIENT_UNKNOWN) && named.insert(id) {
-            let followup_eval_id = eval_id.clone();
-            let a = Allocation {
-                followup_eval_id,
-                ..a
-            };
+            a.followup_eval_id.clone_from(eval_id);
             marked.insert(id, a);
         }
     }
