@@ -324,21 +324,25 @@ fn a_ready_node_evaluates_its_jobs_and_the_system_jobs() {
 /// A change of a node: what it is, whether it counts, and how it is made.
 type NodeChange = (&'static str, bool, Box<dyn Fn(&mut Node)>);
 
+/// The devices of a node with one.
+#[expect(clippy::unnecessary_wraps, reason = "as the field has it")]
+fn devices(healthy: bool) -> Option<Vec<ronin_structs::NodeDeviceResource>> {
+    use ronin_structs::{NodeDevice, NodeDeviceResource};
+    Some(vec![NodeDeviceResource {
+        name: "gpu".into(),
+        instances: Some(vec![NodeDevice {
+            id: "d".into(),
+            healthy,
+            ..NodeDevice::default()
+        }]),
+        ..NodeDeviceResource::default()
+    }])
+}
+
 /// Changes of a node, each alone.
 fn node_changes() -> Vec<NodeChange> {
-    use ronin_structs::{ClientHostVolumeConfig, NodeDevice, NodeDeviceResource};
+    use ronin_structs::ClientHostVolumeConfig;
     let text = |k: &str| Some(IndexMap::from([(k.to_owned(), "x".to_owned())]));
-    let devices = |healthy| {
-        Some(vec![NodeDeviceResource {
-            name: "gpu".into(),
-            instances: Some(vec![NodeDevice {
-                id: "d".into(),
-                healthy,
-                ..NodeDevice::default()
-            }]),
-            ..NodeDeviceResource::default()
-        }])
-    };
     vec![
         ("nothing", false, Box::new(|_| ())),
         ("class", true, Box::new(|n| n.node_class = "b".into())),
@@ -377,12 +381,12 @@ fn node_changes() -> Vec<NodeChange> {
         (
             "device",
             true,
-            Box::new(move |n| n.node_resources.as_mut().unwrap().devices = devices(true)),
+            Box::new(|n| n.node_resources.as_mut().unwrap().devices = devices(true)),
         ),
         (
             "device that is unhealthy",
             true,
-            Box::new(move |n| n.node_resources.as_mut().unwrap().devices = devices(false)),
+            Box::new(|n| n.node_resources.as_mut().unwrap().devices = devices(false)),
         ),
         (
             "attribute of a driver",
@@ -431,10 +435,13 @@ fn what_counts_as_a_change_of_a_node() {
             ("down", "eligible"),
         ] {
             let (jobs, allocs) = jobs();
-            let known = Node {
+            let mut known = Node {
                 scheduling_eligibility: eligibility.into(),
                 ..node("n", status)
             };
+            if what == "device that is unhealthy" {
+                known.node_resources.as_mut().unwrap().devices = devices(true);
+            }
             let mut store = store(vec![known], jobs, allocs);
             let mut sent = node("n", "ready");
             change(&mut sent);

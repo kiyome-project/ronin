@@ -294,6 +294,7 @@ Re-recorded 2026-12-19 with the edge steps `index-not-a-number-gzip` (a gzipped 
   - pool upsert: `NodePoolUpserted`;
   - variable write and delete: `VariableUpdated`;
   - job stability, namespace upsert and scheduler configuration: no event.
+  - ronin's own, not recorded: the evaluations that a node's purge makes are `NodeDeregistration` events, as the node is; those of its eligibility and its drain are `EvaluationUpdated`, beside a `NodeEligibility` or `NodeDrain` event for the node.
 - **`index`.** The stream starts at the newest buffered frame whose `Index` is at or below `index`. `index=99999999` replays the newest frame. `index=abc` is 400 `Unable to parse index: strconv.Atoi: parsing "abc": invalid syntax`.
   - The value is read as Go's `strconv.Atoi` reads it: an optional sign, then decimal digits, read as a `u64` first. `9999999999999999999x` is invalid syntax, while digits past `u64` are `value out of range` even with a bad character after them (`99999999999999999999x`). `±99999999999999999999` and `9223372036854775808` are out of range.
   - The query is form-decoded, so a literal `+` is a space: `index=+1` is 400 `…parsing " 1": invalid syntax`.
