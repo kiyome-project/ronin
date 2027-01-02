@@ -9,7 +9,8 @@
 //! The problems form a tree, job → groups → tasks, each level printed in
 //! Go's multierror frame (recorded in `validation.toml`, plan Q143): a
 //! task without a driver or with a negative `ShutdownDelay`; a group with
-//! a negative count or two tasks of one name; a job priority outside
+//! a negative count, two tasks of one name, or a `reschedule` block that says too
+//! much (recorded: `docs/protocol/scheduler.md`); a job priority outside
 //! [1, 100], two groups of one name (`group_names.toml`), and a group's
 //! negative `ShutdownDelay`, at job level.
 //!
@@ -23,8 +24,9 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+use ronin_structs::duration::format_go_signed;
 use ronin_structs::go::quote;
-use ronin_structs::{Job, Task, TaskGroup};
+use ronin_structs::{Job, ReschedulePolicy, Task, TaskGroup};
 
 /// The job types the schedulers run.
 const TYPES: &[&str] = &["service", "batch", "system", "sysbatch"];
@@ -151,7 +153,7 @@ pub fn validate(job: &Job) -> Vec<Problem> {
             )));
         }
     }
-    problems.extend(groups.iter().filter_map(group_item));
+    problems.extend(groups.iter().filter_map(|g| group_item(g, &job.r#type)));
     if !(1..=100).contains(&job.priority) {
         problems.push(text("job priority must be between [1, 100]"));
     }
@@ -175,9 +177,10 @@ fn first_of_name<'a>(
 }
 
 /// The group's item, if anything in it is wrong: its own problems (count,
-/// then repeated task names), then its tasks' items in declaration order
-/// (recorded `count-and-task`, `two-bad-tasks`).
-fn group_item(group: &TaskGroup) -> Option<Problem> {
+/// then repeated task names, then the `reschedule` block), then its tasks' items in
+/// declaration order (recorded `count-and-task`, `two-bad-tasks`; the place of the
+/// block is not).
+fn group_item(group: &TaskGroup, kind: &str) -> Option<Problem> {
     let tasks = group.tasks.as_deref().unwrap_or_default();
     let mut problems = Vec::new();
     if group.count < 0 {
@@ -196,11 +199,69 @@ fn group_item(group: &TaskGroup) -> Option<Problem> {
             )));
         }
     }
+    // Jobs of the other types are not rescheduled.
+    let policy = group.reschedule_policy.as_deref();
+    if let Some(policy) = policy.filter(|_| ["service", "batch"].contains(&kind)) {
+        problems.extend(reschedule_problems(policy).into_iter().map(Problem::Text));
+    }
     problems.extend(tasks.iter().filter_map(task_item));
     (!problems.is_empty()).then(|| Problem::Group {
         name: group.name.clone(),
         problems,
     })
+}
+
+/// The least `Delay` and `Interval` of a `reschedule` block, in nanoseconds (recorded).
+const MIN_DELAY: i64 = 1_000_000_000;
+const MIN_INTERVAL: i64 = 15 * MIN_DELAY;
+
+/// What is wrong with a `reschedule` block (recorded, `allocs.json`, run `again`), if it
+/// reschedules at all. The order of several is not recorded, and neither is how the
+/// attempts fit into the interval if the delay grows: that is not checked.
+fn reschedule_problems(policy: &ReschedulePolicy) -> Vec<String> {
+    let ReschedulePolicy {
+        attempts,
+        interval,
+        delay,
+        max_delay,
+        ..
+    } = *policy;
+    let limited = !policy.unlimited;
+    if limited && attempts <= 0 {
+        return Vec::new();
+    }
+    let less = |what: &str, least: String, got: i64| {
+        let got = format_go_signed(got);
+        format!("{what} cannot be less than {least} (got {got})")
+    };
+    let time = format_go_signed;
+    let grows = ["exponential", "fibonacci"].contains(&policy.delay_function.as_str());
+    let mut problems = Vec::new();
+    if limited && interval < MIN_INTERVAL {
+        problems.push(less("Interval", time(MIN_INTERVAL), interval));
+    }
+    if delay < MIN_DELAY {
+        problems.push(less("Delay", time(MIN_DELAY), delay));
+    }
+    if grows && max_delay < delay {
+        let least = format!("Delay {}", time(delay));
+        problems.push(less("Max Delay", least, max_delay));
+    }
+    let needed = attempts.saturating_mul(delay);
+    if problems.is_empty() && limited && !grows && needed > interval {
+        problems.push(format!(
+            "Nomad can only make {} attempts in {} with initial delay {} and delay function \
+             \"constant\"",
+            interval / delay,
+            time(interval),
+            time(delay)
+        ));
+        problems.push(format!(
+            "Set the interval to at least {} to accommodate {attempts} attempts",
+            time(needed)
+        ));
+    }
+    problems
 }
 
 /// The task's item, if anything in it is wrong: its driver, then its

@@ -69,6 +69,89 @@ fn a_valid_job_has_no_errors() {
     }
 }
 
+/// `valid` of the type `kind` with the `reschedule` block `policy`.
+fn rescheduling(kind: &str, policy: &Value) -> Value {
+    let mut raw = valid();
+    raw["Type"] = json!(kind);
+    raw["TaskGroups"][0]["ReschedulePolicy"] = policy.clone();
+    raw
+}
+
+const SECOND: i64 = 1_000_000_000;
+
+// req: JS-004 (what a `reschedule` block may say, with the recorded texts)
+#[test]
+fn a_reschedule_block_is_checked_as_recorded() {
+    let path = "/../../fixtures/wire/rpc/nomad-2.0.7/allocs.json";
+    let path = format!("{}{path}", env!("CARGO_MANIFEST_DIR"));
+    let all: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let recorded = all["runs"]["again"]["refused"].as_object().unwrap();
+    for (flags, want) in recorded {
+        // What `again.nomad.hcl` makes of these variables.
+        let var = |name: &str, default: &str| {
+            let mut all = flags.split(' ').filter_map(|f| f.split_once('='));
+            let found = all.find(|(n, _)| *n == name);
+            found.map_or(default, |(_, v)| v).to_owned()
+        };
+        let time = |name, default| {
+            let seconds = var(name, default);
+            seconds.trim_end_matches('s').parse::<i64>().unwrap() * SECOND
+        };
+        let attempts: i64 = var("attempts", "0").parse().unwrap();
+        let policy = json!({
+            "Attempts": attempts,
+            "Interval": if attempts > 0 { time("interval", "3600s") } else { 0 },
+            "Delay": time("delay", "5s"),
+            "DelayFunction": var("function", "constant"),
+            "MaxDelay": time("max_delay", "3600s"),
+            "Unlimited": attempts == 0,
+        });
+        let refusal = refusal(&rescheduling("service", &policy));
+        let got: Vec<&str> = refusal.split_whitespace().collect();
+        let got = got.join(" ");
+        if want == "taken" {
+            assert_eq!(got, "0 errors occurred:", "{flags}");
+        } else {
+            assert!(want.as_str().unwrap().contains(&got), "{flags}: {got}");
+        }
+    }
+    assert_eq!(recorded.len(), 7);
+}
+
+// req: JS-004 (a block that reschedules nothing may say anything, and so may one of a job
+// that is not rescheduled; the bounds themselves are allowed; of a growing delay no sum
+// is checked, which was not recorded)
+#[test]
+fn a_reschedule_block_that_is_taken() {
+    let block = |attempts: i64, interval: i64, delay: i64, function: &str, max: i64| {
+        json!({"Attempts": attempts, "Interval": interval * SECOND, "Delay": delay * SECOND,
+            "DelayFunction": function, "MaxDelay": max * SECOND, "Unlimited": false})
+    };
+    for (kind, policy) in [
+        ("service", json!({"Attempts": 0, "Unlimited": false})),
+        ("service", block(0, 0, 0, "", 0)),
+        ("system", block(1, 0, 0, "constant", 0)),
+        ("sysbatch", block(1, 0, 0, "constant", 0)),
+        ("batch", block(3, 15, 5, "constant", 0)),
+        ("batch", block(1, 15, 5, "exponential", 5)),
+        ("batch", block(9, 15, 5, "fibonacci", 5)),
+        ("service", json!({"Unlimited": true})),
+        ("batch", json!({"Attempts": 2})),
+    ] {
+        let got = problems(&rescheduling(kind, &policy));
+        assert_eq!(got, [""; 0], "{kind}: {policy}");
+    }
+    // Each on its own, and what does not fit only if the rest is right.
+    let got = problems(&rescheduling("batch", &block(9, 1, 0, "fibonacci", -1)));
+    let want = "Interval cannot be less than 15s (got 1s)\n\t* Delay cannot be less than 1s \
+                (got 0s)\n\t* Max Delay cannot be less than Delay 0s (got -1s)";
+    assert!(got[0].contains(want), "{got:?}");
+    assert!(got[0].contains("3 errors occurred"));
+    let got = problems(&rescheduling("batch", &block(4, 15, 5, "constant", 0)));
+    assert!(got[0].contains("make 3 attempts in 15s with initial delay 5s"));
+    assert!(got[0].contains("at least 20s to accommodate 4 attempts"));
+}
+
 // req: JS-004 (problems are reported together)
 #[test]
 fn problems_are_listed_together() {
