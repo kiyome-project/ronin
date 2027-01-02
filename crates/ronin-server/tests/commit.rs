@@ -4657,8 +4657,17 @@ mod jobs_once {
     #[test]
     fn a_stop_does_not_carry_what_clients_reported() {
         let uuid = |i: usize| format!("{i:08}-0000-4000-8000-000000000000");
-        let running: Vec<_> = (0..5000).map(|i| reported(alloc(&uuid(i), 4))).collect();
-        let placed = (0..1000).map(|i| replacing(&uuid(i + 5000), &uuid(i)));
+        // As many bytes as 5,000 of them have.
+        let running = (0..1250).map(|i| {
+            let mut a = reported(alloc(&uuid(i), 4));
+            let states = a.task_states.as_mut().unwrap().values_mut().flatten();
+            for e in states.flat_map(|s| s.events.as_mut().unwrap()) {
+                e.display_message = "m".repeat(1200);
+            }
+            a
+        });
+        let running: Vec<_> = running.collect();
+        let placed = (0..250).map(|i| replacing(&uuid(i + 5000), &uuid(i)));
         let plan = PlanRequest {
             eval_id: "e1".into(),
             job: Some(Arc::new(job())),
@@ -4669,7 +4678,7 @@ mod jobs_once {
         };
         let (before, after) = same_state(&running, &plan);
         assert!(before > MAX_ENTRY, "{before}");
-        assert!(after < 4 << 20, "{after}");
+        assert!(after < 1 << 20, "{after}");
         println!("{before} bytes before, {after} now");
     }
 
