@@ -236,7 +236,7 @@ pub(crate) async fn evaluate_eligible(
 /// them (`EvalCreateIndex` = index + 1). Should this one fail, the node
 /// change stands and the request answers the failure; for purge, the jobs
 /// are read before the purge, so a write landing in between is not seen.
-/// Both are acceptable for the dev agent's single writer.
+/// Repeating the call does not make up for a failed one (`rpc.md` §4).
 /// Returns the index to answer and the evaluations' IDs.
 async fn write_evals(
     api: &Api,

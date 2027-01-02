@@ -195,7 +195,7 @@ Recorded twice, alike, with one client, the only node (run `systems` of `devenv/
 
 - **The evaluation** `node-drain` of such a job is `complete`, with `Migrate` 1 and nothing queued: none blocks.
 - **The end of the drain** is in the write of the marks of `sys`, so the drain is `complete` 20 s before `sys` has ended. ronin's drain is `complete` once `sys` has ended, as with the other jobs.
-- **Once the node is eligible again** `sys` is placed there by the `node-update` evaluation (`rpc.md` §4), and no `sysbatch` job is. The new allocation names the drained one as `PreviousAllocation`, and that one the new one as `NextAllocation`; so its task does not start before the old one has ended, seen where the node was eligible again 5 s after the marks.
+- **Once the node is eligible again** `sys` is placed there by the `node-update` evaluation (`rpc.md` §4), and no `sysbatch` job is. The new allocation names the drained one as `PreviousAllocation`, and that one the new one as `NextAllocation`; so its task does not start before the old one has ended, seen where the node was eligible again 5 s after the marks. At ronin a later evaluation of a `sysbatch` job that the drain stopped places it there again.
 - **ronin does as the table says,** but for the `sysbatch` job that ends by itself: there `sys` is stopped too, and the drain ends. This is ronin's own: a drain is to end. With a real client `sys` was run with a drain that is cancelled, one until its deadline, and one to another node (`ronin-moves`); the rest is tested.
 - **ronin's own, not recorded:** a marked allocation whose node takes new work again before it was stopped, or that an operator stopped, gets another one on its node at once, which waits for its end.
 
