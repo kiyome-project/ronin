@@ -17,7 +17,9 @@
 use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
-use ronin_structs::{Allocation, Deployment, DeploymentState, DesiredUpdates, Job, TaskGroup};
+use ronin_structs::{
+    Allocation, Deployment, DeploymentState, DesiredUpdates, Job, TaskGroup, UpdateStrategy,
+};
 
 use crate::alloc::is_live;
 use crate::classify::{classify, replaced, superseded};
@@ -264,6 +266,8 @@ enum Role {
     Reconnect,
     /// Failed, replaced later.
     Delayed(i64),
+    /// Failed, of an older version: updated, not rescheduled (recorded).
+    Outdated,
 }
 
 enum Slot<'a> {
@@ -357,7 +361,7 @@ impl GroupCtx<'_> {
                 acc.slots.push(Slot::New(a, Why::Migrate));
             }
         }
-        self.reschedule(&sets.failed, out, &mut acc);
+        self.reschedule(&sets.failed, out, &mut acc, changes, steps);
         if self.job.r#type == "batch" {
             acc.slots
                 .extend(sets.complete.iter().map(|&a| Slot::Keep(a, Role::Idle)));
@@ -441,13 +445,32 @@ impl GroupCtx<'_> {
     }
 
     /// Replaces failed allocations now or later, per the reschedule policy.
-    fn reschedule<'a>(&self, failed: &[&'a Allocation], out: &mut Reconciled, acc: &mut Acc<'a>) {
+    /// Where an update may start, one of an older version is updated in its
+    /// place, whatever the policy says (recorded: `allocs.json`, `reverted`).
+    fn reschedule<'a>(
+        &self,
+        failed: &[&'a Allocation],
+        out: &mut Reconciled,
+        acc: &mut Acc<'a>,
+        changes: &mut Changes<'a>,
+        steps: &mut Steps,
+    ) {
         let policy = Policy::of(self.group, &self.job.r#type);
+        let updates = self.updates();
         for &a in failed {
             if is_live(a) {
                 out.stop(a, StopReason::Reschedule, false);
             }
             if self.waiting_canary(a) {
+                continue;
+            }
+            let outdated = updates
+                && !is_live(a)
+                && a.job.as_ref().is_some_and(|j| {
+                    changes.of(j, self.job, self.group, steps) == Change::Destructive
+                });
+            if outdated {
+                acc.slots.push(Slot::Keep(a, Role::Outdated));
                 continue;
             }
             let decision = policy
@@ -468,6 +491,20 @@ impl GroupCtx<'_> {
             && self
                 .active_current
                 .is_some_and(|d| d.id == alloc.deployment_id && !self.promoted(d))
+    }
+
+    fn strategy(&self) -> &UpdateStrategy {
+        self.group.update.as_deref().unwrap_or(&self.job.update)
+    }
+
+    /// Whether allocations of older versions may be replaced: the deployment
+    /// did not fail, and waits for no canary.
+    fn updates(&self) -> bool {
+        let update = self.strategy();
+        let promoted = || self.current.is_some_and(|d| self.promoted(d));
+        update.max_parallel <= 0
+            || self.current.is_none_or(|d| d.status != "failed")
+                && (update.canary <= 0 || promoted())
     }
 
     /// An allocation of an older job version.
@@ -622,6 +659,7 @@ impl GroupCtx<'_> {
                         Change::Destructive => old.push(a),
                     }
                 }
+                Slot::Keep(a, Role::Outdated) => old.push(a),
                 Slot::Keep(a, Role::Reconnect) => {
                     out.reconnect.push(a.id.clone());
                     out.desired_mut(&name).reconnect += 1;
@@ -641,7 +679,7 @@ impl GroupCtx<'_> {
         }
         in_flight += canaries.iter().filter(|a| self.in_flight(a)).count();
 
-        let update = self.group.update.as_deref().unwrap_or(&self.job.update);
+        let update = self.strategy();
         let state = self.current.and_then(|d| self.state(d));
         let progress = Progress {
             old: old.len(),

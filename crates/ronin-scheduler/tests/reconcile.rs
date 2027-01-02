@@ -1228,3 +1228,42 @@ fn what_is_missing_beside_others_gets_no_deployment() {
     assert_eq!((desired(&r).in_place_update, desired(&r).place), (2, 1));
     assert!(r.deployment.is_some());
 }
+
+// req: SCH-001 (as recorded, `allocs.json`, `reverted` and `reverted-late`: a
+// failed allocation of an older version is updated at once, whatever its
+// reschedule policy says)
+#[test]
+fn a_failed_allocation_of_an_older_version_is_updated() {
+    let old = |at| {
+        let mut f = failed("f", 0, at);
+        f.job = alloc("", 0, 0, "n1").job;
+        cluster(vec![f])
+    };
+    let mut never = with_update(job(1), 1, 0);
+    group(&mut never).reschedule_policy = Some(Box::new(ReschedulePolicy::default()));
+    // By the policy of a service the second would wait for 30 s.
+    for (j, at) in [(never, NOW - 60 * S), (with_update(job(1), 1, 0), NOW)] {
+        let r = run(&old(at), Some(&j), None);
+        assert_eq!(stops(&r), [("f".into(), StopReason::Destructive, false)]);
+        assert_eq!(places(&r), [(name(0), Some("f".into()), false, false)]);
+        let counts = desired(&r);
+        assert_eq!((counts.destructive_update, counts.stop), (1, 0));
+        assert_eq!((counts.reschedule_now, counts.reschedule_later), (0, 0));
+        assert!(r.delayed.is_empty() && r.deployment.is_some());
+    }
+    // Where no update may start the policy decides.
+    let after = NOW - 60 * S;
+    let canaries = with_update(job(1), 1, 1);
+    let r = run(&old(after), Some(&canaries), None);
+    assert_eq!(stops(&r), [("f".into(), StopReason::Failed, false)]);
+    let broken = deployment(1, "failed", DeploymentState::default());
+    let j = with_update(job(1), 1, 0);
+    let r = run(&old(after), Some(&j), Some(&broken));
+    assert_eq!(stops(&r), [("f".into(), StopReason::Failed, false)]);
+    // And for a version that changes nothing of its task.
+    let mut same = failed("f", 0, NOW);
+    Arc::make_mut(same.job.as_mut().unwrap()).version = 0;
+    let r = run(&cluster(vec![same]), Some(&j), None);
+    assert!(r.stop.is_empty());
+    assert_eq!(r.delayed.len(), 1);
+}
