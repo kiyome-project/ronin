@@ -2378,6 +2378,33 @@ async fn an_index_waits_for_a_majority() {
     assert_eq!(index.await.unwrap().unwrap(), written);
 }
 
+// req: SNAP-002, RFT-002 (a caller that goes away while its round has no majority
+// takes nobody with it: the next one makes a round of its own)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_index_outlives_the_caller_before() {
+    let dirs = dirs();
+    let mut servers = archive_group(&dirs).await;
+    let (l, others) = led(&servers).await;
+    let (written, _) = servers[l].log.write(eval_write("one")).await.unwrap();
+    for i in others {
+        servers[i].stop().await;
+    }
+    let ask = || {
+        let log = Arc::clone(&servers[l].log);
+        tokio::spawn(async move { log.confirmed_index().await })
+    };
+    let first = ask();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let second = ask();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!first.is_finished() && !second.is_finished());
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    servers[others[0]].reopen().await;
+    let index = tokio::time::timeout(WAIT, second).await.unwrap();
+    assert_eq!(index.unwrap().unwrap(), written);
+}
+
 // req: SNAP-001, SNAP-002, FSM-2 (a leader whose log halted, which goes on
 // counting entries it does not apply, says no index, and takes no archive for a
 // restore it would refuse)

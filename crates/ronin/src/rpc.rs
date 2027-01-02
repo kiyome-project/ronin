@@ -2327,15 +2327,16 @@ pub(crate) mod tests {
             for stale in [true, false] {
                 assert_eq!(server.one("gone", 0, stale).await, behind);
                 assert_eq!(server.peer("nope", stale).await, behind);
-                // That it may not ask needs no majority.
-                let refused = server.one("nope", 0, stale).await.unwrap_err();
-                assert!(refused.contains("of this node"), "{refused}");
+                // Nor is it sure that the client may not ask.
+                assert_eq!(server.one("nope", 0, stale).await, behind);
                 assert_eq!(server.one("own", 0, stale).await, has(8, "own"));
             }
         }
         leader.kept.has_alloc("another", committed);
         for server in [leader, follower] {
             assert_eq!(server.one("gone", 0, true).await, no(committed));
+            let refused = server.one("nope", 0, true).await.unwrap_err();
+            assert!(refused.contains("of this node"), "{refused}");
         }
         for server in [follower, leader] {
             server.log.shutdown().await;

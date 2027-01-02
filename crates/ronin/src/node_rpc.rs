@@ -377,15 +377,14 @@ impl NodeRpc {
     }
 
     /// [`Self::ask`] on the leader. That an allocation is gone starts its replacement
-    /// at once, also while it runs: nil is said only once a majority confirmed that
-    /// this server leads, of a state with all that was committed by then.
+    /// at once, also while it runs, and an error holds it back: both are said only
+    /// once a majority confirmed that this server leads, of a state with all that was
+    /// committed by then.
     async fn as_leader(&self, question: &Question) -> Result<Body, String> {
         let mut question = question.clone();
         let mut state = self.known_to_leader(&question)?;
         question.well_formed()?;
-        let single = question.single(&state);
-        if single.is_some_and(Single::lacks)
-            && !question.refuses(single)
+        if question.single(&state).is_some_and(Single::lacks)
             && let Some(forwarder) = &self.forwarder
         {
             drop(state);
