@@ -179,9 +179,7 @@ pub fn decide(alloc: &Allocation, policy: &Policy, now: i64) -> Reschedule {
 #[must_use]
 pub fn due(alloc: &Allocation, policy: &Policy, from: i64, now: i64) -> Option<i64> {
     let delay = policy.delay_of(alloc);
-    // A stored interval may be shorter than the least delay too.
-    let fits = policy.unlimited || delay <= policy.interval.max(MIN_DELAY);
-    let allowed = has_attempt(alloc, policy, now) && fits;
+    let allowed = has_attempt(alloc, policy, now) && (policy.unlimited || delay <= policy.interval);
     allowed.then(|| from.saturating_add(as_nanos(delay)))
 }
 

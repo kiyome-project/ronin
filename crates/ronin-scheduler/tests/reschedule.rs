@@ -200,19 +200,30 @@ fn delays_grow_per_function() {
 }
 
 // req: SCH-001 (a stored delay below 1 s, which no job may have any more, counts as 1 s;
-// the job is still rescheduled if its interval is as short)
+// with attempts and a shorter interval, or none, the job is never rescheduled)
 #[test]
 fn a_stored_delay_is_at_least_a_second() {
     assert_eq!(delays(&policy("exponential", 0, 5), 5), [1, 2, 4, 5, 5]);
     assert_eq!(delays(&policy("fibonacci", 0, 5), 5), [1, 1, 2, 3, 5]);
     assert_eq!(delays(&policy("constant", 0, 0), 2), [1, 1]);
-    let limited = ReschedulePolicy {
-        attempts: 1,
-        delay_function: "constant".into(),
-        ..Default::default()
-    };
-    let p = Policy::of(&group(Some(limited)), "batch").unwrap();
-    assert_eq!(decide(&failed(NOW, &[]), &p, NOW), Reschedule::Now);
+    for (delay, interval, want) in [
+        (0, 0, Reschedule::Never),
+        (S, 0, Reschedule::Never),
+        (0, S / 2, Reschedule::Never),
+        (S, S / 2, Reschedule::Never),
+        (0, S, Reschedule::Now),
+    ] {
+        let limited = ReschedulePolicy {
+            attempts: 3,
+            delay,
+            interval,
+            delay_function: "constant".into(),
+            ..Default::default()
+        };
+        let p = Policy::of(&group(Some(limited)), "service").unwrap();
+        let got = decide(&failed(NOW, &[]), &p, NOW);
+        assert_eq!(got, want, "{delay} in {interval}");
+    }
 }
 
 // req: SCH-001 (the delay comes from those of the last events, not from their
