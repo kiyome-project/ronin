@@ -24,7 +24,7 @@ The token is a keyed BLAKE2b-512 hash (RFC 7693) in base64:
 | Output | The 64 bytes in URL-safe base64 (`-` and `_`, RFC 4648 §5) **with** padding: always 88 characters, the last two `==` |
 
 - Key and message are the UTF-8 bytes of the strings as they are stored. A UUID goes in as its 36 characters with hyphens, not as 16 bytes. Nothing is trimmed, and there is no terminator or separator.
-- BLAKE2b takes a key of at most 64 bytes. With a longer one no token can be made. The message has no limit.
+- BLAKE2b takes a key of at most 64 bytes. With a longer one no token can be made; ronin then leaves the entry out of the answer, without an error, and a token that is presented does not match (ronin's own). The same with an empty key, which a registration refuses anyway. The message has no limit.
 - No time, random value or name of the receiver goes in: the same two strings always give the same token.
 
 ## 2. When it is in the answer
@@ -49,7 +49,7 @@ The node that has the old allocation compares. It needs no server for it: it kno
 2. It decodes the presented token as URL-safe base64 with padding. If that fails, the token does not match.
 3. It compares the decoded bytes with its own in constant time. Another length does not match.
 
-So the bytes are compared, not the text.
+So the bytes are compared, not the text. How strict the reference is with a text that is not quite base64 (line breaks, unused bits that are set) is not known; ronin refuses it. A token made by §1 has neither.
 
 ## 4. Test vectors
 
@@ -85,10 +85,12 @@ All values are made up. Computed with Python's standard library, `base64.urlsafe
 | | v1.6.5 | 2.0.7, recorded |
 |---|---|---|
 | Length | 88 characters | the same |
-| Alphabet | URL-safe base64, padded | URL-safe base64; whether padded was not recorded, but 64 bytes take 88 characters only with padding |
+| Alphabet | URL-safe base64, padded | the same, each ends in `==` |
 | Key of the map | the ID of the replacement | the same |
 | Who gets it | the node with the replacement | the same; the node that loses the allocation gets none |
 
 No difference was seen. The fixture keeps the kind of a token only, but the raw runs that it was made from (`migrates` and `replaces`, each twice) have the values: 20 different tokens of 2.0.7 servers were computed again by §1 on 2027-01-02, and all agree. The key was the `SecretID` with which the other node had registered, the message the `PreviousAllocation` of the allocation whose ID is the key of the map.
 
-*Open:* how 2.0.7 compares a token (§3), and each condition of §2, were not recorded.
+The same runs show these conditions of §2, without an exception: who gets an entry; `migrate` true and false, and that `sticky` makes no difference; none without a `PreviousAllocation`; neither `ClientStatus` matters; the entry goes once the `DesiredStatus` of the replacement is `stop`.
+
+*Open:* `evict`; a previous allocation on the same node; one that the server no longer has, or whose node it no longer has; how 2.0.7 compares a token (§3).
