@@ -376,6 +376,31 @@ fields = [
   { name = "GuessSpeed", wire = "GuessSpeed", type = "uint64" },
 ]
 
+# What a client asks before it starts the replacement of an allocation of another
+# node. The type names are ronin's own (ADR-0014); `Node.GetNode` is asked with
+# `NodeSpecificRequest`.
+
+[types.AllocGetRequest]
+evidence = "Alloc.GetAlloc request"
+fields = [
+  { name = "AllocID", wire = "AllocID", type = "string" },
+  { embedded = true, type = "QueryOptions" },
+]
+
+[types.AllocGetResponse]
+evidence = "Alloc.GetAlloc response; Alloc is nil for an ID that no allocation has"
+fields = [
+  { name = "Alloc", wire = "Alloc", type = "*Allocation" },
+  { embedded = true, type = "QueryMeta" },
+]
+
+[types.NodeGetResponse]
+evidence = "Node.GetNode response; Node is nil for an ID that no node has"
+fields = [
+  { name = "Node", wire = "Node", type = "*Node" },
+  { embedded = true, type = "QueryMeta" },
+]
+
 # The identities of tasks that a client has signed. The type names are ronin's
 # own (ADR-0014): the wire has none.
 

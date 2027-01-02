@@ -270,6 +270,132 @@ impl GoZero for AllocDeploymentStatus {
     }
 }
 
+/// `AllocGetRequest`, from the overlay; the name may be ronin's own.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AllocGetRequest {
+    /// Wire key `AllocID`, Go type `string`.
+    #[serde(rename = "AllocID")]
+    pub alloc_id: String,
+    /// Wire key `AllowStale`, Go type `bool`.
+    #[serde(rename = "AllowStale")]
+    pub allow_stale: bool,
+    /// Wire key `AuthToken`, Go type `string`.
+    #[serde(rename = "AuthToken")]
+    pub auth_token: crate::secret::Secret,
+    /// Wire key `Filter`, Go type `string`.
+    #[serde(rename = "Filter")]
+    pub filter: String,
+    /// Wire key `Forwarded`, Go type `bool`.
+    #[serde(rename = "Forwarded")]
+    pub forwarded: bool,
+    /// Wire key `MaxQueryTime`, Go type `time.Duration`.
+    #[serde(rename = "MaxQueryTime")]
+    pub max_query_time: i64,
+    /// Wire key `MinQueryIndex`, Go type `uint64`.
+    #[serde(rename = "MinQueryIndex")]
+    pub min_query_index: u64,
+    /// Wire key `Namespace`, Go type `string`.
+    #[serde(rename = "Namespace")]
+    pub namespace: String,
+    /// Wire key `NextToken`, Go type `string`.
+    #[serde(rename = "NextToken")]
+    pub next_token: String,
+    /// Wire key `PerPage`, Go type `int32`.
+    #[serde(rename = "PerPage")]
+    pub per_page: i32,
+    /// Wire key `Prefix`, Go type `string`.
+    #[serde(rename = "Prefix")]
+    pub prefix: String,
+    /// Wire key `Region`, Go type `string`.
+    #[serde(rename = "Region")]
+    pub region: String,
+    /// Wire key `Reverse`, Go type `bool`.
+    #[serde(rename = "Reverse")]
+    pub reverse: bool,
+}
+
+impl Serialize for AllocGetRequest {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("AllocGetRequest", 13)?;
+        st.serialize_field("AllocID", &self.alloc_id)?;
+        st.serialize_field("AllowStale", &self.allow_stale)?;
+        st.serialize_field("AuthToken", &self.auth_token)?;
+        st.serialize_field("Filter", &self.filter)?;
+        st.serialize_field("Forwarded", &self.forwarded)?;
+        st.serialize_field("MaxQueryTime", &self.max_query_time)?;
+        st.serialize_field("MinQueryIndex", &self.min_query_index)?;
+        st.serialize_field("Namespace", &self.namespace)?;
+        st.serialize_field("NextToken", &self.next_token)?;
+        st.serialize_field("PerPage", &self.per_page)?;
+        st.serialize_field("Prefix", &self.prefix)?;
+        st.serialize_field("Region", &self.region)?;
+        st.serialize_field("Reverse", &self.reverse)?;
+        st.end()
+    }
+}
+
+impl GoZero for AllocGetRequest {
+    fn is_go_zero(&self) -> bool {
+        self.alloc_id.is_go_zero()
+            && self.allow_stale.is_go_zero()
+            && self.auth_token.is_go_zero()
+            && self.filter.is_go_zero()
+            && self.forwarded.is_go_zero()
+            && self.max_query_time.is_go_zero()
+            && self.min_query_index.is_go_zero()
+            && self.namespace.is_go_zero()
+            && self.next_token.is_go_zero()
+            && self.per_page.is_go_zero()
+            && self.prefix.is_go_zero()
+            && self.region.is_go_zero()
+            && self.reverse.is_go_zero()
+    }
+}
+
+/// `AllocGetResponse`, from the overlay; the name may be ronin's own.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AllocGetResponse {
+    /// Wire key `Alloc`, Go type `*Allocation`.
+    #[serde(rename = "Alloc")]
+    pub alloc: Option<Box<Allocation>>,
+    /// Wire key `Index`, Go type `uint64`.
+    #[serde(rename = "Index")]
+    pub index: u64,
+    /// Wire key `KnownLeader`, Go type `bool`.
+    #[serde(rename = "KnownLeader")]
+    pub known_leader: bool,
+    /// Wire key `LastContact`, Go type `time.Duration`.
+    #[serde(rename = "LastContact")]
+    pub last_contact: i64,
+    /// Wire key `NextToken`, Go type `string`.
+    #[serde(rename = "NextToken")]
+    pub next_token: String,
+}
+
+impl Serialize for AllocGetResponse {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("AllocGetResponse", 5)?;
+        st.serialize_field("Alloc", &self.alloc)?;
+        st.serialize_field("Index", &self.index)?;
+        st.serialize_field("KnownLeader", &self.known_leader)?;
+        st.serialize_field("LastContact", &self.last_contact)?;
+        st.serialize_field("NextToken", &self.next_token)?;
+        st.end()
+    }
+}
+
+impl GoZero for AllocGetResponse {
+    fn is_go_zero(&self) -> bool {
+        self.alloc.is_go_zero()
+            && self.index.is_go_zero()
+            && self.known_leader.is_go_zero()
+            && self.last_contact.is_go_zero()
+            && self.next_token.is_go_zero()
+    }
+}
+
 /// Go `AllocListStub` (`structs.go`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -5586,6 +5712,49 @@ impl GoZero for NodeEvent {
     }
 }
 
+/// `NodeGetResponse`, from the overlay; the name may be ronin's own.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct NodeGetResponse {
+    /// Wire key `Index`, Go type `uint64`.
+    #[serde(rename = "Index")]
+    pub index: u64,
+    /// Wire key `KnownLeader`, Go type `bool`.
+    #[serde(rename = "KnownLeader")]
+    pub known_leader: bool,
+    /// Wire key `LastContact`, Go type `time.Duration`.
+    #[serde(rename = "LastContact")]
+    pub last_contact: i64,
+    /// Wire key `NextToken`, Go type `string`.
+    #[serde(rename = "NextToken")]
+    pub next_token: String,
+    /// Wire key `Node`, Go type `*Node`.
+    #[serde(rename = "Node")]
+    pub node: Option<Box<Node>>,
+}
+
+impl Serialize for NodeGetResponse {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut st = s.serialize_struct("NodeGetResponse", 5)?;
+        st.serialize_field("Index", &self.index)?;
+        st.serialize_field("KnownLeader", &self.known_leader)?;
+        st.serialize_field("LastContact", &self.last_contact)?;
+        st.serialize_field("NextToken", &self.next_token)?;
+        st.serialize_field("Node", &self.node)?;
+        st.end()
+    }
+}
+
+impl GoZero for NodeGetResponse {
+    fn is_go_zero(&self) -> bool {
+        self.index.is_go_zero()
+            && self.known_leader.is_go_zero()
+            && self.last_contact.is_go_zero()
+            && self.next_token.is_go_zero()
+            && self.node.is_go_zero()
+    }
+}
+
 /// Go `NodeListStub` (`structs.go`).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -9930,6 +10099,8 @@ pub fn reencode_msgpack(
         "Action" => go::<Action>(bytes),
         "Affinity" => go::<Affinity>(bytes),
         "AllocDeploymentStatus" => go::<AllocDeploymentStatus>(bytes),
+        "AllocGetRequest" => go::<AllocGetRequest>(bytes),
+        "AllocGetResponse" => go::<AllocGetResponse>(bytes),
         "AllocListStub" => go::<AllocListStub>(bytes),
         "AllocMetric" => go::<AllocMetric>(bytes),
         "AllocNetworkStatus" => go::<AllocNetworkStatus>(bytes),
@@ -10029,6 +10200,7 @@ pub fn reencode_msgpack(
         "NodeDiskResources" => go::<NodeDiskResources>(bytes),
         "NodeEligibilityUpdateResponse" => go::<NodeEligibilityUpdateResponse>(bytes),
         "NodeEvent" => go::<NodeEvent>(bytes),
+        "NodeGetResponse" => go::<NodeGetResponse>(bytes),
         "NodeListStub" => go::<NodeListStub>(bytes),
         "NodeMemoryResources" => go::<NodeMemoryResources>(bytes),
         "NodeNetworkAddress" => go::<NodeNetworkAddress>(bytes),
