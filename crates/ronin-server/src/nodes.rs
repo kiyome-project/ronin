@@ -9,7 +9,7 @@
 //! shows a registration that is refused.
 //!
 //! What a change of a node means for the jobs is here too ([`evals_for_node`],
-//! and [`evals_of_change`] for those that an entry makes while it is applied).
+//! and [`NodeChanges`] for those that an entry makes while it is applied).
 //!
 //! [`Write::RegisterNode`]: crate::commit::Write::RegisterNode
 
@@ -20,7 +20,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use kiyome_core::IdGen;
 use ronin_jobspec::limits::MAX_DEPTH;
-use ronin_scheduler::alloc::CLIENT_TERMINAL;
+use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
 use ronin_scheduler::filters::{in_datacenters, in_pool};
 use ronin_scheduler::steps::Steps;
 use ronin_state::State;
@@ -35,11 +35,42 @@ use crate::commit::{
     ALLOC_COMPLETE, ALLOC_FAILED, ClientHealth, ClientUpdate, CommitError,
     NODE_STATUS_DISCONNECTED, NODE_STATUS_DOWN,
 };
+use crate::heartbeat::waits;
 use crate::leader::{EVAL_PENDING, NODE_ELIGIBLE, NODE_INITIALIZING, NODE_READY};
 use crate::node_pools::{POOL_ALL, POOL_DEFAULT, valid_name};
-use crate::plan_request::CLIENT_PENDING;
+use crate::plan_request::{CLIENT_PENDING, CLIENT_UNKNOWN};
 use crate::raft::hex;
 use crate::summary::is_parent;
+
+/// The status that `node` has once its client `says` this one in a heartbeat at `now`
+/// (recorded: `docs/protocol/rpc.md` §4, "What makes a node `ready` that was
+/// `disconnected`"): `initializing` first, and `ready` only once it owes no report of an
+/// allocation that waits for it.
+///
+/// What ends that is the report, or the end of the allocation's `lost_after`: so a
+/// client that never reports, and a node that an earlier build disconnected, do not
+/// stay `initializing`.
+#[must_use]
+pub fn next_status<'a>(state: &State, node: &Node, says: &'a str, now: i64) -> &'a str {
+    let owes = || {
+        let mut allocs = state.allocs_by_node(&node.id);
+        owes_report(node)
+            && allocs
+                .any(|a| is_live(a) && a.client_status == CLIENT_UNKNOWN && waits(state, a, now))
+    };
+    if node.status == NODE_STATUS_DISCONNECTED || says == NODE_READY && owes() {
+        NODE_INITIALIZING
+    } else {
+        says
+    }
+}
+
+/// Whether the client of `node`, which is `initializing`, has reported no allocation
+/// since it missed its last heartbeat.
+pub(crate) fn owes_report(node: &Node) -> bool {
+    node.status == NODE_INITIALIZING
+        && node.last_alloc_update_index <= node.last_missed_heartbeat_index
+}
 
 /// The most bytes of a node, encoded.
 pub const MAX_NODE: usize = 1 << 20;
@@ -515,6 +546,12 @@ pub fn evals_for_node(
         .collect()
 }
 
+/// The `service` and `batch` jobs among [`jobs_on`].
+fn own_jobs_on<'a>(state: &'a State, node_id: &str) -> impl Iterator<Item = &'a Arc<Job>> {
+    let own = |job: &&Arc<Job>| !matches!(job.r#type.as_str(), "system" | "sysbatch");
+    jobs_on(state, node_id).into_iter().filter(own)
+}
+
 /// As [`evals_for_node`], for the `node` that is made eligible again: for each
 /// `service` and `batch` job that it runs, and for each `system` job that takes it,
 /// but for no `sysbatch` job (recorded, `node_eligibility.json`; that a job of another
@@ -526,27 +563,31 @@ pub fn evals_for_eligible(
     index: u64,
     ids: &dyn IdGen,
 ) -> Vec<Evaluation> {
-    let own = |job: &&Arc<Job>| !matches!(job.r#type.as_str(), "system" | "sysbatch");
-    let jobs = jobs_on(state, &node.id).into_iter().filter(own);
-    jobs.chain(jobs_taking(state, node, &["system"]))
+    own_jobs_on(state, &node.id)
+        .chain(jobs_taking(system_jobs(state), node, &mut 0))
         .map(|job| node_eval(ids.generate().to_string(), job, &node.id, index))
         .collect()
 }
 
-/// The jobs of these `types` that take `node`.
-fn jobs_taking<'a>(
-    state: &'a State,
-    node: &'a Node,
-    types: &'a [&str],
-) -> impl Iterator<Item = &'a Arc<Job>> {
-    let mut cost = 0;
-    state.jobs().filter(move |job| {
-        types.contains(&job.r#type.as_str())
-            && !job.stop
-            && !is_parent(job)
-            && in_pool(job, node)
-            && takes(job, &node.datacenter, &mut cost)
+/// The `system` jobs that are to run.
+fn system_jobs(state: &State) -> impl Iterator<Item = &Arc<Job>> {
+    placed_by_node(state).filter(|job| job.r#type == "system")
+}
+
+/// The `system` and `sysbatch` jobs that are to run.
+fn placed_by_node(state: &State) -> impl Iterator<Item = &Arc<Job>> {
+    state.jobs().filter(|job| {
+        matches!(job.r#type.as_str(), "system" | "sysbatch") && !job.stop && !is_parent(job)
     })
+}
+
+/// Those of `jobs` that take `node`, with the `cost` of matching its datacenter.
+fn jobs_taking<'a>(
+    jobs: impl Iterator<Item = &'a Arc<Job>>,
+    node: &Node,
+    cost: &mut usize,
+) -> impl Iterator<Item = &'a Arc<Job>> {
+    jobs.filter(move |job| in_pool(job, node) && takes(job, &node.datacenter, cost))
 }
 
 /// What a pattern of datacenters counts in an entry, beside its bytes and those
@@ -568,51 +609,93 @@ const MATCH_COST: usize = 16_000_000;
 /// from before it.
 const MAX_OPEN: usize = 2;
 
-/// The evaluations that the entry at `index`, which made `node` of `before`,
-/// asks for, as every server makes them: from `state`, with IDs from the
-/// entry's `seed`.
-///
-/// The node is `ready` now, or has another class: the jobs that it runs, and
-/// if it is eligible each system and sysbatch job that takes it. It is not
-/// there any more (`down`, `disconnected`): the jobs that it runs.
-pub(crate) fn evals_of_change(
-    state: &State,
-    before: Option<&Node>,
-    node: &Node,
-    seed: &str,
-    index: u64,
-) -> Vec<Evaluation> {
-    let same = before.is_some_and(|before| {
-        before.status == node.status && before.computed_class == node.computed_class
-    });
-    if same || node.status == NODE_INITIALIZING {
-        return Vec::new();
-    }
-    let mut jobs = jobs_on(state, &node.id);
-    if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {
-        jobs.extend(jobs_taking(state, node, &["system", "sysbatch"]));
-    }
-    let mut open: HashMap<_, usize> = HashMap::new();
-    for e in state.evals_by_node(&node.id) {
-        if e.status == EVAL_PENDING && e.triggered_by == TRIGGER_NODE_UPDATE {
-            *open.entry((&e.namespace, &e.job_id)).or_default() += 1;
+/// The evaluations that an entry asks for as it changes nodes, as every server makes
+/// them: from the state, with IDs from the entry's `seed`.
+pub(crate) struct NodeChanges<'a> {
+    seed: &'a str,
+    /// The entry's field of this name.
+    pub(crate) away: bool,
+    /// The `system` jobs, once an evaluation needed them: an entry may have hundreds
+    /// of nodes.
+    system: Option<Vec<Arc<Job>>>,
+    /// What matching their datacenters has cost, for all of its nodes together.
+    cost: usize,
+}
+
+impl<'a> NodeChanges<'a> {
+    pub(crate) fn new(seed: &'a str, away: bool) -> Self {
+        Self {
+            seed,
+            away,
+            system: None,
+            cost: 0,
         }
     }
-    let mut evals = Vec::new();
-    let jobs: IndexMap<_, _> = jobs
-        .into_iter()
-        .map(|job| ((&job.namespace, &job.id), job))
-        .collect();
-    for job in jobs.into_values() {
-        if open
-            .get(&(&job.namespace, &job.id))
-            .is_none_or(|n| *n < MAX_OPEN)
-        {
-            let id = eval_id(seed, &node.id, job);
-            evals.push(node_eval(id, job, &node.id, index));
+
+    /// The jobs that the change to `node`, which was `before`, may mean something to
+    /// (recorded: `docs/protocol/rpc.md` §4, "Which jobs are evaluated"): the `service`
+    /// and `batch` jobs that it runs and each `system` job that takes it, whatever it
+    /// became, but for an `initializing` that no absence came before.
+    ///
+    /// In an old entry the jobs of any type that it runs, and if it is `ready` and
+    /// eligible each `system` and `sysbatch` job that takes it; none if it is
+    /// `initializing`.
+    fn jobs(&mut self, state: &State, before: Option<&Node>, node: &Node) -> Vec<Arc<Job>> {
+        let back = before.is_some_and(|b| b.status == NODE_STATUS_DISCONNECTED);
+        if node.status == NODE_INITIALIZING && !(self.away && back) {
+            return Vec::new();
         }
+        if self.away {
+            let system = self
+                .system
+                .get_or_insert_with(|| system_jobs(state).cloned().collect());
+            let system = jobs_taking(system.iter(), node, &mut self.cost);
+            return own_jobs_on(state, &node.id)
+                .chain(system)
+                .cloned()
+                .collect();
+        }
+        let mut jobs: Vec<_> = jobs_on(state, &node.id).into_iter().cloned().collect();
+        if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {
+            jobs.extend(jobs_taking(placed_by_node(state), node, &mut 0).cloned());
+        }
+        jobs
     }
-    evals
+
+    /// The evaluations of the entry at `index`, which made `node` of `before`: none if
+    /// it has the same status and class.
+    pub(crate) fn evals(
+        &mut self,
+        state: &State,
+        before: Option<&Node>,
+        node: &Node,
+        index: u64,
+    ) -> Vec<Evaluation> {
+        let same = before.is_some_and(|before| {
+            before.status == node.status && before.computed_class == node.computed_class
+        });
+        if same {
+            return Vec::new();
+        }
+        let jobs = self.jobs(state, before, node);
+        let mut open: HashMap<_, usize> = HashMap::new();
+        for e in state.evals_by_node(&node.id) {
+            if e.status == EVAL_PENDING && e.triggered_by == TRIGGER_NODE_UPDATE {
+                *open.entry((&e.namespace, &e.job_id)).or_default() += 1;
+            }
+        }
+        let jobs: IndexMap<_, _> = jobs
+            .iter()
+            .map(|job| ((&job.namespace, &job.id), job))
+            .collect();
+        let room = |key| open.get(key).is_none_or(|n| *n < MAX_OPEN);
+        let due = jobs.iter().filter(|(key, _)| room(*key));
+        due.map(|(_, job)| {
+            let id = eval_id(self.seed, &node.id, job);
+            node_eval(id, job, &node.id, index)
+        })
+        .collect()
+    }
 }
 
 /// Whether the datacenters of `job` have `datacenter`; true once the `cost` is

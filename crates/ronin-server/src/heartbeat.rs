@@ -6,36 +6,40 @@
 //!
 //! - the base TTL is the number of clients divided by
 //!   `max_heartbeats_per_second`, and at least `min_heartbeat_ttl`. ronin
-//!   counts the clients it expects heartbeats from: disconnected clients
-//!   and clients whose expiry is being written do not add to the rate;
+//!   counts the clients it expects heartbeats from: those whose expiry is being
+//!   written do not add to the rate;
 //! - a random factor of up to 2× is added to spread heartbeats out, so the
 //!   TTL is in `[base, 2 × base)`;
 //! - after a leader election every client gets `failover_heartbeat_ttl` to
-//!   heartbeat. A disconnected client gets the longer of that and its
-//!   `lost_after` (the new leader does not know when it disconnected).
+//!   heartbeat, a disconnected one too.
 //!
-//! A client that misses its heartbeat is marked `down`, or `disconnected`
-//! if it runs allocations whose group sets `disconnect.lost_after`
-//! (or the older `max_client_disconnect`). A disconnected client becomes
-//! `down` when the longest of those durations has passed without a
-//! heartbeat (public `disconnect` block docs). [`missed_heartbeat`] makes
-//! that decision from the state.
+//! A client that misses its heartbeat is marked `down`, or `disconnected` if one
+//! of its allocations waits for it, as its group's `disconnect.lost_after` says
+//! (recorded: `docs/protocol/rpc.md` §4). [`missed_heartbeat`] makes that decision
+//! from the state. A disconnected client has a timer as any other, and each time
+//! that it runs out is decided in the same way: so it is `down` with the first one
+//! after nobody waits for it any more. The end of each allocation's `lost_after`
+//! is no timer here, but an evaluation that waits, in the state.
 //!
 //! [`Heartbeats`] only keeps the timers. It is synchronous and does no I/O;
 //! the [`Leader`](crate::Leader) owns it and reports what expired. Each
 //! expiry is reported once, and waits for its write: a heartbeat, a `down` or a
 //! deregistration in between cancels it ([`Heartbeats::waits`], which the writer
-//! asks right before it writes). Only a written `disconnected` starts the node's
-//! `lost_after` ([`Heartbeats::disconnected`]).
+//! asks right before it writes). A written `disconnected` starts the next time
+//! ([`Heartbeats::disconnected`]).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use kiyome_core::{Clock, Rng, rng};
-use ronin_scheduler::alloc::is_live;
+use ronin_scheduler::alloc::{is_live, lost_after, lost_at};
 use ronin_state::State;
+use ronin_structs::{Allocation, Job};
 use serde::{Deserialize, Serialize};
+
+use crate::commit::{NODE_STATUS_DISCONNECTED, NODE_STATUS_DOWN};
+use crate::plan_request::CLIENT_UNKNOWN;
 
 /// Heartbeat settings from the agent's `server` block.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,64 +73,55 @@ pub enum Expired {
     /// The node did not heartbeat in time. Decide its status with
     /// [`missed_heartbeat`].
     Missed(String),
-    /// The disconnected node's `lost_after` passed: it is down.
+    /// The disconnected node's `lost_after` passed: it is down. Only in the
+    /// entries of builds from before 2027-01-02.
     LostAfter(String),
 }
 
-/// What a missed heartbeat makes of a node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MissedHeartbeat {
-    /// Mark it `down`.
-    Down,
-    /// Mark it `disconnected`; it is down after `lost_after` without a
-    /// heartbeat.
-    Disconnected {
-        /// The longest `lost_after` of its running allocations.
-        lost_after: Duration,
-    },
-}
-
-/// Decides what a missed heartbeat makes of node `node_id`: disconnected
-/// when one of its running allocations (desired `run`, client status not
-/// terminal) belongs to a group with a positive `disconnect.lost_after` or
-/// `max_client_disconnect`; down otherwise.
+/// The status that a missed heartbeat at `now` gives the node `node_id`:
+/// `disconnected` if an allocation on it waits for its client ([`waits`]), else
+/// `down`. Without `now` as builds from before 2027-01-02 decided, for their entries.
 #[must_use]
-pub fn missed_heartbeat(state: &State, node_id: &str) -> MissedHeartbeat {
-    let lost_after = state
-        .allocs_by_node(node_id)
-        .filter(|a| is_live(a))
-        .filter_map(|a| {
-            // The allocation's own copy of its job, else the job in the state.
-            let job = a
-                .job
-                .as_deref()
-                .or_else(|| state.job(&a.namespace, &a.job_id).map(AsRef::as_ref))?;
-            let group = job
-                .task_groups
-                .as_ref()?
-                .iter()
-                .find(|g| g.name == a.task_group)?;
-            let nanos = group
-                .disconnect
-                .as_ref()
-                .map(|d| d.lost_after)
-                .filter(|n| *n > 0)
-                .or(group.max_client_disconnect)?;
-            u64::try_from(nanos).ok().filter(|n| *n > 0)
-        })
-        .max();
-    match lost_after {
-        Some(nanos) => MissedHeartbeat::Disconnected {
-            lost_after: Duration::from_nanos(nanos),
-        },
-        None => MissedHeartbeat::Down,
+pub fn missed_heartbeat(state: &State, node_id: &str, now: Option<i64>) -> &'static str {
+    let mut live = state.allocs_by_node(node_id).filter(|a| is_live(a));
+    let away = live.any(|a| match now {
+        Some(now) => waits(state, a, now),
+        None => waited(a, job_of(state, a)),
+    });
+    if away {
+        NODE_STATUS_DISCONNECTED
+    } else {
+        NODE_STATUS_DOWN
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Heartbeat,
-    LostAfter,
+/// The allocation's own copy of its job, else the job in the state.
+fn job_of<'a>(state: &'a State, a: &'a Allocation) -> Option<&'a Job> {
+    let stored = || state.job(&a.namespace, &a.job_id).map(AsRef::as_ref);
+    a.job.as_deref().or_else(stored)
+}
+
+/// Whether the live allocation `a` waits at `now` for its client to come back: its
+/// group has a `disconnect.lost_after`, which is not over if `a` is `unknown`
+/// already. One of a `sysbatch` job does not (recorded: it stays as it is).
+pub(crate) fn waits(state: &State, a: &Allocation, now: i64) -> bool {
+    let job = job_of(state, a);
+    if job.is_some_and(|j| j.r#type == "sysbatch") {
+        false
+    } else if a.client_status == CLIENT_UNKNOWN {
+        lost_at(a, job).is_some_and(|at| at > now)
+    } else {
+        lost_after(a, job).is_some()
+    }
+}
+
+/// As [`waits`], by the rule of the old entries.
+fn waited(a: &Allocation, job: Option<&Job>) -> bool {
+    let mut groups = job.iter().flat_map(|j| j.task_groups.iter().flatten());
+    let group = groups.find(|g| g.name == a.task_group);
+    lost_after(a, job)
+        .or(group.and_then(|g| g.max_client_disconnect))
+        .is_some_and(|n| n > 0)
 }
 
 /// The leader's heartbeat timers. See the module docs.
@@ -136,13 +131,11 @@ pub struct Heartbeats {
     clock: Arc<dyn Clock>,
     rng: Arc<dyn Rng>,
     enabled: bool,
-    /// Node → (deadline in monotonic time, kind).
-    timers: HashMap<String, (Duration, Kind)>,
+    /// Node → deadline in monotonic time.
+    timers: HashMap<String, Duration>,
     queue: BTreeSet<(Duration, String)>,
-    /// Nodes with a heartbeat timer (not a `lost_after` one).
-    heartbeating: usize,
-    /// Nodes whose timer ran out, by its kind, waiting for the writer.
-    missed: HashMap<String, Kind>,
+    /// Nodes whose timer ran out, waiting for the writer.
+    missed: HashSet<String>,
 }
 
 impl Heartbeats {
@@ -156,8 +149,7 @@ impl Heartbeats {
             enabled: false,
             timers: HashMap::new(),
             queue: BTreeSet::new(),
-            heartbeating: 0,
-            missed: HashMap::new(),
+            missed: HashSet::new(),
         }
     }
 
@@ -167,7 +159,6 @@ impl Heartbeats {
         if !enabled {
             self.timers.clear();
             self.queue.clear();
-            self.heartbeating = 0;
             self.missed.clear();
         }
     }
@@ -186,13 +177,9 @@ impl Heartbeats {
             return None;
         }
         // Counted before the TTL, so a new node is part of the rate.
-        self.arm(node_id, Duration::ZERO, Kind::Heartbeat);
+        self.arm(node_id, Duration::ZERO);
         let ttl = self.ttl();
-        self.arm(
-            node_id,
-            ttl.saturating_add(self.config.grace),
-            Kind::Heartbeat,
-        );
+        self.arm(node_id, ttl.saturating_add(self.config.grace));
         Some(ttl)
     }
 
@@ -200,37 +187,16 @@ impl Heartbeats {
     /// heartbeat.
     pub fn await_failover(&mut self, node_id: &str) {
         if self.enabled {
-            self.arm(node_id, self.config.failover_ttl, Kind::Heartbeat);
+            self.arm(node_id, self.config.failover_ttl);
         }
     }
 
-    /// The node that missed its heartbeat was written as disconnected: it
-    /// is down after `lost_after` unless it heartbeats first. Returns
-    /// whether the timer started: not if the node heartbeated, went down or
-    /// was deregistered since it missed.
-    pub fn disconnected(&mut self, node_id: &str, lost_after: Duration) -> bool {
-        if self.enabled && self.missed.get(node_id) == Some(&Kind::Heartbeat) {
-            self.arm(node_id, lost_after, Kind::LostAfter);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// The node was back when its `lost_after` ended: it has
-    /// `failover_heartbeat_ttl` to heartbeat, unless it was heard from since.
-    pub fn back(&mut self, node_id: &str) {
-        if self.missed.get(node_id) == Some(&Kind::LostAfter) {
-            self.await_failover(node_id);
-        }
-    }
-
-    /// After an election: the disconnected node is down after the longer of
-    /// `lost_after` and `failover_heartbeat_ttl` unless it heartbeats first.
-    pub fn await_failover_disconnected(&mut self, node_id: &str, lost_after: Duration) {
-        if self.enabled {
-            let after = lost_after.max(self.config.failover_ttl);
-            self.arm(node_id, after, Kind::LostAfter);
+    /// The node that missed its heartbeat was written as disconnected: it has the
+    /// time of another heartbeat until it is decided again, unless it was heard from,
+    /// went down or was deregistered since it missed.
+    pub fn disconnected(&mut self, node_id: &str) {
+        if self.missed.contains(node_id) {
+            self.heartbeat(node_id);
         }
     }
 
@@ -238,31 +204,25 @@ impl Heartbeats {
     /// missed heartbeat waiting for the writer.
     pub fn forget(&mut self, node_id: &str) {
         self.missed.remove(node_id);
-        if let Some((due, kind)) = self.timers.remove(node_id) {
+        if let Some(due) = self.timers.remove(node_id) {
             self.queue.remove(&(due, node_id.to_owned()));
-            if kind == Kind::Heartbeat {
-                self.heartbeating = self.heartbeating.saturating_sub(1);
-            }
         }
     }
 
-    fn arm(&mut self, node_id: &str, after: Duration, kind: Kind) {
+    fn arm(&mut self, node_id: &str, after: Duration) {
         self.forget(node_id);
         let due = self.clock.monotonic().saturating_add(after);
-        self.timers.insert(node_id.to_owned(), (due, kind));
+        self.timers.insert(node_id.to_owned(), due);
         self.queue.insert((due, node_id.to_owned()));
-        if kind == Kind::Heartbeat {
-            self.heartbeating += 1;
-        }
     }
 
     /// The TTL for the next heartbeat: the base for the current number of
-    /// heartbeating nodes, plus up to the base again at random.
+    /// watched nodes, plus up to the base again at random.
     fn ttl(&self) -> Duration {
         let rate = self.config.max_per_second;
         let base = if rate.is_finite() && rate > 0.0 {
             #[allow(clippy::cast_precision_loss)] // node counts are far below 2^52
-            let secs = self.heartbeating as f64 / rate;
+            let secs = self.timers.len() as f64 / rate;
             Duration::try_from_secs_f64(secs)
                 .unwrap_or(Duration::MAX)
                 .max(self.config.min_ttl)
@@ -283,18 +243,9 @@ impl Heartbeats {
                 self.queue.insert((due, node));
                 break;
             }
-            match self.timers.remove(&node) {
-                Some((_, Kind::Heartbeat)) => {
-                    self.heartbeating = self.heartbeating.saturating_sub(1);
-                    self.missed.insert(node.clone(), Kind::Heartbeat);
-                    out.push(Expired::Missed(node));
-                }
-                Some((_, Kind::LostAfter)) => {
-                    self.missed.insert(node.clone(), Kind::LostAfter);
-                    out.push(Expired::LostAfter(node));
-                }
-                None => {}
-            }
+            self.timers.remove(&node);
+            self.missed.insert(node.clone());
+            out.push(Expired::Missed(node));
         }
         out
     }
@@ -303,11 +254,8 @@ impl Heartbeats {
     /// node since.
     #[must_use]
     pub fn waits(&self, expired: &Expired) -> bool {
-        let (node, kind) = match expired {
-            Expired::Missed(node) => (node, Kind::Heartbeat),
-            Expired::LostAfter(node) => (node, Kind::LostAfter),
-        };
-        self.missed.get(node) == Some(&kind)
+        let (Expired::Missed(node) | Expired::LostAfter(node)) = expired;
+        self.missed.contains(node)
     }
 
     /// When [`Heartbeats::tick`] next has work, in monotonic clock time.

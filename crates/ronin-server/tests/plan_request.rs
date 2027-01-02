@@ -356,6 +356,38 @@ fn disconnects_and_reconnects_are_marked() {
     assert_eq!(a2.modify_time, NOW);
 }
 
+// req: SCH-001 (as recorded: the mark of an `unknown` allocation names the evaluation
+// that waits for it, the first if there are two; one from an earlier build, which is
+// `unknown` already, gets one too. In one piece, so that the two are written or not)
+#[test]
+fn a_mark_names_the_first_evaluation_that_waits() {
+    let j = job();
+    let unknown = Allocation {
+        client_status: "unknown".into(),
+        ..old("a2", "n2", &j)
+    };
+    let s = state(vec![old("a1", "n1", &j), unknown]);
+    let mut p = plan();
+    p.disconnect.push("a1".into());
+    let waits = |id: &str, allocs: &[&str]| {
+        let allocs = allocs.iter().map(|a| (*a).to_owned());
+        (id.to_owned(), allocs.collect())
+    };
+    let r = run(
+        &s,
+        &j,
+        &p,
+        &[waits("f1", &["a1"]), waits("f2", &["a1", "a2"])],
+    );
+    let all = |node| {
+        let all = upserts(&r, node).iter();
+        let all = all.map(|a| (&*a.client_status, &*a.followup_eval_id, a.modify_time));
+        all.collect::<Vec<_>>()
+    };
+    assert_eq!(all("n1"), [("unknown", "f1", NOW)]);
+    assert_eq!(all("n2"), [("unknown", "f2", NOW)]);
+}
+
 // req: SCH-001 (reschedule tracking)
 #[test]
 fn rescheduled_allocations_extend_the_tracker() {

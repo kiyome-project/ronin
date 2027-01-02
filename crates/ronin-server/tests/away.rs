@@ -1,0 +1,433 @@
+//! A node that misses its heartbeats and comes back, through the log, the leader and
+//! the schedulers: what its allocation says meanwhile, and which evaluations wait for
+//! it (SCH-001, as recorded in `docs/protocol/scheduler.md`, "When an allocation ends
+//! or its node is away").
+
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)] // test-only
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use indexmap::IndexMap;
+use kiyome_core::Clock as _;
+use kiyome_testkit::FakeClock;
+use ronin_server::commit::{ClientUpdate, Submission, Write};
+use ronin_server::log::Log as _;
+use ronin_server::{Expired, Leader};
+use ronin_state::StateStore;
+use ronin_structs::go::{GoTime, is_go_zero};
+use ronin_structs::{
+    Allocation, DisconnectStrategy, DriverInfo, Evaluation, Job, Node, NodeCpuResources,
+    NodeDiskResources, NodeMemoryResources, NodeResources, ReschedulePolicy, TaskState,
+};
+
+#[path = "support/stack.rs"]
+mod stack;
+
+use stack::{Stack, until};
+
+const SECOND: i64 = 1_000_000_000;
+const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
+
+fn node(id: &str) -> Node {
+    let driver = DriverInfo {
+        detected: true,
+        healthy: true,
+        ..Default::default()
+    };
+    Node {
+        id: id.into(),
+        secret_id: SECRET.into(),
+        status: "ready".into(),
+        scheduling_eligibility: "eligible".into(),
+        node_pool: "default".into(),
+        datacenter: "dc1".into(),
+        drivers: Some(IndexMap::from([("raw_exec".to_owned(), Some(driver))])),
+        node_resources: Some(Box::new(NodeResources {
+            cpu: NodeCpuResources {
+                cpu_shares: 1000,
+                ..Default::default()
+            },
+            memory: NodeMemoryResources { memory_mb: 4096 },
+            disk: NodeDiskResources { disk_mb: 10_000 },
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
+/// The job `cf` without a deployment: it waits 60 s for a client that is away, and a
+/// replacement for 10 s.
+fn job() -> Job {
+    let mut job = stack::cf();
+    job.node_pool = "default".into();
+    let group = &mut job.task_groups.as_mut().unwrap()[0];
+    group.update = None;
+    group.disconnect = Some(Box::new(DisconnectStrategy {
+        lost_after: 60 * SECOND,
+        replace: Some(true),
+        reconcile: "keep_original".into(),
+        ..Default::default()
+    }));
+    group.reschedule_policy = Some(Box::new(ReschedulePolicy {
+        delay: 10 * SECOND,
+        delay_function: "constant".into(),
+        unlimited: true,
+        ..Default::default()
+    }));
+    job
+}
+
+fn replacing(replace: bool) -> Job {
+    let mut job = job();
+    let group = &mut job.task_groups.as_mut().unwrap()[0];
+    group.disconnect.as_mut().unwrap().replace = Some(replace);
+    job
+}
+
+/// The stack with two nodes and the allocation of `job`, which runs on one of them.
+async fn running(job: Job) -> (Stack, FakeClock, Allocation) {
+    let clock = FakeClock::default();
+    let mut store = StateStore::new();
+    let mut txn = store.txn(1).unwrap();
+    txn.upsert_node(node("n1"));
+    txn.upsert_node(node("n2"));
+    txn.commit();
+    let s = stack::start_from(store, Arc::new(clock.clone()), |sink| sink).await;
+    let write = Write::Register {
+        job: Box::new(job),
+        eval_id: Some("registered".into()),
+        submission: Submission::Carried,
+    };
+    s.log.write(write).await.unwrap();
+    until("placed", || allocs(&s).len() == 1).await;
+    s.settle().await;
+    let first = allocs(&s).remove(0);
+    report(&s, &first, "running").await;
+    (s, clock, first)
+}
+
+fn allocs(s: &Stack) -> Vec<Allocation> {
+    let state = s.state();
+    let allocs = state.allocs_by_job("default", "cf");
+    allocs.map(|a| a.as_ref().clone()).collect()
+}
+
+fn now(s: &Stack, id: &str) -> Allocation {
+    s.state().alloc(id).unwrap().as_ref().clone()
+}
+
+/// The evaluations of the job with this trigger.
+fn triggered(s: &Stack, trigger: &str) -> Vec<Evaluation> {
+    let state = s.state();
+    let evals = state.evals_by_job("default", "cf");
+    let evals = evals.filter(|e| e.triggered_by == trigger);
+    evals.map(|e| e.as_ref().clone()).collect()
+}
+
+/// The client of its node says that `alloc` has `status`.
+async fn report(s: &Stack, alloc: &Allocation, status: &str) {
+    let update = ClientUpdate {
+        id: alloc.id.clone(),
+        client_status: status.into(),
+        ..Default::default()
+    };
+    let write = Write::ClientUpdates {
+        node_id: alloc.node_id.clone(),
+        updates: vec![update],
+        seed: format!("{} {status} {}", alloc.id, s.state().index()),
+        derived: true,
+        away: true,
+    };
+    s.log.write(write).await.unwrap();
+}
+
+/// The node of `alloc` misses a heartbeat.
+async fn miss(s: &Stack, alloc: &Allocation) {
+    let write = Write::NodesExpired {
+        expired: vec![Expired::Missed(alloc.node_id.clone())],
+        seed: format!("missed {}", s.state().index()),
+        away: true,
+    };
+    s.log.write(write).await.unwrap();
+}
+
+/// The node of `alloc` sends a heartbeat with `ready`; returns its status after it.
+async fn beat(s: &Stack, alloc: &Allocation) -> String {
+    let write = Write::NodeStatus {
+        node_id: alloc.node_id.clone(),
+        secret: SECRET.into(),
+        status: "ready".into(),
+        seed: format!("beat {}", s.state().index()),
+        signing_key_id: String::new(),
+        away: true,
+    };
+    s.log.write(write).await.unwrap();
+    s.state().node(&alloc.node_id).unwrap().status.clone()
+}
+
+/// The `AllocStates` of the allocation `id`, each with its second.
+fn states(s: &Stack, id: &str) -> Vec<(String, i64)> {
+    let states = now(s, id).alloc_states.unwrap_or_default();
+    let states = states.into_iter();
+    states.map(|a| (a.value, a.time.unix_secs())).collect()
+}
+
+/// Waits until no evaluation is left but those that wait for a time.
+async fn quiet(s: &Stack) {
+    let idle = || {
+        let state = s.state();
+        let mut pending = state.evals().filter(|e| e.status == "pending");
+        pending.all(|e| !is_go_zero(&e.wait_until))
+            && s.handle.read(|l| {
+                let b = l.broker().stats();
+                b.total_ready + b.total_unacked + b.total_pending == 0
+            })
+    };
+    for _ in 0..2 {
+        until("quiet", idle).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    until("quiet", idle).await;
+}
+
+// req: SCH-001 (as recorded, `back-alone`: the allocation has the time of each state,
+// and its `FollowupEvalID` names the end of `lost_after`; the report of its return
+// cancels that one and empties the field, and `reconnect` writes that it is back)
+#[tokio::test]
+async fn an_allocation_that_is_back_cancels_its_end() {
+    let (s, clock, first) = running(replacing(false)).await;
+    let gone = clock.now().as_second();
+    miss(&s, &first).await;
+    quiet(&s).await;
+    let away = now(&s, &first.id);
+    assert_eq!(away.client_status, "unknown");
+    assert_eq!(states(&s, &first.id), [("unknown".to_owned(), gone)]);
+    let end = triggered(&s, "max-disconnect-timeout").remove(0);
+    assert_eq!(
+        end.status_description,
+        "created for delayed disconnect timeout"
+    );
+    assert_eq!(end.wait_until, GoTime::from_unix(gone + 60, 0));
+    assert_eq!(away.followup_eval_id, end.id);
+
+    clock.advance(Duration::from_secs(5));
+    assert_eq!(beat(&s, &first).await, "initializing");
+    quiet(&s).await;
+    assert_eq!(now(&s, &first.id).client_status, "unknown");
+    assert_eq!(beat(&s, &first).await, "initializing");
+    report(&s, &first, "running").await;
+    assert_eq!(now(&s, &first.id).followup_eval_id, "");
+    let end = s.state().eval(&end.id).unwrap().clone();
+    let why = (end.status.as_str(), end.status_description.as_str());
+    assert_eq!(why, ("canceled", "allocs reconnected"));
+    assert_eq!(beat(&s, &first).await, "ready");
+    quiet(&s).await;
+    let back = triggered(&s, "reconnect");
+    assert_eq!((back.len(), back[0].status.as_str()), (1, "complete"));
+    let states = states(&s, &first.id);
+    let want = [
+        ("unknown".to_owned(), gone),
+        ("running".to_owned(), gone + 5),
+    ];
+    assert_eq!(states, want);
+
+    // Its time is over for nobody.
+    clock.advance(Duration::from_secs(60));
+    quiet(&s).await;
+    assert_eq!(allocs(&s).len(), 1);
+    assert_eq!(now(&s, &first.id).desired_status, "run");
+    s.stop().await;
+}
+
+// req: SCH-001 (as recorded, `back-original`: the field names the replacement's
+// evaluation, and that one is canceled though it is complete; the replacement is
+// stopped. One that is stopped has no states)
+#[tokio::test]
+async fn a_replacement_runs_until_the_first_is_back() {
+    let (s, clock, first) = running(job()).await;
+    miss(&s, &first).await;
+    quiet(&s).await;
+    let later = triggered(&s, "alloc-reschedule").remove(0);
+    assert_eq!(now(&s, &first.id).followup_eval_id, later.id);
+    assert_eq!(allocs(&s).len(), 1);
+    clock.advance(Duration::from_secs(10));
+    until("replaced", || allocs(&s).len() == 2).await;
+    quiet(&s).await;
+    let second = now(&s, &now(&s, &first.id).next_allocation);
+    assert_eq!(second.reschedule_tracker.unwrap().events.unwrap().len(), 1);
+
+    beat(&s, &first).await;
+    quiet(&s).await;
+    report(&s, &first, "running").await;
+    quiet(&s).await;
+    assert_eq!(s.state().eval(&later.id).unwrap().status, "canceled");
+    assert_eq!(now(&s, &first.id).desired_status, "run");
+    let second = now(&s, &second.id);
+    assert_eq!(second.desired_status, "stop");
+    s.stop().await;
+}
+
+// req: SCH-001 (the end of `lost_after` is the allocation's: it is lost and replaced
+// while its node is only disconnected, and has no states any more)
+#[tokio::test]
+async fn the_end_of_its_time_is_the_allocations_own() {
+    let (s, clock, first) = running(replacing(false)).await;
+    miss(&s, &first).await;
+    quiet(&s).await;
+    clock.advance(Duration::from_secs(59));
+    quiet(&s).await;
+    assert_eq!(now(&s, &first.id).desired_status, "run");
+    clock.advance(Duration::from_secs(1));
+    until("replaced", || allocs(&s).len() == 2).await;
+    quiet(&s).await;
+    let lost = now(&s, &first.id);
+    assert_eq!(
+        (&*lost.desired_status, &*lost.client_status),
+        ("stop", "lost")
+    );
+    assert_eq!(lost.alloc_states, None);
+    assert_eq!(
+        s.state().node(&first.node_id).unwrap().status,
+        "disconnected"
+    );
+    // Nobody waits for it: the next missed heartbeat ends it.
+    miss(&s, &first).await;
+    assert_eq!(s.state().node(&first.node_id).unwrap().status, "down");
+    s.stop().await;
+}
+
+// req: SCH-001, RFT-002 (the time is in the state: a new leader ends it when the old
+// one would have)
+#[tokio::test]
+async fn a_new_leader_keeps_the_time() {
+    let (s, clock, first) = running(replacing(false)).await;
+    miss(&s, &first).await;
+    quiet(&s).await;
+    clock.advance(Duration::from_secs(30));
+    s.lead.send_replace(None);
+    until("revoked", || !s.handle.read(Leader::is_leader)).await;
+    s.lead.send_replace(Some(2));
+    until("leading", || s.handle.read(Leader::is_leader)).await;
+    clock.advance(Duration::from_secs(29));
+    quiet(&s).await;
+    assert_eq!(allocs(&s).len(), 1);
+    clock.advance(Duration::from_secs(1));
+    until("replaced", || allocs(&s).len() == 2).await;
+    s.stop().await;
+}
+
+// req: SCH-001 (its time ends as it comes back: one runs in the end, whichever of the
+// two writes is first)
+#[tokio::test]
+async fn one_runs_if_the_time_ends_as_it_returns() {
+    for report_first in [true, false] {
+        let (s, clock, first) = running(replacing(false)).await;
+        miss(&s, &first).await;
+        quiet(&s).await;
+        clock.advance(Duration::from_secs(59));
+        beat(&s, &first).await;
+        quiet(&s).await;
+        if report_first {
+            report(&s, &first, "running").await;
+            clock.advance(Duration::from_secs(1));
+        } else {
+            clock.advance(Duration::from_secs(1));
+            report(&s, &first, "running").await;
+        }
+        quiet(&s).await;
+        let live = allocs(&s);
+        let live = live.iter().filter(|a| a.desired_status == "run").count();
+        assert_eq!(live, 1, "{report_first}");
+        assert_eq!(beat(&s, &first).await, "ready");
+        s.stop().await;
+    }
+}
+
+// req: SCH-001 (ronin's own, by the rule for one that is back: an allocation that
+// failed while its client was away waits for the delay of its failure, not for the end
+// of `lost_after` that its `FollowupEvalID` named)
+#[tokio::test]
+async fn one_that_is_back_as_failed_waits_for_its_delay() {
+    let (s, clock, first) = running(replacing(false)).await;
+    miss(&s, &first).await;
+    quiet(&s).await;
+    let end = now(&s, &first.id).followup_eval_id;
+    assert_eq!(s.state().eval(&end).unwrap().status, "pending");
+    clock.advance(Duration::from_secs(5));
+    beat(&s, &first).await;
+    quiet(&s).await;
+    let state = TaskState {
+        state: "dead".into(),
+        failed: true,
+        finished_at: GoTime::from_unix(clock.now().as_second(), 0),
+        ..Default::default()
+    };
+    let write = Write::ClientUpdates {
+        node_id: first.node_id.clone(),
+        updates: vec![ClientUpdate {
+            id: first.id.clone(),
+            client_status: "failed".into(),
+            task_states: Some(IndexMap::from([("t".to_owned(), Some(state))])),
+            ..Default::default()
+        }],
+        seed: "fails".into(),
+        derived: true,
+        away: true,
+    };
+    s.log.write(write).await.unwrap();
+    quiet(&s).await;
+    assert_eq!(s.state().eval(&end).unwrap().status, "canceled");
+    let later = triggered(&s, "alloc-reschedule").remove(0);
+    assert_eq!(now(&s, &first.id).followup_eval_id, later.id);
+    assert_eq!(allocs(&s).len(), 1);
+    clock.advance(Duration::from_secs(9));
+    quiet(&s).await;
+    assert_eq!(allocs(&s).len(), 1);
+    clock.advance(Duration::from_secs(1));
+    until("replaced", || allocs(&s).len() == 2).await;
+    s.stop().await;
+}
+
+// req: SCH-001 (no busy loop: a client that goes and comes again and again makes three
+// evaluations for each change of its node, and two for each absence; one whose time
+// is over makes none any more)
+#[tokio::test]
+async fn a_flapping_client_makes_few_evaluations() {
+    let (s, clock, first) = running(replacing(false)).await;
+    let before = s.state().evals().count();
+    for round in 1..=4 {
+        miss(&s, &first).await;
+        quiet(&s).await;
+        clock.advance(Duration::from_secs(1));
+        beat(&s, &first).await;
+        quiet(&s).await;
+        report(&s, &first, "running").await;
+        quiet(&s).await;
+        assert_eq!(beat(&s, &first).await, "ready");
+        quiet(&s).await;
+        assert_eq!(s.state().evals().count(), before + round * 5);
+    }
+    // It goes and comes without a report: its time counts from when it went first.
+    miss(&s, &first).await;
+    quiet(&s).await;
+    for _ in 0..3 {
+        clock.advance(Duration::from_secs(20));
+        assert_eq!(beat(&s, &first).await, "initializing");
+        quiet(&s).await;
+        miss(&s, &first).await;
+        quiet(&s).await;
+    }
+    until("replaced", || allocs(&s).len() == 2).await;
+    quiet(&s).await;
+    let ended = s.state().evals().count();
+    for _ in 0..3 {
+        clock.advance(Duration::from_secs(1));
+        miss(&s, &first).await;
+        beat(&s, &first).await;
+        quiet(&s).await;
+    }
+    assert_eq!(s.state().evals().count(), ended);
+    assert_eq!(allocs(&s).len(), 2);
+    s.stop().await;
+}

@@ -122,6 +122,7 @@ fn every_write() -> Vec<Write> {
                 rejected: vec![(s("n3"), s("node is not ready"))],
                 refresh_index: Some(8),
                 derived: true,
+                away: true,
             },
         ),
         Write::Evals(
@@ -366,10 +367,12 @@ fn every_write() -> Vec<Write> {
             create_pool: true,
             seed: Some(s("seed")),
             signing_key_id: "k1".into(),
+            away: true,
         },
         Write::NodesExpired {
             expired: vec![Expired::Missed(s("n1")), Expired::LostAfter(s("n2"))],
             seed: s("seed"),
+            away: true,
         },
         Write::NodeStatus {
             node_id: s("n1"),
@@ -377,6 +380,7 @@ fn every_write() -> Vec<Write> {
             status: s("ready"),
             seed: s("seed"),
             signing_key_id: "k1".into(),
+            away: true,
         },
         Write::ClientUpdates {
             node_id: s("n1"),
@@ -409,6 +413,7 @@ fn every_write() -> Vec<Write> {
             }],
             seed: s("seed"),
             derived: true,
+            away: true,
         },
         Write::SigningKey(KEY.to_vec().into()),
     ]
@@ -501,12 +506,19 @@ fn a_registration_without_a_seed_is_read() {
         create_pool: true,
         seed: None,
         signing_key_id: String::new(),
+        away: false,
     };
     assert_eq!(decode(&entry).unwrap(), Some(want));
 }
 
 /// The field that says that an entry has the meaning of this build, and what came with it.
-const NEW_FIELDS: [&str; 4] = ["derived", "unless_ended", "evaluation", "reschedule"];
+const NEW_FIELDS: [&str; 5] = [
+    "derived",
+    "away",
+    "unless_ended",
+    "evaluation",
+    "reschedule",
+];
 
 /// `write` as an earlier build wrote it: without [`NEW_FIELDS`].
 fn of_an_earlier_build(write: &Write) -> Write {
@@ -582,6 +594,7 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
         }],
         seed: s("seed"),
         derived: true,
+        away: true,
     };
     for (healthy, status) in [(true, "successful"), (false, "failed")] {
         let ends = Write::Deployments(DeploymentWrites {

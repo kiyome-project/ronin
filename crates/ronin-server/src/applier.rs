@@ -77,6 +77,10 @@ pub struct PlanResult {
     /// in the entries of earlier builds, which apply as they did there.
     #[serde(default)]
     pub derived: bool,
+    /// As in [`Write::NodesExpired`](crate::commit::Write::NodesExpired): here the
+    /// `AllocStates`, and that no allocation of a node that is back becomes `unknown`.
+    #[serde(default)]
+    pub away: bool,
 }
 
 /// Checks `plan` against `state`. See the module docs.
@@ -172,6 +176,7 @@ pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
         rejected,
         refresh_index,
         derived: false,
+        away: false,
     }
 }
 

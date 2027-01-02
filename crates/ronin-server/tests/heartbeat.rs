@@ -13,9 +13,7 @@ use std::time::Duration;
 
 use kiyome_core::{Clock, Env};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
-use ronin_server::{
-    Expired, HeartbeatConfig, Heartbeats, Leader, LeaderConfig, MissedHeartbeat, missed_heartbeat,
-};
+use ronin_server::{Expired, HeartbeatConfig, Heartbeats, Leader, LeaderConfig, missed_heartbeat};
 use ronin_state::{Snapshot, StateStore};
 use ronin_structs::{Allocation, DisconnectStrategy, Job, Node, TaskGroup};
 
@@ -52,14 +50,13 @@ fn a_disabled_tracker_keeps_no_timers() {
     assert!(!h.enabled());
     assert_eq!(h.heartbeat("n"), None);
     h.await_failover("n");
-    assert!(!h.disconnected("n", secs(1)));
-    h.await_failover_disconnected("n", secs(1));
+    h.disconnected("n");
     assert_eq!(h.tracked(), 0);
     assert_eq!(h.next_deadline(), None);
 
     h.set_enabled(true);
     h.heartbeat("n");
-    h.await_failover_disconnected("m", secs(1));
+    h.await_failover("m");
     h.set_enabled(false);
     assert_eq!(h.tracked(), 0);
     assert_eq!(h.tick(), []);
@@ -141,17 +138,9 @@ fn a_rate_that_is_not_positive_leaves_the_floor() {
     assert!(h.heartbeat("n").unwrap() >= Duration::MAX / 2);
 }
 
-// req: spec 05 §3 (heartbeats: rate counts heartbeating clients only)
+// req: spec 05 §3 (heartbeats: expired clients do not count toward the rate)
 #[test]
 fn only_heartbeating_clients_count_toward_the_rate() {
-    let (mut h, _) = tracker(HeartbeatConfig::default());
-    for i in 0..1000 {
-        h.await_failover_disconnected(&format!("d{i}"), secs(3600));
-    }
-    let ttl = h.heartbeat("n").unwrap();
-    assert!(ttl < secs(20), "{ttl:?}");
-
-    // Expired clients stop counting too.
     let (mut h, clock) = tracker(HeartbeatConfig::default());
     fill(&mut h, 1000);
     clock.advance(secs(3600));
@@ -172,24 +161,25 @@ fn after_an_election_clients_get_the_failover_ttl() {
     assert_eq!(h.tick(), [Expired::Missed("n".into())]);
 }
 
-// req: spec 05 §3 (heartbeats: disconnected clients)
+// req: spec 05 §3 (as recorded: a disconnected client is looked at again after the
+// time of another heartbeat, again and again)
 #[test]
-fn a_disconnected_client_is_down_after_lost_after() {
+fn a_disconnected_client_has_another_heartbeat_to_miss() {
     let (mut h, clock) = tracker(HeartbeatConfig::default());
     miss(&mut h, &clock, "d");
-    assert!(h.disconnected("d", secs(60)));
-    clock.advance(secs(60).checked_sub(NS).unwrap());
-    assert_eq!(h.tick(), []);
-    clock.advance(NS);
-    assert_eq!(h.tick(), [Expired::LostAfter("d".into())]);
-
-    // A heartbeat in time reconnects it: back on the heartbeat timer.
-    miss(&mut h, &clock, "r");
-    assert!(h.disconnected("r", secs(60)));
-    clock.advance(secs(30));
-    let ttl = h.heartbeat("r").unwrap();
-    clock.advance(ttl + secs(10));
-    assert_eq!(h.tick(), [Expired::Missed("r".into())]);
+    for _ in 0..3 {
+        h.disconnected("d");
+        let due = h
+            .next_deadline()
+            .unwrap()
+            .checked_sub(clock.monotonic())
+            .unwrap();
+        assert!(due >= secs(20) && due < secs(30), "{due:?}");
+        clock.advance(due.checked_sub(NS).unwrap());
+        assert_eq!(h.tick(), []);
+        clock.advance(NS);
+        assert_eq!(h.tick(), [Expired::Missed("d".into())]);
+    }
 }
 
 /// Lets `node` miss its heartbeat.
@@ -201,61 +191,31 @@ fn miss(h: &mut Heartbeats, clock: &FakeClock, node: &str) {
 
 // req: spec 05 §3 (heartbeats: disconnected clients); review: stale write
 #[test]
-fn only_a_missed_heartbeat_can_start_lost_after() {
+fn only_a_missed_heartbeat_starts_another() {
     let fresh = || tracker(HeartbeatConfig::default());
     // Never missed.
     let (mut h, _) = fresh();
-    assert!(!h.disconnected("never", secs(60)));
-    h.heartbeat("live");
-    assert!(!h.disconnected("live", secs(60)));
-    assert_eq!(h.tracked(), 1);
-    // Heartbeated again before the write: stays on its heartbeat timer.
+    h.disconnected("never");
+    assert_eq!(h.tracked(), 0);
+    // Heartbeated again before the write: keeps its timer.
     let (mut h, clock) = fresh();
     miss(&mut h, &clock, "back");
     let ttl = h.heartbeat("back").unwrap();
-    assert!(!h.disconnected("back", secs(60)));
+    h.disconnected("back");
     assert_eq!(h.next_deadline(), Some(clock.monotonic() + ttl + secs(10)));
     // Went down or was deregistered before the write.
     let (mut h, clock) = fresh();
     miss(&mut h, &clock, "gone");
     h.forget("gone");
-    assert!(!h.disconnected("gone", secs(60)));
+    h.disconnected("gone");
     assert_eq!(h.tracked(), 0);
-    // Only once.
-    let (mut h, clock) = fresh();
-    miss(&mut h, &clock, "once");
-    assert!(h.disconnected("once", secs(60)));
-    assert!(!h.disconnected("once", secs(60)));
     // A new term forgets what the old one missed.
     let (mut h, clock) = fresh();
     miss(&mut h, &clock, "term");
     h.set_enabled(false);
     h.set_enabled(true);
-    assert!(!h.disconnected("term", secs(60)));
+    h.disconnected("term");
     assert_eq!(h.tracked(), 0);
-}
-
-// req: spec 05 §3 (heartbeats: failover_heartbeat_ttl, disconnected)
-#[test]
-fn after_an_election_disconnected_clients_wait_at_least_the_failover_ttl() {
-    let (mut h, clock) = tracker(HeartbeatConfig::default());
-    h.await_failover_disconnected("short", secs(60));
-    h.await_failover_disconnected("none", Duration::ZERO);
-    h.await_failover_disconnected("long", secs(600));
-    clock.advance(secs(300).checked_sub(NS).unwrap());
-    assert_eq!(h.tick(), []);
-    clock.advance(NS);
-    let mut expired = h.tick();
-    expired.sort_by_key(|e| format!("{e:?}"));
-    assert_eq!(
-        expired,
-        [
-            Expired::LostAfter("none".into()),
-            Expired::LostAfter("short".into())
-        ]
-    );
-    clock.advance(secs(300));
-    assert_eq!(h.tick(), [Expired::LostAfter("long".into())]);
 }
 
 // req: spec 05 §3 (heartbeats)
@@ -263,7 +223,7 @@ fn after_an_election_disconnected_clients_wait_at_least_the_failover_ttl() {
 fn forgotten_clients_do_not_expire() {
     let (mut h, clock) = tracker(HeartbeatConfig::default());
     h.heartbeat("a");
-    h.await_failover_disconnected("b", secs(1));
+    h.await_failover("b");
     h.forget("a");
     h.forget("b");
     h.forget("never");
@@ -363,24 +323,21 @@ fn a_missed_heartbeat_disconnects_only_clients_with_lost_after() {
         ],
         vec![],
     );
-    let disconnected = |secs_| MissedHeartbeat::Disconnected {
-        lost_after: secs(secs_),
-    };
-    assert_eq!(missed_heartbeat(&s, "plain"), MissedHeartbeat::Down);
-    // The longest lost_after wins.
-    assert_eq!(missed_heartbeat(&s, "mixed"), disconnected(600));
-    assert_eq!(missed_heartbeat(&s, "legacy"), disconnected(120));
-    // A disconnect block without lost_after falls back to the older field.
-    assert_eq!(missed_heartbeat(&s, "zero-legacy"), disconnected(90));
-    for node in [
-        "zero",
-        "done",
-        "stopping",
-        "jobless",
-        "unknown-group",
-        "empty",
+    // `max_client_disconnect` does nothing (recorded), but in an old entry.
+    for (node, new, old) in [
+        ("plain", "down", "down"),
+        ("mixed", "disconnected", "disconnected"),
+        ("legacy", "down", "disconnected"),
+        ("zero-legacy", "down", "disconnected"),
+        ("zero", "down", "down"),
+        ("done", "down", "down"),
+        ("stopping", "down", "down"),
+        ("jobless", "down", "down"),
+        ("unknown-group", "down", "down"),
+        ("empty", "down", "down"),
     ] {
-        assert_eq!(missed_heartbeat(&s, node), MissedHeartbeat::Down, "{node}");
+        assert_eq!(missed_heartbeat(&s, node, Some(1)), new, "{node}");
+        assert_eq!(missed_heartbeat(&s, node, None), old, "{node}");
     }
 }
 
@@ -408,43 +365,31 @@ fn leader() -> (Leader, FakeClock) {
 // req: spec 05 §3 (heartbeats: failover_heartbeat_ttl after election)
 #[test]
 fn establishing_watches_every_live_node() {
-    let j = job();
     let s = state(
-        vec![alloc("a", "disc", "long", &j)],
+        vec![],
         vec![
             node("ready", "ready"),
             node("init", "initializing"),
             node("down", "down"),
             node("disc", "disconnected"),
-            node("disc-no-allocs", "disconnected"),
         ],
     );
     let (mut l, clock) = leader();
     assert_eq!(l.node_heartbeat("ready"), None);
     l.establish(&s);
-    assert_eq!(l.heartbeats().tracked(), 4);
+    assert_eq!(l.heartbeats().tracked(), 3);
 
     // Nothing is down right after the election.
     l.tick();
     assert!(l.take_outbox().is_empty());
-    // Everyone gets the failover TTL, including a disconnected node with
-    // nothing to wait for.
+    // Everyone gets the failover TTL. The times of a disconnected node's allocations
+    // are in the state.
     clock.advance(secs(300));
     l.tick();
     let mut expired = l.take_outbox().expired;
     expired.sort_by_key(|e| format!("{e:?}"));
-    assert_eq!(
-        expired,
-        [
-            Expired::LostAfter("disc-no-allocs".into()),
-            Expired::Missed("init".into()),
-            Expired::Missed("ready".into())
-        ]
-    );
-    // A longer lost_after is waited out in full.
-    clock.advance(secs(300));
-    l.tick();
-    assert_eq!(l.take_outbox().expired, [Expired::LostAfter("disc".into())]);
+    let missed = ["disc", "init", "ready"].map(|n| Expired::Missed(n.into()));
+    assert_eq!(expired, missed);
 }
 
 // req: spec 05 §3 (heartbeats: TTLs after re-election)
@@ -490,12 +435,8 @@ fn a_running_allocation_without_its_job_uses_the_job_in_the_state() {
         ..alloc("a", "n", "short", &j)
     });
     let s = txn.commit();
-    assert_eq!(
-        missed_heartbeat(&s, "n"),
-        MissedHeartbeat::Disconnected {
-            lost_after: secs(60)
-        }
-    );
+    assert_eq!(missed_heartbeat(&s, "n", Some(1)), "disconnected");
+    assert_eq!(missed_heartbeat(&s, "n", None), "disconnected");
 }
 
 // req: spec 05 §3 (heartbeats)
@@ -530,11 +471,12 @@ fn the_leader_runs_heartbeats_and_reports_expiries() {
     assert!(!out.is_empty());
     assert_eq!(out.expired, [Expired::Missed("n".into())]);
 
-    // Written as disconnected: down after lost_after.
-    assert!(l.node_disconnected("n", secs(30)));
+    // Written as disconnected: it has the time of another heartbeat.
+    l.node_committed(&node("n", "disconnected"), 12);
+    assert_eq!(l.heartbeats().tracked(), 1);
     clock.advance(secs(30));
     l.tick();
-    assert_eq!(l.take_outbox().expired, [Expired::LostAfter("n".into())]);
+    assert_eq!(l.take_outbox().expired, [Expired::Missed("n".into())]);
 }
 
 // req: spec 05 §3 (heartbeats)

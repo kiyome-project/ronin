@@ -40,7 +40,7 @@ use ronin_server::nodes::{
     ERR_BODY, ERR_NO_UPDATES, ERR_NODE_GONE, ERR_PERMISSION, ERR_UPDATES, ERR_UPDATES_BODY,
     MAX_BODY, MAX_UPDATES, MAX_UPDATES_BODY, NodeRefused, SMALL_BODY, check, check_pool,
     check_reports, check_status, client_updates, computed_class, decode, decode_updates, full,
-    known, merge, with_key,
+    known, merge, next_status, with_key,
 };
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
@@ -908,11 +908,11 @@ impl NodeRpc {
             let _turn = turn(body.len()).await;
             blocking(|| judge(self, body))?
         };
-        let heard = |before| self.heard(leader, &node_id, &secret, before);
+        let heard = || self.heard(leader, &node_id, &secret);
         let (index, applied) = match write {
             Some(write) => {
                 // Its timer must not run out behind the write.
-                let _ = heard(true);
+                let _ = heard();
                 self.api.log.write(write).await.map_err(refused)?
             }
             None => (0, Applied::default()),
@@ -925,7 +925,7 @@ impl NodeRpc {
         let state = self.api.log.reader().snapshot();
         // The node may be gone, or another one: then this fails. It was heard from,
         // however long it waits for its identity.
-        let ttl = heard(false)?;
+        let ttl = heard()?;
         let node = known(&state, &node_id, &secret).ok();
         let signed_identity = match node.zip(signer) {
             Some((node, key)) => self.node_identity(&state, node, &key, left).await,
@@ -947,27 +947,16 @@ impl NodeRpc {
         })
     }
 
-    /// Starts the heartbeat of the node anew and returns its TTL; `before` its
-    /// write, only if it is `ready` or `initializing`. A disconnected node keeps
-    /// the end of its `lost_after`, as the write may fail; once it is ready, that
-    /// end is void.
+    /// Starts the heartbeat of the node anew and returns its TTL. One that is `down`
+    /// has a timer then too if its write fails, whose end changes nothing.
     ///
     /// The state is read under the leader's lock, which each commit reports to:
     /// a node that is purged, or another one by now, gets no timer.
-    fn heard(
-        &self,
-        leader: &LeaderHandle,
-        id: &str,
-        secret: &Secret,
-        before: bool,
-    ) -> Result<Duration, String> {
+    fn heard(&self, leader: &LeaderHandle, id: &str, secret: &Secret) -> Result<Duration, String> {
         leader.with(|l| {
             let why = |NodeRefused(why)| why.to_owned();
             let state = self.api.log.reader().snapshot();
-            let node = known(&state, id, secret).map_err(why)?;
-            if before {
-                check_status(&node.status).map_err(why)?;
-            }
+            known(&state, id, secret).map_err(why)?;
             l.node_heartbeat(id).ok_or_else(|| ERR_NO_LEADER.to_owned())
         })
     }
@@ -1012,6 +1001,7 @@ impl NodeRpc {
                 create_pool: req.create_node_pool,
                 seed: Some(self.api.ids.generate().to_string()),
                 signing_key_id,
+                away: true,
             }),
             eligibility: merged.scheduling_eligibility,
         })
@@ -1035,16 +1025,25 @@ impl NodeRpc {
         let signer = signer(&state, stored, renews);
         let signing_key_id = key_id(signer.as_ref());
         let secret = stored.secret_id.clone();
+        // What the entry makes of it. That may be another status by then, which the
+        // next heartbeat finds.
+        let status = next_status(
+            &state,
+            stored,
+            &req.status,
+            now.saturating_mul(1_000_000_000),
+        );
         // A renewal writes nothing, unless another key signed the last one.
         let other_key = signer.is_some() && stored.identity_signing_key_id != signing_key_id;
         Ok(Judged {
             eligibility: stored.scheduling_eligibility.clone(),
-            write: (other_key || stored.status != req.status).then(|| Write::NodeStatus {
+            write: (other_key || stored.status != status).then(|| Write::NodeStatus {
                 node_id: req.node_id.clone(),
                 secret: secret.clone(),
                 status: req.status,
                 seed: self.api.ids.generate().to_string(),
                 signing_key_id,
+                away: true,
             }),
             node_id: req.node_id,
             secret,
@@ -1096,6 +1095,7 @@ impl NodeRpc {
             updates: client_updates(sent, body.len())?,
             seed: self.api.ids.generate().to_string(),
             derived: true,
+            away: true,
         })
     }
 
@@ -1748,6 +1748,7 @@ pub(crate) mod tests {
     use kiyome_testkit::FakeClock;
     use ronin_http::{AgentInfo, SelfOnly, StaticCluster};
     use ronin_rpc::METHOD_NODE;
+    use ronin_server::LeaderConfig;
     use ronin_server::applier::{PlanQueue, PlanResult};
     use ronin_server::commit::{CommitError, writes_of};
     use ronin_server::log::{LocalLog, Log};
@@ -1756,7 +1757,6 @@ pub(crate) mod tests {
     };
     use ronin_server::plan_request::PlanRequest;
     use ronin_server::worker::BoxFuture;
-    use ronin_server::{Expired, LeaderConfig};
     use ronin_state::{StateReader, StateStore, Txn};
     use ronin_structs::{AllocUpdateRequest, Job};
     use serde_json::{Value, json};
@@ -2290,28 +2290,22 @@ pub(crate) mod tests {
         for (before, says) in [("ready", "initializing"), ("disconnected", "ready")] {
             let rpc = held(before, false, None);
             beat(&rpc, &heartbeat(says)).await.unwrap();
-            assert_eq!(status(&rpc), says, "{before}, heartbeat");
+            assert_eq!(status(&rpc), "initializing", "{before}, heartbeat");
         }
     }
 
-    // req: WIRE-001, spec 05 §3 (a write that fails: a living node has a new
-    // timer, and a disconnected one keeps the end of its `lost_after`)
+    // req: WIRE-001, spec 05 §3 (a write that fails: the node was heard from, and has a
+    // new timer, also one that was away)
     #[tokio::test]
-    async fn a_failed_write_leaves_a_disconnected_node_its_time() {
-        for (before, says, lost) in [
-            ("ready", "initializing", false),
-            ("disconnected", "ready", true),
-            ("down", "ready", false),
-        ] {
+    async fn a_failed_write_gives_the_node_a_new_timer() {
+        for (before, says) in [("ready", "initializing"), ("disconnected", "ready")] {
             let rpc = held(before, true, None);
             let refused = beat(&rpc, &heartbeat(says)).await;
             assert_eq!(refused, Err(ERR_NO_LEADER.to_owned()));
             let leader = rpc.api.leader.as_ref().unwrap();
-            let expired = leader.with(Leader::take_outbox).expired;
-            let want = lost.then(|| Expired::LostAfter(ID.into()));
-            assert_eq!(expired, Vec::from_iter(want), "{before}");
+            assert_eq!(leader.with(Leader::take_outbox).expired, []);
             let timers = leader.read(|l| l.heartbeats().tracked());
-            assert_eq!(timers, usize::from(before == "ready"), "{before}");
+            assert_eq!(timers, 1, "{before}");
         }
     }
 
@@ -4172,6 +4166,46 @@ pub(crate) mod tests {
             assert_eq!(report(&rpc, &req).await, Ok(3));
             assert_eq!(statuses(&rpc)[0], "running");
         }
+    }
+
+    // req: WIRE-001 (as recorded, `rpc.md` §4, `unknown` and `evaluated`: with an
+    // allocation that is `unknown` the heartbeats after the first one write nothing
+    // until the node has reported)
+    #[tokio::test]
+    async fn a_node_that_was_away_waits_for_its_report() {
+        let rpc = placed("disconnected");
+        let group = json!({"Name": "", "Disconnect": {"LostAfter": 3_600_000_000_000_i64}});
+        let job = json!({"ID": "j", "Namespace": "default", "TaskGroups": [group]});
+        let unknown = Allocation {
+            client_status: "unknown".into(),
+            desired_status: "run".into(),
+            modify_time: rpc.now() * 1_000_000_000,
+            job: Some(Arc::new(serde_json::from_value(job).unwrap())),
+            ..alloc("a", ID, 1)
+        };
+        let plan = PlanResult {
+            committed: PlanRequest {
+                upsert: IndexMap::from([(ID.to_owned(), vec![unknown])]),
+                ..PlanRequest::default()
+            },
+            away: true,
+            ..PlanResult::default()
+        };
+        let plan = Write::Plan(PlanQueue::default().ticket(), plan);
+        rpc.api.log.write(plan).await.unwrap();
+        assert_eq!(statuses(&rpc)[0], "unknown");
+        for (says, index, now) in [
+            ("ready", 3, "initializing"),
+            ("ready", 0, "initializing"),
+            ("initializing", 0, "initializing"),
+        ] {
+            let answer = beat(&rpc, &heartbeat(says)).await.unwrap();
+            assert_eq!((answer.index, &*status(&rpc)), (index, now));
+        }
+        let req = update(vec![says("a", "running")]);
+        assert_eq!(report(&rpc, &req).await, Ok(4));
+        let answer = beat(&rpc, &heartbeat("ready")).await.unwrap();
+        assert_eq!((answer.index, &*status(&rpc)), (5, "ready"));
     }
 
     // req: WIRE-001, STS-4 (a node that goes down or is purged right before the

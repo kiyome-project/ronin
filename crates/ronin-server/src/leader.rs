@@ -44,9 +44,9 @@
 //!
 //! Some outcomes need a Raft write: blocked evaluations replaced by a newer
 //! one of their job are cancelled, evaluations past the broker's delivery
-//! limit are failed, and nodes whose heartbeat or `lost_after` ran out are
-//! marked down or disconnected (see [`crate::heartbeat`]). The leader does not write; it collects them in
-//! an [`Outbox`] for the caller to apply.
+//! limit are failed, and nodes that missed a heartbeat are marked down or
+//! disconnected (see [`crate::heartbeat`]). The leader does not write; it
+//! collects them in an [`Outbox`] for the caller to apply.
 //!
 //! Node drains run in the [`Drainer`]: report state changes with
 //! [`Leader::drain`]; its writes go to the outbox too.
@@ -101,7 +101,7 @@ use crate::deployments::{DeploymentError, DeploymentUpdate, DeploymentWatcher, D
 use crate::drainer::{DrainWrites, Drainer};
 use crate::eval_writes::EvalWrites;
 use crate::gc::{CoreGc, GcConfig, GcPlan};
-use crate::heartbeat::{Expired, HeartbeatConfig, Heartbeats, MissedHeartbeat, missed_heartbeat};
+use crate::heartbeat::{Expired, HeartbeatConfig, Heartbeats};
 use crate::periodic::{ForceError, Launch, PeriodicDispatcher};
 use crate::plan_request::PlanRequest;
 use crate::variables::{LockLapse, LockTimers};
@@ -174,10 +174,8 @@ pub struct Outbox {
     /// Evaluations that reached the broker's delivery limit. They are
     /// written back as failed.
     pub failed: Vec<Arc<Evaluation>>,
-    /// Nodes whose heartbeat or `lost_after` ran out. A missed heartbeat
-    /// is written as decided by [`missed_heartbeat`]; after writing
-    /// `disconnected`, report it with [`Leader::node_disconnected`]. An
-    /// expired `lost_after` is written as `down`.
+    /// Nodes that missed a heartbeat. Each is written as
+    /// [`missed_heartbeat`](crate::heartbeat::missed_heartbeat) decides.
     pub expired: Vec<Expired>,
     /// Drain migrations and completed drains, one log entry each (see
     /// [`Drainer::take`]).
@@ -339,17 +337,8 @@ impl Leader {
         self.heartbeats.set_enabled(false);
         self.heartbeats.set_enabled(true);
         for node in state.nodes() {
-            match node.status.as_str() {
-                NODE_READY | NODE_INITIALIZING => self.heartbeats.await_failover(&node.id),
-                NODE_DISCONNECTED => {
-                    let lost_after = match missed_heartbeat(state, &node.id) {
-                        MissedHeartbeat::Disconnected { lost_after } => lost_after,
-                        MissedHeartbeat::Down => Duration::ZERO,
-                    };
-                    self.heartbeats
-                        .await_failover_disconnected(&node.id, lost_after);
-                }
-                _ => {}
+            if node.status != NODE_DOWN {
+                self.heartbeats.await_failover(&node.id);
             }
         }
     }
@@ -595,6 +584,9 @@ impl Leader {
         if node.status == NODE_DOWN && index > self.established_at {
             self.heartbeats.forget(&node.id);
         }
+        if node.status == NODE_DISCONNECTED {
+            self.heartbeats.disconnected(&node.id);
+        }
         if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {
             self.unblock(&node.computed_class, index)
         } else {
@@ -653,19 +645,6 @@ impl Leader {
     /// or `None` when not leading.
     pub fn node_heartbeat(&mut self, node_id: &str) -> Option<Duration> {
         self.heartbeats.heartbeat(node_id)
-    }
-
-    /// The node that missed its heartbeat was written as disconnected: it
-    /// is down after `lost_after` without a heartbeat. Returns whether the
-    /// timer started (see [`Heartbeats::disconnected`]).
-    pub fn node_disconnected(&mut self, node_id: &str, lost_after: Duration) -> bool {
-        self.heartbeats.disconnected(node_id, lost_after)
-    }
-
-    /// The node was back when its `lost_after` ended (see
-    /// [`Heartbeats::back`]).
-    pub fn node_back(&mut self, node_id: &str) {
-        self.heartbeats.back(node_id);
     }
 
     /// `write` of the outbox as it is right before it goes out: an expiry is

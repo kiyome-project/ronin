@@ -252,6 +252,7 @@ impl PlanSink for Sink {
                 rejected: vec![("n1".into(), "cpu".into())],
                 refresh_index: Some(Self::next_index(&store) + 1),
                 derived: false,
+                away: false,
             }
         } else if self.mode == Mode::Reject {
             PlanResult {
@@ -259,6 +260,7 @@ impl PlanSink for Sink {
                 rejected: vec![("n1".into(), "cpu".into())],
                 refresh_index: Some(snapshot.index()),
                 derived: false,
+                away: false,
             }
         } else {
             apply(&snapshot, plan)
@@ -1138,6 +1140,7 @@ impl PlanSink for FirstPlan {
                 rejected: vec![("n1".into(), "cpu".into())],
                 refresh_index: Some(index),
                 derived: false,
+                away: false,
             };
             Ok((result, index))
         } else {

@@ -19,8 +19,6 @@
 
 use std::sync::Arc;
 
-use std::time::Duration;
-
 use indexmap::IndexMap;
 use kiyome_core::IdGen;
 use ronin_jobspec::validate::multierror_texts;
@@ -31,8 +29,8 @@ use ronin_state::{Object, State, Table, Txn};
 use ronin_structs::go::{Bytes, GoTime};
 use ronin_structs::secret::{Secret, SecretBytes};
 use ronin_structs::{
-    AllocDeploymentStatus, AllocNetworkStatus, Allocation, Deployment, DrainMetadata, DrainSpec,
-    DrainStrategy, Evaluation, Job, JobSubmission, Namespace, Node, NodeEvent, NodePool,
+    AllocDeploymentStatus, AllocNetworkStatus, AllocState, Allocation, Deployment, DrainMetadata,
+    DrainSpec, DrainStrategy, Evaluation, Job, JobSubmission, Namespace, Node, NodeEvent, NodePool,
     SchedulerConfiguration, TaskState,
 };
 use serde::{Deserialize, Serialize};
@@ -47,15 +45,15 @@ use crate::drainer::DrainWrites;
 use crate::eval_writes::EvalWrites;
 use crate::eval_writes::{
     TRIGGER_ALLOC_FAILURE, TRIGGER_ALLOC_STOP, TRIGGER_JOB_DEREGISTER, TRIGGER_JOB_REGISTER,
-    TRIGGER_JOB_SCALING, TRIGGER_PERIODIC_JOB,
+    TRIGGER_JOB_SCALING, TRIGGER_PERIODIC_JOB, TRIGGER_RECONNECT,
 };
 use crate::gc::{GcPlan, eval_terminal};
-use crate::heartbeat::{Expired, MissedHeartbeat, missed_heartbeat};
+use crate::heartbeat::{Expired, missed_heartbeat};
 use crate::identities;
 use crate::leader::{EVAL_COMPLETE, EVAL_PENDING, NODE_ELIGIBLE, Outbox};
 use crate::namespaces;
 use crate::node_pools;
-use crate::nodes;
+use crate::nodes::{self, NodeChanges};
 use crate::periodic::Launch;
 use crate::plan_request::{CLIENT_LOST, CLIENT_UNKNOWN, DESIRED_RUN};
 use crate::summary::{
@@ -373,7 +371,7 @@ pub enum Write {
         node: Box<Node>,
         /// Whether the node's pool is created if it is missing by then.
         create_pool: bool,
-        /// For the IDs of its evaluations ([`nodes::evals_of_change`]);
+        /// For the IDs of its evaluations ([`NodeChanges`]);
         /// without one it makes none.
         #[serde(default)]
         seed: Option<String>,
@@ -381,6 +379,9 @@ pub enum Write {
         /// there is none.
         #[serde(default)]
         signing_key_id: String,
+        /// As in [`Write::NodesExpired`].
+        #[serde(default)]
+        away: bool,
     },
     /// Expired node timers: the nodes go down or disconnect, and the jobs that
     /// they run are evaluated.
@@ -389,6 +390,12 @@ pub enum Write {
         expired: Vec<Expired>,
         /// For the IDs of the evaluations.
         seed: String,
+        /// Whether the entry has the meaning of this build, in which each
+        /// allocation waits for a client that is away for as long as it says itself
+        /// (module docs of [`entry`](crate::raft::entry)). False in the entries of
+        /// earlier builds, which apply as they did there.
+        #[serde(default)]
+        away: bool,
     },
     /// A client's status of its node, which changes nothing else of it but the
     /// key of its identity.
@@ -404,6 +411,9 @@ pub enum Write {
         /// As in [`Write::RegisterNode`].
         #[serde(default)]
         signing_key_id: String,
+        /// As in [`Write::NodesExpired`].
+        #[serde(default)]
+        away: bool,
     },
     /// What a client reports of its node's allocations. An entry for one that is
     /// unknown, of another node, or ended otherwise, is left out.
@@ -417,6 +427,9 @@ pub enum Write {
         /// As [`PlanResult::derived`]: here the counts.
         #[serde(default)]
         derived: bool,
+        /// As in [`Write::NodesExpired`].
+        #[serde(default)]
+        away: bool,
     },
     /// The private key that signs the group's identities, as PKCS#8. The first
     /// one applied counts; a later one changes nothing (ADR-0018).
@@ -472,11 +485,6 @@ pub struct Applied {
     pub removed_jobs: Vec<(String, String)>,
     /// Nodes written.
     pub nodes: Vec<Arc<Node>>,
-    /// Nodes written as disconnected, with how long until they are lost.
-    pub disconnected: Vec<(String, Duration)>,
-    /// Nodes that were back when their `lost_after` ended: they need a
-    /// heartbeat timer again.
-    pub back: Vec<String>,
     /// Nodes the write deleted (purged, or collected): the leader forgets
     /// them (plan Q77).
     pub removed_nodes: Vec<String>,
@@ -629,8 +637,13 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             applied.evals.extend(ended);
         }
         Write::Expired(expired) => expire(txn, &expired, None, now, &mut applied),
-        Write::NodesExpired { expired, seed } => {
-            expire(txn, &expired, Some(&seed), now, &mut applied);
+        Write::NodesExpired {
+            expired,
+            seed,
+            away,
+        } => {
+            let changes = NodeChanges::new(&seed, away);
+            expire(txn, &expired, Some(changes), now, &mut applied);
         }
         Write::NodeStatus {
             node_id,
@@ -638,12 +651,19 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             status,
             seed,
             signing_key_id,
+            away,
         } => {
             let before = nodes::known(txn.state(), &node_id, &secret)?.clone();
-            let after = with_status(before.clone(), &status, now);
+            let status = if away {
+                nodes::next_status(txn.state(), &before, &status, now)
+            } else {
+                &status
+            };
+            let after = with_status(before.clone(), status, now);
             let after = nodes::with_key(after, signing_key_id);
             let node = node(txn, after);
-            node_evals(txn, Some(&before), &node, &seed, now, &mut applied);
+            let mut changes = NodeChanges::new(&seed, away);
+            node_evals(txn, Some(&before), &node, &mut changes, now, &mut applied);
             applied.nodes.push(node);
         }
         Write::ClientUpdates {
@@ -651,9 +671,10 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             updates,
             seed,
             derived: _,
+            away,
         } => client_updates(
             txn,
-            (&node_id, &seed),
+            (&node_id, &seed, away),
             updates,
             now,
             &mut applied,
@@ -689,11 +710,20 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             create_pool,
             seed,
             signing_key_id,
+            away,
         } => {
             let before = txn.state().node(&node.id).cloned();
             let node = register_node(txn, *node, create_pool, signing_key_id, now)?;
             if let Some(seed) = seed {
-                node_evals(txn, before.as_deref(), &node, &seed, now, &mut applied);
+                let mut changes = NodeChanges::new(&seed, away);
+                node_evals(
+                    txn,
+                    before.as_deref(),
+                    &node,
+                    &mut changes,
+                    now,
+                    &mut applied,
+                );
             }
             applied.nodes.push(node);
         }
@@ -935,6 +965,10 @@ fn refresh_all(txn: &mut Txn<'_>, keys: &[(String, String)], applied: &mut Appli
     }
 }
 
+/// The `StatusDescription` of an evaluation that waited for an allocation which is
+/// back (recorded).
+const DESC_RECONNECTED: &str = "allocs reconnected";
+
 /// The `ClientDescription` of an allocation that a server calls `unknown`
 /// (recorded: `docs/protocol/scheduler.md`).
 const DESC_CLIENT_UNKNOWN: &str = "alloc is unknown since its node is disconnected";
@@ -971,6 +1005,34 @@ fn planned_onto(current: &Allocation, planned: Allocation, derived: bool) -> All
     a
 }
 
+/// Whether a plan calls `current` `unknown` too late: its client has reported it since,
+/// or its node is not away any more. Then the evaluation that the plan makes for the
+/// end of its time finds nothing to do.
+fn is_late(state: &State, current: &Allocation, planned: &Allocation) -> bool {
+    let away = |n: &Arc<Node>| n.status == NODE_STATUS_DISCONNECTED;
+    planned.client_status == CLIENT_UNKNOWN
+        && current.client_status != CLIENT_UNKNOWN
+        && (!is_live(current) || !state.node(&current.node_id).is_some_and(away))
+}
+
+/// Notes in `AllocStates` of the planned `a` that it is `unknown`, or is no more; one
+/// that is to stop has none (recorded).
+fn note_state(a: &mut Allocation) {
+    if a.desired_status != DESIRED_RUN {
+        a.alloc_states = None;
+        return;
+    }
+    let unknown = a.client_status == CLIENT_UNKNOWN;
+    let last = a.alloc_states.iter().flatten().last();
+    if unknown != last.is_some_and(|s| s.value == CLIENT_UNKNOWN) {
+        a.alloc_states.get_or_insert_default().push(AllocState {
+            value: a.client_status.clone(),
+            time: now_time(a.modify_time),
+            ..AllocState::default()
+        });
+    }
+}
+
 fn plan(
     txn: &mut Txn<'_>,
     result: PlanResult,
@@ -978,7 +1040,7 @@ fn plan(
     applied: &mut Applied,
     allocs_written: &mut Vec<(String, String)>,
 ) {
-    let derived = result.derived;
+    let (derived, away) = (result.derived, result.away);
     let request = result.committed;
     // Previous allocation → what was really placed for it; the newest one wins.
     let placed = request.upsert.values().flatten();
@@ -992,10 +1054,14 @@ fn plan(
         .flatten()
         .chain(request.stop.into_values().flatten())
     {
-        allocs_written.push((a.namespace.clone(), a.job_id.clone()));
+        let key = (a.namespace.clone(), a.job_id.clone());
         let a = match txn.state().alloc(&a.id) {
+            Some(current) if away && is_late(txn.state(), current, &a) => continue,
             Some(current) => {
                 let mut a = planned_onto(current, a, derived);
+                if away {
+                    note_state(&mut a);
+                }
                 if let Some(next) = links.swap_remove(&a.id) {
                     a.next_allocation = next;
                 }
@@ -1009,6 +1075,7 @@ fn plan(
                 ..a
             },
         };
+        allocs_written.push(key);
         alloc(txn, a, applied);
     }
     // Those that the plan replaces and does not change otherwise.
@@ -1097,10 +1164,12 @@ fn alloc(txn: &mut Txn<'_>, mut a: Allocation, applied: &mut Applied) {
 /// another status. The table's index moves also if none is left, as recorded.
 ///
 /// A failure that may be rescheduled evaluates its job, once in a write, with an
-/// ID from `seed`.
+/// ID from `seed`. With `away` so does the return of one that was `unknown`, for
+/// which nothing waits any more, whatever its client says ([`cancel_ends`]): what
+/// waited for its end would pass for what waits for the delay of its failure.
 fn client_updates(
     txn: &mut Txn<'_>,
-    (node_id, seed): (&str, &str),
+    (node_id, seed, away): (&str, &str, bool),
     updates: Vec<ClientUpdate>,
     now: i64,
     applied: &mut Applied,
@@ -1109,8 +1178,17 @@ fn client_updates(
     let node = txn.state().node(node_id);
     let node = node.ok_or(CommitError::Refused(nodes::ERR_PERMISSION))?;
     nodes::check_reports(node).map_err(CommitError::Rejected)?;
+    if away && nodes::owes_report(node) {
+        // Not a change of the node: its `ModifyIndex` stays.
+        let node = Node {
+            last_alloc_update_index: txn.index(),
+            ..node.as_ref().clone()
+        };
+        txn.upsert_node(node);
+    }
     txn.touch_table(Table::Allocs);
     let mut failed = IndexMap::new();
+    let (mut back, mut ends) = (IndexMap::new(), IndexMap::new());
     for u in updates {
         let old = txn.state().alloc(&u.id).filter(|a| a.node_id == node_id);
         let Some(old) = old else { continue };
@@ -1141,13 +1219,51 @@ fn client_updates(
             let e = job_eval(id, job, TRIGGER_ALLOC_FAILURE, now);
             failed.insert(key.clone(), e);
         }
+        if away && !same && old.client_status == CLIENT_UNKNOWN {
+            let job = txn.state().job(&a.namespace, &a.job_id);
+            if let Some(job) = job.filter(|j| !j.stop) {
+                let id = nodes::eval_id(&format!("{seed} back"), node_id, job);
+                back.insert(key.clone(), job_eval(id, job, TRIGGER_RECONNECT, now));
+            }
+            if a.desired_status == DESIRED_RUN {
+                ends.insert(std::mem::take(&mut a.followup_eval_id), key.clone());
+            }
+        }
         allocs_written.push(key);
         alloc(txn, a, applied);
     }
-    for e in failed.into_values() {
+    cancel_ends(txn, ends, now, applied);
+    for e in failed.into_values().chain(back.into_values()) {
         applied.evals.push(eval(txn, e));
     }
     Ok(())
+}
+
+/// Cancels the evaluations `ends`, each with its job, which waited for allocations
+/// that are back: a complete one too (recorded), but none for which another
+/// allocation of the job still waits.
+fn cancel_ends(
+    txn: &mut Txn<'_>,
+    ends: IndexMap<String, (String, String)>,
+    now: i64,
+    applied: &mut Applied,
+) {
+    for (id, (namespace, job_id)) in ends {
+        let state = txn.state();
+        let waits = |a: &Arc<Allocation>| a.followup_eval_id == id;
+        if state.allocs_by_job(&namespace, &job_id).any(waits) {
+            continue;
+        }
+        if let Some(e) = state.eval(&id) {
+            let e = Evaluation {
+                status: EVAL_CANCELED.to_owned(),
+                status_description: DESC_RECONNECTED.to_owned(),
+                modify_time: now,
+                ..e.as_ref().clone()
+            };
+            applied.evals.push(eval(txn, e));
+        }
+    }
 }
 
 /// Whether the scheduler replaces `a`, which failed, at `now` or later.
@@ -1385,16 +1501,16 @@ fn with_status(node: Node, status: &str, now: i64) -> Node {
 }
 
 /// Writes the evaluations that the change of a node from `before` to `after`
-/// asks for ([`nodes::evals_of_change`]).
+/// asks for ([`NodeChanges::evals`]).
 fn node_evals(
     txn: &mut Txn<'_>,
     before: Option<&Node>,
     after: &Node,
-    seed: &str,
+    changes: &mut NodeChanges<'_>,
     now: i64,
     applied: &mut Applied,
 ) {
-    for e in nodes::evals_of_change(txn.state(), before, after, seed, txn.index()) {
+    for e in changes.evals(txn.state(), before, after, txn.index()) {
         let e = Evaluation {
             create_time: now,
             modify_time: now,
@@ -1406,48 +1522,49 @@ fn node_evals(
 
 /// Expired timers: a missed heartbeat as [`missed_heartbeat`] decides, a
 /// passed `lost_after` as down. Nodes the state no longer has are skipped. With
-/// a `seed` the jobs of each node are evaluated, one that is down stays so, and
+/// `changes` the jobs of each node are evaluated, one that is down stays so, and
 /// a `lost_after` means only a node that is disconnected still.
 fn expire(
     txn: &mut Txn<'_>,
     expired: &[Expired],
-    seed: Option<&str>,
+    mut changes: Option<NodeChanges<'_>>,
     now: i64,
     applied: &mut Applied,
 ) {
+    let away = changes.as_ref().is_some_and(|c| c.away);
     for e in expired {
-        let (id, status) = match e {
-            Expired::Missed(id) => match missed_heartbeat(txn.state(), id) {
-                MissedHeartbeat::Down => (id, NODE_STATUS_DOWN),
-                MissedHeartbeat::Disconnected { lost_after } => {
-                    applied.disconnected.push((id.clone(), lost_after));
-                    (id, NODE_STATUS_DISCONNECTED)
-                }
-            },
-            Expired::LostAfter(id) => (id, NODE_STATUS_DOWN),
-        };
-        let current = txn.state().node(id).cloned();
-        let current = current.filter(|n| seed.is_none() || n.status != NODE_STATUS_DOWN);
-        let Some(current) = current else {
-            applied.disconnected.retain(|(d, _)| d != id);
+        let (Expired::Missed(id) | Expired::LostAfter(id)) = e;
+        let Some(current) = txn.state().node(id).cloned() else {
             continue;
         };
         let ends = matches!(e, Expired::LostAfter(_));
-        if seed.is_some() && ends && current.status != NODE_STATUS_DISCONNECTED {
-            applied.back.push(id.clone());
+        let void = current.status == NODE_STATUS_DOWN
+            || ends && current.status != NODE_STATUS_DISCONNECTED;
+        if changes.is_some() && void {
             continue;
         }
+        let status = if ends {
+            NODE_STATUS_DOWN
+        } else {
+            missed_heartbeat(txn.state(), id, away.then_some(now))
+        };
+        let index = if away {
+            txn.index()
+        } else {
+            current.last_missed_heartbeat_index
+        };
         let written = node(
             txn,
             Node {
                 status: status.to_owned(),
                 status_updated_at: now.div_euclid(NANOS),
+                last_missed_heartbeat_index: index,
                 ..current.as_ref().clone()
             },
         );
         applied.nodes.push(written.clone());
-        if let Some(seed) = seed {
-            node_evals(txn, Some(&current), &written, seed, now, applied);
+        if let Some(changes) = &mut changes {
+            node_evals(txn, Some(&current), &written, changes, now, applied);
         }
     }
 }
@@ -2319,12 +2436,6 @@ pub fn report(leader: &mut Leader, applied: &Applied, index: u64) {
     for n in &applied.nodes {
         leader.node_committed(n, index);
     }
-    for (id, lost_after) in &applied.disconnected {
-        leader.node_disconnected(id, *lost_after);
-    }
-    for id in &applied.back {
-        leader.node_back(id);
-    }
     for id in &applied.removed_nodes {
         leader.node_removed(id);
     }
@@ -2351,6 +2462,7 @@ pub fn report(leader: &mut Leader, applied: &Applied, index: u64) {
 /// the log.
 fn plan_write(ticket: Ticket, mut result: PlanResult) -> Write {
     result.derived = true;
+    result.away = true;
     let request = &mut result.committed;
     let mut updates = request.upsert.values().flatten();
     if request.job.is_some() && updates.any(|a| a.job.is_none()) {
@@ -2483,6 +2595,7 @@ pub fn writes_of(outbox: Outbox, ids: &dyn IdGen) -> Vec<Write> {
     writes.extend(expired.map(|c| Write::NodesExpired {
         expired: c.to_vec(),
         seed: ids.generate().to_string(),
+        away: true,
     }));
     writes.extend(outbox.drain.into_iter().map(Write::Drain));
     // One each: a launch holds its whole job.

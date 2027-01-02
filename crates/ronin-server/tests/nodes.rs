@@ -394,6 +394,7 @@ fn register(node: Node) -> Write {
         create_pool: false,
         seed: None,
         signing_key_id: String::new(),
+        away: true,
     }
 }
 
@@ -483,6 +484,7 @@ fn a_registration_brings_its_pool() {
         create_pool: true,
         seed: None,
         signing_key_id: String::new(),
+        away: true,
     };
     write(&mut store, both, NOW).unwrap();
     assert!(store.snapshot().node_pool("gpu").is_some());

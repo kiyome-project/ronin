@@ -647,10 +647,12 @@ fn every_write() -> Vec<Write> {
             create_pool: false,
             seed: None,
             signing_key_id: String::new(),
+            away: true,
         },
         Write::NodesExpired {
             expired: vec![Expired::Missed(s())],
             seed: s(),
+            away: true,
         },
         Write::NodeStatus {
             node_id: s(),
@@ -658,6 +660,7 @@ fn every_write() -> Vec<Write> {
             status: s(),
             seed: s(),
             signing_key_id: String::new(),
+            away: true,
         },
         Write::Deregister {
             namespace: s(),
@@ -770,6 +773,7 @@ fn every_write() -> Vec<Write> {
             updates: vec![],
             seed: s(),
             derived: true,
+            away: true,
         },
         Write::SigningKey(vec![].into()),
     ]
@@ -790,6 +794,7 @@ fn every_write_has_a_tag() {
             let want = match topic {
                 "Job" => kind,
                 _ if jobs_only => None,
+                "Node" if matches!(write, Write::ClientUpdates { .. }) => None,
                 "Node" => node.or(kind),
                 _ => kind,
             };
@@ -898,6 +903,26 @@ fn a_drain_types_its_node_apart() {
                 ev("Evaluation", "AllocationUpdateDesiredStatus", "e1"),
             ]
         )]
+    );
+}
+
+// req: API-007 (a client's report sends its allocations, not the node that notes it)
+#[test]
+fn a_report_sends_no_node() {
+    let write = Write::ClientUpdates {
+        node_id: "n1".into(),
+        updates: vec![],
+        seed: "seed".into(),
+        derived: true,
+        away: true,
+    };
+    let changes = [
+        up(Object::Node(Arc::new(node()))),
+        up(Object::Alloc(Arc::new(alloc()))),
+    ];
+    assert_eq!(
+        shape(&frames(&tag(&write), 20, &changes)),
+        [(20, vec![ev("Allocation", "AllocationUpdated", "a1")])]
     );
 }
 

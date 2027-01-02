@@ -978,6 +978,7 @@ mod writes {
             updates: vec![update],
             seed: "seed".into(),
             derived: true,
+            away: true,
         }
     }
 

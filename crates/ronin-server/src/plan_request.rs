@@ -17,13 +17,14 @@
 //!   `DesiredDescription`, and `ClientStatus` `lost` when lost;
 //! - an in-place update is the allocation with the new job; a disconnect
 //!   sets `ClientStatus` `unknown`; a reconnect only touches `ModifyTime`;
-//! - a failed allocation whose reschedule waits gets its follow-up
-//!   evaluation's ID, and one that is due and found no place a tracker that says
+//! - a failed allocation whose reschedule waits, and an `unknown` one, get their
+//!   follow-up evaluation's ID, and one that is due and found no place a tracker that says
 //!   so (recorded).
 //!
 //! An allocation the snapshot no longer has is left out. Times are Unix
 //! nanoseconds.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -234,28 +235,39 @@ pub fn materialize(
             }
         }
     }
-    let marks = plan
-        .disconnect
-        .iter()
-        .map(|id| (id, Some(CLIENT_UNKNOWN)))
-        .chain(plan.reconnect.iter().map(|id| (id, None)));
-    for (id, status) in marks {
-        if let Some(mut a) = existing(id) {
-            if let Some(s) = status {
-                s.clone_into(&mut a.client_status);
-            }
-            a.modify_time = now;
-            r.upsert.entry(a.node_id.clone()).or_default().push(a);
+    // One piece for each allocation: the apply takes a mark and the evaluation that
+    // waits for its end together or not at all.
+    let mut marked: IndexMap<&str, Allocation> = IndexMap::new();
+    for id in plan.disconnect.iter().chain(&plan.reconnect) {
+        marked.extend(existing(id).map(|a| (id.as_str(), a)));
+    }
+    for id in &plan.disconnect {
+        if let Some(a) = marked.get_mut(id.as_str()) {
+            CLIENT_UNKNOWN.clone_into(&mut a.client_status);
         }
     }
-    for (eval_id, alloc_ids) in followups {
-        for id in alloc_ids {
-            if let Some(mut a) = existing(id).filter(|a| !is_live(a)) {
-                a.followup_eval_id.clone_from(eval_id);
-                a.modify_time = now;
-                r.upsert.entry(a.node_id.clone()).or_default().push(a);
-            }
+    let mut named = HashSet::new();
+    let waiting = followups
+        .iter()
+        .flat_map(|(eval_id, ids)| ids.iter().map(move |id| (eval_id, id.as_str())));
+    for (eval_id, id) in waiting {
+        let Some(a) = marked.get(id).cloned().or_else(|| existing(id)) else {
+            continue;
+        };
+        // One that runs waits for a batch of a system job's update. Of two that wait
+        // for one allocation it names the first (recorded).
+        if (!is_live(&a) || a.client_status == CLIENT_UNKNOWN) && named.insert(id) {
+            let followup_eval_id = eval_id.clone();
+            let a = Allocation {
+                followup_eval_id,
+                ..a
+            };
+            marked.insert(id, a);
         }
+    }
+    for mut a in marked.into_values() {
+        a.modify_time = now;
+        r.upsert.entry(a.node_id.clone()).or_default().push(a);
     }
     for id in &plan.no_place {
         let Some(mut a) = existing(id) else { continue };

@@ -52,6 +52,21 @@
 //! then a plan also writes the tracker of an allocation that it has with
 //! `no placement`; no earlier build put that into an entry.
 //!
+//! Kinds 1, 38 and 40 to 43 have the field `away` since 2027-01-02, which leaders set:
+//! each allocation waits for a client that is away for its own time. Without it, it is
+//! false, and the entry applies as it did:
+//!
+//! - 41: a node is `disconnected` also for a `max_client_disconnect`, for a `sysbatch`
+//!   job and for an allocation whose time is over, and `LastMissedHeartbeatIndex` stays.
+//!   An expired `LostAfter` is only in such entries;
+//! - 42: a node that was `disconnected` has the status that its client says;
+//! - 40 to 42: the jobs of any type on a node are evaluated, and `system` and
+//!   `sysbatch` jobs only if it is `ready` and eligible; none if it is `initializing`;
+//! - 43: nothing is made or cancelled for an allocation that was `unknown`, and the
+//!   node does not note the report;
+//! - 1 and 38: `AllocStates` stay as they are, and an allocation is called `unknown`
+//!   also if its node is back.
+//!
 //! Kind [`GROUP_KIND`], 37, is no [`Write`]: its payload is the 16 bytes of
 //! a Raft group ID the leader of a group without one proposes (raft safety
 //! plan Q1). It carries `ignore_unknown`, and [`decode`] does not know it.

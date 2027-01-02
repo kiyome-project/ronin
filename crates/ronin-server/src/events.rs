@@ -119,6 +119,8 @@ impl Tag {
         match topic {
             TOPIC_JOB => self.kind,
             _ if self.jobs_only => None,
+            // A client's report is noted at its node, which is no change of it.
+            TOPIC_NODE if self.kind == Some(ALLOCATION_UPDATED) => None,
             TOPIC_NODE => self.node_kind.or(self.kind),
             _ => self.kind,
         }

@@ -21,13 +21,14 @@ use ronin_server::{Expired, Leader, LeaderConfig, LeaderHandle, Processor};
 use ronin_state::{Snapshot, StateStore};
 use ronin_structs::variable::VariableLock;
 use ronin_structs::{
-    Allocation, DisconnectStrategy, DriverInfo, Evaluation, Job, Node, NodeCpuResources,
-    NodeDiskResources, NodeMemoryResources, NodeResources, ParameterizedJobConfig, PeriodicConfig,
-    ReschedulePolicy, Resources, Task, TaskGroup,
+    AllocState, Allocation, DisconnectStrategy, DriverInfo, Evaluation, Job, Node,
+    NodeCpuResources, NodeDiskResources, NodeMemoryResources, NodeResources,
+    ParameterizedJobConfig, PeriodicConfig, ReschedulePolicy, Resources, Task, TaskGroup,
 };
 use tokio_util::sync::CancellationToken;
 
 const SECRET: &str = "5ec2e700-0000-4000-8000-00000000beef";
+const SECOND: i64 = 1_000_000_000;
 /// 1.5 s after 1970 began.
 const NOW: i64 = 1_500_000_000;
 /// How long a test waits for what is about to happen.
@@ -139,6 +140,7 @@ fn status_of(node: &str, secret: &str, status: &str) -> Write {
         status: status.into(),
         seed: "seed".into(),
         signing_key_id: String::new(),
+        away: true,
     }
 }
 
@@ -146,6 +148,7 @@ fn expired(expired: Vec<Expired>) -> Write {
     Write::NodesExpired {
         expired,
         seed: "another seed".into(),
+        away: true,
     }
 }
 
@@ -246,26 +249,52 @@ fn a_status_needs_the_nodes_secret() {
     assert_eq!(store.snapshot().index(), 1);
 }
 
-// req: spec 05 §3 (a node that is ready again: the jobs that it runs and each
-// system and sysbatch job that takes it, once; an ineligible one: only the jobs
-// that it runs)
+/// `write` as a build from before 2027-01-02 wrote it.
+fn old(mut write: Write) -> Write {
+    match &mut write {
+        Write::NodesExpired { away, .. }
+        | Write::NodeStatus { away, .. }
+        | Write::RegisterNode { away, .. }
+        | Write::ClientUpdates { away, .. } => *away = false,
+        other => panic!("{other:?}"),
+    }
+    write
+}
+
+// req: spec 05 §3 (as recorded, `rpc.md` §4, "Which jobs are evaluated": a node that
+// is ready again, eligible or not: the `service` and `batch` jobs with an allocation
+// on it and each system job that takes it, but no sysbatch job. An old entry
+// evaluates as it did)
 #[test]
 fn a_ready_node_evaluates_its_jobs_and_the_system_jobs() {
-    let (jobs, allocs) = jobs();
-    for (before, eligibility, want) in [
-        ("initializing", "eligible", vec!["runs", "sys", "sysbatch"]),
-        ("down", "eligible", vec!["runs", "sys", "sysbatch"]),
-        ("disconnected", "ineligible", vec!["runs", "sys"]),
-        ("ready", "eligible", vec![]),
+    let (mut jobs, mut allocs) = jobs();
+    jobs.push(job("away", "system", 0));
+    allocs.push(alloc("a7", "sysbatch", "n", "running"));
+    let new: fn(Write) -> Write = |w| w;
+    let want = ["runs", "away", "sys"];
+    let all = ["runs", "sys", "sysbatch", "away"];
+    for (entry, before, eligibility, want) in [
+        (new, "initializing", "eligible", &want[..]),
+        (new, "initializing", "ineligible", &want),
+        (new, "down", "eligible", &want),
+        (new, "ready", "eligible", &[]),
+        (old, "initializing", "eligible", &all),
+        (
+            old,
+            "disconnected",
+            "ineligible",
+            &["runs", "sys", "sysbatch"],
+        ),
     ] {
         let node = Node {
             scheduling_eligibility: eligibility.into(),
             ..node("n", before)
         };
         let mut store = store(vec![node], jobs.clone(), allocs.clone());
-        let applied = write(&mut store, status_of("n", SECRET, "ready")).unwrap();
+        let status = |status| entry(status_of("n", SECRET, status));
+        let applied = write(&mut store, status("ready")).unwrap();
         assert_eq!(evaluated(&applied), want, "{before}, {eligibility}");
-        let again = write(&mut store, status_of("n", SECRET, "initializing")).unwrap();
+        let again = write(&mut store, status("initializing")).unwrap();
         assert_eq!(evaluated(&again), [""; 0], "it takes no work");
     }
 }
@@ -276,6 +305,7 @@ fn a_ready_node_evaluates_its_jobs_and_the_system_jobs() {
 fn a_registration_evaluates_when_the_node_can_do_more() {
     let (jobs, _) = jobs();
     let mut store = store(vec![], jobs, vec![]);
+    // `sys` has two that wait by the last one.
     let register = |class: &str, seed: Option<&str>| Write::RegisterNode {
         node: Box::new(Node {
             computed_class: class.into(),
@@ -284,17 +314,254 @@ fn a_registration_evaluates_when_the_node_can_do_more() {
         create_pool: false,
         seed: seed.map(Into::into),
         signing_key_id: String::new(),
+        away: true,
     };
-    let all = vec!["sys", "sysbatch"];
-    for (class, seed, want) in [
-        ("v1:a", Some("1"), all.clone()),
-        ("v1:a", Some("2"), vec![]),
-        ("v1:b", Some("3"), all),
-        ("v1:c", None, vec![]),
+    for (entry, want) in [
+        (register("v1:a", Some("1")), vec!["sys"]),
+        (register("v1:a", Some("2")), vec![]),
+        (register("v1:b", Some("3")), vec!["sys"]),
+        (register("v1:c", None), vec![]),
+        (old(register("v1:d", Some("4"))), vec!["sysbatch"]),
     ] {
-        let applied = write(&mut store, register(class, seed)).unwrap();
-        assert_eq!(evaluated(&applied), want, "{class} {seed:?}");
+        let applied = write(&mut store, entry.clone()).unwrap();
+        assert_eq!(evaluated(&applied), want, "{entry:?}");
     }
+}
+
+/// `job` with an allocation `unknown` on node `n` since `at` seconds.
+fn unknown(id: &str, job: &str, at: i64) -> Allocation {
+    let time = ronin_structs::go::GoTime::from_unix(at, 0);
+    Allocation {
+        alloc_states: Some(vec![AllocState {
+            value: "unknown".into(),
+            time,
+            ..AllocState::default()
+        }]),
+        ..alloc(id, job, "n", "unknown")
+    }
+}
+
+/// The client of `n` reports `updates`, each an allocation and its status.
+fn reported(updates: &[(&str, &str)]) -> Write {
+    let of = |(id, status): &(&str, &str)| ClientUpdate {
+        id: (*id).into(),
+        client_status: (*status).into(),
+        ..ClientUpdate::default()
+    };
+    Write::ClientUpdates {
+        node_id: "n".into(),
+        updates: updates.iter().map(of).collect(),
+        seed: "reported".into(),
+        derived: true,
+        away: true,
+    }
+}
+
+// req: spec 05 §3 (as recorded, `rpc.md` §4, "What makes a node `ready` that was
+// `disconnected`": the first heartbeat makes it `initializing`, whatever it says; an
+// `unknown` allocation that is still to run keeps it so until the node has sent a
+// report, whatever that names. Each change evaluates the jobs)
+#[test]
+fn a_node_that_was_away_is_ready_after_its_report() {
+    for says in ["ready", "initializing"] {
+        let jobs = vec![job("web", "service", 60), job("sys", "system", 0)];
+        let allocs = vec![unknown("a", "web", 1)];
+        let mut store = store(vec![node("n", "disconnected")], jobs, allocs);
+        let mut beat = |says| {
+            let applied = write(&mut store, status_of("n", SECRET, says)).unwrap();
+            let status = store.snapshot().node("n").unwrap().status.clone();
+            (status, evaluated(&applied).join(" "))
+        };
+        let same = ("initializing".to_owned(), String::new());
+        assert_eq!(beat(says), (same.0.clone(), "web sys".to_owned()));
+        assert_eq!(beat("initializing"), same);
+        assert_eq!(beat("ready"), same);
+        assert_eq!(beat("ready"), same);
+        let before = store.snapshot().node("n").unwrap().clone();
+        write(&mut store, reported(&[("nobody's", "running")])).unwrap();
+        let after = store.snapshot().node("n").unwrap().clone();
+        assert_eq!(after.modify_index, before.modify_index);
+        let mut beat = |says| {
+            let applied = write(&mut store, status_of("n", SECRET, says)).unwrap();
+            let status = store.snapshot().node("n").unwrap().status.clone();
+            (status, evaluated(&applied).join(" "))
+        };
+        assert_eq!(beat("ready"), ("ready".to_owned(), "web sys".to_owned()));
+    }
+}
+
+// req: spec 05 §3 (what does not keep it `initializing`: an allocation that is to
+// stop, that is known, whose job does not wait, or, ronin's own, whose time is over,
+// so that a client that never reports does not wait for ever)
+#[test]
+fn a_node_without_an_allocation_to_wait_for_is_ready() {
+    let stopped = Allocation {
+        desired_status: "stop".into(),
+        ..unknown("a", "web", 1)
+    };
+    for (alloc, want) in [
+        (unknown("a", "web", 1), "initializing"),
+        (stopped, "ready"),
+        (alloc("a", "web", "n", "running"), "ready"),
+        (unknown("a", "plain", 1), "ready"),
+        (unknown("a", "web", -59), "ready"),
+    ] {
+        let jobs = vec![job("web", "service", 60), job("plain", "system", 0)];
+        let mut store = store(vec![node("n", "disconnected")], jobs, vec![alloc.clone()]);
+        for _ in 0..2 {
+            write(&mut store, status_of("n", SECRET, "ready")).unwrap();
+        }
+        assert_eq!(
+            store.snapshot().node("n").unwrap().status,
+            want,
+            "{alloc:?}"
+        );
+    }
+}
+
+// req: spec 05 §3 (a report from before an absence says nothing about the one after)
+#[test]
+fn each_absence_needs_a_report_of_its_own() {
+    let jobs = vec![job("web", "service", 60)];
+    let allocs = vec![unknown("a", "web", 1)];
+    let mut store = store(vec![node("n", "disconnected")], jobs, allocs);
+    let ready = || status_of("n", SECRET, "ready");
+    write(&mut store, ready()).unwrap();
+    write(&mut store, reported(&[("x", "running")])).unwrap();
+    for entry in [missed("n"), ready(), ready()] {
+        write(&mut store, entry).unwrap();
+    }
+    assert_eq!(store.snapshot().node("n").unwrap().status, "initializing");
+}
+
+// req: RFT-002 (an old entry makes a node that was away `ready` at once)
+#[test]
+fn an_old_status_is_written_as_it_is() {
+    let jobs = vec![job("web", "service", 60)];
+    let allocs = vec![unknown("a", "web", 1)];
+    let mut store = store(vec![node("n", "disconnected")], jobs, allocs);
+    write(&mut store, old(status_of("n", SECRET, "ready"))).unwrap();
+    assert_eq!(store.snapshot().node("n").unwrap().status, "ready");
+}
+
+/// The allocation `a` of the job `web` with what waits for it, the evaluation `end`.
+fn waiting(ids: &[&str], status: &str) -> StateStore {
+    let allocs = ids.iter().map(|id| Allocation {
+        followup_eval_id: "end".into(),
+        ..unknown(id, "web", 1)
+    });
+    let jobs = vec![job("web", "service", 60)];
+    let mut store = store(vec![node("n", "initializing")], jobs, allocs.collect());
+    let mut txn = store.next_txn();
+    txn.upsert_eval(Evaluation {
+        id: "end".into(),
+        namespace: "default".into(),
+        job_id: "web".into(),
+        triggered_by: "max-disconnect-timeout".into(),
+        status: status.into(),
+        ..Evaluation::default()
+    });
+    txn.commit();
+    store
+}
+
+// req: SCH-001 (as recorded: the report of one that was `unknown` empties its
+// `FollowupEvalID` and cancels what that named, complete or not, and makes one
+// `reconnect`. Inferred: with any other status too, as what waited for its end would
+// pass for what waits for its failure)
+#[test]
+fn a_report_cancels_what_waited_for_the_allocation() {
+    for (before, says) in [
+        ("pending", "running"),
+        ("complete", "running"),
+        ("pending", "failed"),
+        ("pending", "complete"),
+    ] {
+        let mut store = waiting(&["a"], before);
+        let applied = write(&mut store, reported(&[("a", says)])).unwrap();
+        let state = store.snapshot();
+        assert_eq!(state.alloc("a").unwrap().followup_eval_id, "", "{says}");
+        let end = state.eval("end").unwrap();
+        let why = (end.status.as_str(), end.status_description.as_str());
+        assert_eq!(why, ("canceled", "allocs reconnected"));
+        assert_eq!(end.modify_time, NOW);
+        let made = applied.evals.iter().filter(|e| e.id != "end");
+        let made: Vec<_> = made.map(|e| (&*e.triggered_by, &*e.status)).collect();
+        let mut want = vec![("reconnect", "pending")];
+        if says == "failed" {
+            want.insert(0, ("alloc-failure", "pending"));
+        }
+        assert_eq!(made, want, "{says}");
+        // It is known now.
+        let again = write(&mut store, reported(&[("a", says)])).unwrap();
+        assert_eq!(again.evals, []);
+    }
+}
+
+// req: SCH-001 (ronin's own: two allocations may wait for one evaluation, which stays
+// until both are back; the job gets one `reconnect` for a report)
+#[test]
+fn an_evaluation_stays_while_another_one_waits_for_it() {
+    let status = |store: &StateStore| store.snapshot().eval("end").unwrap().status.clone();
+    let mut one_by_one = waiting(&["a", "b"], "pending");
+    write(&mut one_by_one, reported(&[("a", "running")])).unwrap();
+    assert_eq!(status(&one_by_one), "pending");
+    assert_eq!(
+        one_by_one.snapshot().alloc("b").unwrap().followup_eval_id,
+        "end"
+    );
+    write(&mut one_by_one, reported(&[("b", "running")])).unwrap();
+    assert_eq!(status(&one_by_one), "canceled");
+
+    let mut both = waiting(&["a", "b"], "pending");
+    let updates = [("a", "running"), ("b", "running")];
+    let applied = write(&mut both, reported(&updates)).unwrap();
+    assert_eq!(status(&both), "canceled");
+    assert_eq!(applied.evals.len(), 2);
+}
+
+// req: SCH-001 (one that is to stop keeps what it named; a stopped job, or one that
+// is gone, is not evaluated; an evaluation that is gone is not made again)
+#[test]
+fn a_report_of_what_is_not_wanted_cancels_nothing() {
+    let mut store = waiting(&["a"], "pending");
+    let change = |store: &mut StateStore, change: &dyn Fn(&mut Allocation, &mut Job)| {
+        let state = store.snapshot();
+        let mut a = state.alloc("a").unwrap().as_ref().clone();
+        let mut j = state.job("default", "web").unwrap().as_ref().clone();
+        change(&mut a, &mut j);
+        let mut txn = store.next_txn();
+        txn.upsert_alloc(a);
+        txn.upsert_job(j);
+        txn.commit();
+    };
+    change(&mut store, &|a, _| a.desired_status = "stop".into());
+    let applied = write(&mut store, reported(&[("a", "running")])).unwrap();
+    assert_eq!(evaluated(&applied), ["web"]);
+    let state = store.snapshot();
+    assert_eq!(state.eval("end").unwrap().status, "pending");
+    assert_eq!(state.alloc("a").unwrap().followup_eval_id, "end");
+
+    change(&mut store, &|a, j| {
+        a.client_status = "unknown".into();
+        a.desired_status = "run".into();
+        a.followup_eval_id = "gone".into();
+        j.stop = true;
+    });
+    let applied = write(&mut store, reported(&[("a", "running")])).unwrap();
+    assert_eq!(applied.evals, []);
+    assert_eq!(store.snapshot().alloc("a").unwrap().followup_eval_id, "");
+}
+
+// req: RFT-002 (an old entry with a report evaluates and cancels nothing)
+#[test]
+fn an_old_report_cancels_nothing() {
+    let mut store = waiting(&["a"], "pending");
+    let applied = write(&mut store, old(reported(&[("a", "running")]))).unwrap();
+    assert_eq!(applied.evals, []);
+    let state = store.snapshot();
+    assert_eq!(state.alloc("a").unwrap().followup_eval_id, "end");
+    assert_eq!(state.node("n").unwrap().last_alloc_update_index, 0);
 }
 
 // req: spec 05 §3, STS-4 (a node that is lost: each job that runs on it gets
@@ -309,7 +576,7 @@ fn a_down_node_evaluates_its_jobs() {
         Expired::Missed("m".into()),
     ];
     let applied = write(&mut store, expired(expiry)).unwrap();
-    assert_eq!(evaluated(&applied), ["runs", "sys", "elsewhere"]);
+    assert_eq!(evaluated(&applied), ["runs", "sys", "elsewhere", "sys"]);
     let state = store.snapshot();
     let first = state.eval(&applied.evals[0].id).unwrap();
     let want = Evaluation {
@@ -334,33 +601,84 @@ fn a_down_node_evaluates_its_jobs() {
     assert_eq!(state.node("n").unwrap().status, "down");
 }
 
-// req: spec 05 §3 (`disconnect.lost_after`: disconnected first, then down, an
-// evaluation each; a node that is down stays so; the entry of old logs
-// evaluates nothing)
+// req: spec 05 §3 (as recorded, `late`: a node stays `disconnected` for as long as an
+// allocation waits for it, each with its own time, and is `down` with the next missed
+// heartbeat after that; one that is down stays so)
 #[test]
 fn a_node_disconnects_before_it_is_down() {
+    let jobs = vec![
+        job("keeps", "service", 60),
+        job("plain", "service", 0),
+        job("once", "sysbatch", 60),
+    ];
+    let allocs = vec![
+        alloc("a", "keeps", "n", "running"),
+        alloc("b", "plain", "n", "running"),
+        alloc("c", "once", "n", "running"),
+    ];
+    let mut store = store(vec![node("n", "ready")], jobs, allocs);
+    let miss = |store: &mut StateStore| {
+        let applied = write(store, missed("n")).unwrap();
+        let node = store.snapshot().node("n").unwrap().clone();
+        assert_eq!(node.last_missed_heartbeat_index, node.modify_index);
+        (node.status.clone(), evaluated(&applied).join(" "))
+    };
+    let away = |evals: &str| ("disconnected".to_owned(), evals.to_owned());
+    assert_eq!(miss(&mut store), away("keeps plain"));
+    // It is still disconnected: nothing new to evaluate. NOW is second 1.
+    assert_eq!(miss(&mut store), away(""));
+    let set = |store: &mut StateStore, a: Allocation| {
+        let mut txn = store.next_txn();
+        txn.upsert_alloc(a);
+        txn.commit();
+    };
+    set(&mut store, unknown("a", "keeps", -58));
+    assert_eq!(miss(&mut store), away(""));
+    set(&mut store, unknown("a", "keeps", -59));
+    let down = ("down".to_owned(), "keeps plain".to_owned());
+    assert_eq!(miss(&mut store), down);
+    let node = store.snapshot().node("n").unwrap().clone();
+    assert_eq!(write(&mut store, missed("n")).unwrap(), Applied::default());
+    assert_eq!(*store.snapshot().node("n").unwrap(), node);
+}
+
+// req: RFT-002 (old entries: a node waits for `max_client_disconnect` and for any
+// type of job, without a look at the time; it is down with the end of the longest; the
+// oldest kind evaluates nothing)
+#[test]
+fn an_old_expiry_keeps_its_meaning() {
+    let mut legacy = job("legacy", "service", 0);
+    legacy.task_groups.as_mut().unwrap()[0].max_client_disconnect = Some(SECOND);
+    for (job, want) in [
+        (legacy, "disconnected"),
+        (job("once", "sysbatch", 60), "disconnected"),
+        (job("plain", "service", 0), "down"),
+    ] {
+        let allocs = vec![unknown("a", &job.id, -900)];
+        let mut store = store(vec![node("n", "ready")], vec![job], allocs);
+        let applied = write(&mut store, old(missed("n"))).unwrap();
+        assert_eq!(applied.evals.len(), 1);
+        let n = store.snapshot().node("n").unwrap().clone();
+        assert_eq!((&*n.status, n.last_missed_heartbeat_index), (want, 0));
+    }
+
     let jobs = vec![job("keeps", "service", 60)];
     let allocs = vec![alloc("a", "keeps", "n", "running")];
     let mut store = store(vec![node("n", "ready")], jobs, allocs);
-    let first = write(&mut store, missed("n")).unwrap();
-    let secs = Duration::from_secs(60);
-    assert_eq!(first.disconnected, [("n".to_owned(), secs)]);
-    assert_eq!(evaluated(&first), ["keeps"]);
-    // It is still disconnected: nothing new to evaluate.
-    assert_eq!(evaluated(&write(&mut store, missed("n")).unwrap()), [""; 0]);
-    let lost = || vec![Expired::LostAfter("n".into())];
-    let second = write(&mut store, expired(lost())).unwrap();
+    write(&mut store, old(missed("n"))).unwrap();
+    let lost = || old(expired(vec![Expired::LostAfter("n".into())]));
+    let second = write(&mut store, lost()).unwrap();
     assert_eq!(evaluated(&second), ["keeps"]);
     let down = store.snapshot().node("n").unwrap().clone();
     assert_eq!(down.status, "down");
-    for expiry in [missed("n"), expired(lost())] {
+    for expiry in [old(missed("n")), lost()] {
         assert_eq!(write(&mut store, expiry).unwrap(), Applied::default());
         assert_eq!(*store.snapshot().node("n").unwrap(), down);
     }
 
-    let old = Write::Expired(vec![Expired::Missed("n".into())]);
-    let old = write(&mut store, old).unwrap();
-    assert_eq!((old.nodes.len(), old.evals.len()), (1, 0));
+    let oldest = Write::Expired(vec![Expired::Missed("n".into())]);
+    let oldest = write(&mut store, oldest).unwrap();
+    assert_eq!((oldest.nodes.len(), oldest.evals.len()), (1, 0));
 }
 
 // req: STS-4 (every server makes the same evaluations of an entry; another
@@ -374,6 +692,7 @@ fn every_server_makes_the_same_evaluations() {
         let entry = Write::NodesExpired {
             expired: both.into(),
             seed: seed.into(),
+            away: true,
         };
         let applied = write(&mut store, entry).unwrap();
         applied
@@ -387,7 +706,7 @@ fn every_server_makes_the_same_evaluations() {
     let mut all = [one, other].concat();
     all.sort();
     all.dedup();
-    assert_eq!(all.len(), 6, "each its own");
+    assert_eq!(all.len(), 8, "each its own");
 }
 
 // req: spec 05 §3 (plan, Review Focus: a node that flaps leaves two open
@@ -437,7 +756,7 @@ fn a_flapping_node_leaves_two_open_evaluations() {
             .count()
     };
     assert_eq!((open("runs", "n"), open("sys", "n")), (2, 2));
-    assert_eq!((open("runs", "m"), open("sys", "m")), (1, 0));
+    assert_eq!((open("runs", "m"), open("sys", "m")), (1, 1));
 }
 
 // req: spec 05 §3 (a job whose datacenters cost more than an
@@ -456,6 +775,22 @@ fn a_costly_datacenter_counts_as_matching() {
     let mut store = store(vec![node("n", "down")], jobs, vec![]);
     let applied = write(&mut store, status_of("n", SECRET, "ready")).unwrap();
     assert_eq!(evaluated(&applied), ["b", "c"]);
+}
+
+// req: spec 05 §3 (the nodes of an entry share what matching datacenters may cost)
+#[test]
+fn the_nodes_of_an_entry_share_the_cost() {
+    let of = |id: &str, pattern: String| Job {
+        datacenters: Some(vec![pattern]),
+        ..job(id, "system", 0)
+    };
+    let jobs = vec![of("a", "x".repeat(9 << 20)), of("b", "eu".into())];
+    let nodes = ["n", "m"].map(|n| node(n, "ready"));
+    let both = || expired(["n", "m"].map(|n| Expired::Missed(n.into())).into());
+    let mut store = store(nodes.into(), jobs, vec![]);
+    let applied = write(&mut store, both()).unwrap();
+    let made = applied.evals.iter().map(|e| (&*e.node_id, &*e.job_id));
+    assert_eq!(made.collect::<Vec<_>>(), [("m", "a"), ("m", "b")]);
 }
 
 // req: spec 05 §3, FSM-2 (what matching datacenters may cost in an entry is
@@ -720,12 +1055,12 @@ async fn settle() {
 
 // req: spec 05 §3 (a leader without its majority refuses heartbeats: no node goes
 // down meanwhile, however long it lasts, and after it each has the time that an
-// election gives it, a disconnected one at least its `lost_after`)
+// election gives it. One that an allocation waits for stays `disconnected`)
 #[tokio::test]
 async fn no_node_goes_down_while_the_majority_is_lost() {
     let nodes = vec![node("n", "ready"), node("away", "disconnected")];
-    let jobs = vec![job("web", "service", 600)];
-    let allocs = vec![alloc("a", "web", "away", "unknown")];
+    let jobs = vec![job("web", "service", 86_400)];
+    let allocs = vec![alloc("a", "web", "away", "running")];
     let server = Leading::new(store(nodes, jobs, allocs));
     let sup = Supervisor::new("test");
     let lost = with_timers(&server, &sup);
@@ -748,8 +1083,7 @@ async fn no_node_goes_down_while_the_majority_is_lost() {
     settle().await;
     assert_eq!(after(299).await, ["ready", "disconnected"]);
     assert_eq!(after(2).await, ["down", "disconnected"]);
-    assert_eq!(after(298).await, ["down", "disconnected"]);
-    assert_eq!(after(2).await, ["down", "down"]);
+    assert_eq!(after(3600).await, ["down", "disconnected"]);
 }
 
 // req: spec 05 §3 (a majority that was lost and is back between two looks: the
@@ -813,7 +1147,7 @@ fn a_nodes_change_moves_a_waiting_jobs_status() {
     write(&mut store, Write::ReconcileSummaries).unwrap();
     let before = store.snapshot();
     let applied = write(&mut store, status_of("n", SECRET, "ready")).unwrap();
-    assert_eq!(evaluated(&applied), ["runs", "ended"]);
+    assert_eq!(evaluated(&applied), ["ended", "runs"]);
     let moved = applied.jobs.iter().map(|j| (&*j.id, &*j.status));
     assert_eq!(moved.collect::<Vec<_>>(), [("ended", "pending")]);
     let after = store.snapshot();
@@ -826,27 +1160,55 @@ fn a_nodes_change_moves_a_waiting_jobs_status() {
     assert_eq!(of(&before), of(&after));
 }
 
-// req: spec 05 §3 (the end of `lost_after` means a node that is disconnected:
-// one that is back stays as it is, and is watched again)
-#[tokio::test]
-async fn the_end_of_lost_after_is_void_for_a_node_that_is_back() {
-    let server = Leading::new(store(vec![node("n", "disconnected")], vec![], vec![]));
-    server.clock.advance(Duration::from_mins(5));
-    server.handle.with(Leader::tick);
-    // An entry of the leader before this one.
-    server.write(status_of("n", SECRET, "ready")).await;
+// req: spec 05 §3, RFT-002 (in the log of an earlier build the end of `lost_after`
+// means a node that is disconnected: one that is back stays as it is)
+#[test]
+fn the_end_of_lost_after_is_void_for_a_node_that_is_back() {
+    let mut store = store(vec![node("n", "ready")], vec![], vec![]);
     let lost = vec![Expired::LostAfter("n".into())];
-    assert_eq!(server.handle.with(Leader::take_outbox).expired, lost);
-    server.write(expired(lost.clone())).await;
-    assert_eq!(server.state().node("n").unwrap().status, "ready");
-    server.clock.advance(Duration::from_mins(5));
-    server.handle.with(Leader::tick);
-    let missed = [Expired::Missed("n".into())];
-    assert_eq!(server.handle.with(Leader::take_outbox).expired, missed);
-
-    // As the logs of old have it.
-    let applied = server.log.write(Write::Expired(lost)).await.unwrap().1;
+    let applied = write(&mut store, old(expired(lost.clone()))).unwrap();
+    assert_eq!(applied, Applied::default());
+    // As the oldest logs have it.
+    let applied = write(&mut store, Write::Expired(lost)).unwrap();
     assert_eq!(applied.nodes[0].status, "down");
+}
+
+// req: spec 05 §3 (as recorded, `late`: a node stays `disconnected` as long as an
+// allocation waits, misses one heartbeat after the other, and is `down` with the
+// first one after the time is over; no busy loop: one write for each)
+#[tokio::test]
+async fn a_node_that_stays_away_is_down_in_the_end() {
+    let jobs = vec![job("web", "service", 60)];
+    let allocs = vec![Allocation {
+        create_index: 1,
+        ..alloc("a", "web", "n", "running")
+    }];
+    let server = Leading::new(store(vec![node("n", "ready")], jobs, allocs));
+    let sup = Supervisor::new("test");
+    let _lost = with_timers(&server, &sup);
+    settle().await;
+    server.handle.with(|l| l.node_heartbeat("n"));
+    let start = server.state().index();
+    let mut away = None;
+    for second in 0..200 {
+        server.clock.advance(Duration::from_secs(1));
+        settle().await;
+        let state = server.state();
+        let status = &*state.node("n").unwrap().status;
+        if status == "disconnected" && away.is_none() {
+            away = Some(second);
+            server.work(async || ()).await;
+            assert_eq!(server.state().alloc("a").unwrap().client_status, "unknown");
+        }
+        if status == "down" {
+            let passed = second - away.unwrap();
+            assert!((60..=90).contains(&passed), "{passed}");
+            let writes = server.state().index() - start;
+            assert!(writes < 15, "{writes}");
+            return;
+        }
+    }
+    panic!("never down");
 }
 
 /// The registration of [`job`] `id` whose task takes `cpu` of a node's 1000. Its
@@ -883,6 +1245,7 @@ impl Leading {
             updates: vec![update],
             seed: "seed".into(),
             derived: true,
+            away: true,
         })
         .await;
     }
@@ -1000,6 +1363,7 @@ async fn a_failed_allocation_is_replaced() {
             updates: vec![update],
             seed: "another seed".into(),
             derived: true,
+            away: true,
         })
         .await;
     assert!(server.is_idle().await);

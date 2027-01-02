@@ -60,7 +60,7 @@ pub use deployments::{
 };
 pub use drainer::{DrainCompletion, DrainWrites, Drainer, TRIGGER_NODE_DRAIN};
 pub use gc::{CoreGc, GcConfig, GcPlan, JobTarget, Target};
-pub use heartbeat::{Expired, HeartbeatConfig, Heartbeats, MissedHeartbeat, missed_heartbeat};
+pub use heartbeat::{Expired, HeartbeatConfig, Heartbeats, missed_heartbeat};
 pub use leader::{Leader, LeaderConfig, Outbox, Refused};
 pub use periodic::{ForceError, Launch, PeriodicDispatcher, Schedule, ScheduleError};
 pub use runtime::{LeaderHandle, Leadership, run};

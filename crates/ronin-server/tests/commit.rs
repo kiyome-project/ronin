@@ -599,7 +599,6 @@ fn report_passes_jobs_and_nodes() {
 }
 
 mod outbox_parts {
-    use std::time::Duration;
 
     use super::*;
     use ronin_server::commit::{DRAIN_COMPLETE, NODE_STATUS_DOWN};
@@ -678,10 +677,6 @@ mod outbox_parts {
             assert_eq!(n.status_updated_at, NOW / 1_000_000_000);
         }
         assert_eq!(applied.nodes.len(), 3);
-        assert_eq!(
-            applied.disconnected,
-            [("n3".to_string(), Duration::from_secs(60))]
-        );
     }
 
     // req: STS-4 (drain writes mark migrations and complete drains)
@@ -1296,17 +1291,6 @@ mod outbox_parts {
         );
     }
 
-    // req: STS-4 (a disconnected node is reported with its lost_after)
-    #[test]
-    fn report_passes_disconnected_nodes() {
-        let mut l = leader();
-        let applied = Applied {
-            disconnected: vec![("n1".into(), Duration::from_secs(60))],
-            ..Applied::default()
-        };
-        report(&mut l, &applied, 10);
-    }
-
     // req: STS-4 (every outbox field becomes a write)
     #[test]
     fn writes_of_covers_every_field() {
@@ -1379,7 +1363,7 @@ mod outbox_parts {
         assert_eq!([of(0), of(1), of(2)].concat(), cancel);
         assert_eq!([of(3), of(4), of(5)].concat(), failed);
         let expired = |i: usize| match &writes[i] {
-            Write::NodesExpired { expired, seed } => (expired.len(), seed),
+            Write::NodesExpired { expired, seed, .. } => (expired.len(), seed),
             other => panic!("{other:?}"),
         };
         assert_eq!((expired(6).0, expired(7).0), (500, 1));
@@ -4344,7 +4328,10 @@ mod jobs_once {
     use ronin_server::raft::log::MAX_ENTRY;
     use ronin_server::raft::{decode, encode};
     use ronin_state::StateExt as _;
-    use ronin_structs::{AllocMetric, AllocNetworkStatus, Task, TaskEvent, TaskState, Template};
+    use ronin_structs::go::GoTime;
+    use ronin_structs::{
+        AllocMetric, AllocNetworkStatus, AllocState, Node, Task, TaskEvent, TaskState, Template,
+    };
 
     use super::*;
 
@@ -4443,6 +4430,7 @@ mod jobs_once {
             committed: plan,
             // Only the form is compared, not what an earlier build left out.
             derived: true,
+            away: true,
             ..Default::default()
         };
         Write::Plan(ticket(), result)
@@ -4724,12 +4712,126 @@ mod jobs_once {
             ..Default::default()
         };
         let mut store = store_with(&running);
+        at_node(&mut store, "disconnected");
         replay(&mut store, &from_outbox(plan));
         let state = store.snapshot();
         let described = |id| &*state.alloc(id).unwrap().client_description;
         let away = "alloc is unknown since its node is disconnected";
         assert_eq!(described("away"), away);
         assert_eq!(described("gone"), "Tasks are running");
+    }
+
+    /// Puts the node `n1` with `status` into `store`.
+    fn at_node(store: &mut StateStore, status: &str) {
+        let n1 = Node {
+            id: "n1".into(),
+            status: status.into(),
+            ..Node::default()
+        };
+        let mut txn = store.next_txn();
+        txn.upsert_node(n1);
+        txn.commit();
+    }
+
+    /// `plan` on `a`, applied by this build, and by one from before `away`.
+    fn marked(a: &Allocation, node: &str, plan: &PlanRequest) -> [Allocation; 2] {
+        let now = from_outbox(plan.clone());
+        let mut old = now.clone();
+        match &mut old {
+            Write::Plan(_, result) | Write::PlanJobOnce(_, result) => result.away = false,
+            other => panic!("{other:?}"),
+        }
+        [now, old].map(|write| {
+            let mut store = store_with(std::slice::from_ref(a));
+            at_node(&mut store, node);
+            replay(&mut store, &write);
+            store.snapshot().alloc(&a.id).unwrap().as_ref().clone()
+        })
+    }
+
+    // req: SCH-001, RFT-002 (as recorded, `back-*`: `AllocStates` gets `unknown` with
+    // the mark and `running` with the plan after the return, each with the plan's
+    // time, and has nothing once the allocation is stopped; an old entry leaves it)
+    #[test]
+    fn a_plan_writes_when_an_allocation_was_away() {
+        let said = |value: &str, at: i64| AllocState {
+            value: value.into(),
+            time: GoTime::from_unix(at, 5),
+            ..AllocState::default()
+        };
+        let time = |at: i64| at * 1_000_000_000 + 5;
+        let with = |client: &str, states: Option<Vec<AllocState>>| Allocation {
+            client_status: client.into(),
+            alloc_states: states,
+            ..alloc("a", 4)
+        };
+        let upsert = |a: &Allocation, client: &str, at: i64| PlanRequest {
+            upsert: by_node(vec![Allocation {
+                client_status: client.into(),
+                modify_time: time(at),
+                ..a.clone()
+            }]),
+            ..Default::default()
+        };
+
+        let first = with("running", None);
+        let [away, old] = marked(&first, "disconnected", &upsert(&first, "unknown", 7));
+        assert_eq!(away.alloc_states, Some(vec![said("unknown", 7)]));
+        assert_eq!((&*old.client_status, old.alloc_states), ("unknown", None));
+        // It is so already.
+        let again = upsert(&away, "unknown", 8);
+        let [again, _] = marked(&away, "disconnected", &again);
+        assert_eq!(again.alloc_states, away.alloc_states);
+
+        let back = with("running", away.alloc_states.clone());
+        let [now, old] = marked(&back, "ready", &upsert(&back, "running", 9));
+        let both = vec![said("unknown", 7), said("running", 9)];
+        assert_eq!(now.alloc_states, Some(both));
+        assert_eq!(old.alloc_states, back.alloc_states);
+
+        let plan = PlanRequest {
+            stop: by_node(vec![stopped(back.clone())]),
+            ..Default::default()
+        };
+        let [now, old] = marked(&back, "ready", &plan);
+        assert_eq!(now.alloc_states, None);
+        assert_eq!(old.alloc_states, back.alloc_states);
+    }
+
+    // req: SCH-001, RFT-002 (ronin's own: a mark that comes too late, as the node is
+    // back or the allocation has ended, changes nothing, nor does an old plan put back
+    // one that its client has reported; an old entry marks it)
+    #[test]
+    fn a_late_mark_is_left_out() {
+        let marks = |a: &Allocation| PlanRequest {
+            upsert: by_node(vec![Allocation {
+                client_status: "unknown".into(),
+                followup_eval_id: "end".into(),
+                ..a.clone()
+            }]),
+            ..Default::default()
+        };
+        for (client, node) in [
+            ("running", "initializing"),
+            ("running", "ready"),
+            ("failed", "disconnected"),
+        ] {
+            let a = Allocation {
+                client_status: client.into(),
+                ..alloc("a", 4)
+            };
+            let [now, old] = marked(&a, node, &marks(&a));
+            assert_eq!((&*now.client_status, &*now.followup_eval_id), (client, ""));
+            assert_eq!(now.modify_index, a.modify_index);
+            assert_eq!(old.followup_eval_id, "end");
+        }
+        // One that is `unknown` still can get another evaluation to wait for.
+        let a = Allocation {
+            client_status: "unknown".into(),
+            ..alloc("a", 4)
+        };
+        let [now, _] = marked(&a, "initializing", &marks(&a));
+        assert_eq!(now.followup_eval_id, "end");
     }
 
     // req: RFT-002, STS-4 (a job can be stopped whatever its clients reported: a
@@ -5041,6 +5143,7 @@ mod client_updates {
             updates,
             seed: "seed".into(),
             derived: true,
+            away: true,
         }
     }
 
@@ -5489,6 +5592,7 @@ mod client_updates {
                 updates: ["1", "2", "3", "4"].map(|id| says(id, "failed")).into(),
                 seed: seed.into(),
                 derived: true,
+                away: true,
             };
             let applied = try_at(&mut store, 10, write).unwrap();
             let of = applied
@@ -5624,6 +5728,7 @@ mod deployment_counts {
             updates: of.iter().map(one).collect(),
             seed: "seed".into(),
             derived: true,
+            away: true,
         }
     }
 
