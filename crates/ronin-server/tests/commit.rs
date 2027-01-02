@@ -2057,6 +2057,7 @@ mod eligibility_and_alloc_stop {
         Write::Eligibility {
             node_id: node_id.into(),
             eligibility: value.into(),
+            seed: None,
         }
     }
 
@@ -5441,7 +5442,7 @@ mod client_updates {
         };
         let purge = Write::NodePurge {
             node_id: "n2".into(),
-            recorded: true,
+            seed: None,
         };
         let mark = Write::StopAlloc {
             alloc_id: "a".into(),
@@ -5644,7 +5645,7 @@ mod client_updates {
             let mut store = with(vec![job()], allocs);
             let purge = Write::NodePurge {
                 node_id: "n1".into(),
-                recorded: true,
+                seed: None,
             };
             try_at(&mut store, 10, purge).unwrap();
             let state = store.snapshot();
@@ -6137,7 +6138,7 @@ mod deployment_counts {
         });
         let node = Write::NodePurge {
             node_id: "n1".into(),
-            recorded: true,
+            seed: None,
         };
         let job = |purge| Write::Deregister {
             namespace: "default".into(),

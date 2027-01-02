@@ -67,11 +67,14 @@
 //! - 1 and 38: `AllocStates` stay as they are, and an allocation is called `unknown`
 //!   also if its node is back.
 //!
-//! Kinds 24 and 40 to 42 have the field `recorded` since 2027-01-02, which leaders set:
-//! nodes register, go, return and are purged as the reference was recorded. Without it,
-//! it is false, and the entry applies as it did:
+//! Kinds 23, 24 and 26 have the field `seed` since 2027-01-02: a node that is purged or
+//! made eligible again evaluates its jobs in the same entry. Without it the entry makes
+//! no evaluations; those are in an entry of kind 25, which older leaders wrote next.
 //!
-//! - 24: the live allocations of a `sysbatch` job are `lost` too;
+//! Kinds 40 to 42 have the field `recorded` since 2027-01-02, which leaders set: nodes
+//! register, go and return as the reference was recorded. Without it, it is false, and
+//! the entry applies as it did:
+//!
 //! - 40: a node that is known gets the status that its client sends;
 //! - 40 to 42: a node whose status stays evaluates its jobs if it has another
 //!   `ComputedClass`, and no `system` job for an `unknown` allocation that runs where the

@@ -55,17 +55,13 @@ pub const SNAPSHOT_TYPE: &str = "application/x-gzip";
 /// server is there from the start (plan Q100, provisional).
 const CONFIGURATION_INDEX: u64 = 1;
 
-/// `GET /v1/operator/snapshot` (module docs). A server builds one archive at a
-/// time, since that takes the size of the state again; the next save waits.
+/// Waits until this server's state has every write acknowledged before, as a majority
+/// confirms.
 ///
 /// # Errors
-/// [`ApiError::Internal`] if the state cannot be encoded, [`ApiError::Refused`]
-/// without a leader, or when this server stays behind it, [`ApiError::Busy`]
-/// without room for the archive ([`crate::answers`]) or when the agent stops.
-pub async fn save(State(api): State<Api>, RawQuery(query): RawQuery) -> Result<Response, ApiError> {
-    if let Some(forwarder) = &api.forwarder
-        && !stale_read(&Method::GET, query.as_deref())
-    {
+/// [`ApiError::Refused`] without a leader, or when this server stays behind it.
+pub(crate) async fn caught_up(api: &Api) -> Result<(), ApiError> {
+    if let Some(forwarder) = &api.forwarder {
         let index = tokio::time::timeout(CATCH_UP_WAIT, forwarder.index()).await;
         let index = index
             .unwrap_or_else(|_| Err(ERR_UNCONFIRMED.to_owned()))
@@ -77,6 +73,20 @@ pub async fn save(State(api): State<Api>, RawQuery(query): RawQuery) -> Result<R
         };
         let caught_up = tokio::time::timeout(CATCH_UP_WAIT, caught_up).await;
         caught_up.map_err(|_| ApiError::Refused(ERR_BEHIND.to_owned()))?;
+    }
+    Ok(())
+}
+
+/// `GET /v1/operator/snapshot` (module docs). A server builds one archive at a
+/// time, since that takes the size of the state again; the next save waits.
+///
+/// # Errors
+/// [`ApiError::Internal`] if the state cannot be encoded, [`ApiError::Refused`]
+/// without a leader, or when this server stays behind it, [`ApiError::Busy`]
+/// without room for the archive ([`crate::answers`]) or when the agent stops.
+pub async fn save(State(api): State<Api>, RawQuery(query): RawQuery) -> Result<Response, ApiError> {
+    if !stale_read(&Method::GET, query.as_deref()) {
+        caught_up(&api).await?;
     }
     // A waiting save holds no state, and one whose client is gone gives its
     // turn back.

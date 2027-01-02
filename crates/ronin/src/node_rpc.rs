@@ -954,8 +954,9 @@ impl NodeRpc {
         let state = self.api.log.reader().snapshot();
         // Recorded: without one it is 0, or the index after the node's. The node and its
         // evaluations are one write here.
-        let counts = written.is_some_and(|n| evaluates(before.as_deref(), n))
-            && state.allocs_by_node(&node_id).next().is_some();
+        let counts = made.is_none()
+            && state.allocs_by_node(&node_id).next().is_some()
+            && written.is_some_and(|n| evaluates(before.as_deref(), n));
         let without = if counts { index + 1 } else { 0 };
         // The node may be gone, or another one: then this fails. It was heard from,
         // however long it waits for its identity.
@@ -1982,7 +1983,8 @@ pub(crate) mod tests {
             assert_eq!(leader.read(|l| l.heartbeats().tracked()), 0);
         }
         let back = beat(&rpc, &heartbeat("ready")).await.unwrap();
-        assert!(back.index == 5 && back.heartbeat_ttl > 0);
+        assert_eq!(back.index, 5);
+        assert!(back.heartbeat_ttl > 0);
         again.node.as_mut().unwrap().name = "n2".into();
         assert_eq!(register(&rpc, &again).await.unwrap().index, 6);
     }
@@ -2114,6 +2116,7 @@ pub(crate) mod tests {
         let ineligible = Write::Eligibility {
             node_id: ID.into(),
             eligibility: "ineligible".into(),
+            seed: None,
         };
         rpc.api.log = Arc::new(Raced(rpc.api.log, ineligible));
         let mut req = request();
@@ -2343,7 +2346,7 @@ pub(crate) mod tests {
         register(&rpc, &request()).await.unwrap();
         let purge = Write::NodePurge {
             node_id: ID.into(),
-            recorded: true,
+            seed: None,
         };
         rpc.api.log = Arc::new(Raced(rpc.api.log, purge));
         let refused = beat(&rpc, &heartbeat("initializing")).await;
@@ -2451,7 +2454,7 @@ pub(crate) mod tests {
     async fn a_purged_node_gets_no_timer() {
         let purge = Write::NodePurge {
             node_id: ID.into(),
-            recorded: true,
+            seed: None,
         };
         let rpc = held("ready", false, Some(purge));
         let refused = beat(&rpc, &heartbeat("initializing")).await;
@@ -4492,7 +4495,7 @@ pub(crate) mod tests {
             (
                 Write::NodePurge {
                     node_id: ID.into(),
-                    recorded: true,
+                    seed: None,
                 },
                 ERR_PERMISSION,
             ),

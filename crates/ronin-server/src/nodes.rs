@@ -8,9 +8,7 @@
 //! where the state decides. The limits are ronin's own, and so are the texts that do
 //! not say that they are recorded.
 //!
-//! What a change of a node means for the jobs is here too ([`evals_for_eligible`],
-//! [`evals_for_purge`], and [`NodeChanges`] for those that an entry makes while it is
-//! applied).
+//! What a change of a node means for the jobs is here too ([`NodeChanges`]).
 //!
 //! [`Write::RegisterNode`]: crate::commit::Write::RegisterNode
 
@@ -19,7 +17,6 @@ use std::io;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use kiyome_core::IdGen;
 use ronin_jobspec::limits::MAX_DEPTH;
 use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
 use ronin_scheduler::filters::{in_datacenters, in_pool};
@@ -569,20 +566,6 @@ fn node_eval(id: String, job: &Job, node_id: &str, index: u64) -> Evaluation {
     }
 }
 
-/// A `node-update` evaluation with an ID from `ids` for each of `jobs`, once, after the
-/// node `node_id` changed at `index`.
-fn evals_of<'a>(
-    jobs: impl Iterator<Item = &'a Arc<Job>>,
-    node_id: &str,
-    index: u64,
-    ids: &dyn IdGen,
-) -> Vec<Evaluation> {
-    let jobs: IndexMap<_, _> = jobs.map(|j| ((&j.namespace, &j.id), j)).collect();
-    let jobs = jobs.into_values();
-    jobs.map(|job| node_eval(ids.generate().to_string(), job, node_id, index))
-        .collect()
-}
-
 /// The `service` and `batch` jobs among [`jobs_on`].
 fn own_jobs_on<'a>(state: &'a State, node_id: &str) -> impl Iterator<Item = &'a Arc<Job>> {
     let own = |job: &&Arc<Job>| !matches!(job.r#type.as_str(), "system" | "sysbatch");
@@ -599,85 +582,6 @@ fn jobs_with<'a>(
     allocs
         .filter(move |a| is_live(a) && wanted(a))
         .filter_map(|a| state.job(&a.namespace, &a.job_id))
-}
-
-/// The evaluations for the `node` that is made eligible again at `index`: for each
-/// `service` and `batch` job that it runs, and for each `system` job whose pool and
-/// datacenters take it, but for no `sysbatch` job (recorded, `node_eligibility.json` and
-/// `nodes.json`).
-#[must_use]
-pub fn evals_for_eligible(
-    state: &State,
-    node: &Node,
-    index: u64,
-    ids: &dyn IdGen,
-) -> Vec<Evaluation> {
-    let mut cost = 0;
-    let system = jobs_taking(system_jobs(state), node, &mut cost);
-    let jobs: Vec<_> = own_jobs_on(state, &node.id).chain(system).collect();
-    evals_of(jobs.into_iter(), &node.id, index, ids)
-}
-
-/// Those that [`evals_for_eligible`] made for the `node` at its last write, if the write
-/// of them failed: a repeated call makes up for it. None if the state has one of that
-/// index, nor for a job that was registered later.
-///
-/// shortcut: no field says when a node was made eligible, so a later write that evaluates
-/// nothing, or a collection, also gives them, and they change nothing; add a field if
-/// that is seen to matter.
-#[must_use]
-pub fn evals_missing(state: &State, node: &Node, ids: &dyn IdGen) -> Vec<Evaluation> {
-    let at = node.modify_index;
-    let made =
-        |e: &Arc<Evaluation>| e.triggered_by == TRIGGER_NODE_UPDATE && e.node_modify_index >= at;
-    if state.evals_by_node(&node.id).any(made) {
-        return Vec::new();
-    }
-    let mut evals = evals_for_eligible(state, node, at, ids);
-    evals.retain(|e| e.job_modify_index < at);
-    evals
-}
-
-/// The evaluations for the `node` that is purged at `index`, from the `state` before:
-/// those of a node that goes `down` ([`NodeChanges::jobs`]).
-#[must_use]
-pub fn evals_for_purge(state: &State, node: &Node, index: u64, ids: &dyn IdGen) -> Vec<Evaluation> {
-    let mut cost = 0;
-    let system = jobs_taking(system_jobs(state), node, &mut cost);
-    let left = jobs_with(state, &node.id, |_| true).filter(|j| j.r#type == "system");
-    let jobs: Vec<_> = own_jobs_on(state, &node.id)
-        .chain(system)
-        .chain(left)
-        .collect();
-    evals_of(jobs.into_iter(), &node.id, index, ids)
-}
-
-/// Those of [`evals_for_purge`] that are missing if the node `node_id` is gone: for each
-/// job with an allocation there that is still to run, which no plan has replaced, and
-/// without an evaluation that will. Not for a `sysbatch` job.
-#[must_use]
-pub fn evals_of_purged(
-    state: &State,
-    node_id: &str,
-    index: u64,
-    ids: &dyn IdGen,
-) -> Vec<Evaluation> {
-    let left = state.allocs_by_node(node_id).filter(|a| {
-        a.desired_status == "run" && !["complete", "failed"].contains(&&*a.client_status)
-    });
-    let jobs = left.filter_map(|a| state.job(&a.namespace, &a.job_id));
-    let jobs = jobs.filter(|j| j.r#type != "sysbatch");
-    let mut evals = evals_of(jobs, node_id, index, ids);
-    evals.retain(|e| {
-        let mut open = state.evals_by_node(node_id).filter(|o| is_open(o));
-        !open.any(|o| (&o.namespace, &o.job_id) == (&e.namespace, &e.job_id))
-    });
-    evals
-}
-
-/// Whether `eval` is for the change of a node and has not ended.
-fn is_open(eval: &Evaluation) -> bool {
-    eval.status == EVAL_PENDING && eval.triggered_by == TRIGGER_NODE_UPDATE
 }
 
 /// The `system` jobs that are to run.
@@ -704,8 +608,8 @@ fn jobs_taking<'a>(
 /// What a pattern of datacenters counts in an entry, beside its bytes and those
 /// of the node's datacenter.
 ///
-/// This and [`MATCH_COST`] are part of what the entries 40 to 42 mean: servers
-/// that count otherwise make other evaluations of the same entry. They never
+/// This and [`MATCH_COST`] are part of what the entries 40 to 42 mean, and 23, 24 and 26
+/// with a seed: servers that count otherwise make other evaluations of the same entry. They never
 /// change without a new kind of entry, so they are not the scheduler's steps,
 /// whose weights are tuned.
 const PATTERN_COST: usize = 16;
@@ -763,27 +667,44 @@ impl<'a> NodeChanges<'a> {
             return Vec::new();
         }
         if self.away {
-            let system = self
-                .system
-                .get_or_insert_with(|| system_jobs(state).cloned().collect());
-            let system = jobs_taking(system.iter(), node, &mut self.cost);
             let gone = [NODE_STATUS_DOWN, NODE_STATUS_DISCONNECTED].contains(&&*node.status);
-            let any = self.recorded;
-            let left = jobs_with(state, &node.id, |a| {
-                gone || any && a.client_status == CLIENT_UNKNOWN
-            });
-            let left = left.filter(|j| j.r#type == "system");
-            return own_jobs_on(state, &node.id)
-                .chain(system)
-                .chain(left)
-                .cloned()
-                .collect();
+            return self.jobs_of(state, node, gone);
         }
         let mut jobs: Vec<_> = jobs_on(state, &node.id).into_iter().cloned().collect();
         if node.status == NODE_READY && node.scheduling_eligibility == NODE_ELIGIBLE {
             jobs.extend(jobs_taking(placed_by_node(state), node, &mut 0).cloned());
         }
         jobs
+    }
+
+    /// The jobs of [`NodeChanges::jobs`], whatever the status of `node`; whether it is
+    /// `gone` says if the jobs that run there and do not take it are among them.
+    fn jobs_of(&mut self, state: &State, node: &Node, gone: bool) -> Vec<Arc<Job>> {
+        let system = self
+            .system
+            .get_or_insert_with(|| system_jobs(state).cloned().collect());
+        let system = jobs_taking(system.iter(), node, &mut self.cost);
+        let any = self.recorded;
+        let left = jobs_with(state, &node.id, |a| {
+            gone || any && a.client_status == CLIENT_UNKNOWN
+        });
+        let left = left.filter(|j| j.r#type == "system");
+        let jobs = own_jobs_on(state, &node.id).chain(system).chain(left);
+        jobs.cloned().collect()
+    }
+
+    /// The evaluations of the entry at `index` that purges `node`, which is `gone` then,
+    /// or that makes it eligible again. Both are recorded (`node_eligibility.json`,
+    /// `nodes.json`).
+    pub(crate) fn whatever_changed(
+        &mut self,
+        state: &State,
+        node: &Node,
+        gone: bool,
+        index: u64,
+    ) -> Vec<Evaluation> {
+        let jobs = self.jobs_of(state, node, gone);
+        self.evals_of(&jobs, state, node, index)
     }
 
     /// The evaluations of the entry at `index`, which made `node` of `before`: none
@@ -816,9 +737,20 @@ impl<'a> NodeChanges<'a> {
         } else {
             return Vec::new();
         };
+        self.evals_of(&jobs, state, node, index)
+    }
+
+    /// An evaluation of each of `jobs`, once, unless [`MAX_OPEN`] wait already.
+    fn evals_of(
+        &self,
+        jobs: &[Arc<Job>],
+        state: &State,
+        node: &Node,
+        index: u64,
+    ) -> Vec<Evaluation> {
         let mut open: HashMap<_, usize> = HashMap::new();
         for e in state.evals_by_node(&node.id) {
-            if is_open(e) {
+            if e.status == EVAL_PENDING && e.triggered_by == TRIGGER_NODE_UPDATE {
                 *open.entry((&e.namespace, &e.job_id)).or_default() += 1;
             }
         }

@@ -463,6 +463,7 @@ fn a_registration_applies_against_the_state() {
         strategy: Some(ronin_structs::DrainSpec::default()),
         mark_eligible: false,
         meta: None,
+        seed: None,
     };
     write(&mut store, drain, NOW).unwrap();
     let drained = store.snapshot().node(ID).unwrap().clone();

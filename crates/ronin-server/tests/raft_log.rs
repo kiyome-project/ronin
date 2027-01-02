@@ -1194,6 +1194,7 @@ async fn a_drain_over_the_limit_is_written_in_parts() {
         }),
         mark_eligible: false,
         meta: None,
+        seed: None,
     })
     .await;
     until("every allocation is marked", || {

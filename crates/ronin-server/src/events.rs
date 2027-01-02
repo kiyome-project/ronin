@@ -163,9 +163,16 @@ pub fn tag(write: &Write) -> Tag {
         }
         Write::UpsertNodePool(_) => Tag::of(NODE_POOL_UPSERTED),
         Write::DeleteNodePool { .. } => Tag::of(NODE_POOL_DELETED),
-        Write::NodeDrain { .. } => Tag::of(NODE_DRAIN),
+        // The evaluations were a write of their own, of this type.
+        Write::NodeDrain { .. } => Tag {
+            node_kind: Some(NODE_DRAIN),
+            ..Tag::of(EVALUATION_UPDATED)
+        },
         Write::NodePurge { .. } => Tag::of(NODE_DEREGISTRATION),
-        Write::Eligibility { .. } => Tag::of(NODE_ELIGIBILITY),
+        Write::Eligibility { .. } => Tag {
+            node_kind: Some(NODE_ELIGIBILITY),
+            ..Tag::of(EVALUATION_UPDATED)
+        },
         Write::StopAlloc { .. } | Write::Evaluate { .. } => {
             Tag::of(ALLOCATION_UPDATE_DESIRED_STATUS)
         }

@@ -13,10 +13,7 @@ use kiyome_core::{Env, Supervisor};
 use kiyome_testkit::{FakeClock, SeededRng, SeqIdGen};
 use ronin_server::commit::{Applied, ClientUpdate, CommitError, Submission, VarOp, Write, apply};
 use ronin_server::log::{LocalLog, Log};
-use ronin_server::nodes::{
-    ERR_PERMISSION, TRIGGER_NODE_UPDATE, evals_for_eligible, evals_for_purge, evals_missing,
-    evals_of_purged,
-};
+use ronin_server::nodes::{ERR_PERMISSION, TRIGGER_NODE_UPDATE};
 use ronin_server::scheduler::SchedulerProcessor;
 use ronin_server::{Expired, Leader, LeaderConfig, LeaderHandle, Processor};
 use ronin_state::{Snapshot, StateStore};
@@ -269,8 +266,7 @@ fn unrecorded(mut write: Write) -> Write {
     match &mut write {
         Write::NodesExpired { recorded, .. }
         | Write::NodeStatus { recorded, .. }
-        | Write::RegisterNode { recorded, .. }
-        | Write::NodePurge { recorded, .. } => *recorded = false,
+        | Write::RegisterNode { recorded, .. } => *recorded = false,
         other => panic!("{other:?}"),
     }
     write
@@ -375,13 +371,26 @@ fn node_changes() -> Vec<NodeChange> {
             false,
             Box::new(|n| {
                 let driver = n.drivers.as_mut().unwrap().values_mut().next().unwrap();
-                driver.as_mut().unwrap().health_description = "fine".into();
+                driver.as_mut().unwrap().update_time = ronin_structs::go::GoTime::from_unix(77, 0);
             }),
         ),
         (
             "device",
             true,
             Box::new(move |n| n.node_resources.as_mut().unwrap().devices = devices(true)),
+        ),
+        (
+            "device that is unhealthy",
+            true,
+            Box::new(move |n| n.node_resources.as_mut().unwrap().devices = devices(false)),
+        ),
+        (
+            "attribute of a driver",
+            true,
+            Box::new(move |n| {
+                let driver = n.drivers.as_mut().unwrap().values_mut().next().unwrap();
+                driver.as_mut().unwrap().attributes = text("driver.version");
+            }),
         ),
         (
             "host volume",
@@ -1146,11 +1155,10 @@ fn the_cost_of_matching_datacenters_is_fixed() {
     }
 }
 
-// req: API-002, spec 05 §3 (as recorded: a purge evaluates as a node that goes `down`,
-// also a system job without an allocation there, and no sysbatch job, whose allocation
-// stays as it is; ronin's own is the system job that left the node. An earlier build
-// made that of the sysbatch job `lost`. What the evaluations are missing for, and what no
-// plan has replaced, is found again once the node is gone)
+// req: API-002, spec 05 §3, RFT-002 (as recorded: a purge evaluates as a node that goes
+// `down`, also a system job without an allocation there, and no sysbatch job; ronin's own
+// is the system job that left the node, and that the evaluations are of the same entry.
+// One of an earlier build makes none)
 #[test]
 fn a_purge_evaluates_as_a_node_that_goes_down() {
     let (mut jobs, mut allocs) = jobs();
@@ -1158,126 +1166,84 @@ fn a_purge_evaluates_as_a_node_that_goes_down() {
     allocs.extend([
         alloc("a7", "sysbatch", "n", "running"),
         alloc("a8", "other-dc", "n", "running"),
-        Allocation {
-            desired_status: "stop".into(),
-            ..alloc("a9", "sysbatch", "n", "running")
-        },
     ]);
-    let names = |evals: &[Evaluation]| -> Vec<String> {
-        assert!(evals.iter().all(|e| e.node_modify_index == 9));
-        evals.iter().map(|e| e.job_id.clone()).collect()
-    };
-    let ids = SeqIdGen::default();
-    for (recorded, batch) in [(true, "running"), (false, "lost")] {
+    for (seed, want) in [
+        (
+            Some("1".to_owned()),
+            &["runs", "away", "sys", "other-dc"][..],
+        ),
+        (None, &[]),
+    ] {
         let mut store = store(vec![node("n", "ready")], jobs.clone(), allocs.clone());
-        let state = store.snapshot();
-        let n = state.node("n").unwrap();
-        let evals = evals_for_purge(&state, n, 9, &ids);
-        assert_eq!(names(&evals), ["runs", "away", "sys", "other-dc"]);
-        assert_ne!(evals[0].id, evals[1].id);
-        assert!(
-            evals_of_purged(&state, "m", 9, &ids)
-                .iter()
-                .all(|e| e.job_id == "elsewhere")
-        );
-
         let purge = Write::NodePurge {
             node_id: "n".into(),
-            recorded: true,
+            seed,
         };
-        let purge = if recorded { purge } else { unrecorded(purge) };
-        write(&mut store, purge).unwrap();
+        let applied = write(&mut store, purge.clone()).unwrap();
+        assert_eq!(evaluated(&applied), want);
         let state = store.snapshot();
-        let client = |id: &str| state.alloc(id).unwrap().client_status.clone();
-        assert_eq!(client("a7"), batch);
+        let index = state.index();
+        for e in &applied.evals {
+            assert_eq!((e.create_index, e.node_modify_index), (index, index));
+            assert_eq!((&*e.node_id, &*e.triggered_by), ("n", TRIGGER_NODE_UPDATE));
+        }
         for (id, want) in [
             ("a1", "lost"),
             ("a3", "complete"),
             ("a4", "lost"),
-            ("a9", "lost"),
+            ("a7", "lost"),
         ] {
-            assert_eq!(client(id), want, "{id}");
+            assert_eq!(state.alloc(id).unwrap().client_status, want, "{id}");
         }
-        let missing = |store: &StateStore| evals_of_purged(&store.snapshot(), "n", 9, &ids);
-        assert_eq!(names(&missing(&store)), ["runs", "sys", "other-dc"]);
-        let mut txn = store.next_txn();
-        txn.upsert_eval(evals[0].clone());
-        // For another reason: it does not stand for that of the node.
-        txn.upsert_eval(Evaluation {
-            triggered_by: "job-register".into(),
-            ..evals[2].clone()
-        });
-        for id in ["a5", "a8"] {
-            let a = (**state.alloc(id).unwrap()).clone();
-            let desired_status = if id == "a8" { "stop" } else { "run" }.into();
-            txn.upsert_alloc(Allocation {
-                desired_status,
-                ..a
-            });
-        }
-        txn.commit();
-        assert_eq!(names(&missing(&store)), ["sys"]);
+        write(&mut store, purge).unwrap_err();
     }
 }
 
-// req: API-002, spec 05 §3 (the evaluations of a node that was made eligible are missing
-// until the state has one for its last write, and not for a job that came later)
+// req: API-002, SCH-001, RFT-002 (as recorded, `node_eligibility.json`: a node that is made
+// eligible again brings a system job back, and no sysbatch job, also one that runs there;
+// one that is eligible already evaluates nothing. Ronin's own: all in one entry. One of an
+// earlier build makes no evaluation)
 #[test]
-fn the_evaluations_of_an_eligible_node_may_be_missing() {
-    let late = Job {
-        job_modify_index: 5,
-        ..job("late", "system", 0)
-    };
-    let jobs = vec![job("sys", "system", 0), job("runs", "service", 0), late];
-    let allocs = vec![alloc("a", "runs", "n", "running")];
-    let known = Node {
-        modify_index: 5,
-        ..node("n", "ready")
-    };
-    let mut store = store(vec![known], jobs, allocs);
-    let missing = |store: &StateStore| -> Vec<(String, u64)> {
-        let state = store.snapshot();
-        let evals = evals_missing(&state, state.node("n").unwrap(), &SeqIdGen::default());
-        evals
-            .into_iter()
-            .map(|e| (e.job_id, e.node_modify_index))
-            .collect()
-    };
-    let both = [("runs".to_owned(), 5), ("sys".to_owned(), 5)];
-    let eval = |id: &str, trigger: &str, node: &str, index| Evaluation {
-        id: id.into(),
-        namespace: "default".into(),
-        job_id: "sys".into(),
-        triggered_by: trigger.into(),
-        node_id: node.into(),
-        node_modify_index: index,
-        ..Evaluation::default()
-    };
-    for (e, want) in [
-        (eval("1", TRIGGER_NODE_UPDATE, "n", 4), &both[..]),
-        (eval("2", "job-register", "n", 5), &both),
-        (eval("3", TRIGGER_NODE_UPDATE, "m", 5), &both),
-        (eval("4", TRIGGER_NODE_UPDATE, "n", 5), &[]),
-    ] {
-        let mut txn = store.next_txn();
-        txn.upsert_eval(e);
-        txn.commit();
-        assert_eq!(missing(&store), want);
-    }
-}
-
-// req: API-002, SCH-001 (as recorded, `node_eligibility.json`: a node that is made
-// eligible again brings a system job back, and no sysbatch job, also one that runs there)
-#[test]
-fn an_eligible_node_evaluates_the_system_jobs_that_take_it() {
+fn a_node_that_is_made_eligible_evaluates_in_its_entry() {
     let (mut jobs, mut allocs) = jobs();
     jobs.push(job("away", "system", 0));
     allocs.push(alloc("a7", "sysbatch", "n", "running"));
-    let state = store(vec![node("n", "ready")], jobs, allocs).snapshot();
-    let n = state.node("n").unwrap();
-    let evals = evals_for_eligible(&state, n, 9, &SeqIdGen::default());
-    let seen = evals.iter().map(|e| e.job_id.as_str());
-    assert_eq!(seen.collect::<Vec<_>>(), ["runs", "away", "sys"]);
+    let route = |eligibility: &str, seed| Write::Eligibility {
+        node_id: "n".into(),
+        eligibility: eligibility.into(),
+        seed,
+    };
+    let drain = |strategy, seed| Write::NodeDrain {
+        node_id: "n".into(),
+        strategy,
+        mark_eligible: true,
+        meta: None,
+        seed,
+    };
+    let seed = || Some("1".to_owned());
+    let set = || Some(ronin_structs::DrainSpec::default());
+    let all = &["runs", "away", "sys"][..];
+    for (was, status, entry, want) in [
+        ("ineligible", "ready", route("eligible", seed()), all),
+        ("ineligible", "initializing", route("eligible", seed()), all),
+        ("ineligible", "ready", drain(None, seed()), all),
+        ("ineligible", "ready", route("eligible", None), &[]),
+        ("ineligible", "ready", drain(None, None), &[]),
+        ("ineligible", "ready", drain(set(), seed()), &[]),
+        ("eligible", "ready", route("eligible", seed()), &[]),
+        ("eligible", "ready", drain(None, seed()), &[]),
+        ("eligible", "ready", route("ineligible", seed()), &[]),
+    ] {
+        let known = Node {
+            scheduling_eligibility: was.into(),
+            ..node("n", status)
+        };
+        let mut store = store(vec![known], jobs.clone(), allocs.clone());
+        let applied = write(&mut store, entry.clone()).unwrap();
+        assert_eq!(evaluated(&applied), want, "{was}, {entry:?}");
+        let node = store.snapshot().node("n").unwrap().modify_index;
+        assert!(applied.evals.iter().all(|e| e.node_modify_index == node));
+    }
 }
 
 /// A leading server over `store`, whose outbox nobody writes yet.

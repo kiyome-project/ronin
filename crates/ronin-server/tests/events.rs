@@ -607,9 +607,9 @@ fn expected(write: &Write) -> (Option<&'static str>, Option<&'static str>, bool)
         }
         Write::UpsertNodePool(_) => (Some("NodePoolUpserted"), None, false),
         Write::DeleteNodePool { .. } => (Some("NodePoolDeleted"), None, false),
-        Write::NodeDrain { .. } => (Some("NodeDrain"), None, false),
+        Write::NodeDrain { .. } => (Some("EvaluationUpdated"), Some("NodeDrain"), false),
         Write::NodePurge { .. } => (Some("NodeDeregistration"), None, false),
-        Write::Eligibility { .. } => (Some("NodeEligibility"), None, false),
+        Write::Eligibility { .. } => (Some("EvaluationUpdated"), Some("NodeEligibility"), false),
         Write::StopAlloc { .. } | Write::Evaluate { .. } => {
             (Some("AllocationUpdateDesiredStatus"), None, false)
         }
@@ -712,15 +712,17 @@ fn every_write() -> Vec<Write> {
             strategy: None,
             mark_eligible: false,
             meta: None,
+            seed: None,
         },
         Write::NodePurge {
             node_id: s(),
-            recorded: true,
+            seed: None,
         },
         Write::Evaluations(vec![]),
         Write::Eligibility {
             node_id: s(),
             eligibility: s(),
+            seed: None,
         },
         Write::StopAlloc {
             alloc_id: s(),

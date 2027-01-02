@@ -22,8 +22,10 @@ use serde_json::Value;
 use crate::Api;
 use crate::job_routes::ERR_NO_LEADER;
 use crate::jobs::{ERR_BAD_BODY, problems_of, submitted_job};
+use crate::nodes::{has_eligibility, write_node};
 use crate::query::{Purge, Query, go_bool_param};
 use crate::response::{ApiError, Scope, json_write};
+use crate::snapshot::caught_up;
 
 /// The body of a registration (public API docs: `Job` and `Submission`;
 /// the rest is ignored).
@@ -296,14 +298,13 @@ struct EligibilityBody {
 
 /// `POST`/`PUT /v1/node/:node_id/eligibility`: sets the node's scheduling
 /// eligibility (plan Q27). One that is made eligible again evaluates its jobs. Nothing is
-/// written of one that has it already, and the answer is zeros, as recorded, unless an
-/// earlier call owes it the evaluations.
+/// written of one that has it already, and the answer is zeros, as recorded.
 ///
 /// # Errors
 /// [`ApiError::BadRequest`] for a malformed body; [`ApiError::Refused`]
 /// (the recorded text) for an eligibility other than [`ELIGIBILITIES`];
-/// [`ApiError::NotFound`] for a missing node; [`ApiError::Internal`] when
-/// the write fails.
+/// or without a majority; [`ApiError::NotFound`] for a missing node;
+/// [`ApiError::Internal`] when the write fails.
 pub async fn eligibility(
     State(api): State<Api>,
     Path(node_id): Path<String>,
@@ -318,28 +319,24 @@ pub async fn eligibility(
             request.eligibility
         )));
     }
-    let eligible = request.eligibility == NODE_ELIGIBLE;
-    let node = api.reader().snapshot().node(&node_id).cloned();
-    let same = node.filter(|n| n.scheduling_eligibility == request.eligibility);
-    let (index, (eval_create_index, eval_i_ds)) = match same {
-        Some(node) if eligible => crate::nodes::make_up(&api, &node).await?,
-        Some(_) => (0, (0, None)),
-        None => {
-            let (index, _) = api
-                .log
-                .write(Write::Eligibility {
-                    node_id: node_id.clone(),
-                    eligibility: request.eligibility,
-                })
-                .await
-                .map_err(|e| refused(&api, &e))?;
-            let made = if eligible {
-                crate::nodes::evaluate_eligible(&api, &node_id, index).await?
-            } else {
-                (0, None)
-            };
-            (index, made)
-        }
+    let same = || has_eligibility(&api, &node_id, &request.eligibility);
+    let mut written = None;
+    if same() {
+        // Nothing is written that would show that this server still leads.
+        caught_up(&api).await?;
+        written = same().then_some((0, (0, None)));
+    }
+    let (index, (eval_create_index, eval_i_ds)) = if let Some(none) = written {
+        none
+    } else {
+        let write = Write::Eligibility {
+            node_id: node_id.clone(),
+            eligibility: request.eligibility.clone(),
+            seed: Some(api.ids.generate().to_string()),
+        };
+        let evaluates = request.eligibility == NODE_ELIGIBLE;
+        let written = write_node(&api, &node_id, write, evaluates).await;
+        written.map_err(|e| refused(&api, &e))?
     };
     let body = NodeEligibilityUpdateResponse {
         eval_create_index,

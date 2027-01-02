@@ -294,15 +294,17 @@ fn every_write() -> Vec<Write> {
             }),
             mark_eligible: true,
             meta: Some(IndexMap::from([(s("message"), s("drain"))])),
+            seed: Some(s("seed")),
         },
         Write::NodePurge {
             node_id: s("n1"),
-            recorded: true,
+            seed: Some(s("seed")),
         },
         Write::Evaluations(vec![Arc::new(eval("e12"))]),
         Write::Eligibility {
             node_id: s("n1"),
             eligibility: s("ineligible"),
+            seed: Some(s("seed")),
         },
         Write::StopAlloc {
             alloc_id: s("a1"),
@@ -518,6 +520,35 @@ fn a_registration_without_a_seed_is_read() {
     assert_eq!(decode(&entry).unwrap(), Some(want));
 }
 
+// req: FSM-1, RFT-002 (an entry of an earlier build that purges a node, drains it or sets
+// its eligibility has no seed, and so makes no evaluations)
+#[test]
+fn an_old_change_of_a_node_has_no_seed() {
+    let drain = |seed| Write::NodeDrain {
+        node_id: s("n1"),
+        strategy: None,
+        mark_eligible: true,
+        meta: None,
+        seed,
+    };
+    let purge = |seed| Write::NodePurge {
+        node_id: s("n1"),
+        seed,
+    };
+    let route = |seed| Write::Eligibility {
+        node_id: s("n1"),
+        eligibility: s("eligible"),
+        seed,
+    };
+    for (new, want) in [
+        (drain(Some(s("1"))), drain(None)),
+        (purge(Some(s("1"))), purge(None)),
+        (route(Some(s("1"))), route(None)),
+    ] {
+        assert_eq!(without(&new, &["seed"]), want);
+    }
+}
+
 /// The field that says that an entry has the meaning of this build, and what came with it.
 const NEW_FIELDS: [&str; 6] = [
     "derived",
@@ -530,22 +561,32 @@ const NEW_FIELDS: [&str; 6] = [
 
 /// `write` as an earlier build wrote it: without [`NEW_FIELDS`].
 fn of_an_earlier_build(write: &Write) -> Write {
-    fn strip(value: Opaque) -> Opaque {
-        let new = NEW_FIELDS.map(|f| kiyome_codec::to_vec(&f).unwrap());
+    without(write, &NEW_FIELDS)
+}
+
+/// `write` from an entry without the `fields`.
+fn without(write: &Write, fields: &[&str]) -> Write {
+    fn strip(value: Opaque, new: &[Vec<u8>]) -> Opaque {
         match value {
             Opaque::Map(fields) => Opaque::Map(
                 fields
                     .into_iter()
                     .filter(|(name, _)| !new.contains(&kiyome_codec::to_vec(name).unwrap()))
-                    .map(|(name, value)| (name, strip(value)))
+                    .map(|(name, value)| (name, strip(value, new)))
                     .collect(),
             ),
-            Opaque::Array(items) => Opaque::Array(items.into_iter().map(strip).collect()),
+            Opaque::Array(items) => {
+                Opaque::Array(items.into_iter().map(|i| strip(i, new)).collect())
+            }
             other => other,
         }
     }
     let mut entry = encode(write, 7, None).unwrap();
-    let payload = strip(kiyome_codec::from_slice(&entry.payload).unwrap());
+    let new: Vec<_> = fields
+        .iter()
+        .map(|f| kiyome_codec::to_vec(f).unwrap())
+        .collect();
+    let payload = strip(kiyome_codec::from_slice(&entry.payload).unwrap(), &new);
     let stripped = kiyome_codec::to_vec(&payload).unwrap();
     assert!(stripped.len() < entry.payload.len(), "{write:?}");
     entry.payload = stripped;

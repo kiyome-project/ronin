@@ -52,6 +52,7 @@ fn drain(deadline: Option<i64>, mark_eligible: bool) -> Write {
         }),
         mark_eligible,
         meta: Some(IndexMap::from([("why".to_owned(), "test".to_owned())])),
+        seed: None,
     }
 }
 
@@ -207,6 +208,7 @@ fn an_empty_drain_request_writes_nothing_visible() {
             strategy: None,
             mark_eligible: true,
             meta: None,
+            seed: None,
         },
     );
     let n = n1(&store);
@@ -229,6 +231,7 @@ fn an_unknown_node_is_refused() {
             strategy: None,
             mark_eligible: false,
             meta: None,
+            seed: None,
         },
         NOW,
     )
@@ -347,7 +350,7 @@ mod purge {
             &mut txn,
             Write::NodePurge {
                 node_id: id.into(),
-                recorded: true,
+                seed: None,
             },
             NOW,
         )?;
@@ -401,7 +404,7 @@ mod purge {
             } else {
                 Write::NodePurge {
                     node_id: "n1".into(),
-                    recorded: true,
+                    seed: None,
                 }
             };
             let applied = apply(&mut txn, write, NOW).unwrap();

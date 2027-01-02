@@ -150,7 +150,7 @@ Recorded 2026-12-14 with the reference's client. Routes and bodies: https://deve
 - Drain answers `{EvalCreateIndex, EvalIDs, Index, NodeModifyIndex}`. Setting a drain makes the node `ineligible`, sets `DrainStrategy` and `LastDrain` (`AccessorID: "token:acls-disabled"`, `Status: "draining"`), appends `Node drain strategy set`, and writes no evaluation. The drainer marks allocations `Migrate` ("alloc is being migrated"); on completion `LastDrain.Status` is `complete`, the node stays `ineligible`, and `Node drain complete` is appended (`deadline_reached: "true"` when the deadline ended it). **ronin:** the marks of a drain of more than 5,000 allocations go in several entries of the log. A drain that is cancelled meanwhile still marks the allocations of the entries that are not written yet, so these move too (up to 13 s with 200,000 allocations).
 - `MarkEligible: true` makes the node `eligible` (also after a completed drain, `LastDrain` unchanged); `EvalIDs` names the `node-update` evaluations it makes. They are for each `service` and `batch` job with a non-terminal allocation on the node and for each `system` job that is not stopped and whose pool and datacenters take the node, but for no `sysbatch` job. The eligibility route makes the same ones when the node was `ineligible` (`node_eligibility.toml`). ronin makes the same ones. `{}` on a node not draining writes and changes nothing.
 - **The answers when a node is made eligible.** `NodeModifyIndex` equals `Index` from the drain call and is 0 from the route.
-  - With evaluations `EvalCreateIndex` is theirs, from a write after the node's: `Index` plus one.
+  - With evaluations `EvalCreateIndex` is theirs, from a write after the node's: `Index` plus one. At ronin it is `Index`: the node and its evaluations are one write (ronin's own, `rpc.md` §4).
   - Without one `EvalIDs` is `null`, and the other fields depend on the case:
 
   | Case | `Index` | `EvalCreateIndex` | Recorded |
@@ -173,8 +173,8 @@ Recorded 2026-12-14 with the reference's client. Routes and bodies: https://deve
 
   Where it is not 0 there was a write for it, with nothing in it. `PUT /v1/node/:id/evaluate` makes one write, so with evaluations too `EvalCreateIndex` is `Index`; their `NodeModifyIndex` is the older one of the node, and the answer has a `HeartbeatTTL` of 0.
 
-  **ronin:** it does not serve `PUT /v1/node/:id/evaluate`. The others answer as recorded, and a call that is repeated after its evaluations could not be written makes them (`rpc.md` §4).
-- Purge answers a node update response with `EvalIDs` and `EvalCreateIndex` the index plus one, or 0 (above); the node is then 404 `node not found`.
+  **ronin:** it does not serve `PUT /v1/node/:id/evaluate`. The others answer as these tables say.
+- Purge answers a node update response with `EvalIDs` and `EvalCreateIndex` the index plus one (at ronin the index), or without an evaluation as above; the node is then 404 `node not found`.
 - A node's `SecretID` is empty in every answer, as recorded, and in the events. A `filter` on a list of nodes reads it as empty too (provisional): it could else be asked for it a few characters at a time.
 - A node ID that is not 36 characters is 500 `node lookup failed: index error: UUID must be 36 characters` on drain, purge and eligibility; an unknown full ID is 500 `node not found` on drain and purge.
 - Canceling a running drain (`DrainSpec: null`) sets `LastDrain.Status: "canceled"` and appends `Node drain disabled` (seen with `curl`; racing the drainer, not recorded).

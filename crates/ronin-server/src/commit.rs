@@ -230,16 +230,20 @@ pub enum Write {
         mark_eligible: bool,
         /// The drain's metadata.
         meta: Option<IndexMap<String, String>>,
+        /// What the IDs of the evaluations are made of, if it makes the node eligible
+        /// again. `None` in the entries of earlier builds, which wrote these evaluations
+        /// on their own.
+        #[serde(default)]
+        seed: Option<String>,
     },
-    /// A node's purge: it is deleted, its live allocations lost (plan Q77).
+    /// A node's purge: it is deleted, its live allocations lost (plan Q77), and the jobs
+    /// are evaluated that a node which goes `down` evaluates.
     NodePurge {
         /// The node.
         node_id: String,
-        /// Whether nodes register, go, return and are purged as the reference was
-        /// recorded (module docs of [`entry`](crate::raft::entry)). False in the
-        /// entries of earlier builds.
+        /// As in [`Write::NodeDrain`].
         #[serde(default)]
-        recorded: bool,
+        seed: Option<String>,
     },
     /// Evaluations, written as they are (the follow-ups of a node write,
     /// plan Q74, Q77).
@@ -250,6 +254,9 @@ pub enum Write {
         node_id: String,
         /// `eligible` or `ineligible`.
         eligibility: String,
+        /// As in [`Write::NodeDrain`].
+        #[serde(default)]
+        seed: Option<String>,
     },
     /// An allocation stop (plan Q28), with its evaluation's ID.
     StopAlloc {
@@ -387,7 +394,8 @@ pub enum Write {
         /// As in [`Write::NodesExpired`].
         #[serde(default)]
         away: bool,
-        /// As in [`Write::NodePurge`].
+        /// Whether nodes register, go and return as the reference was recorded (module
+        /// docs of [`entry`](crate::raft::entry)). False in the entries of earlier builds.
         #[serde(default)]
         recorded: bool,
     },
@@ -404,7 +412,7 @@ pub enum Write {
         /// earlier builds, which apply as they did there.
         #[serde(default)]
         away: bool,
-        /// As in [`Write::NodePurge`].
+        /// As in [`Write::RegisterNode`].
         #[serde(default)]
         recorded: bool,
     },
@@ -425,7 +433,7 @@ pub enum Write {
         /// As in [`Write::NodesExpired`].
         #[serde(default)]
         away: bool,
-        /// As in [`Write::NodePurge`].
+        /// As in [`Write::RegisterNode`].
         #[serde(default)]
         recorded: bool,
     },
@@ -802,11 +810,20 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             strategy,
             mark_eligible,
             meta,
-        } => applied
-            .nodes
-            .push(set_drain(txn, node_id, strategy, mark_eligible, meta, now)?),
-        Write::NodePurge { node_id, recorded } => {
-            purge_node(txn, node_id, recorded, &mut applied, &mut allocs_written)?;
+            seed,
+        } => {
+            let was = is_eligible(txn.state(), &node_id);
+            let node = set_drain(txn, node_id, strategy, mark_eligible, meta, now)?;
+            eligible_evals(txn, was, &node, seed, now, &mut applied);
+            applied.nodes.push(node);
+        }
+        Write::NodePurge { node_id, seed } => {
+            let evals = seed.zip(txn.state().node(&node_id)).map(|(seed, node)| {
+                let mut changes = NodeChanges::new(&seed, true, true);
+                changes.whatever_changed(txn.state(), node, true, txn.index())
+            });
+            purge_node(txn, node_id, &mut applied, &mut allocs_written)?;
+            new_evals(txn, evals.unwrap_or_default(), now, &mut applied);
         }
         Write::Evaluations(evals) => {
             for e in evals {
@@ -845,9 +862,13 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         Write::Eligibility {
             node_id,
             eligibility,
-        } => applied
-            .nodes
-            .push(set_eligibility(txn, node_id, eligibility)?),
+            seed,
+        } => {
+            let was = is_eligible(txn.state(), &node_id);
+            let node = set_eligibility(txn, node_id, eligibility)?;
+            eligible_evals(txn, was, &node, seed, now, &mut applied);
+            applied.nodes.push(node);
+        }
         Write::Revert {
             namespace,
             job_id,
@@ -1494,9 +1515,8 @@ pub const MAX_NODE_EVENTS: usize = 10;
 /// ones over [`MAX_NODE_EVENTS`].
 fn cluster_event(index: u64, n: &mut Node, message: &str, now: i64) {
     push_event(index, n, (SUBSYSTEM_CLUSTER, message), None, now);
-    if let Some(events) = &mut n.events {
-        events.drain(..events.len().saturating_sub(MAX_NODE_EVENTS));
-    }
+    let events = n.events.get_or_insert_default();
+    events.drain(..events.len().saturating_sub(MAX_NODE_EVENTS));
 }
 
 /// Writes what the client `sent`, merged with what the state has by now. In an entry of
@@ -1557,7 +1577,37 @@ fn node_evals(
     now: i64,
     applied: &mut Applied,
 ) {
-    for e in changes.evals(txn.state(), before, after, txn.index()) {
+    let evals = changes.evals(txn.state(), before, after, txn.index());
+    new_evals(txn, evals, now, applied);
+}
+
+/// Whether the node `id` takes new work.
+fn is_eligible(state: &State, id: &str) -> bool {
+    let node = state.node(id);
+    node.is_some_and(|n| n.scheduling_eligibility == NODE_ELIGIBLE)
+}
+
+/// Writes the evaluations of `node` if it is eligible and `was` not before: with a `seed`,
+/// whatever its status (recorded).
+fn eligible_evals(
+    txn: &mut Txn<'_>,
+    was: bool,
+    node: &Node,
+    seed: Option<String>,
+    now: i64,
+    applied: &mut Applied,
+) {
+    let again = !was && node.scheduling_eligibility == NODE_ELIGIBLE;
+    if let Some(seed) = seed.filter(|_| again) {
+        let mut changes = NodeChanges::new(&seed, true, true);
+        let evals = changes.whatever_changed(txn.state(), node, false, txn.index());
+        new_evals(txn, evals, now, applied);
+    }
+}
+
+/// Writes `evals` as made `now`.
+fn new_evals(txn: &mut Txn<'_>, evals: Vec<Evaluation>, now: i64, applied: &mut Applied) {
+    for e in evals {
         let e = Evaluation {
             create_time: now,
             modify_time: now,
@@ -2860,23 +2910,16 @@ pub const ALLOC_LOST: &str = "lost";
 fn purge_node(
     txn: &mut Txn<'_>,
     id: String,
-    recorded: bool,
     applied: &mut Applied,
     allocs_written: &mut Vec<(String, String)>,
 ) -> Result<(), CommitError> {
     if txn.state().node(&id).is_none() {
         return Err(CommitError::NotFound { what: "node", id });
     }
-    let state = txn.state();
-    // Recorded: one of a `sysbatch` job stays as it is.
-    let stays = |a: &Allocation| {
-        let job = state.job(&a.namespace, &a.job_id);
-        recorded && is_live(a) && job.is_some_and(|j| j.r#type == "sysbatch")
-    };
-    let live: Vec<Allocation> = state
+    let live: Vec<Allocation> = txn
+        .state()
         .allocs_by_node(&id)
         .filter(|a| !CLIENT_TERMINAL.contains(&a.client_status.as_str()))
-        .filter(|a| !stays(a))
         .map(|a| a.as_ref().clone())
         .collect();
     for mut a in live {

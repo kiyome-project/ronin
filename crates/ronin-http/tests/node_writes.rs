@@ -133,10 +133,9 @@ async fn missing_nodes_are_404() {
 
 mod drain {
     use super::*;
-    use ronin_server::commit::Applied;
-    use ronin_server::log::LogError;
+    use ronin_http::Forwarder;
+    use ronin_rpc::{ArchiveId, HttpRequest, HttpResponse};
     use ronin_server::worker::BoxFuture;
-    use ronin_state::StateReader;
     use ronin_structs::{Allocation, Job};
 
     fn uri(id: &str) -> String {
@@ -204,7 +203,7 @@ mod drain {
     }
 
     // req: API-002 (the recorded drain answers: setting writes no
-    // evaluation; MarkEligible answers the next index and names the
+    // evaluation; MarkEligible names the
     // evaluations of the jobs still on the node; plan Q74)
     #[tokio::test]
     async fn drain_answers_as_recorded() {
@@ -243,14 +242,14 @@ mod drain {
         .await;
         let answer = json_of(r).await;
         let index = answer["Index"].as_u64().unwrap();
-        assert_eq!(answer["EvalCreateIndex"], index + 1);
+        assert_eq!(answer["EvalCreateIndex"], index);
         let ids = answer["EvalIDs"].as_array().unwrap().clone();
         assert_eq!(ids.len(), 1);
         let s = log.reader().snapshot();
         let e = s.eval(ids[0].as_str().unwrap()).unwrap();
         assert_eq!(
             (e.job_id.as_str(), e.triggered_by.as_str(), e.create_index),
-            ("web", "node-update", index + 1)
+            ("web", "node-update", index)
         );
         let web = s.job("default", "web").unwrap();
         assert_eq!(
@@ -351,72 +350,70 @@ mod drain {
         }
     }
 
-    /// A log that refuses the evaluations of a node while `refuses`.
-    #[derive(Debug)]
-    pub(super) struct Refusing {
-        log: Arc<LocalLog>,
-        refuses: std::sync::atomic::AtomicBool,
-    }
-
-    impl Refusing {
-        pub(super) fn over(api: &mut Api, log: &Arc<LocalLog>) -> Arc<Self> {
-            let refusing = Arc::new(Self {
-                log: Arc::clone(log),
-                refuses: true.into(),
-            });
-            api.log = refusing.clone();
-            refusing
-        }
-
-        pub(super) fn refuse(&self, refuses: bool) {
-            self.refuses
-                .store(refuses, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-
-    impl Log for Refusing {
-        fn write(&self, write: Write) -> BoxFuture<'_, Result<(u64, Applied), LogError>> {
-            let refuses = self.refuses.load(std::sync::atomic::Ordering::Relaxed);
-            if refuses && matches!(write, Write::Evaluations(_)) {
-                return Box::pin(async { Err(LogError::NotLeader(String::new())) });
-            }
-            self.log.write(write)
-        }
-
-        fn reader(&self) -> StateReader {
-            self.log.reader()
-        }
-    }
-
-    // req: API-002, RFT-002 (the evaluations are a write of their own, as recorded: if
-    // that one fails so does the call, and the same call again makes them, once)
+    // req: API-002 (as recorded, `mark-already` and `eligible-already`: a call that finds
+    // the node eligible evaluates nothing, however often it comes, also if the node got its
+    // allocations after its last write)
     #[tokio::test]
-    async fn a_repeated_call_makes_up_for_its_evaluations() {
+    async fn a_node_that_is_eligible_already_evaluates_nothing() {
         let route = format!("/v1/node/{NODE}/eligibility");
-        for (path, sent) in [
-            (&route, body("eligible")),
-            (&uri(NODE), json!({"MarkEligible": true})),
+        for (path, sent, writes) in [
+            (&route, body("eligible"), 0),
+            (&uri(NODE), json!({"MarkEligible": true}), 1),
         ] {
-            let (mut api, log) = with_alloc().await;
-            let refusing = Refusing::over(&mut api, &log);
-            send(api.clone(), "PUT", &route, &body("ineligible")).await;
-            let failed = send(api.clone(), "PUT", path, &sent).await;
-            assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
-            let node = || log.reader().snapshot().node(NODE).unwrap().clone();
-            assert_eq!(node().scheduling_eligibility, "eligible");
-            refusing.refuse(false);
-            let answer = json_of(send(api.clone(), "PUT", path, &sent).await).await;
-            assert_eq!(answer["Index"], node().modify_index);
-            let s = log.reader().snapshot();
-            assert_eq!(answer["EvalCreateIndex"], s.index());
-            let made: Vec<_> = s
-                .evals()
-                .map(|e| (&*e.job_id, e.node_modify_index))
-                .collect();
-            assert_eq!(made, [("web", node().modify_index)]);
-            let again = json_of(send(api.clone(), "PUT", path, &sent).await).await;
-            assert_eq!(again["EvalIDs"], Value::Null);
-            assert_eq!(again["EvalCreateIndex"], 0);
+            let (api, log) = with_alloc().await;
+            // Its last write is after that of the job.
+            let node = Node::clone(log.reader().snapshot().node(NODE).unwrap());
+            log.write(Write::UpsertNode(Box::new(node))).await.unwrap();
+            for made in [0, 1] {
+                for _ in 0..3 {
+                    let before = log.reader().snapshot().index();
+                    let answer = json_of(send(api.clone(), "PUT", path, &sent).await).await;
+                    assert_eq!(answer["EvalIDs"], Value::Null, "{path}");
+                    assert_eq!(answer["EvalCreateIndex"], 0);
+                    assert_eq!(answer["Index"], (before + 1) * writes);
+                    let now = log.reader().snapshot();
+                    assert_eq!((now.index(), now.evals().count()), (before + writes, made));
+                }
+                send(api.clone(), "PUT", &route, &body("ineligible")).await;
+                let answer = json_of(send(api.clone(), "PUT", path, &sent).await).await;
+                assert_eq!(answer["EvalIDs"].as_array().unwrap().len(), 1);
+            }
+        }
+    }
+
+    /// A forwarder of the leader, which says what `self` has of its lead.
+    #[derive(Debug)]
+    struct Leads(Result<u64, String>);
+
+    impl Forwarder for Leads {
+        fn leader(&self) -> Option<String> {
+            None
+        }
+        fn forward(&self, _: HttpRequest) -> BoxFuture<'_, Result<HttpResponse, String>> {
+            unreachable!()
+        }
+        fn restore(&self, _: ArchiveId) -> BoxFuture<'_, Result<u64, String>> {
+            unreachable!()
+        }
+        fn index(&self) -> BoxFuture<'_, Result<u64, String>> {
+            Box::pin(std::future::ready(self.0.clone()))
+        }
+    }
+
+    // req: API-002, RFT-002 (that a node is eligible already is said by a leader that a
+    // majority has confirmed: nothing is written that would show it)
+    #[tokio::test]
+    async fn an_answer_without_a_write_needs_the_lead() {
+        for (index, status) in [(Ok(1), 200), (Err("no majority".to_owned()), 500)] {
+            let (mut api, log) = with_node().await;
+            api.forwarder = Some(Arc::new(Leads(index)));
+            let path = format!("/v1/node/{NODE}/eligibility");
+            let r = send(api, "PUT", &path, &body("eligible")).await;
+            assert_eq!(r.status(), status);
+            if status == 500 {
+                assert_eq!(text(r).await, "no majority");
+            }
+            assert_eq!(log.reader().snapshot().index(), 1);
         }
     }
 
@@ -449,7 +446,7 @@ mod drain {
             send(api.clone(), "PUT", &route, &body("ineligible")).await;
             let answer = json_of(send(api.clone(), "PUT", path, &sent).await).await;
             let index = answer["Index"].as_u64().unwrap();
-            assert_eq!(answer["EvalCreateIndex"], index + 1);
+            assert_eq!(answer["EvalCreateIndex"], index);
             assert_eq!(
                 answer["NodeModifyIndex"],
                 if node_index { index } else { 0 }
@@ -532,7 +529,7 @@ mod purge {
     }
 
     // req: API-002 (the recorded purge answer: the node update shape, the
-    // evaluations of the jobs that were on the node at the next index; the
+    // evaluations of the jobs that were on the node, at ronin of the same write; the
     // node is then 404; plan Q77)
     #[tokio::test]
     async fn purge_answers_as_recorded() {
@@ -545,7 +542,7 @@ mod purge {
         assert_eq!(keys(&answer), keys(&want["body"]));
         let index = answer["Index"].as_u64().unwrap();
         assert_eq!(answer["NodeModifyIndex"], index);
-        assert_eq!(answer["EvalCreateIndex"], index + 1);
+        assert_eq!(answer["EvalCreateIndex"], index);
         let ids = answer["EvalIDs"].as_array().unwrap();
         assert_eq!(ids.len(), 1);
         let s = log.reader().snapshot();
@@ -591,37 +588,27 @@ mod purge {
         assert!(log.reader().snapshot().node(NODE).is_none());
     }
 
-    // req: API-002, RFT-002 (the same for a purge, where the node is gone: what it owes
-    // are the jobs whose allocations there nothing has replaced; after that it is an
-    // unknown node, as recorded)
+    // req: API-003 (a node that was purged is an unknown one, as recorded: a second purge
+    // evaluates nothing)
     #[tokio::test]
-    async fn a_repeated_purge_makes_up_for_its_evaluations() {
-        let (mut api, log) = super::drain::with_alloc().await;
-        let refusing = super::drain::Refusing::over(&mut api, &log);
-        let failed = send(api.clone(), "PUT", &uri(NODE), &Value::Null).await;
-        assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        let purged = log.reader().snapshot().index();
-        assert!(log.reader().snapshot().node(NODE).is_none());
-        refusing.refuse(false);
-        let answer = json_of(send(api.clone(), "PUT", &uri(NODE), &Value::Null).await).await;
-        assert_eq!(answer["Index"], purged);
-        assert_eq!(answer["EvalCreateIndex"], purged + 1);
-        let s = log.reader().snapshot();
-        let made: Vec<_> = s.evals().map(|e| (&*e.job_id, &*e.node_id)).collect();
-        assert_eq!(made, [("web", NODE)]);
+    async fn a_second_purge_finds_no_node() {
+        let (api, log) = super::drain::with_alloc().await;
+        send(api.clone(), "PUT", &uri(NODE), &Value::Null).await;
+        let index = log.reader().snapshot().index();
         let again = send(api, "PUT", &uri(NODE), &Value::Null).await;
         assert_eq!(again.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(text(again).await, "node not found");
+        assert_eq!(log.reader().snapshot().index(), index);
     }
 
-    /// Opens the held writes of a purge and waits for both: the node is
+    /// Opens the held write of a purge and waits for it: the node is
     /// gone, and its job has one evaluation for it.
     async fn purged_with_its_evaluation(log: &LocalLog, open: &tokio::sync::Semaphore) {
         assert!(log.reader().snapshot().node(NODE).is_some());
         let index = log.reader().snapshot().index();
         open.add_permits(1);
-        let s = common::state_once(log, |s| s.index() == index + 2).await;
-        assert_eq!(s.index(), index + 2);
+        let s = common::state_once(log, |s| s.index() == index + 1).await;
+        assert_eq!(s.index(), index + 1);
         assert!(s.node(NODE).is_none());
         let evals = s.evals().filter(|e| e.triggered_by == "node-update");
         let jobs: Vec<_> = evals.map(|e| e.job_id.as_str()).collect();
@@ -629,8 +616,8 @@ mod purge {
     }
 
     // req: API-003, RFT-002 (raft liveness Q4: a purge whose leader lost its
-    // majority is the recorded 500; when its first write commits after all,
-    // the second follows)
+    // majority is the recorded 500; when its write commits after all,
+    // its evaluation is there too)
     #[tokio::test]
     async fn a_lost_node_purge_still_writes_its_evaluations() {
         let (mut api, log) = super::drain::with_alloc().await;
@@ -644,7 +631,7 @@ mod purge {
     }
 
     // req: API-003, RFT-002 (raft liveness Q4: a client that goes away while
-    // its purge waits stops neither of its writes)
+    // its purge waits does not stop it)
     #[tokio::test]
     async fn a_dropped_request_still_commits() {
         let (mut api, log) = super::drain::with_alloc().await;

@@ -575,7 +575,7 @@ pub(crate) mod tests {
     fn purge() -> Write {
         Write::NodePurge {
             node_id: ID.into(),
-            recorded: true,
+            seed: None,
         }
     }
 

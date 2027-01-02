@@ -243,6 +243,7 @@ async fn a_change_elsewhere_does_not_wake() {
     log.write(Write::Eligibility {
         node_id: "n1".into(),
         eligibility: "ineligible".into(),
+        seed: None,
     })
     .await
     .unwrap();
@@ -362,6 +363,7 @@ async fn every_read_route_blocks() {
     let eligibility = || Write::Eligibility {
         node_id: "n1".into(),
         eligibility: "eligible".into(),
+        seed: None,
     };
     let routes: Vec<(&str, Make)> = vec![
         ("/v1/jobs", Box::new(register)),
@@ -853,6 +855,7 @@ mod single_reads_answer_the_objects_index {
         let eligibility = |id: &str| Write::Eligibility {
             node_id: id.into(),
             eligibility: "ineligible".into(),
+            seed: None,
         };
         check(
             &api,

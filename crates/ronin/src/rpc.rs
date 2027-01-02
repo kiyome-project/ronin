@@ -2209,7 +2209,7 @@ pub(crate) mod tests {
         let node_id = node_rpc::ID.to_owned();
         let purge = Write::NodePurge {
             node_id,
-            recorded: true,
+            seed: None,
         };
         // The first of the two is in the leader's state, so the order matters.
         let before = state(follower).index();
