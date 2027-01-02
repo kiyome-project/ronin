@@ -673,7 +673,7 @@ run_ronin_moves() {
   ronin_up 0 1
   within 30 "a leader" leads 0 >/dev/null
   proxy_up codec-proxy 10.89.77.20 10.89.77.10:4647 "$RAW/conns" as=10.89.77.10:4647=10.89.77.20:4647
-  client_up codec-client 10.89.77.30 /capture/client.hcl -log-level=DEBUG -node=client-1
+  client_up codec-client 10.89.77.30 /capture/client.hcl -config /capture/client-acl.hcl -log-level=DEBUG -node=client-1
   within 30 "the node ready" is 0 ready
   ID=$(node 0 | cut -d' ' -f1)
 
@@ -720,7 +720,7 @@ run_ronin_moves() {
   mover fails
   for name in drained data fails; do within 30 "$name deployed" deployed "$name" 1 successful 1 1 0; done
   proxy_up codec-proxy-2 10.89.77.21 10.89.77.10:4647 "$RAW/conns-2" as=10.89.77.10:4647=10.89.77.21:4647
-  client_up codec-client-2 10.89.77.31 /capture/client-2.hcl -log-level=DEBUG -node=client-2
+  client_up codec-client-2 10.89.77.31 /capture/client-2.hcl -config /capture/client-acl.hcl -log-level=DEBUG -node=client-2
   within 30 "the second client ready" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "ready")'
   within 30 "sys on the second client too" allocs 0 sys 'length == 3 and (.[2] | .NodeName == "client-2" and .ClientStatus == "running")'
   TWO=$(api 0 nodes | "${JQ[@]}" -r '.[] | select(.Name == "client-2") | .ID')
@@ -819,6 +819,9 @@ run_ronin_moves() {
   # Nothing can bring the data of a client that was killed.
   moved '[.moves[] | select(.job == "data") | .data == if .killed then "new" else "as it was, and 2 starts" end] == [true, true]' ||
     fail "the data did not come along, or came from nowhere"
+  moved '[.moves[] | select(.job == "data") | .token_characters == 88] == [true, true]' || fail "a client got no token for the data"
+  moved '[.moves[] | select(.job == "data") | .fetched_from_the_other == (.killed | not)] == [true, true]' ||
+    fail "the second client did not ask the first one for the data"
   moved '.moves[] | select(.job == "collected") | .asked[-1] == "Alloc.GetAlloc: nil"' || fail "the collected one was still there"
   mark end
 }
@@ -829,7 +832,8 @@ ran() {
 # moves: what client-moves.jq says of the run. moved <jq filter>: whether it holds.
 moves() {
   local raw=${RAW#"$ROOT/"}
-  "$ROOT/dev" jq -n --rawfile ran "$raw/ran.txt" --rawfile killed "$raw/killed.txt" --rawfile shown "$raw/alloc-status.txt" \
+  save_logs
+  "$ROOT/dev" jq -n --rawfile log "$raw/client.log" --rawfile ran "$raw/ran.txt" --rawfile killed "$raw/killed.txt" --rawfile shown "$raw/alloc-status.txt" \
     --slurpfile allocations "$raw/allocations.json" --slurpfile collected "$raw/collected.json" \
     --slurpfile calls "$raw/conns/calls.jsonl" --slurpfile calls2 "$raw/conns-2/calls.jsonl" -f devenv/scripts/client-moves.jq
 }
@@ -882,6 +886,7 @@ all_are() {
 }
 # leaves <absence> <jobs...>: the first client is paused, with its tasks, until its
 # node is `disconnected` and the allocations of these jobs `unknown`; they are kept.
+# First those that are so for the shortest time.
 leaves() {
   local name
   mark "$1"
@@ -890,7 +895,8 @@ leaves() {
   shift
   within 45 "the paused client disconnected" is 0 disconnected
   for name in "$@"; do
-    within 10 "$name unknown" are 0 "$name" "$STILL"
+    # Its replacement may be there already.
+    within 10 "$name unknown" allocs 0 "$name" '.[0].ClientStatus == "unknown"'
     api 0 "allocation/$(api 0 "job/$name/allocations" | "${JQ[@]}" -r '.[0].ID')" >>"$RAW/unknown.jsonl"
   done
 }
@@ -907,11 +913,11 @@ returns() {
   stays_ready "$asked" 20
   all_are 1 "$asked" "$@"
 }
-# For so many seconds two tasks of a job may run on clients that are reached: the
-# time of a return, in which the client may first try for 10 s to reach a server that
-# is gone, and then gives the task that is not kept 5 s to end. Seen: 1 s, in which
-# the task of `apart` looks for a signal once.
-RETURN=15
+# Two tasks of a job may run on clients that are reached only for so many seconds after
+# the first client is back: it gives the task that is not kept 5 s to end, and hears
+# of it within 2 s. After the absence `leader` it may first try for 10 s to reach the
+# server that is gone. Seen: 1 s, in which the task of `apart` looks for a signal once.
+RETURN='{"in-time": 7, "too-late": 7, "leader": 15}'
 run_ronin_away() {
   local n name first asked raw TWO
   ronin_prepare "$1"
@@ -929,7 +935,7 @@ run_ronin_away() {
   within 30 "the second client ready" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "ready")'
   TWO=$(api 0 nodes | "${JQ[@]}" -r '.[] | select(.Name == "client-2") | .ID')
 
-  leaves in-time original replacement alone short
+  leaves in-time short original replacement alone
   all_are 30 0 original "$BOTH" replacement "$BOTH" short "$LOST" alone "$STILL"
   sleep 10
   is 0 disconnected || fail "the node is not disconnected while jobs wait for it"
@@ -967,6 +973,7 @@ run_ronin_away() {
   podman kill "${SERVERS[$first]}" >/dev/null
   within 30 "another leader" other_leads "$asked" "$first"
   mark elected
+  allocs "$asked" fails 'map(.ClientStatus) == ["failed", "failed", "failed"]' || fail "fails did not wait, or the election took too long"
   for name in led-original led-replacement led-alone led-short; do
     are "$asked" "$name" "$STILL" || fail "$name did not wait, or the election took too long"
   done
@@ -986,7 +993,11 @@ run_ronin_away() {
   "$ROOT/dev" jq -n --rawfile ran "$raw/ran.txt" --rawfile absences "$raw/absences.txt" \
     --slurpfile unknown "$raw/unknown.jsonl" --slurpfile whole "$raw/whole.jsonl" -f devenv/scripts/client-away.jq >"$RAW/away.json"
   away '.ran_while_paused == []' || fail "a task of the paused client ran, so nothing is known of two at once"
-  away "all(.seconds_together[]; . <= $RETURN)" || fail "two tasks of a job ran for more than $RETURN s"
+  # Else nothing would be known of two at once.
+  away '.tasks == (["late-alone", "late-original", "late-replacement", "led-original", "led-replacement", "led-short", "original",
+    "replacement", "short"] | map({key: ., value: 2}) | from_entries + {alone: 1, "led-alone": 1, fails: 5})' ||
+    fail "not each allocation of each job wrote that its task ran"
+  away "all(.together[]; .after != null and .until <= (${RETURN})[.after])" || fail "two tasks of a job ran without a return, or too long after it"
   away '.fails | map(.delay) == [5, 10, 20, 40]' || fail "not the delays of fails that were to be"
   away 'all(.fails[], .replaced[]; .seconds >= .delay and .seconds < .delay + 3)' || fail "a replacement came too early or too late"
   away '.replaced | map(.job) == ["late-alone", "late-original", "late-replacement", "led-original", "led-replacement",

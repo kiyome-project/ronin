@@ -1,6 +1,6 @@
 # Who ran when, and what the clients asked before, in the run `ronin-moves` of
 # client-interop.sh, which checks it and has the files:
-#   jq -n --rawfile ran ran.txt --rawfile killed killed.txt --rawfile shown alloc-status.txt \
+#   jq -n --rawfile log client.log --rawfile ran ran.txt --rawfile killed killed.txt --rawfile shown alloc-status.txt \
 #     --slurpfile allocations allocations.json --slurpfile collected collected.json \
 #     --slurpfile calls conns/calls.jsonl --slurpfile calls2 conns-2/calls.jsonl -f client-moves.jq
 # `ran` is what the tasks of `mover` wrote, by one clock: `<client> start <job>
@@ -47,6 +47,13 @@ def asked: (map(select(.dir == "s2c")) | INDEX("\(.conn)/\(.stream)/\(.header.Se
           if .next == $move.to then "" else ", without the replacement" end)" else null end)}
       # By what the two tasks read.
       + if $new.job != "data" then {} else {data: (if $new.sum == $old.sum then "as it was, and \($new.starts) starts"
-        elif $new.starts == "1" then "new" else "another" end)} end)
+        elif $new.starts == "1" then "new" else "another" end),
+        # The length of the token that the client of the replacement got for it, and
+        # whether the first client was asked for the data once that was placed.
+        token_characters: ([$calls[], $calls2[] | select(.dir == "s2c") | .body.MigrateTokens? | objects | .[$move.to] // empty | length] | first),
+        fetched_from_the_other: ((first($allocations[0][] | select(.ID == $move.to) | .CreateTime) / 1e9) as $placed
+          | any($log | split("\n")[] | select(contains("/v1/client/allocation/\($move.from)/snapshot"))
+            | capture("^ *(?<s>[0-9T:-]+)(?<f>\\.[0-9]+)Z \\[DEBUG\\] http: request complete: method=GET ")
+            | ("\(.s)Z" | fromdateiso8601) + ("0\(.f)" | tonumber); . >= $placed))} end)
     | sort_by(.from, .job, .seconds_after))
 }

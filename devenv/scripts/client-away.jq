@@ -10,16 +10,21 @@ def lines: split("\n") | map(select(. != "") | split(" "));
 def seconds: capture("^(?<s>[^.Z]+)(?<f>\\.[0-9]+)?Z$") | ("\(.s)Z" | fromdateiso8601) + ("0\(.f // "")" | tonumber);
 def tenths: . * 10 | round / 10;
 ($ran | lines | map({client: .[0], job: .[2], id: .[3], at: (.[4] | tonumber)})) as $ran
-| ($absences | lines | group_by(.[0]) | map(map({key: .[1], value: (.[2] | tonumber)}) | from_entries)) as $absences
+| ($absences | lines | group_by(.[0]) | map((map({key: .[1], value: (.[2] | tonumber)}) | from_entries) + {name: .[0][0]}) | sort_by(.back)) as $absences
 # Each time that an allocation's task ran without a gap. A pause is longer than 10 s,
 # as a node misses its heartbeat no sooner.
 | ($ran | group_by(.id) | map(sort_by(.at) | reduce .[] as $tick ([];
     if . != [] and $tick.at - .[-1].to < 10 then .[-1].to = $tick.at else . + [$tick + {to: $tick.at}] end)) | add) as $times
 | {
   ran_while_paused: ($ran | map(select(.client == "client-1" and (.at as $at | any($absences[]; $at > .left and $at < .back))) | .job) | unique),
-  # The longest time in which two tasks of a job ran.
-  seconds_together: ($times | group_by(.job) | map(. as $of | {key: .[0].job,
-    value: ([0, ($of[] as $a | $of[] | select(.id > $a.id) | ([.to, $a.to] | min) - ([.at, $a.at] | max))] | max | tenths)}) | from_entries),
+  # Of how many allocations the task ran.
+  tasks: ($times | group_by(.job) | map({key: .[0].job, value: (map(.id) | unique | length)}) | from_entries),
+  # When two tasks of a job ran: after which absence, null if they began to before the
+  # first client was back; for how long, and until how many seconds after it was back.
+  together: [$times | group_by(.job)[] | . as $of | $of[] as $a | $of[] | select(.id > $a.id)
+    | {job, from: ([.at, $a.at] | max), to: ([.to, $a.to] | min)} | select(.to >= .from)
+    | . as $both | (last($absences[] | select(.back <= $both.from)) // null) as $last
+    | {job, after: $last.name, seconds: (.to - .from | tenths), until: (if $last then .to - $last.back | tenths else null end)}],
   # From the end of a task that failed to its replacement.
   fails: ($whole | map(select(.JobID == "fails")) | sort_by(.CreateIndex) | [.[:-1], .[1:]] | transpose | map({
     delay: (.[1].RescheduleTracker.Events[-1].Delay / 1e9),

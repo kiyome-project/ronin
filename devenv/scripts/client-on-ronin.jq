@@ -45,6 +45,8 @@ def asked: map(select(.dir == "c2s"));
     client_warnings: ($log | lines | map(capture("^ *[0-9T:-]+\\.[0-9]+Z (?<v>\\[(WARN|ERROR)\\].*)$").v | clean)
       # How full the disk is says nothing of ronin.
       | map(select(contains("client.gc: garbage collection skipped") | not))
+      # These only say that the client that was killed cannot be asked for data, and
+      # client-moves.jq has whether the data came along.
       | map(select($run != "ronin-moves" or (contains("migrate_disk") | not))) | unique)
   } + if $calls == [] then {} else {
     calls: ($rpcs | map(line) | unique)
