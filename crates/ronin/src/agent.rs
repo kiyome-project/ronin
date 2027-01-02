@@ -635,6 +635,7 @@ impl Agent {
             waits: Arc::new(Semaphore::new(WAITS)),
             signers: Arc::new(Semaphore::new(SIGNERS)),
             node_signers: Arc::new(Semaphore::new(SIGNERS)),
+            looks: Arc::new(Semaphore::new(1)),
         });
         let _ = methods.http.set(Local::new(api.clone()));
         let (stop, stopped) = oneshot::channel::<()>();

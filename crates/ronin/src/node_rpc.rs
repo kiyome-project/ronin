@@ -4,18 +4,22 @@
 //! waits on the server that was asked, which asks the leader only what is
 //! answered at once.
 //!
+//! Without a leader the server that was asked waits for one, for [`LEADER_WAIT`]
+//! over the whole call, as recorded; what a follower passes on never waits for one
+//! at the other end ([`NodeRpc::led`]).
+//!
 //! A request carries the node's secret or an identity, [`who`] tells whose, and no
 //! error quotes one. The texts are provisional, but for [`ERR_PERMISSION`] and
 //! [`ERR_NODE_GONE`]: no recording shows a registration that is refused.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::future::poll_fn;
+use std::future::{poll_fn, ready};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use kiyome_rpc::{Body, ChargedReply, Reply};
+use kiyome_rpc::{Body, ChargedReply, ErrorReply, Reply};
 use ronin_gossip::ServerTags;
 use ronin_http::blocking::{DEFAULT_WAIT, jittered};
 use ronin_http::forward::LEADER_WAIT;
@@ -50,6 +54,7 @@ use ronin_structs::{
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::identities::{
@@ -72,6 +77,12 @@ const ERR_NOT_OWN: &str = "no allocation of this node has this ID or replaces th
 const ERR_ALLOC_ID: &str = "alloc lookup failed: index error: UUID must be 36 characters";
 const ERR_NODE_ID_LEN: &str = "node lookup failed: index error: UUID must be 36 characters";
 const ERR_NO_NODE_ID: &str = "missing node ID";
+
+/// How often a server without a leader looks for one (provisional).
+const LOOK: Duration = Duration::from_millis(50);
+/// After how long a call is passed on again that was told that nobody leads: that
+/// server may not know yet that it was elected (provisional).
+const AGAIN: Duration = Duration::from_millis(250);
 
 /// What the IDs of all fetches that wait, and the entries of requests to sign, may
 /// take together, in units of [`ID_LEN`] bytes and at least one for each (provisional).
@@ -117,6 +128,8 @@ pub(crate) struct NodeRpc {
     pub(crate) signers: Arc<Semaphore>,
     /// As many for those of nodes: no read may hold up a heartbeat.
     pub(crate) node_signers: Arc<Semaphore>,
+    /// One permit: of the calls that wait for a leader, the one that looks for it.
+    pub(crate) looks: Arc<Semaphore>,
 }
 
 /// What a request comes to on the state that the leader has.
@@ -131,6 +144,65 @@ struct Judged {
 }
 
 impl NodeRpc {
+    /// How long a call waits for a leader in all.
+    pub(crate) fn patience(&self) -> Duration {
+        let forwarder = self.forwarder.as_ref();
+        forwarder.map_or(LEADER_WAIT, |f| f.leader_wait)
+    }
+
+    /// Makes `attempt` once there is a leader, and again while it ends with
+    /// [`ERR_NO_LEADER`], until `patience` is used up; an attempt is told what is
+    /// left of it. A node may send each of its calls twice.
+    ///
+    /// Drop the future when the caller goes away. Those that wait stand in line, and
+    /// go on one after the other: one looks for a leader, however many there are.
+    pub(crate) async fn led<T, F>(
+        &self,
+        patience: &mut Duration,
+        attempt: impl Fn(Duration) -> F,
+    ) -> Result<T, ErrorReply>
+    where
+        F: Future<Output = Result<T, ErrorReply>>,
+    {
+        loop {
+            if !self.is_led() {
+                let from = Instant::now();
+                let led = tokio::time::timeout(*patience, self.until_led());
+                if patience.is_zero() || led.await.is_err() {
+                    return Err(ERR_NO_LEADER.into());
+                }
+                *patience = patience.saturating_sub(from.elapsed());
+            }
+            let from = Instant::now();
+            match attempt(*patience).await {
+                Err(e) if e.text == ERR_NO_LEADER => {
+                    *patience = patience.saturating_sub(from.elapsed());
+                    if patience.is_zero() {
+                        return Err(e);
+                    }
+                    let pause = AGAIN.min(*patience);
+                    tokio::time::sleep(pause).await;
+                    *patience -= pause;
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    /// Ends once [`Self::is_led`].
+    async fn until_led(&self) {
+        let _first = self.looks.acquire().await;
+        while !self.is_led() {
+            tokio::time::sleep(LOOK).await;
+        }
+    }
+
+    /// Whether this server follows a leader or is one that can answer.
+    fn is_led(&self) -> bool {
+        let follows = self.forwarder.as_ref().and_then(|f| f.leader());
+        follows.is_some() || self.leader().is_ok()
+    }
+
     /// Answers `method`, on the leader if this server follows one. A call that
     /// was `passed_on` goes no further. Once its caller has `left`, it ends as
     /// without, but signs nothing.
@@ -216,27 +288,36 @@ impl NodeRpc {
         } = asked;
         self.in_region(&region)?;
         drop(region);
+        // 0 and less stand for the default.
+        let wait = u64::try_from(wait).ok().filter(|n| *n > 0);
+        let wait = wait.map(Duration::from_nanos);
+        let at = self.now();
+        let mut patience = self.patience();
+        if !stale && !passed_on {
+            let led = self.led(&mut patience, |_| ready(Ok(()))).await;
+            led.map_err(|e| e.text)?;
+        }
         let mut question = Question {
             what,
             token,
-            at: self.now(),
+            at,
+            contact: self.api.cluster.last_contact(),
             holder: None,
             link: None,
             seen,
         };
         if passed_on {
-            return self.as_leader(&question).await;
-        }
-        let leader = self.forwarder.as_ref().and_then(|f| f.leader());
-        if !stale && leader.is_none() {
-            self.leader()?;
+            let patience = wait.map_or(patience, |left| left.min(patience));
+            return self.as_leader(&question, patience).await;
         }
         let known_here = (stale || seen > 0) && question.settle(&self.api.reader().snapshot());
         let mut away = false;
         if !known_here {
-            let known = match seen {
-                0 => self.ask(&question, 0).await.map(Some),
-                _ => self.ask_who(&question, 0).await.map(|()| None),
+            let known = if seen == 0 {
+                self.ask(&question, 0, &mut patience).await.map(Some)
+            } else {
+                let known = self.ask_who(&question, 0, &mut patience).await;
+                known.map(|()| None)
             };
             match known {
                 Ok(Some(answer)) => return Ok(answer),
@@ -247,22 +328,23 @@ impl NodeRpc {
             }
         }
         question.well_formed()?;
-        // 0 and less stand for the default.
-        let wait = u64::try_from(wait).ok().filter(|n| *n > 0);
-        let wait = wait.map_or(DEFAULT_WAIT, Duration::from_nanos);
-        self.answer_after(question, body, (stale, away), wait).await
+        // As recorded, it is the longest as well.
+        let wait = wait.map_or(DEFAULT_WAIT, |wait| wait.min(DEFAULT_WAIT));
+        let waits = (wait, patience);
+        self.answer_after(question, body, (stale, away), waits)
+            .await
     }
 
     /// The answer to `question` once there is news for its client, or after `wait`
     /// and its jitter. `any_server`: the answer may be stale; `away`: its node was
     /// not there when it asked, and it waits for that too. `body` is held until
-    /// the wait has room of its own.
+    /// the wait has room of its own. `patience` is left to wait for a leader.
     async fn answer_after(
         &self,
         mut question: Question,
         body: Body,
         (any_server, away): (bool, bool),
-        wait: Duration,
+        (wait, mut patience): (Duration, Duration),
     ) -> Result<Body, String> {
         let reader = self.api.reader();
         let mut deadline = self.api.clock.sleep(jittered(&self.api, wait));
@@ -286,7 +368,7 @@ impl NodeRpc {
                         seen: 0,
                         ..question.clone()
                     };
-                    let answer = self.ask(&asked, 0).await?;
+                    let answer = self.ask(&asked, 0, &mut patience).await?;
                     if !is_old(&answer, question.seen)? {
                         return Ok(answer);
                     }
@@ -295,7 +377,8 @@ impl NodeRpc {
                 Look::Gone(set) => {
                     drop(state);
                     // It may have been registered again.
-                    match self.ask_who(&question, index).await {
+                    let known = self.ask_who(&question, index, &mut patience).await;
+                    match known {
                         Err(e) if away && e == ERR_NODE_GONE => {}
                         Err(e) if question.ended_by(&e) => {
                             return self.told(None, &question, 0).await;
@@ -327,6 +410,11 @@ impl NodeRpc {
             return self.told(here, &question, 0).await;
         }
         let mut from = allocs_index(&state);
+        // As recorded, it does not wait for a leader, and gets what is here.
+        let as_it_is = any_server && here.is_some() && matches!(question.what, What::OfNode(_));
+        if as_it_is && !self.is_led() {
+            patience = Duration::ZERO;
+        }
         drop(state);
         match question.what {
             What::OfNode(_) => {}
@@ -335,13 +423,18 @@ impl NodeRpc {
             What::These(_) | What::Sign(..) => {
                 // Its index says what is news, so another question has to say how far
                 // the leader must be.
-                self.ask_who(&question, from).await?;
+                self.ask_who(&question, from, &mut patience).await?;
                 from = 0;
             }
         }
-        match self.ask(&question, from).await {
+        match self.ask(&question, from, &mut patience).await {
             Err(e) if !away && body.is_none() && question.ended_by(&e) => {
                 self.told(None, &question, 0).await
+            }
+            Err(e) if as_it_is && e == ERR_NO_LEADER => {
+                let state = reader.snapshot();
+                let here = question.known(&state).then_some(&*state);
+                self.told(Some(here.ok_or(e)?), &question, 0).await
             }
             answer => answer,
         }
@@ -350,30 +443,51 @@ impl NodeRpc {
     /// What the leader answers to `question`, at once. `here` is the index of what
     /// this server goes by: a leader's answer from before that would send the
     /// client round in a loop, so it is none.
-    async fn ask(&self, question: &Question, here: u64) -> Result<Body, String> {
-        let question = question.from(here);
-        match self.pass_on(&question).await? {
-            Some(answer) => self.charged(answer),
-            None => self.as_leader(&question).await,
-        }
+    async fn ask(
+        &self,
+        question: &Question,
+        here: u64,
+        patience: &mut Duration,
+    ) -> Result<Body, String> {
+        let question = &question.from(here);
+        let asked = self.led(patience, |left| async move {
+            Ok(match self.pass_on(question, left).await? {
+                Some(answer) => self.charged(answer)?,
+                None => self.as_leader(question, left).await?,
+            })
+        });
+        asked.await.map_err(|e| e.text)
     }
 
     /// Whether the leader knows the client of `question` and is at `here`: an error
     /// if not. What it answers goes to nobody, so it takes no room.
-    async fn ask_who(&self, question: &Question, here: u64) -> Result<(), String> {
-        let question = question.about_client().from(here);
-        match self.pass_on(&question).await? {
-            Some(_) => Ok(()),
-            None => self.known_to_leader(&question).await.map(drop),
-        }
+    async fn ask_who(
+        &self,
+        question: &Question,
+        here: u64,
+        patience: &mut Duration,
+    ) -> Result<(), String> {
+        let question = &question.about_client().from(here);
+        let asked = self.led(patience, |left| async move {
+            if self.pass_on(question, left).await?.is_none() {
+                self.known_to_leader(question, left).await?;
+            }
+            Ok(())
+        });
+        asked.await.map_err(|e| e.text)
     }
 
-    /// The leader's answer to `question`; `None` if this server follows none.
-    async fn pass_on(&self, question: &Question) -> Result<Option<Vec<u8>>, String> {
+    /// The leader's answer to `question`; `None` if this server follows none. The
+    /// leader may take `left` to catch up.
+    async fn pass_on(
+        &self,
+        question: &Question,
+        left: Duration,
+    ) -> Result<Option<Vec<u8>>, String> {
         let Some(forwarder) = &self.forwarder else {
             return Ok(None);
         };
-        let (method, body) = question.request()?;
+        let (method, body) = question.request(left)?;
         forwarder.node(method, &body).await
     }
 
@@ -381,14 +495,17 @@ impl NodeRpc {
     /// at once, also while it runs, and an error holds it back: both are said only
     /// of a state that is [`Self::confirmed`]. An index that not even that one has
     /// is one that the group never had: the answer is what there is, as recorded.
-    async fn as_leader(&self, question: &Question) -> Result<Body, String> {
+    /// Catching up may take `left` each time.
+    async fn as_leader(&self, question: &Question, left: Duration) -> Result<Body, String> {
         let mut question = question.clone();
-        let mut state = self.known_to_leader(&question).await?;
+        let mut state = self.known_to_leader(&question, left).await?;
         question.well_formed()?;
         if question.single(&state).is_some_and(Single::lacks) {
             drop(state);
-            let confirmed = self.confirmed().await?.index();
-            state = self.known_to_leader(&question.from(confirmed)).await?;
+            let confirmed = self.confirmed(left).await?.index();
+            state = self
+                .known_to_leader(&question.from(confirmed), left)
+                .await?;
         }
         let least = Some(question.seen).filter(|seen| *seen <= state.index());
         self.told(Some(&state), &question, least.unwrap_or(0)).await
@@ -397,12 +514,16 @@ impl NodeRpc {
     /// The state of this server, which leads and knows the client of `question`.
     /// Another server can have applied before this one what this one committed, so a
     /// state behind the question's index is [`Self::confirmed`] first.
-    async fn known_to_leader(&self, question: &Question) -> Result<Snapshot, String> {
+    async fn known_to_leader(
+        &self,
+        question: &Question,
+        left: Duration,
+    ) -> Result<Snapshot, String> {
         self.leader()?;
         let mut state = self.api.reader().snapshot();
         if state.index() < question.seen {
             drop(state);
-            state = self.confirmed().await?;
+            state = self.confirmed(left).await?;
             self.leader()?;
         }
         if !question.known(&state) {
@@ -412,11 +533,11 @@ impl NodeRpc {
     }
 
     /// The state of this server with all that was committed when it was asked, as a
-    /// majority confirms; waited for as long as for a leader.
-    async fn confirmed(&self) -> Result<Snapshot, String> {
+    /// majority confirms; waited for as long as `left`.
+    async fn confirmed(&self, left: Duration) -> Result<Snapshot, String> {
         let index = match &self.forwarder {
             Some(forwarder) => {
-                let index = tokio::time::timeout(LEADER_WAIT, forwarder.index()).await;
+                let index = tokio::time::timeout(left, forwarder.index()).await;
                 index.unwrap_or_else(|_| Err(ERR_NO_LEADER.to_owned()))?
             }
             None => 0,
@@ -439,7 +560,7 @@ impl NodeRpc {
         question: &Question,
         least: u64,
     ) -> Result<Body, String> {
-        let (known_leader, last_contact) = self.stands();
+        let (known_leader, last_contact) = self.stands(question);
         let id = match &question.what {
             What::OfNode(id) => id,
             What::These(ids) => {
@@ -503,10 +624,10 @@ impl NodeRpc {
         })?)
     }
 
-    /// Whether this server knows a leader, and how long ago it heard of it in
-    /// nanoseconds.
-    fn stands(&self) -> (bool, i64) {
-        let last_contact = self.api.cluster.last_contact().as_nanos();
+    /// Whether this server knows a leader, and how long ago it had heard of it in
+    /// nanoseconds when `question` came, as recorded.
+    fn stands(&self, question: &Question) -> (bool, i64) {
+        let last_contact = question.contact.as_nanos();
         let last_contact = i64::try_from(last_contact).unwrap_or(i64::MAX);
         (self.api.known_leader(), last_contact)
     }
@@ -519,7 +640,7 @@ impl NodeRpc {
         question: &Question,
         ids: &BTreeSet<String>,
     ) -> Result<Body, String> {
-        let (known_leader, last_contact) = self.stands();
+        let (known_leader, last_contact) = self.stands(question);
         let own: Vec<_> = through(ids, || question.own(state, ids).collect());
         let index = own.iter().map(|a| a.modify_index).max();
         let news = index.filter(|index| *index > question.seen);
@@ -581,7 +702,7 @@ impl NodeRpc {
         if entries.len() > MAX_SIGNATURES {
             return Err(ERR_SIGNATURES.to_owned());
         }
-        let (known_leader, last_contact) = self.stands();
+        let (known_leader, last_contact) = self.stands(question);
         let own = || question.own(state, ids).map(|a| (&*a.id, a));
         let own: BTreeMap<_, _> = through(ids, || own().collect());
         let index = own.values().map(|a| a.create_index).max();
@@ -1062,6 +1183,8 @@ struct Question {
     /// When it came, in Unix seconds: an identity that runs out meanwhile ends no
     /// wait.
     at: i64,
+    /// How long ago this server had heard of its leader then.
+    contact: Duration,
     /// Whose `token` is, once an identity was found good: a node and its secret,
     /// which are looked up from then on.
     holder: Option<(String, Secret)>,
@@ -1241,14 +1364,18 @@ impl Question {
         matches!((&self.what, single), (What::One(_), Some(Single::Unlinked)))
     }
 
-    /// The method and the request with which a follower asks the leader.
-    fn request(&self) -> Result<(&'static str, Vec<u8>), String> {
+    /// The method and the request with which a follower asks the leader, which may
+    /// take `left` to catch up. It waits for nothing else.
+    fn request(&self, left: Duration) -> Result<(&'static str, Vec<u8>), String> {
+        // 0 would stand for the longest.
+        let max_query_time = i64::try_from(left.as_nanos()).unwrap_or(i64::MAX).max(1);
         Ok(match &self.what {
             What::OfNode(id) => {
                 let req = encode(&NodeSpecificRequest {
                     node_id: id.clone(),
                     auth_token: self.token.clone(),
                     min_query_index: self.seen,
+                    max_query_time,
                     ..NodeSpecificRequest::default()
                 });
                 (METHOD_GET_CLIENT_ALLOCS, req?)
@@ -1258,6 +1385,7 @@ impl Question {
                     alloc_i_ds: Some(ids.iter().cloned().collect()),
                     auth_token: self.token.clone(),
                     min_query_index: self.seen,
+                    max_query_time,
                     ..AllocsGetRequest::default()
                 });
                 (METHOD_GET_ALLOCS, req?)
@@ -1267,6 +1395,7 @@ impl Question {
                     alloc_id: id.clone(),
                     auth_token: self.token.clone(),
                     min_query_index: self.seen,
+                    max_query_time,
                     ..AllocGetRequest::default()
                 });
                 (METHOD_GET_ALLOC, req?)
@@ -1276,6 +1405,7 @@ impl Question {
                     node_id: id.clone(),
                     auth_token: self.token.clone(),
                     min_query_index: self.seen,
+                    max_query_time,
                     ..NodeSpecificRequest::default()
                 });
                 (METHOD_GET_NODE, req?)
@@ -1285,6 +1415,7 @@ impl Question {
                     identities: Some(entries.to_vec()),
                     auth_token: self.token.clone(),
                     min_query_index: self.seen,
+                    max_query_time,
                     ..AllocSignIdentitiesRequest::default()
                 });
                 (METHOD_SIGN_IDENTITIES, req?)
@@ -1587,6 +1718,7 @@ pub(crate) mod tests {
             waits: Arc::new(Semaphore::new(WAITS)),
             signers: Arc::new(Semaphore::new(crate::identities::SIGNERS)),
             node_signers: Arc::new(Semaphore::new(crate::identities::SIGNERS)),
+            looks: Arc::new(Semaphore::new(1)),
         }
     }
 
@@ -2338,8 +2470,8 @@ pub(crate) mod tests {
         assert_eq!(now(&mut call).await, Some(Ok(told(18, &["b"]))));
     }
 
-    // req: WIRE-001 (plan Q9: a read waits for `MaxQueryTime`, 5 minutes for 0
-    // and less, at most 10, and up to a sixteenth more; then it answers with the
+    // req: WIRE-001 (as recorded: a read waits for `MaxQueryTime`, 5 minutes for 0
+    // and less and at most, and up to a sixteenth more; then it answers with the
     // same index)
     #[tokio::test]
     async fn a_read_ends_after_its_time() {
@@ -2349,7 +2481,8 @@ pub(crate) mod tests {
             (300 * SECOND, 300),
             (-SECOND, 300),
             (16 * SECOND, 16),
-            (i64::MAX, 600),
+            (480 * SECOND, 300),
+            (i64::MAX, 300),
         ] {
             let (rpc, _, clock) = reading();
             let req = NodeSpecificRequest {
@@ -2518,14 +2651,9 @@ pub(crate) mod tests {
         clock.advance(Duration::from_mins(6));
         assert_eq!(now(&mut call).await, Some(Ok(told(8, &["a"]))));
 
-        // Still behind when its time is over: a follower has no answer, and a
-        // leader that never had that index has its own. One that is not behind has.
-        let refused = Err(ERR_NO_LEADER.to_owned());
-        for (leads, seen, want) in [
-            (false, 20, refused),
-            (true, 20, Ok(told(1, &[]))),
-            (false, 5, Ok(told(1, &[]))),
-        ] {
+        // Still behind when its time is over: as recorded, it gets what is here, also
+        // without a leader, and does not wait for one.
+        for (leads, seen) in [(false, 20), (true, 20), (false, 5)] {
             let (rpc, _, clock) = reading();
             if !leads {
                 rpc.api.leader.as_ref().unwrap().with(Leader::revoke);
@@ -2533,7 +2661,7 @@ pub(crate) mod tests {
             let mut call = pin!(allocs(&rpc, read(seen)));
             assert_eq!(now(&mut call).await, None);
             clock.advance(Duration::from_mins(6));
-            assert_eq!(now(&mut call).await, Some(want));
+            assert_eq!(now(&mut call).await, Some(Ok(told(1, &[]))));
         }
 
         // Nor what a node had that is gone by then.
@@ -2549,7 +2677,7 @@ pub(crate) mod tests {
     // req: WIRE-001, WIRE-004 (without `AllowStale` only a leader answers, at the
     // end of the wait too; with it any server, which says whether it knows a
     // leader)
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_read_that_is_not_stale_needs_a_leader() {
         let strict = |seen| NodeSpecificRequest {
             allow_stale: false,
@@ -2561,7 +2689,7 @@ pub(crate) mod tests {
         assert_eq!(now(&mut call).await, None);
         rpc.api.leader.as_ref().unwrap().with(Leader::revoke);
         kept.at(8, |txn| txn.upsert_alloc(alloc("a", ID, 8)));
-        assert_eq!(now(&mut call).await, Some(none.clone()));
+        assert_eq!(call.await, none);
         assert_eq!(allocs(&rpc, strict(0)).await, none);
         assert_eq!(allocs(&rpc, read(1)).await, Ok(told(8, &["a"])));
         // One that is not known here is for the leader.
@@ -2582,6 +2710,69 @@ pub(crate) mod tests {
             ..told(8, &["a"])
         };
         assert_eq!(allocs(&alone, read(1)).await, Ok(want));
+    }
+
+    // req: WIRE-001 (the time for a leader is one for the whole call: what a read
+    // waited for one at first, it does not once it has its news)
+    #[tokio::test(start_paused = true)]
+    async fn a_read_waits_five_seconds_for_leaders_in_all() {
+        let (rpc, kept, _) = reading();
+        let leader = rpc.api.leader.clone().unwrap();
+        leader.with(Leader::revoke);
+        let strict = NodeSpecificRequest {
+            allow_stale: false,
+            ..read(1)
+        };
+        let mut call = pin!(allocs(&rpc, strict));
+        assert_eq!(now(&mut call).await, None);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        leader.with(|l| l.establish(&kept.reader().snapshot()));
+        let waits = tokio::time::timeout(Duration::from_secs(1), &mut call).await;
+        assert!(waits.is_err(), "for news");
+        leader.with(Leader::revoke);
+        kept.has_alloc("a", 8);
+        let from = Instant::now();
+        assert_eq!(call.await, Err(ERR_NO_LEADER.to_owned()));
+        let took = from.elapsed().as_millis();
+        assert!((1900..=2000).contains(&took), "{took} ms");
+    }
+
+    /// Its leader was heard of that long ago, in seconds.
+    #[derive(Debug)]
+    struct HeardOf(std::sync::atomic::AtomicU64);
+
+    impl ronin_http::ClusterStatus for HeardOf {
+        fn leader(&self) -> String {
+            LEADER.into()
+        }
+
+        fn peers(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn servers(&self) -> Vec<ronin_http::RaftServer> {
+            Vec::new()
+        }
+
+        fn last_contact(&self) -> Duration {
+            Duration::from_secs(self.0.load(std::sync::atomic::Ordering::Relaxed))
+        }
+    }
+
+    // req: WIRE-001 (as recorded: `LastContact` is from when the call came, also if
+    // it waited)
+    #[tokio::test]
+    async fn a_read_that_waited_has_the_contact_from_when_it_came() {
+        let (mut rpc, kept, _) = reading();
+        let heard = Arc::new(HeardOf(3.into()));
+        rpc.api.cluster = Arc::clone(&heard) as Arc<dyn ronin_http::ClusterStatus>;
+        let mut call = pin!(allocs(&rpc, read(1)));
+        assert_eq!(now(&mut call).await, None);
+        heard.0.store(7, std::sync::atomic::Ordering::Relaxed);
+        kept.has_alloc("a", 8);
+        assert_eq!(call.await.unwrap().last_contact, 3_000_000_000);
+        let later = allocs(&rpc, read(1)).await.unwrap();
+        assert_eq!(later.last_contact, 7_000_000_000);
     }
 
     // req: WIRE-001 (thousands of clients wait at a time: a read that waits
@@ -2855,7 +3046,7 @@ pub(crate) mod tests {
     // then has no list and the index of the last write to any)
     #[tokio::test]
     async fn a_fetch_ends_after_its_time() {
-        for (asked, secs) in [(0, 300), (16_000_000_000, 16), (i64::MAX, 600)] {
+        for (asked, secs) in [(0, 300), (16_000_000_000, 16), (i64::MAX, 300)] {
             let (rpc, kept, clock) = fetching();
             kept.at(11, |_| {});
             let req = AllocsGetRequest {
@@ -2874,7 +3065,7 @@ pub(crate) mod tests {
 
     // req: WIRE-001 (a server that is behind what the client has seen does not say
     // that an allocation is missing; it answers once it has caught up)
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_fetch_waits_for_a_server_that_is_behind() {
         let (rpc, kept, clock) = fetching();
         rpc.api.leader.as_ref().unwrap().with(Leader::revoke);
@@ -2893,7 +3084,8 @@ pub(crate) mod tests {
         let mut call = pin!(fetched(&rpc, fetch(&["c"], 30)));
         assert_eq!(now(&mut call).await, None);
         clock.advance(Duration::from_mins(6));
-        assert_eq!(now(&mut call).await, Some(Err(ERR_NO_LEADER.to_owned())));
+        assert_eq!(now(&mut call).await, None, "for a leader");
+        assert_eq!(call.await, Err(ERR_NO_LEADER.to_owned()));
     }
 
     // req: WIRE-001, SNAP-001 (a restore may have taken any allocation back)
@@ -3043,6 +3235,7 @@ pub(crate) mod tests {
             what: What::These(Arc::new(["a".to_owned()].into())),
             token: SECRET.into(),
             at: 0,
+            contact: Duration::ZERO,
             holder: None,
             link: None,
             seen: 10,
@@ -3050,10 +3243,14 @@ pub(crate) mod tests {
         let asked = AllocsGetRequest {
             region: String::new(),
             allow_stale: false,
+            max_query_time: 7,
             ..fetch(&[], 10)
         };
         let asked = (METHOD_GET_ALLOCS, encode(&asked).unwrap());
-        assert_eq!(question.about_client().request(), Ok(asked));
+        assert_eq!(
+            question.about_client().request(Duration::from_nanos(7)),
+            Ok(asked)
+        );
     }
 
     // req: WIRE-001 (thousands of reads wait at a time: none keeps the state that
@@ -3390,7 +3587,7 @@ pub(crate) mod tests {
     // req: WIRE-001 (`MaxQueryTime` as in the other reads)
     #[tokio::test]
     async fn a_wait_for_one_allocation_ends_after_its_time() {
-        for (asked, secs) in [(0, 300), (16_000_000_000, 16), (i64::MAX, 600)] {
+        for (asked, secs) in [(0, 300), (16_000_000_000, 16), (i64::MAX, 300)] {
             let (rpc, _, clock) = replacing();
             let req = AllocGetRequest {
                 max_query_time: asked,
@@ -3409,7 +3606,7 @@ pub(crate) mod tests {
     // req: WIRE-001, WIRE-004 (nil starts a replacement at once: no server says it
     // without a leader, also where a stale answer will do, nor that the client may
     // not ask. What is there it says)
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn without_a_leader_nothing_is_said_to_be_missing() {
         let (rpc, kept, _) = replacing();
         rpc.api.leader.as_ref().unwrap().with(Leader::revoke);
@@ -3427,7 +3624,7 @@ pub(crate) mod tests {
         kept.at(12, |txn| {
             txn.delete_alloc(&long("before")).unwrap();
         });
-        assert_eq!(now(&mut call).await, Some(refused()));
+        assert_eq!(call.await, refused());
     }
 
     // req: WIRE-001, SEC-004 (a node: itself or that of the allocation before one of
