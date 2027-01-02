@@ -188,12 +188,19 @@ fn all_at_once_places_all_or_nothing() {
     );
     req.all_at_once = true;
     req.evals = vec![job_eval("default", "web", "alloc-reschedule")];
-    let r = apply(&s, req);
+    let r = apply(&s, req.clone());
     assert_eq!(ids(&r.committed.upsert), ["z"]);
     assert_eq!(ids(&r.committed.stop), ["y"]);
     assert_eq!(r.committed.evals.len(), 1);
     assert_eq!(r.rejected, [("n1".to_string(), "cpu".to_string())]);
     assert_eq!(r.refresh_index, Some(42));
+
+    // Without the one that has no room, all of it applies.
+    req.upsert.shift_remove("n1");
+    let r = apply(&s, req);
+    assert!(r.rejected.is_empty());
+    assert_eq!(ids(&r.committed.upsert), ["new-x", "z"]);
+    assert_eq!(ids(&r.committed.stop), ["x", "y"]);
 }
 
 // req: STS-4 (updates of allocations that vanished are skipped)
