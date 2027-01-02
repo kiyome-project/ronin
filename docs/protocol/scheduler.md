@@ -102,7 +102,7 @@ Recorded with `devenv/scripts/alloc-interop.sh`, twice (`fixtures/wire/rpc/nomad
 | the job is stopped | `alloc not needed due to job update` | as recorded | `stopped`, `waits` |
 | its node is drained | `alloc is being migrated` | as recorded, with another node or without | `migrating`, `drains` |
 | `alloc stop` | `alloc is being migrated`; recorded only without a place for the replacement | as recorded | `returns`, `stopped` |
-| its node is drained, and the job is a `sysbatch` one | `alloc not needed as node is tainted` | none: ronin marks it with `DesiredTransition.Migrate`, but ronin's own scheduler does not stop it (`crates/ronin-scheduler/src/system.rs`; not run with a real client) | `fixtures/api/recorded/node_eligibility.json`, `e-sb-allocs`, `f-sb-allocs` |
+| its node is drained, and the job is a `system` or `sysbatch` one | `alloc not needed as node is tainted` | as recorded; the same after `alloc stop`, which is not recorded for them | `systems`; `fixtures/api/recorded/node_eligibility.json`, `e-sb-allocs`, `f-sb-allocs` |
 | the group's count is lower | `alloc not needed due to job update` | as recorded | `fixtures/cli/recorded/cli-phase1-flags.json`, `status-web-web2` |
 
 Not recorded is the reference's text for a node that no longer fits the job, a preemption and a canary that is cancelled. ronin's are provisional: `node no longer meets the job's constraints`, `preempted to make room for a higher priority allocation` and `canceled`.
@@ -142,7 +142,7 @@ Not recorded is the reference's text for a node that no longer fits the job, a p
   still `pending` when the run ended, also after its job was stopped; its time, 1 h later, never came.
 - **What varies.** `reconnect` ends as `complete`, or as `failed` with a `max-plan-attempts` after it; why was not recorded. Where the original stayed it failed in 7 of 13 cases, where the replacement stayed in none of 3. (In two earlier passes, which are not in the file: 10 of 11, and none of 3.) Of the 7 `max-plan-attempts` 1 was `complete` and 6 `canceled`, `canceled after more recent eval was processed` (earlier: 6 and 4). In a later run `reconnect` failed in 2 of 6 cases where the original stayed, in none of 2 where the replacement did; of the 2 `max-plan-attempts` one was `complete`, the other `failed`, with a second one after it that was `complete`. In the end the allocations were the same.
 - **ronin's triggers:** the evaluation that waits for a reschedule has `alloc-failure`, without a description; there is no `alloc-reschedule`, `max-disconnect-timeout`, `reconnect` or `max-plan-attempts` (to change in M3b).
-- **Not recorded:** `batch` jobs on a node that is away, `system` jobs, canaries, `max_client_disconnect`, `stop_on_client_after`, a `batch` job that a drain cannot place elsewhere, and another version or a failed allocation whose replacement finds no room. ronin keeps the old allocation then: one of an older version runs on, a failed one stays `run`.
+- **Not recorded:** `batch` and `system` jobs on a node that is away, canaries, `max_client_disconnect`, `stop_on_client_after`, a `batch` job that a drain cannot place elsewhere, and another version or a failed allocation whose replacement finds no room. For these last two ronin keeps the old allocation: one of an older version runs on, a failed one stays `run`. A `batch` job that a drain cannot place elsewhere is stopped at the deadline all the same, and its evaluation blocks (provisional).
 
 ### A drain without another node
 
@@ -158,9 +158,10 @@ Recorded twice, alike, with one client, the only node (run `drains` of `devenv/s
 - **The end of the drain.** With a deadline of 1 h it was still under way after 90 s, when it was cancelled. At the deadline of 30 s the event is `Node drain complete` with `deadline_reached` `true`, in the write after the marks, before the two had stopped.
 - **The evaluations.** Each `node-drain` is `complete`, with the number of allocations that have no place as `QueuedAllocations`: 1, and 3 at the deadline. Each makes a `queued-allocs` one that is `blocked`, `created to place remaining allocations`. There is one for each job: with the second the first is `canceled`, `existing blocked evaluation exists for job "three"`. It places all that are missing once the node is eligible.
 - **No links:** what is placed from the blocked evaluation has no `PreviousAllocation`.
-- **ronin does the same,** also with a real client (run `ronin-moves` of `devenv/scripts/client-interop.sh`), but for the end of the drain: its drain is `complete` once the allocations have stopped on the client, also at the deadline. So a service with more allocations than `max_parallel` holds up a drain without a place elsewhere until its deadline, and without one for as long as nothing else changes (watched for up to 142 s at the reference).
+- **ronin does the same,** also with a real client (run `ronin-moves` of `devenv/scripts/client-interop.sh`), but for the end of the drain: its drain is `complete` once the allocations have stopped on the client, also at the deadline. So a service with more allocations than `max_parallel` holds up a drain without a place elsewhere until its deadline, and without one for as long as nothing else changes (watched at the reference for 90 s here and for 142 s in an earlier trial, at ronin for about 7 s).
 - **A deployment.** What is placed beside others of its version gets no new one, and the last one stays `successful`. Recorded for a deployment that is `successful` or still `running`; ronin does the same for a `paused` or `cancelled` one, and for a version that had none (inferred): a new one would wait for the health of all, and only the new allocations report one. The same holds for what a `lost` allocation without room leaves to place. If no allocation of the group was left there is a new deployment (`one`, and `three` after the deadline).
 - **A failed or migrating allocation whose replacement the leader refuses,** because the node changed meanwhile, is not stopped at ronin: it found a place, and the scheduler tries again. Not recorded.
+- **A destructive update whose replacement the leader refuses** is stopped all the same at ronin, and what then fills its place has no `PreviousAllocation`, so that a client on another node does not wait for the end of the old task. What the reference does is not recorded: provisional, and to change in M3b.
 
 What else holds up a drain, and what comes back (run `returns`, twice, alike). Of `stopped`, `slow-stopped` and `failed-three` one allocation was stopped by `alloc stop` before, with the node `ineligible`. Then the node drained without a deadline for 75 s, the drain was cancelled, and it drained again with a deadline of 5 s:
 
@@ -176,8 +177,27 @@ What else holds up a drain, and what comes back (run `returns`, twice, alike). O
 | `failed`: 1, its deployment failed by hand, its health not known | stops none | nothing to come back | **no** |
 | `failed-three`: 3 of that kind, with one stopped before | stops none | **no** | **no** |
 
-- **With a failed deployment nothing comes back:** the evaluation that waits ends as `complete` with nothing queued, and the node's return places nothing. ronin does the same. A new version of the job places again.
+- **With a failed deployment nothing comes back:** the evaluation that waits ends as `complete` with nothing queued, and the node's return places nothing. ronin does the same. A new version of the job places again. Inferred at ronin: a `lost` allocation of a version whose deployment failed is not replaced either, if it finds no place at first or the leader refuses its replacement; recorded is only the one that was stopped or drained.
 - **ronin does as the table says.** With a real client only `three` was run, and a healthy service with one allocation; the other rows are tests. Not recorded, and inferred at ronin: an allocation that is reported unhealthy does not hold up a drain, and with `migrate.max_parallel` above 1 one of unknown health takes one of the places and may itself be stopped.
+
+### `system` and `sysbatch` jobs on a node that drains
+
+Recorded twice, alike, with one client, the only node (run `systems` of `devenv/scripts/alloc-interop.sh`): the `system` job `sys`, whose task takes 20 s to stop, the service `one`, and one more job in most drains.
+
+| The drain | The other jobs | `sys` |
+|---|---|---|
+| without a deadline, `sys` and `one` alone | `one` is stopped at once | marked and stopped once `one` has ended on its client |
+| without a deadline, with a `batch` job that ends after 20 s | the `batch` job runs to its end | the same, once that one has ended |
+| without a deadline, with a `sysbatch` job that ends after 20 s | the `sysbatch` job runs to its end | **runs on**, and the drain does not end: watched for 1 min after that end, then cancelled |
+| with a deadline of 30 s, and a `sysbatch` job that runs on | `one` at once, the `sysbatch` job at the deadline | at the deadline |
+| `-force`, and a `sysbatch` job that runs on | all at once | at once |
+| `-ignore-system` with a deadline of 30 s, and a `sysbatch` job that runs on | as with the deadline | runs on |
+
+- **The evaluation** `node-drain` of such a job is `complete`, with `Migrate` 1 and nothing queued: none blocks.
+- **The end of the drain** is in the write of the marks of `sys`, so the drain is `complete` 20 s before `sys` has ended. ronin's drain is `complete` once `sys` has ended, as with the other jobs.
+- **Once the node is eligible again** `sys` is placed there by the `node-update` evaluation (`rpc.md` §4), and no `sysbatch` job is. The new allocation names the drained one as `PreviousAllocation`, and that one the new one as `NextAllocation`; so its task does not start before the old one has ended, seen where the node was eligible again 5 s after the marks.
+- **ronin does as the table says,** but for the `sysbatch` job that ends by itself: there `sys` is stopped too, and the drain ends. This is ronin's own: a drain is to end. With a real client `sys` was run with a drain that is cancelled, one until its deadline, and one to another node (`ronin-moves`); the rest is tested.
+- **ronin's own, not recorded:** a marked allocation whose node takes new work again before it was stopped, or that an operator stopped, gets another one on its node at once, which waits for its end.
 
 ### Constraint operands
 
