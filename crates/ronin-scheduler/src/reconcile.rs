@@ -22,7 +22,7 @@ use ronin_structs::{
 };
 
 use crate::alloc::is_live;
-use crate::classify::{classify, replaced, superseded};
+use crate::classify::classify;
 use crate::names::{Indexes, alloc_index, alloc_name};
 use crate::place::JobBytes;
 use crate::reconnect::{Keep, keep};
@@ -324,13 +324,11 @@ impl GroupCtx<'_> {
         out.desired_mut(name);
         let others = out.stop.len();
         let sets = classify(view, self.group, allocs);
-        let has_replacement = replaced(allocs);
-        let replaced = superseded(allocs);
         let mut acc = Acc::default();
 
         for &a in &sets.lost {
             out.stop(a, StopReason::Lost, true);
-            if !has_replacement.contains(a.id.as_str()) && !self.waiting_canary(a) {
+            if !sets.replaced.contains(a.id.as_str()) && !self.waiting_canary(a) {
                 acc.slots.push(Slot::New(a, Why::Lost));
             }
         }
@@ -343,7 +341,7 @@ impl GroupCtx<'_> {
         for &a in &sets.disconnecting {
             out.disconnect.push(a.id.clone());
             out.desired_mut(name).disconnect += 1;
-            if replaced.contains(a.id.as_str()) || self.waiting_canary(a) {
+            if sets.superseded.contains(a.id.as_str()) || self.waiting_canary(a) {
                 // Its replacement already runs and counts, or the rollout
                 // replaces the canary.
             } else if replace {
@@ -375,7 +373,7 @@ impl GroupCtx<'_> {
             } else if a.client_status == "unknown" {
                 // Waiting on a disconnected node: with `replace` its
                 // replacement holds the slot (or is placed now).
-                if !replace && !replaced.contains(a.id.as_str()) {
+                if !replace && !sets.superseded.contains(a.id.as_str()) {
                     acc.slots.push(Slot::Keep(a, Role::Idle));
                 }
             } else {

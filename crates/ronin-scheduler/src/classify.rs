@@ -11,7 +11,7 @@ use crate::alloc::is_live;
 
 use crate::view::ClusterView;
 
-/// A group's allocations, each in exactly one set, in input order.
+/// A group's allocations, each in exactly one list, in input order.
 #[derive(Debug, Clone, Default)]
 pub struct Sets<'a> {
     /// Running as wanted; nothing to do.
@@ -30,6 +30,13 @@ pub struct Sets<'a> {
     pub complete: Vec<&'a Allocation>,
     /// Stopped, or already replaced.
     pub ignore: Vec<&'a Allocation>,
+    /// The ids of allocations that a live allocation replaces, directly or
+    /// through a chain of replacements (`previous_allocation`).
+    pub superseded: HashSet<&'a str>,
+    /// The ids of allocations that have a replacement: the `superseded` ones, and
+    /// those whose `next_allocation` is still wanted, ended or not. The link of one
+    /// that was kept when its node came back names a stopped one, and says nothing.
+    pub replaced: HashSet<&'a str>,
 }
 
 /// Whether the group keeps allocations on a disconnected node: a positive
@@ -51,17 +58,20 @@ pub fn classify<'a, V: ClusterView>(
     group: &TaskGroup,
     allocs: &[&'a Allocation],
 ) -> Sets<'a> {
-    let mut sets = Sets::default();
-    let keeps = keeps_disconnected(group);
     let superseded = superseded(allocs);
-    let replaced = replaced(allocs);
+    let mut sets = Sets {
+        replaced: replaced(allocs, &superseded),
+        superseded,
+        ..Sets::default()
+    };
+    let keeps = keeps_disconnected(group);
     for &alloc in allocs {
         let id = alloc.id.as_str();
         let set = match kind(
             view,
             keeps,
-            superseded.contains(id),
-            replaced.contains(id),
+            sets.superseded.contains(id),
+            sets.replaced.contains(id),
             alloc,
         ) {
             Kind::Untainted => &mut sets.untainted,
@@ -89,10 +99,8 @@ enum Kind {
     Ignore,
 }
 
-/// The ids of allocations that a live allocation replaces, directly or
-/// through a chain of replacements (`previous_allocation`).
-#[must_use]
-pub fn superseded<'a>(allocs: &[&'a Allocation]) -> HashSet<&'a str> {
+/// [`Sets::superseded`].
+fn superseded<'a>(allocs: &[&'a Allocation]) -> HashSet<&'a str> {
     let by_id: HashMap<&str, &Allocation> = allocs.iter().map(|a| (a.id.as_str(), *a)).collect();
     let mut out = HashSet::new();
     for a in allocs.iter().filter(|a| is_live(a)) {
@@ -111,20 +119,15 @@ pub fn superseded<'a>(allocs: &[&'a Allocation]) -> HashSet<&'a str> {
     out
 }
 
-/// The ids of allocations that have a replacement: the [`superseded`] ones, and
-/// those whose `next_allocation` is still wanted, ended or not. The link of one
-/// that was kept when its node came back names a stopped one, and says nothing.
-#[must_use]
-pub fn replaced<'a>(allocs: &[&'a Allocation]) -> HashSet<&'a str> {
+/// [`Sets::replaced`].
+fn replaced<'a>(allocs: &[&'a Allocation], superseded: &HashSet<&'a str>) -> HashSet<&'a str> {
     let wanted = allocs.iter().filter(|a| a.desired_status == "run");
     let wanted: HashSet<&str> = wanted.map(|a| a.id.as_str()).collect();
     let linked = allocs
         .iter()
         .filter(|a| wanted.contains(a.next_allocation.as_str()))
         .map(|a| a.id.as_str());
-    let mut out = superseded(allocs);
-    out.extend(linked);
-    out
+    superseded.iter().copied().chain(linked).collect()
 }
 
 fn kind<V: ClusterView>(
