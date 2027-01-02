@@ -31,7 +31,7 @@ The **protocol team** (see [02](02-clean-room.md)) MUST confirm this inventory a
 - Parameterized jobs + dispatch. Periodic jobs (cron, time zones, `prohibit_overlap`).
 - Groups, tasks, lifecycle hooks (`prestart`, `poststart`, `poststop`, `sidecar`).
 - Constraints, affinities, spread, `distinct_hosts`, `distinct_property`.
-- `update` (rolling, canary, blue/green, auto-promote, auto-revert, `progress_deadline`), `migrate`, `reschedule`, `restart`, `disconnect` / `max_client_disconnect`, `max_run_duration` (2.0.3).
+- `update` (rolling, canary, blue/green, auto-promote, auto-revert, `progress_deadline`), `migrate`, `reschedule`, `restart`, `disconnect` (`max_client_disconnect` is taken and does nothing, as at 2.0.7), `max_run_duration` (2.0.3).
 - `scaling` policies stored for an external autoscaler. Job scale API.
 - Job versions, tagged versions, diff, revert, stable flag. Job submission source storage.
 - Node pools. Namespaces (OSS level). Meta, environment interpolation, HCL2 variables/locals/functions.

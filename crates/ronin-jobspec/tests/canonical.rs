@@ -370,3 +370,19 @@ fn a_missing_name_takes_the_id() {
     assert_eq!(job(&raw).name, "given");
     assert_eq!(job(&json!({"Name": ""})).name, "", "no ID: nothing to take");
 }
+
+// req: JS-004 (as recorded, `allocs.json`, `old-word`: the server drops
+// `max_client_disconnect`, whoever sends it; `disconnect` stays)
+#[test]
+fn max_client_disconnect_is_dropped() {
+    let group = json!({
+        "Name": "g",
+        "MaxClientDisconnect": 3_600_000_000_000_i64,
+        "Disconnect": {"LostAfter": 60_000_000_000_i64},
+    });
+    let job = job(&json!({"ID": "a", "TaskGroups": [group]}));
+    let group = &job.task_groups.unwrap()[0];
+    assert_eq!(group.max_client_disconnect, None);
+    let lost_after = group.disconnect.as_ref().unwrap().lost_after;
+    assert_eq!(lost_after, 60_000_000_000);
+}

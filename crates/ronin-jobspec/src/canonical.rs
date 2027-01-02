@@ -80,7 +80,12 @@ pub fn canonicalize(raw: &Value, region: &str) -> Result<Job, serde_json::Error>
             canonical_group(group, &kind, job_update.as_ref());
         }
     }
-    serde_json::from_value(job)
+    let mut job: Job = serde_json::from_value(job)?;
+    for group in job.task_groups.iter_mut().flatten() {
+        // Dropped without a word (recorded: `docs/protocol/scheduler.md`).
+        group.max_client_disconnect = None;
+    }
+    Ok(job)
 }
 
 fn canonical_group(group: &mut Map<String, Value>, kind: &str, job_update: Option<&Value>) {
