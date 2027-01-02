@@ -1086,21 +1086,21 @@
 "reschedule/empty-function-batch" = "-" # JobValidateResponse: not in the schema
 "reschedule/only-interval" = "-" # JobValidateResponse: not in the schema
 "reschedule/limited" = "-" # JobValidateResponse: not in the schema
+"reschedule/exp-31-in-86400s-by-30s-to-3600s" = "-" # JobValidateResponse: not in the schema
+"reschedule/con-1000000000-in-15s-by-10s-to-3600s" = "-" # JobValidateResponse: not in the schema
+"reschedule/exp-3-in-15s-by-10s-to-60s-unl" = "-" # JobValidateResponse: not in the schema
+"reschedule/exp-3-in-0s-by-0s-to-5s-unl" = "-" # JobValidateResponse: not in the schema
+"reschedule/som-3-in-15s-by-10s-to-60s-unl" = "-" # JobValidateResponse: not in the schema
+"reschedule/exp-0-in-0s-by-0s-to-0s-unl" = "-" # JobValidateResponse: not in the schema
+"reschedule/som-0-in-0s-by-0s-to-0s-unl" = "-" # JobValidateResponse: not in the schema
+"reschedule/only-attempts" = "-" # JobValidateResponse: not in the schema
+"reschedule/unlimited-batch" = "-" # JobValidateResponse: not in the schema
+"reschedule/empty-system" = "-" # JobValidateResponse: not in the schema
+"reschedule/con-0-in-0s-by-10s-to-60s-system-unl" = "-" # JobValidateResponse: not in the schema
+"reschedule/empty-sysbatch" = "-" # JobValidateResponse: not in the schema
+"reschedule/con-0-in-0s-by-10s-to-60s-sysbatch-unl" = "-" # JobValidateResponse: not in the schema
 "reschedule-deviations/exp-31-in-15s-by-10s-to-3600s" = "-" # JobValidateResponse: not in the schema
 "reschedule-deviations/exp-70-in-15s-by-10s-to-3600s" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/exp-31-in-86400s-by-30s-to-3600s" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/con-1000000000-in-15s-by-10s-to-3600s" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/exp-3-in-15s-by-10s-to-60s-unl" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/exp-3-in-0s-by-0s-to-5s-unl" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/som-3-in-15s-by-10s-to-60s-unl" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/exp-0-in-0s-by-0s-to-0s-unl" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/som-0-in-0s-by-0s-to-0s-unl" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/only-attempts" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/unlimited-batch" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/empty-system" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/con-0-in-0s-by-10s-to-60s-system-unl" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/empty-sysbatch" = "-" # JobValidateResponse: not in the schema
-"reschedule-deviations/con-0-in-0s-by-10s-to-60s-sysbatch-unl" = "-" # JobValidateResponse: not in the schema
 
 # CLI recordings (fixtures/cli/recorded): response bodies by "<METHOD> <path>".
 [cli]

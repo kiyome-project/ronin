@@ -154,6 +154,33 @@ async fn versions_follow_changes() {
     );
 }
 
+// req: JS-004 (a job read from the API is taken again as it is, and is unchanged: a job
+// of no type is given a `reschedule` block that the next registration would refuse)
+#[tokio::test]
+async fn a_job_read_back_registers_again() {
+    for kind in ["batch", "service", "system", "sysbatch"] {
+        let (api, log) = writable_api();
+        let mut body = request_body("register");
+        body["Job"]["Type"] = json!(kind);
+        register(&api, &body).await;
+        let uri = "/v1/job/fixture-jobs";
+        let job = json_of(send(api.clone(), "GET", uri, &Value::Null).await).await;
+        let policy = &job["TaskGroups"][0]["ReschedulePolicy"];
+        assert_eq!(
+            policy.is_null(),
+            kind.starts_with("sys"),
+            "{kind}: {policy}"
+        );
+        register(&api, &json!({"Job": job})).await;
+        let s = log.reader().snapshot();
+        assert_eq!(
+            s.job("default", "fixture-jobs").unwrap().version,
+            0,
+            "{kind}"
+        );
+    }
+}
+
 /// The request body of the `backlog` scenario's step `step`, as recorded.
 fn backlog_request(step: &str) -> Value {
     common::recording("backlog")["steps"]
