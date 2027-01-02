@@ -420,7 +420,7 @@ fn failures_reschedule_now_or_later_or_never() {
     assert_eq!(r.delayed.len(), 1);
     assert_eq!(r.delayed[0].alloc_id, "later");
     assert_eq!(r.delayed[0].at, NOW + 20 * S);
-    assert!(r.stop.is_empty(), "failed allocations are already stopped");
+    assert_eq!(stops(&r), vec![("now".into(), StopReason::Failed, false)]);
     assert_eq!(desired(&r).reschedule_now, 1);
     assert_eq!(desired(&r).reschedule_later, 1);
     // A disabled policy: never, and no replacement for count either.
@@ -1028,7 +1028,10 @@ fn replaced_allocations_are_not_replaced_again_when_scaling_up() {
     let r = run(&cluster(vec![lost]), Some(&job(2)), None);
     assert_eq!(
         places(&r),
-        vec![(name(0), None, false, false), (name(1), None, false, false)]
+        vec![
+            (name(1), None, false, false),
+            (name(0), Some("o".into()), false, false)
+        ]
     );
     // Disconnecting with a running replacement.
     let j = with_lost_after(job(3), None, "");
@@ -1130,4 +1133,48 @@ fn a_job_with_many_allocations_is_reconciled_quickly() {
     assert_eq!(desired(&r).destructive_update, N as u64);
     let took = begun.elapsed();
     assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
+
+// req: SCH-001 (an original that was kept when its node came back still names its
+// stopped replacement, as recorded; it is stopped and replaced as any other)
+#[test]
+fn a_kept_original_is_replaced_again() {
+    let mut loser = alloc("r", 0, 1, "n1");
+    loser.previous_allocation = "o".into();
+    loser.desired_status = "stop".into();
+    let with = |change: fn(&mut Allocation)| {
+        let mut kept = alloc("o", 0, 1, "n1");
+        kept.next_allocation = "r".into();
+        change(&mut kept);
+        kept
+    };
+    let marked = with(|o| o.desired_transition.reschedule = Some(true));
+    let ended = with(|o| {
+        o.task_states = failed("o", 0, NOW - 60 * S).task_states;
+        o.client_status = "failed".into();
+    });
+    let away = with(|o| o.node_id = "down".into());
+    for (o, reason, lost) in [
+        (marked, StopReason::Reschedule, false),
+        (ended, StopReason::Failed, false),
+        (away, StopReason::Lost, true),
+    ] {
+        // The stopped one may have been collected.
+        for others in [vec![loser.clone()], vec![]] {
+            let allocs = others.into_iter().chain([o.clone()]).collect();
+            let r = run(&cluster(allocs), Some(&job(1)), None);
+            assert_eq!(stops(&r), vec![("o".into(), reason, lost)]);
+            assert_eq!(places(&r), vec![(name(0), Some("o".into()), false, !lost)]);
+        }
+    }
+}
+
+// req: SCH-001 (a failed allocation above the count is not stopped for a
+// replacement that it does not get)
+#[test]
+fn a_failed_allocation_above_the_count_gets_no_stop() {
+    let v = cluster(vec![alloc("a", 0, 1, "n1"), failed("f", 1, NOW - 60 * S)]);
+    let r = run(&v, Some(&job(1)), None);
+    assert_eq!(r.stop, vec![]);
+    assert_eq!(r.place, vec![]);
 }

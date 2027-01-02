@@ -160,6 +160,7 @@ pub fn stop_description(reason: StopReason) -> &'static str {
         StopReason::Migrate => "alloc is being migrated",
         StopReason::Lost => "alloc is lost since its node is down",
         StopReason::ReconnectLoser => "alloc not needed due to disconnected client reconnect",
+        StopReason::Failed => "",
         StopReason::Reschedule => "stopped to be rescheduled",
         StopReason::Canceled => "canceled",
         StopReason::NodeInfeasible => "node no longer meets the job's constraints",

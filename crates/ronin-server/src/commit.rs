@@ -958,6 +958,12 @@ fn plan(
     allocs_written: &mut Vec<(String, String)>,
 ) {
     let request = result.committed;
+    // Previous allocation → what was really placed for it; the newest one wins.
+    let placed = request.upsert.values().flatten();
+    let placed = placed.filter(|a| txn.state().alloc(&a.id).is_none());
+    let mut links: IndexMap<String, String> = placed
+        .map(|a| (a.previous_allocation.clone(), a.id.clone()))
+        .collect();
     for a in request
         .upsert
         .into_values()
@@ -966,7 +972,13 @@ fn plan(
     {
         allocs_written.push((a.namespace.clone(), a.job_id.clone()));
         let a = match txn.state().alloc(&a.id) {
-            Some(current) => planned_onto(current, a),
+            Some(current) => {
+                let mut a = planned_onto(current, a);
+                if let Some(next) = links.swap_remove(&a.id) {
+                    a.next_allocation = next;
+                }
+                a
+            }
             // The same on each server: it follows from the state.
             None => Allocation {
                 signing_key_id: identities::key(txn.state())
@@ -976,6 +988,17 @@ fn plan(
             },
         };
         alloc(txn, a, applied);
+    }
+    // Those that the plan replaces and does not change otherwise.
+    for (previous, next_allocation) in links {
+        if let Some(a) = txn.state().alloc(&previous) {
+            let a = a.as_ref().clone();
+            let linked = Allocation {
+                next_allocation,
+                ..a
+            };
+            alloc(txn, linked, applied);
+        }
     }
     if let Some(d) = request.deployment {
         deployment(txn, d);

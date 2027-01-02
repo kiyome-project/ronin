@@ -41,6 +41,7 @@ fn stopped_allocations_say_why() {
         ),
         (StopReason::Migrate, "alloc is being migrated"),
         (StopReason::Lost, "alloc is lost since its node is down"),
+        (StopReason::Failed, ""),
         (StopReason::Reschedule, "stopped to be rescheduled"),
         (StopReason::Canceled, "canceled"),
         (

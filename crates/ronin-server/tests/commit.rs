@@ -4553,6 +4553,76 @@ mod jobs_once {
         }
     }
 
+    fn replacing(id: &str, previous: &str) -> Allocation {
+        Allocation {
+            previous_allocation: previous.into(),
+            ..alloc(id, 0)
+        }
+    }
+
+    // req: STS-4 (as recorded, `allocs.json`: the write that places a replacement
+    // names it in the allocation before, whose `AllocModifyIndex` the link alone
+    // does not move)
+    #[test]
+    fn a_placed_replacement_is_linked() {
+        let running = ["stopped", "unknown"].map(|id| reported(alloc(id, 4)));
+        let plan = PlanRequest {
+            job: Some(Arc::new(job())),
+            upsert: by_node(vec![
+                replacing("s1", "stopped"),
+                replacing("u1", "unknown"),
+                replacing("g1", "gone"),
+                replacing("x1", ""),
+            ]),
+            stop: by_node(vec![stopped(running[0].clone())]),
+            ..Default::default()
+        };
+        let mut store = store_with(&running);
+        replay(&mut store, &from_outbox(plan));
+        let state = store.snapshot();
+        let linked = |id: &str| {
+            let a = state.alloc(id).unwrap();
+            let next = a.next_allocation.clone();
+            (next, a.modify_index, a.alloc_modify_index)
+        };
+        assert_eq!(linked("stopped"), ("s1".into(), 10, 10));
+        assert_eq!(linked("unknown"), ("u1".into(), 10, 4));
+        assert_eq!(linked("g1"), (String::new(), 10, 10));
+        assert!(state.alloc("gone").is_none() && state.alloc("").is_none());
+        let unknown = state.alloc("unknown").unwrap();
+        assert_eq!(unknown.task_states, running[1].task_states);
+        // A later replacement of the same one.
+        let plan = PlanRequest {
+            upsert: by_node(vec![replacing("u2", "unknown")]),
+            ..Default::default()
+        };
+        let mut txn = store.txn(11).unwrap();
+        apply(&mut txn, from_outbox(plan), NOW).unwrap();
+        txn.commit();
+        let state = store.snapshot();
+        assert_eq!(state.alloc("unknown").unwrap().next_allocation, "u2");
+        assert_eq!(state.alloc("stopped").unwrap().next_allocation, "s1");
+    }
+
+    // req: STS-4 (no link to a replacement that the applier refused)
+    #[test]
+    fn a_refused_replacement_is_not_linked() {
+        let mut store = store_with(&[alloc("before", 4)]);
+        let plan = PlanRequest {
+            upsert: by_node(vec![replacing("after", "before")]),
+            stop: by_node(vec![stopped(alloc("before", 4))]),
+            ..Default::default()
+        };
+        // There is no node `n1`.
+        let result = ronin_server::applier::apply(&store.snapshot(), plan);
+        assert_eq!(result.rejected.len(), 1);
+        replay(&mut store, &from_outbox(result.committed));
+        let state = store.snapshot();
+        let before = state.alloc("before").unwrap();
+        assert_eq!(before.desired_status, "stop");
+        assert_eq!(before.next_allocation, "");
+    }
+
     // req: STS-4 (as recorded, `allocs.json`, `back-*`: what the server says of an
     // allocation that it cannot reach; one that is lost keeps the client's words)
     #[test]
@@ -4588,10 +4658,13 @@ mod jobs_once {
     fn a_stop_does_not_carry_what_clients_reported() {
         let uuid = |i: usize| format!("{i:08}-0000-4000-8000-000000000000");
         let running: Vec<_> = (0..5000).map(|i| reported(alloc(&uuid(i), 4))).collect();
+        let placed = (0..1000).map(|i| replacing(&uuid(i + 5000), &uuid(i)));
         let plan = PlanRequest {
             eval_id: "e1".into(),
             job: Some(Arc::new(job())),
             stop: by_node(running.iter().cloned().map(stopped).collect()),
+            // Each is linked.
+            upsert: by_node(placed.collect()),
             ..Default::default()
         };
         let (before, after) = same_state(&running, &plan);

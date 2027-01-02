@@ -399,6 +399,31 @@ fn a_rejected_preemptor_evicts_nothing() {
     assert_eq!(r.rejected, [("n1".to_string(), "cpu".to_string())]);
 }
 
+// req: STS-4 (a failed allocation waits for its replacement, so its stop is
+// dropped with it; one that is lost or migrates stops all the same)
+#[test]
+fn a_rejected_replacement_leaves_the_failed_allocation() {
+    let stored = |id: &str, client_status: &str| Allocation {
+        client_status: client_status.into(),
+        create_index: 3,
+        ..alloc(id, "n2", 100)
+    };
+    let all = ["failed", "other", "running", "lost"];
+    let status = |id| if id == "other" { "failed" } else { id };
+    let s = state(all.map(|id| stored(id, status(id))).to_vec());
+    let replacing = |id: &str, node: &str| Allocation {
+        previous_allocation: id.into(),
+        ..alloc(&format!("new-{id}"), node, 100)
+    };
+    // `n3` is down.
+    let place = |id| replacing(id, if id == "other" { "n1" } else { "n3" });
+    let stop = |id| stopped(stored(id, status(id)));
+    let plan = request(all.map(place).to_vec(), all.map(stop).to_vec());
+    let r = apply(&s, plan);
+    assert_eq!(ids(&r.committed.upsert), ["new-other"]);
+    assert_eq!(ids(&r.committed.stop), ["other", "running", "lost"]);
+}
+
 fn of_job(a: Allocation, namespace: &str, job: &str) -> Allocation {
     Allocation {
         namespace: namespace.into(),

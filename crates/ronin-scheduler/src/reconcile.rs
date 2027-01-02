@@ -20,7 +20,7 @@ use indexmap::IndexMap;
 use ronin_structs::{Allocation, Deployment, DeploymentState, DesiredUpdates, Job, TaskGroup};
 
 use crate::alloc::is_live;
-use crate::classify::{classify, superseded};
+use crate::classify::{classify, replaced, superseded};
 use crate::names::{Indexes, alloc_index, alloc_name};
 use crate::place::JobBytes;
 use crate::reconnect::{Keep, keep};
@@ -72,6 +72,8 @@ pub enum StopReason {
     ReconnectReplaced,
     /// Marked to be rescheduled while it still runs.
     Reschedule,
+    /// Failed; it stops once its replacement is placed.
+    Failed,
     /// Canceled.
     Canceled,
     /// Its node no longer passes the group's checks (system schedulers).
@@ -314,13 +316,13 @@ impl GroupCtx<'_> {
         out.desired_mut(name);
         let others = out.stop.len();
         let sets = classify(view, self.group, allocs);
+        let has_replacement = replaced(allocs);
         let replaced = superseded(allocs);
         let mut acc = Acc::default();
 
         for &a in &sets.lost {
             out.stop(a, StopReason::Lost, true);
-            let replaced = replaced.contains(a.id.as_str()) || !a.next_allocation.is_empty();
-            if !replaced && !self.waiting_canary(a) {
+            if !has_replacement.contains(a.id.as_str()) && !self.waiting_canary(a) {
                 acc.slots.push(Slot::New(a, Why::Lost));
             }
         }
@@ -586,6 +588,10 @@ impl GroupCtx<'_> {
             match *slot {
                 Slot::New(a, why) => {
                     out.place.push(self.replacement(a, why == Why::Reschedule));
+                    // One that still runs was stopped before.
+                    if why == Why::Reschedule && !is_live(a) {
+                        out.stop(a, StopReason::Failed, false);
+                    }
                     let d = out.desired_mut(&name);
                     match why {
                         Why::Lost | Why::Disconnect => d.place += 1,

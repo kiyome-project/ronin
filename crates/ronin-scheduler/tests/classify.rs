@@ -166,7 +166,15 @@ fn replaced_failures_are_not_failed_again() {
     let g = group(None, None);
     let mut a = alloc("a", "ready", "run", "failed");
     a.next_allocation = "b".into();
-    assert_eq!(one(&a, &g), "ignore");
+    let kind = |next: &Allocation| {
+        let cluster = view();
+        set_of(&classify(&cluster, &g, &[&a, next]), "a")
+    };
+    // The next one is wanted, also if it has ended itself.
+    assert_eq!(kind(&alloc("b", "ready", "run", "failed")), "ignore");
+    // One that was stopped, or is not there any more, replaces nothing.
+    assert_eq!(kind(&alloc("b", "ready", "stop", "complete")), "failed");
+    assert_eq!(one(&a, &g), "failed");
     // A replaced lost allocation is still lost: it must be stopped.
     let mut l = alloc("l", "ready", "run", "lost");
     l.next_allocation = "m".into();

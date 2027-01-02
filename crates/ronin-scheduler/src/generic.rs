@@ -6,8 +6,9 @@
 //! [`crate::system`] with placements pinned to their nodes and no
 //! deployment), applies the stops to an
 //! [`Overlay`] so their capacity is free, places what the reconciler asks
-//! for (a destructive or migrate stop only when its replacement is
-//! placed: an update that cannot be placed keeps the old allocation), and returns the [`Plan`] with the evaluation's [`Outcome`]. It is
+//! for (a destructive or migrate stop, and that of a failed allocation, only
+//! when the replacement is placed: an update that cannot be placed keeps the
+//! old allocation), and returns the [`Plan`] with the evaluation's [`Outcome`]. It is
 //! pure (SCH-007): the server creates IDs and allocations and writes.
 //!
 //! The evaluation completes even when placements fail: they go to
@@ -102,7 +103,7 @@ pub fn process<V: ClusterView>(
     if matcher.steps.spent() {
         return Err(Unsupported::TooMuchWork { limit });
     }
-    // Destructive and migrate stops wait on their replacement.
+    // These stops wait on their replacement.
     let replaced: HashSet<&str> = r
         .place
         .iter()
@@ -112,8 +113,10 @@ pub fn process<V: ClusterView>(
         .stop
         .iter()
         .filter(|s| {
-            matches!(s.reason, StopReason::Destructive | StopReason::Migrate)
-                && replaced.contains(s.alloc_id.as_str())
+            matches!(
+                s.reason,
+                StopReason::Destructive | StopReason::Migrate | StopReason::Failed
+            ) && replaced.contains(s.alloc_id.as_str())
         })
         .map(|s| s.alloc_id.as_str())
         .collect();

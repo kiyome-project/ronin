@@ -54,9 +54,16 @@ pub fn classify<'a, V: ClusterView>(
     let mut sets = Sets::default();
     let keeps = keeps_disconnected(group);
     let superseded = superseded(allocs);
+    let replaced = replaced(allocs);
     for &alloc in allocs {
-        let replaced = superseded.contains(alloc.id.as_str());
-        let set = match kind(view, keeps, replaced, alloc) {
+        let id = alloc.id.as_str();
+        let set = match kind(
+            view,
+            keeps,
+            superseded.contains(id),
+            replaced.contains(id),
+            alloc,
+        ) {
             Kind::Untainted => &mut sets.untainted,
             Kind::Migrate => &mut sets.migrate,
             Kind::Lost => &mut sets.lost,
@@ -104,7 +111,29 @@ pub fn superseded<'a>(allocs: &[&'a Allocation]) -> HashSet<&'a str> {
     out
 }
 
-fn kind<V: ClusterView>(view: &V, keeps: bool, superseded: bool, alloc: &Allocation) -> Kind {
+/// The ids of allocations that have a replacement: the [`superseded`] ones, and
+/// those whose `next_allocation` is still wanted, ended or not. The link of one
+/// that was kept when its node came back names a stopped one, and says nothing.
+#[must_use]
+pub fn replaced<'a>(allocs: &[&'a Allocation]) -> HashSet<&'a str> {
+    let wanted = allocs.iter().filter(|a| a.desired_status == "run");
+    let wanted: HashSet<&str> = wanted.map(|a| a.id.as_str()).collect();
+    let linked = allocs
+        .iter()
+        .filter(|a| wanted.contains(a.next_allocation.as_str()))
+        .map(|a| a.id.as_str());
+    let mut out = superseded(allocs);
+    out.extend(linked);
+    out
+}
+
+fn kind<V: ClusterView>(
+    view: &V,
+    keeps: bool,
+    superseded: bool,
+    replaced: bool,
+    alloc: &Allocation,
+) -> Kind {
     if alloc.desired_status != "run" {
         return Kind::Ignore;
     }
@@ -112,7 +141,6 @@ fn kind<V: ClusterView>(view: &V, keeps: bool, superseded: bool, alloc: &Allocat
     if client == "complete" {
         return Kind::Complete;
     }
-    let replaced = superseded || !alloc.next_allocation.is_empty();
     let t = &alloc.desired_transition;
     if client == "failed" || t.reschedule == Some(true) || t.force_reschedule == Some(true) {
         return if replaced { Kind::Ignore } else { Kind::Failed };

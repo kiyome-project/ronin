@@ -13,7 +13,8 @@
 //!   as `refresh_index`, so the worker plans again on fresher state;
 //! - with `all_at_once`, any rejection rejects the whole plan; otherwise
 //!   the evictions of a rejected node's new allocations (preemption) are
-//!   dropped with them;
+//!   dropped with them, and the stops of failed allocations, which wait for
+//!   their replacement;
 //! - an eviction of an allocation the latest state no longer runs (another
 //!   plan evicted or stopped it) is dropped, so a victim keeps its first
 //!   preemptor; a new allocation lists only the victims the plan still
@@ -43,6 +44,7 @@ use ronin_state::State;
 use ronin_structs::Allocation;
 use serde::{Deserialize, Serialize};
 
+use crate::commit::ALLOC_FAILED;
 use crate::eval_writes::TRIGGER_PREEMPTION;
 use crate::leader::NODE_READY;
 use crate::plan_request::{CLIENT_LOST, CLIENT_UNKNOWN, DESIRED_RUN, PlanRequest};
@@ -131,15 +133,22 @@ pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
             plan.evals.clear();
         } else {
             let mut dropped: HashSet<String> = HashSet::new();
+            let mut unreplaced: HashSet<String> = HashSet::new();
             for (node_id, list) in &mut plan.upsert {
                 if rejected.iter().any(|(n, _)| n == node_id) {
-                    dropped.extend(list.iter().filter(|a| is_new(a)).map(|a| a.id.clone()));
+                    for a in list.iter().filter(|a| is_new(a)) {
+                        dropped.insert(a.id.clone());
+                        unreplaced.insert(a.previous_allocation.clone());
+                    }
                     list.retain(|a| !is_new(a));
                 }
             }
-            // No eviction without its preemptor.
+            // No eviction without its preemptor, no failed allocation stopped
+            // without its replacement.
+            let waits =
+                |a: &Allocation| a.client_status == ALLOC_FAILED && unreplaced.contains(&a.id);
             for list in plan.stop.values_mut() {
-                list.retain(|a| !dropped.contains(&a.preempted_by_allocation));
+                list.retain(|a| !dropped.contains(&a.preempted_by_allocation) && !waits(a));
             }
         }
     }

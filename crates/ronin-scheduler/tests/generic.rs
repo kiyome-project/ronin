@@ -765,3 +765,26 @@ fn the_outcome_carries_the_annotations() {
     assert_eq!(o.annotations.desired_tg_updates, Some(IndexMap::new()));
     assert_eq!(o.annotations.preempted_allocs, None);
 }
+
+// req: SCH-001 (as recorded, `allocs.json`, `again-service` and `again-batch`: a
+// failed allocation stops once its replacement is placed, and not before)
+#[test]
+fn a_failed_allocation_stops_with_its_replacement() {
+    for kind in ["service", "batch"] {
+        let mut j = job(vec![group("g", 1, 400)]);
+        j.r#type = kind.into();
+        let mut a0 = alloc("a0", 0, &j, "n0", 400);
+        a0.client_status = "failed".into();
+        let (p, _) = ok(&nodes(1).with_alloc(a0.clone()), Some(&j));
+        assert_eq!(stops(&p), [("a0", "n0", StopReason::Failed)], "{kind}");
+        assert!(!p.stop[0].lost);
+        assert_eq!(p.place[0].place.previous.as_deref(), Some("a0"));
+        // No room for the replacement.
+        let mut hog = alloc("hog", 0, &j, "n0", 1000);
+        hog.job_id = "other".into();
+        let v = nodes(1).with_alloc(a0).with_alloc(hog);
+        let (p, o) = ok(&v, Some(&j));
+        assert!(p.stop.is_empty(), "{kind}: {:?}", stops(&p));
+        assert!(o.blocked.is_some());
+    }
+}
