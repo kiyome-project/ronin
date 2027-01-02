@@ -169,7 +169,7 @@ fn system_and_disabled_never_reschedule() {
         ..Default::default()
     }));
     assert_eq!(Policy::of(&disabled, "service"), None);
-    // Negative durations read as zero; unknown functions as constant.
+    // Negative durations read as zero, and so as the least; unknown functions as constant.
     let odd = Policy::of(
         &group(Some(ReschedulePolicy {
             attempts: 1,
@@ -180,7 +180,7 @@ fn system_and_disabled_never_reschedule() {
         "service",
     )
     .unwrap();
-    assert_eq!(odd.delay, Duration::ZERO);
+    assert_eq!(odd.delay, Duration::from_secs(1));
     assert_eq!(odd.function, DelayFunction::Constant);
 }
 
@@ -197,6 +197,22 @@ fn delays_grow_per_function() {
     let max = policy("exponential", 1, i64::MAX / S);
     let last = delayed(&[i64::MAX / S - 1]);
     assert_eq!(max.delay_of(&last), max.max_delay);
+}
+
+// req: SCH-001 (a stored delay below 1 s, which no job may have any more, counts as 1 s;
+// the job is still rescheduled if its interval is as short)
+#[test]
+fn a_stored_delay_is_at_least_a_second() {
+    assert_eq!(delays(&policy("exponential", 0, 5), 5), [1, 2, 4, 5, 5]);
+    assert_eq!(delays(&policy("fibonacci", 0, 5), 5), [1, 1, 2, 3, 5]);
+    assert_eq!(delays(&policy("constant", 0, 0), 2), [1, 1]);
+    let limited = ReschedulePolicy {
+        attempts: 1,
+        delay_function: "constant".into(),
+        ..Default::default()
+    };
+    let p = Policy::of(&group(Some(limited)), "batch").unwrap();
+    assert_eq!(decide(&failed(NOW, &[]), &p, NOW), Reschedule::Now);
 }
 
 // req: SCH-001 (the delay comes from those of the last events, not from their

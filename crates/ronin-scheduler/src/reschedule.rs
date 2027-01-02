@@ -21,6 +21,9 @@ const KEPT: usize = 6;
 /// nanoseconds: recorded is that 1 s is little enough, and 2 s is not.
 pub(crate) const SOON: i64 = 1_000_000_000;
 
+/// The least delay: a job with less is refused, but one may be stored that was not.
+const MIN_DELAY: Duration = Duration::from_secs(1);
+
 /// `LastReschedule` of an allocation that is due and has no replacement for want
 /// of a place (recorded).
 pub const NO_PLACEMENT: &str = "no placement";
@@ -65,7 +68,7 @@ impl Policy {
             Some(p) => Self {
                 attempts: u32::try_from(p.attempts.max(0)).unwrap_or(u32::MAX),
                 interval: nanos(p.interval),
-                delay: nanos(p.delay),
+                delay: nanos(p.delay).max(MIN_DELAY),
                 function: match p.delay_function.as_str() {
                     "exponential" => DelayFunction::Exponential,
                     "fibonacci" => DelayFunction::Fibonacci,
@@ -176,7 +179,9 @@ pub fn decide(alloc: &Allocation, policy: &Policy, now: i64) -> Reschedule {
 #[must_use]
 pub fn due(alloc: &Allocation, policy: &Policy, from: i64, now: i64) -> Option<i64> {
     let delay = policy.delay_of(alloc);
-    let allowed = has_attempt(alloc, policy, now) && (policy.unlimited || delay <= policy.interval);
+    // A stored interval may be shorter than the least delay too.
+    let fits = policy.unlimited || delay <= policy.interval.max(MIN_DELAY);
+    let allowed = has_attempt(alloc, policy, now) && fits;
     allowed.then(|| from.saturating_add(as_nanos(delay)))
 }
 
