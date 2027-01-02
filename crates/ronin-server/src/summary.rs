@@ -42,10 +42,10 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use ronin_scheduler::alloc::CLIENT_TERMINAL;
+use ronin_scheduler::reconcile::DEPLOYMENT_TERMINAL;
 use ronin_state::{State, Table, Txn};
 use ronin_structs::{Job, JobChildrenSummary, JobSummary, TaskGroupSummary};
 
-use crate::deployments::TERMINAL as DEPLOYMENT_TERMINAL;
 use crate::eval_writes::TRIGGER_JOB_DEREGISTER;
 use crate::leader::{EVAL_BLOCKED, EVAL_PENDING};
 

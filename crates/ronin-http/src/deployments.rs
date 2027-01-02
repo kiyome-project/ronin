@@ -21,6 +21,7 @@
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::Response;
+use ronin_scheduler::reconcile::DEPLOYMENT_TERMINAL;
 use ronin_server::commit::Write;
 use ronin_server::{DeploymentError, DeploymentUpdate, DeploymentWrites, Leader, LeaderHandle};
 use ronin_state::{State as Snapshot, Table};
@@ -499,7 +500,7 @@ pub async fn unblock(
     let d = state
         .deployment(&id)
         .ok_or_else(|| refusal(&DeploymentError::NotFound))?;
-    if ["successful", "failed", "cancelled"].contains(&d.status.as_str()) {
+    if DEPLOYMENT_TERMINAL.contains(&d.status.as_str()) {
         return Err(ApiError::Refused(ERR_UNBLOCK_TERMINAL.to_owned()));
     }
     Ok(json_write(0, &DeploymentUpdateResponse::default()))

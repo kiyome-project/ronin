@@ -107,7 +107,8 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use kiyome_core::{Clock, IdGen};
-use ronin_scheduler::alloc::is_live;
+use ronin_scheduler::alloc::{is_live, unix_nanos};
+use ronin_scheduler::reconcile::DEPLOYMENT_TERMINAL;
 use ronin_scheduler::reschedule::failed_at;
 use ronin_state::State;
 use ronin_structs::go::GoTime;
@@ -138,10 +139,6 @@ const DESC_MARKED_FAILED: &str = "Deployment marked as failed";
 pub const DESC_PAUSED: &str = "Deployment is paused";
 /// The description of a resumed or promoted deployment (recorded).
 pub const DESC_RESUMED: &str = "Deployment is running";
-
-/// The statuses of a deployment that has ended; any other is active (a
-/// job's status counts it, plan Q119).
-pub const TERMINAL: [&str; 3] = [DEPLOYMENT_SUCCESSFUL, DEPLOYMENT_FAILED, "cancelled"];
 
 /// A change to a deployment, to apply only if it is still at `modify_index`, or
 /// [`unless_ended`](Self::unless_ended).
@@ -425,7 +422,7 @@ impl Group<'_> {
             .iter()
             .filter(|a| health(a) == Some(true))
             .filter_map(|a| a.deployment_status.as_deref())
-            .map(|d| go_nanos(&d.timestamp))
+            .map(|d| unix_nanos(&d.timestamp))
             .chain([started])
             .max()
             .unwrap_or(started);
@@ -434,7 +431,7 @@ impl Group<'_> {
         if *set == GoTime::default() {
             Some(by)
         } else {
-            Some(by.max(nanos(go_nanos(set))))
+            Some(by.max(nanos(unix_nanos(set))))
         }
     }
 }
@@ -449,14 +446,7 @@ pub(crate) fn canary(alloc: &Allocation) -> bool {
     alloc.deployment_status.as_deref().is_some_and(|d| d.canary)
 }
 
-/// Unix nanoseconds of a Go time, saturating.
-pub(crate) fn go_nanos(t: &GoTime) -> i64 {
-    t.unix_secs()
-        .saturating_mul(1_000_000_000)
-        .saturating_add(i64::from(t.nsec))
-}
-
-fn unix_nanos(t: Timestamp) -> i64 {
+fn timestamp_nanos(t: Timestamp) -> i64 {
     i64::try_from(t.as_nanosecond()).unwrap_or(i64::MAX)
 }
 
@@ -477,7 +467,7 @@ fn given_up(state: &State, d: &Deployment, alloc: &Allocation, now: Timestamp) -
         && state
             .job(&d.namespace, &d.job_id)
             .is_some_and(|j| !j.stop && j.version == d.job_version)
-        && !to_reschedule(state, alloc, unix_nanos(now))
+        && !to_reschedule(state, alloc, timestamp_nanos(now))
 }
 
 fn nanos(n: i64) -> Timestamp {
@@ -700,7 +690,7 @@ impl DeploymentWatcher {
         asked: &HashSet<String>,
         now: Timestamp,
     ) -> bool {
-        let waiting = unmarked(groups).filter(|a| to_reschedule(state, a, unix_nanos(now)));
+        let waiting = unmarked(groups).filter(|a| to_reschedule(state, a, timestamp_nanos(now)));
         let waiting = waiting.map(|a| a.id.as_str());
         let (before, new): (Vec<&str>, Vec<&str>) = waiting.partition(|id| asked.contains(*id));
         // Those of before may still wait for the same entry.
@@ -833,7 +823,7 @@ impl DeploymentWatcher {
             return Err(DeploymentError::NotLeader);
         }
         let d = state.deployment(id).ok_or(DeploymentError::NotFound)?;
-        if TERMINAL.contains(&d.status.as_str()) {
+        if DEPLOYMENT_TERMINAL.contains(&d.status.as_str()) {
             return Err(DeploymentError::Terminal { action });
         }
         Ok(d)

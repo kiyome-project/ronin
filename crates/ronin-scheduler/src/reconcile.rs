@@ -157,7 +157,9 @@ pub const EVAL_TERMINAL: [&str; 3] = ["complete", "failed", "canceled"];
 /// Triggered by: the end of a reschedule's delay (recorded).
 pub const TRIGGER_ALLOC_RESCHEDULE: &str = "alloc-reschedule";
 
-pub(crate) const DEPLOYMENT_TERMINAL: [&str; 3] = ["successful", "failed", "cancelled"];
+/// The statuses of a deployment that has ended; any other is active (a job's status
+/// counts it, jobs HTTP API plan Q119).
+pub const DEPLOYMENT_TERMINAL: [&str; 3] = ["successful", "failed", "cancelled"];
 
 /// Reconciles the job of `eval` (`job` is `None` once purged) with its
 /// allocations, given its latest `deployment`, at `now` (Unix nanoseconds), as

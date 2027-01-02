@@ -71,7 +71,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use kiyome_core::Clock;
 use ronin_scheduler::alloc::CLIENT_TERMINAL;
-use ronin_scheduler::reconcile::EVAL_TERMINAL;
+use ronin_scheduler::reconcile::{DEPLOYMENT_TERMINAL, EVAL_TERMINAL};
 use ronin_state::State;
 use ronin_structs::{Allocation, Deployment, Evaluation, Job};
 use serde::{Deserialize, Serialize};
@@ -81,7 +81,6 @@ use crate::commit::packed;
 /// The shortest collection interval.
 pub const MIN_INTERVAL: Duration = Duration::from_secs(1);
 
-const DEPLOYMENT_TERMINAL: [&str; 3] = ["successful", "failed", "cancelled"];
 const JOB_DEAD: &str = "dead";
 const JOB_BATCH: &str = "batch";
 const NODE_DOWN: &str = "down";

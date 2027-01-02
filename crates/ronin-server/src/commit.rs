@@ -23,8 +23,9 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use kiyome_core::IdGen;
 use ronin_jobspec::validate::multierror_texts;
-use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
+use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live, unix_nanos};
 use ronin_scheduler::diff::same_job;
+use ronin_scheduler::reconcile::DEPLOYMENT_TERMINAL;
 use ronin_scheduler::reschedule::{Policy, Reschedule, decide, has_attempt};
 use ronin_state::{Object, State, Table, Txn};
 use ronin_structs::go::{Bytes, GoTime};
@@ -39,8 +40,7 @@ use serde::{Deserialize, Serialize};
 use crate::Leader;
 use crate::applier::{self, PlanResult, Ticket, no_placement};
 use crate::deployments::{
-    DEPLOYMENT_RUNNING, DeploymentWrites, Promotion, TERMINAL as DEPLOYMENT_TERMINAL, canary,
-    go_nanos, health, rolling_back,
+    DEPLOYMENT_RUNNING, DeploymentWrites, Promotion, canary, health, rolling_back,
 };
 use crate::dispatch::{DispatchRequest, dispatched_child};
 use crate::drainer::DrainWrites;
@@ -1433,7 +1433,7 @@ fn count(txn: &mut Txn<'_>, before: &State, now: i64, progress: bool) {
             Some(true) => {
                 g.healthy_allocs += 1;
                 if let Some(d) = a.deployment_status.as_deref().filter(|_| progress) {
-                    progressed(g, go_nanos(&d.timestamp));
+                    progressed(g, unix_nanos(&d.timestamp));
                 }
             }
             Some(false) => g.unhealthy_allocs += 1,
@@ -1450,7 +1450,7 @@ fn count(txn: &mut Txn<'_>, before: &State, now: i64, progress: bool) {
 /// deadline, if it has one. One that is set to a later time stays.
 fn progressed(g: &mut DeploymentState, at: i64) {
     let by = at.saturating_add(g.progress_deadline);
-    if g.progress_deadline > 0 && by > go_nanos(&g.require_progress_by) {
+    if g.progress_deadline > 0 && by > unix_nanos(&g.require_progress_by) {
         g.require_progress_by = now_time(by);
     }
 }
@@ -2386,7 +2386,7 @@ fn deployments(
                 // One that is written meanwhile may be later.
                 let set = &g.require_progress_by;
                 let by = p.require_progress_by.map(go_time);
-                let by = by.filter(|by| !u.unless_ended || go_nanos(by) > go_nanos(set));
+                let by = by.filter(|by| !u.unless_ended || unix_nanos(by) > unix_nanos(set));
                 if let Some(by) = by {
                     g.require_progress_by = by;
                 }
