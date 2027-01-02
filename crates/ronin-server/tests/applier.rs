@@ -575,6 +575,15 @@ fn a_dropped_stop_keeps_its_distinct_slot() {
         assert!(r.committed.stop.is_empty(), "{what}");
         assert_eq!(r.rejected.len(), 3 - left.len(), "{what}");
     }
+    // One that has ended is not counted, also if it stays.
+    let mut ended = in_group(alloc("a", "n1", 100), "g");
+    ended.client_status = "failed".into();
+    for (operand, value) in [("distinct_hosts", "true"), ("distinct_property", "1")] {
+        let plan = plan(vec![distinct(operand, value)], vec![]);
+        let r = apply(&state(vec![ended.clone()]), plan);
+        assert_eq!(ids(&r.committed.upsert), ["c", "b"], "{operand}");
+        assert!(r.committed.stop.is_empty(), "{operand}");
+    }
     // Two of the group on one host.
     let mut same = plan(vec![], vec![distinct("distinct_hosts", "")]);
     same.upsert = [in_group(alloc("d", "n1", 100), "g")]

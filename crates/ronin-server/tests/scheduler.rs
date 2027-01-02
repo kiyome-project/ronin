@@ -567,6 +567,44 @@ async fn refused_plans_of_a_rolling_update_keep_its_pace() {
     assert_eq!(with_trigger(&sink.snapshot(), "rolling-update").len(), 1);
 }
 
+// req: SCH-001 (ronin's own: a shorter `stagger` holds from the version that brings it, not
+// only once the evaluation that waits for the longer one is due)
+#[tokio::test]
+async fn a_shorter_stagger_holds_at_once() {
+    let sink = rolling(7, Mode::Apply);
+    let clock = FakeClock::default();
+    let p = processor(&sink, &clock);
+    let run = |e: Evaluation| p.process(delivery(e), sink.snapshot());
+    let mut waiting = Vec::new();
+    // The `stagger` of each version, and how many evaluations wait then.
+    for (version, stagger, wait) in [(1, 3600, 1), (2, 10, 2), (3, 10, 2), (4, 60, 2)] {
+        {
+            let mut store = sink.store.lock().unwrap();
+            let i = Sink::next_index(&store);
+            let mut new = job("system", 1, 200 + version);
+            new.version = version.unsigned_abs();
+            new.update.max_parallel = 2;
+            new.update.stagger = stagger * SECOND;
+            let mut txn = store.txn(i).unwrap();
+            txn.upsert_job(new);
+            txn.upsert_eval(Evaluation {
+                id: format!("v{version}"),
+                r#type: "system".into(),
+                ..eval("pending")
+            });
+            txn.commit();
+        }
+        let s = sink.snapshot();
+        let e = s.eval(&format!("v{version}")).unwrap();
+        run(e.as_ref().clone()).await.unwrap();
+        waiting = with_trigger(&sink.snapshot(), "rolling-update");
+        assert_eq!(waiting.len(), wait, "version {version}");
+    }
+    let mut due: Vec<i64> = waiting.iter().map(|e| e.wait_until.unix_secs()).collect();
+    due.sort_unstable();
+    assert_eq!(due, [10, 3600].map(|after| NOW / SECOND + after));
+}
+
 // req: STS-4, SCH-001 (what is refused for a `distinct_*` constraint is placed by the
 // next plan, and the constraint holds)
 #[tokio::test]

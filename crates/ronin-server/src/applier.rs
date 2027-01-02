@@ -172,7 +172,7 @@ fn check(state: &State, plan: &PlanRequest) -> (IndexMap<String, String>, HashSe
     }
     let mut rejected: IndexMap<String, String> = IndexMap::new();
     let mut dropped: HashSet<String> = HashSet::new();
-    // What dropped stops of the job's own leave no place for ([`held_by`]).
+    // What dropped stops of the job's own live ones leave no place for ([`held_by`]).
     let mut held: HashSet<(Option<&str>, Option<&str>)> = HashSet::new();
     let mut unchecked: IndexSet<&str> = plan.upsert.keys().map(String::as_str).collect();
     // A dropped stop takes its room back, which another new allocation may have.
@@ -206,7 +206,10 @@ fn check(state: &State, plan: &PlanRequest) -> (IndexMap<String, String>, HashSe
             {
                 dropped.insert(a.id.clone());
                 unchecked.insert(&a.node_id);
-                let own = job.filter(|j| (&j.namespace, &j.id) == (&a.namespace, &a.job_id));
+                // As the scheduler, which counts none that has ended.
+                let counts = state.alloc(&a.id).is_some_and(|now| is_live(now));
+                let own =
+                    job.filter(|j| counts && (&j.namespace, &j.id) == (&a.namespace, &a.job_id));
                 for key in own.into_iter().flat_map(|j| held_by(j, a)) {
                     if held.insert(key) && key.0.is_none() {
                         unchecked.extend(plan.upsert.keys().map(String::as_str));

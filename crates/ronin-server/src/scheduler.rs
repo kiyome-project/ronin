@@ -42,6 +42,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kiyome_core::{Clock, IdGen, Rng};
+use ronin_scheduler::alloc::unix_nanos;
 use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::generic::{EvalInput, Unsupported, process};
 use ronin_scheduler::plan::{EvalStatus, FollowUp, Outcome, Plan};
@@ -295,7 +296,8 @@ impl SchedulerProcessor {
             matcher,
         )?;
         // One that waits is enough: with two the update would be twice as fast.
-        let wanted = |f: &FollowUp| f.reason != Later::RollingUpdate || !rolls_on(state, eval);
+        let wanted =
+            |f: &FollowUp| f.reason != Later::RollingUpdate || !rolls_on(state, eval, f.at);
         outcome.followups.retain(wanted);
         Ok((job, plan, outcome))
     }
@@ -431,11 +433,15 @@ pub(crate) fn run_scheduler(
     )
 }
 
-/// Whether another evaluation than `eval` waits for the next batch of its job's update.
-fn rolls_on(state: &State, eval: &Evaluation) -> bool {
+/// Whether another evaluation than `eval` waits for the next batch of its job's update,
+/// and no longer than to `at` (Unix nanoseconds): the `stagger` may be shorter by now.
+fn rolls_on(state: &State, eval: &Evaluation, at: i64) -> bool {
     let mut evals = state.evals_by_job(&eval.namespace, &eval.job_id);
     evals.any(|e| {
-        e.status == EVAL_PENDING && e.triggered_by == TRIGGER_ROLLING_UPDATE && e.id != eval.id
+        e.status == EVAL_PENDING
+            && e.triggered_by == TRIGGER_ROLLING_UPDATE
+            && e.id != eval.id
+            && unix_nanos(&e.wait_until) <= at
     })
 }
 
