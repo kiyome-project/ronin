@@ -693,7 +693,7 @@ fn victims_are_evicted_and_linked() {
     assert_eq!(v.desired_status, "evict");
     assert_eq!(
         v.desired_description,
-        stop_description(StopReason::Preempted)
+        format!("Preempted by alloc ID {}", id(1))
     );
     assert_eq!(v.preempted_by_allocation, id(1));
     assert_eq!(v.client_status, "running");

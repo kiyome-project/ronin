@@ -6,11 +6,12 @@
 //! [`crate::classify`]: lost ones stop without a replacement (system jobs
 //! have no rescheduling), disconnecting and returned ones are marked; what is
 //! `unknown` waits for its node, and no evaluation for the end of it (recorded).
-//! The live ones hold their node: on a node that no longer takes the group
-//! they stop (plan Q28), a second one on a node stops, and one of an older
+//! The live ones hold their node, also one that no longer takes the group
+//! (recorded). A second one on a node stops, and one of an older
 //! version is updated in place, or destructively on its node, at most
 //! `max_parallel` per evaluation with the rest delayed by `stagger` (or
-//! `min_healthy_time`, plan Q25). Nodes that are ineligible or draining
+//! `min_healthy_time`, plan Q25); on a node that does not take the new version it
+//! only stops (recorded). Nodes that are ineligible or draining
 //! keep their allocations until the drainer marks them (plan Q27); a marked
 //! one stops, and its node gets another one if it takes new work again.
 //!
@@ -99,6 +100,8 @@ struct Kept<'a, 'c> {
     disconnecting: HashSet<&'a str>,
     /// Whether the node is `ready`.
     ready: bool,
+    /// Whether the node takes the group.
+    admitted: bool,
     changes: &'c mut Changes<'a>,
 }
 
@@ -142,6 +145,7 @@ impl GroupRun<'_> {
         let mut kept = Kept {
             disconnecting: ids(&sets.disconnecting),
             ready: false,
+            admitted: false,
             changes,
         };
         let mut destructive = Vec::new();
@@ -153,17 +157,15 @@ impl GroupRun<'_> {
                 std::cmp::Reverse((a.job.as_ref().map(|j| j.version), a.create_index))
             });
             let node = view.node(node_id);
-            let admitted = node.is_some_and(|n| feasibility.admits(n));
+            kept.admitted = node.is_some_and(|n| feasibility.admits(n));
             let takes_new = node.is_some_and(|n| ready(n));
             kept.ready = node.is_some_and(|n| n.status == "ready");
             for (i, a) in list.iter().enumerate() {
                 if i > 0 {
                     out.stop(a, StopReason::Shrink, false);
-                } else if admitted {
+                } else {
                     let steps = &mut feasibility.matcher.steps;
                     self.keep(a, &mut kept, takes_new, out, &mut destructive, steps);
-                } else {
-                    out.stop(a, StopReason::NodeInfeasible, false);
                 }
             }
         }
@@ -212,7 +214,8 @@ impl GroupRun<'_> {
         }
     }
 
-    /// Settles the allocation a node keeps: a disconnecting one is marked and
+    /// Settles the allocation a node holds: one of an old version stops if the node does
+    /// not take the new one. Else a disconnecting one is marked and
     /// waits, as an `unknown` one does; otherwise its version is kept, updated in
     /// place, or queued in `destructive`. A node that takes no new work
     /// (`takes_new` false: ineligible, draining) keeps an old version
@@ -228,6 +231,13 @@ impl GroupRun<'_> {
         steps: &mut Steps,
     ) {
         let name = &self.group.name;
+        let how = alloc.job.as_ref().map_or(Change::None, |old| {
+            kept.changes.of(old, self.job, self.group, steps)
+        });
+        if how == Change::Destructive && !kept.admitted {
+            out.stop(alloc, StopReason::Destructive, false);
+            return;
+        }
         if kept.disconnecting.contains(alloc.id.as_str()) {
             out.disconnect.push(alloc.id.clone());
             out.desired_mut(name).disconnect += 1;
@@ -246,9 +256,6 @@ impl GroupRun<'_> {
             out.desired_mut(name).ignore += 1;
             return;
         }
-        let how = alloc.job.as_ref().map_or(Change::None, |old| {
-            kept.changes.of(old, self.job, self.group, steps)
-        });
         let replaced = how == Change::Destructive && takes_new;
         if !replaced && returned(alloc) {
             out.reconnect.push(alloc.id.clone());

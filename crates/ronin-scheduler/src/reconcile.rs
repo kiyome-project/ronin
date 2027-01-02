@@ -86,10 +86,6 @@ pub enum StopReason {
     /// A canary that is not needed any more: its deployment has ended, or a
     /// newer version ends it, and it was not promoted.
     Canceled,
-    /// Its node no longer passes the group's checks (system schedulers).
-    NodeInfeasible,
-    /// Evicted to make room for a higher priority allocation (preemption).
-    Preempted,
 }
 
 /// An allocation to stop.

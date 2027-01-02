@@ -21,7 +21,7 @@ fn eval_statuses_have_their_wire_strings() {
 }
 
 // req: SCH-001 (as recorded: `docs/protocol/scheduler.md`, "When an allocation
-// ends or its node is away"; the last three are ronin's own)
+// ends or its node is away"; `Reschedule` is ronin's own)
 #[test]
 fn stopped_allocations_say_why() {
     for (reason, text) in [
@@ -45,14 +45,6 @@ fn stopped_allocations_say_why() {
         (StopReason::Failed, ""),
         (StopReason::Reschedule, "stopped to be rescheduled"),
         (StopReason::Canceled, "alloc not needed due to job update"),
-        (
-            StopReason::NodeInfeasible,
-            "node no longer meets the job's constraints",
-        ),
-        (
-            StopReason::Preempted,
-            "preempted to make room for a higher priority allocation",
-        ),
     ] {
         assert_eq!(stop_description(reason), text, "{reason:?}");
     }

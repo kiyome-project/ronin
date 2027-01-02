@@ -363,30 +363,57 @@ fn disconnected_nodes_follow_the_disconnect_block() {
     assert_eq!(r.desired["g"].ignore, 1);
 }
 
-// req: SCH-001 (system jobs run only where the constraints are met, plan Q28)
+// req: SCH-001 (as recorded: a system job is placed only where the constraints are met,
+// but nothing stops on a node that changed and meets them no more; a new version that
+// the node does not take stops the allocation there, with a place elsewhere or without)
 #[test]
-fn allocations_on_nodes_that_no_longer_match_stop() {
+fn a_node_that_no_longer_matches_keeps_its_allocation() {
     let mut j = system();
     j.constraints = Some(vec![Constraint {
         l_target: "${attr.kernel.name}".into(),
         operand: "=".into(),
         r_target: "linux".into(),
     }]);
-    let mut windows = node("n0");
-    windows.computed_class = "v1:windows".into();
-    windows.attributes = Some(IndexMap::from([(
-        "kernel.name".to_string(),
-        "windows".to_string(),
-    )]));
+    let v_nodes = || {
+        let mut windows = node("n0");
+        windows.computed_class = "v1:windows".into();
+        windows.attributes = Some(IndexMap::from([(
+            "kernel.name".to_string(),
+            "windows".to_string(),
+        )]));
+        [windows, node("n1")]
+    };
+    let [windows, linux] = v_nodes();
     let v = MemView::new("global")
         .with_node(windows)
-        .with_node(node("n1"))
+        .with_node(linux)
         .with_alloc(alloc("a0", &j, "n0", "running"))
         .with_alloc(alloc("a1", &j, "n1", "running"));
     let r = rec(&v, Some(&j), false);
-    assert_eq!(stops(&r), [("a0", StopReason::NodeInfeasible, false)]);
+    assert!(r.stop.is_empty(), "{:?}", stops(&r));
     assert!(r.place.is_empty());
-    assert_eq!(r.desired["g"].stop, 1);
+    assert_eq!(r.desired["g"].ignore, 2);
+
+    for sysbatch in [false, true] {
+        let old = Job {
+            constraints: None,
+            ..j.clone()
+        };
+        let new = Job {
+            version: old.version + 1,
+            ..j.clone()
+        };
+        let mut v = MemView::new("global");
+        for n in v_nodes() {
+            v = v.with_node(n);
+        }
+        let v = v.with_alloc(alloc("a0", &old, "n0", "running"));
+        let r = rec(&v, Some(&new), sysbatch);
+        assert_eq!(stops(&r), [("a0", StopReason::Destructive, false)]);
+        assert_eq!(r.desired["g"].stop, 1);
+        let on: Vec<_> = r.place.iter().map(|p| p.node.as_deref()).collect();
+        assert_eq!(on, [Some("n1")]);
+    }
 }
 
 // req: SCH-001 (system jobs run on all nodes of the job's pool)
@@ -1040,20 +1067,25 @@ fn disconnected_allocations_on_mismatched_nodes_only_stop() {
         operand: "=".into(),
         r_target: "windows".into(),
     }]);
+    let old = Job {
+        constraints: None,
+        ..j.clone()
+    };
+    j.version += 1;
     let v = MemView::new("global")
         .with_node(Node {
             status: "disconnected".into(),
             ..node("n0")
         })
         .with_node(node("n1"))
-        .with_alloc(alloc("a0", &j, "n0", "running"))
-        .with_alloc(alloc("a1", &j, "n1", "unknown"));
+        .with_alloc(alloc("a0", &old, "n0", "running"))
+        .with_alloc(alloc("a1", &old, "n1", "unknown"));
     let r = rec(&v, Some(&j), false);
     assert_eq!(
         stops(&r),
         [
-            ("a0", StopReason::NodeInfeasible, false),
-            ("a1", StopReason::NodeInfeasible, false)
+            ("a0", StopReason::Destructive, false),
+            ("a1", StopReason::Destructive, false)
         ]
     );
     assert!(r.disconnect.is_empty());

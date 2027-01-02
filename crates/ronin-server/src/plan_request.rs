@@ -31,8 +31,7 @@ use indexmap::IndexMap;
 use kiyome_core::IdGen;
 use ronin_scheduler::alloc::is_live;
 use ronin_scheduler::capacity::Capacity;
-use ronin_scheduler::plan::{Plan, PlannedAlloc, stop_description};
-use ronin_scheduler::reconcile::StopReason;
+use ronin_scheduler::plan::{Plan, PlannedAlloc, preempted_description};
 use ronin_scheduler::reschedule::{NO_PLACEMENT, Policy};
 use ronin_scheduler::select::Placement;
 use ronin_state::State;
@@ -220,7 +219,7 @@ pub fn materialize(
             }
             for mut v in victims {
                 DESIRED_EVICT.clone_into(&mut v.desired_status);
-                stop_description(StopReason::Preempted).clone_into(&mut v.desired_description);
+                v.desired_description = preempted_description(&a.id);
                 v.preempted_by_allocation.clone_from(&a.id);
                 v.modify_time = now;
                 r.stop.entry(v.node_id.clone()).or_default().push(v);

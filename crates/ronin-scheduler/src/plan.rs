@@ -154,7 +154,7 @@ pub struct Outcome {
 
 /// The `DesiredDescription` of a stopped allocation, as recorded
 /// (`docs/protocol/scheduler.md`, "When an allocation ends or its node is
-/// away"); the last three are ronin's own (provisional).
+/// away"); the last one is ronin's own (provisional).
 #[must_use]
 pub fn stop_description(reason: StopReason) -> &'static str {
     match reason {
@@ -169,9 +169,14 @@ pub fn stop_description(reason: StopReason) -> &'static str {
         StopReason::ReconnectLoser => "alloc not needed due to disconnected client reconnect",
         StopReason::Failed => "",
         StopReason::Reschedule => "stopped to be rescheduled",
-        StopReason::NodeInfeasible => "node no longer meets the job's constraints",
-        StopReason::Preempted => "preempted to make room for a higher priority allocation",
     }
+}
+
+/// `DesiredDescription` of an allocation that gives its room to the one with the ID
+/// `by` (recorded).
+#[must_use]
+pub fn preempted_description(by: &str) -> String {
+    format!("Preempted by alloc ID {by}")
 }
 
 /// `alloc` as an `AllocListStub` (`job plan`'s `PreemptedAllocs`), on the
