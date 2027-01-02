@@ -177,6 +177,11 @@ pub struct DeploymentUpdate {
     /// entries of earlier builds, which roll back whatever the job has become.
     #[serde(default)]
     pub seen_version: Option<u64>,
+    /// With `promote`: the canaries of the groups are none any more, which their
+    /// clients learn. False in the log entries of earlier builds, which change only the
+    /// deployment.
+    #[serde(default)]
+    pub canaries: bool,
 }
 
 /// A group to mark promoted.
@@ -991,6 +996,7 @@ fn promotion(d: &Deployment, groups: &[&Group<'_>], now: Timestamp) -> Deploymen
                 require_progress_by: g.restarted(now),
             })
             .collect(),
+        canaries: true,
         ..if d.status == DEPLOYMENT_PAUSED {
             status(d, DEPLOYMENT_PAUSED, d.status_description.clone())
         } else {

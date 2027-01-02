@@ -6314,6 +6314,62 @@ mod deployment_counts {
         }
     }
 
+    // req: STS-4, spec 05 §3 (a promotion makes normal allocations of the live canaries
+    // of its groups, and their client learns of it: recorded for a healthy one, in the
+    // event streams of `devenv/scripts/alloc-interop.sh`. An entry of an earlier build
+    // changes only the deployment)
+    #[test]
+    fn a_promoted_canary_is_one_no_more() {
+        let of = |id: &str, canary, group: &str, client_status: &str| Allocation {
+            task_group: group.into(),
+            client_status: client_status.into(),
+            modify_time: 5,
+            ..new(id, canary)
+        };
+        for canaries in [true, false] {
+            let mut store = empty();
+            let allocs = vec![
+                of("healthy", true, "g", "running"),
+                of("unhealthy", true, "g", "running"),
+                of("ended", true, "g", "failed"),
+                of("normal", false, "g", "running"),
+                of("waits", true, "other", "running"),
+            ];
+            write(&mut store, plan(allocs, vec![], Some(deployment())));
+            let health = [("healthy", Some(true)), ("unhealthy", Some(false))];
+            write(&mut store, reports(&health));
+            let before = store.snapshot();
+            let promotion = DeploymentUpdate {
+                promote: vec![Promotion {
+                    group: "g".into(),
+                    require_progress_by: None,
+                }],
+                canaries,
+                ..change(5, "running")
+            };
+            let writes = DeploymentWrites {
+                updates: vec![promotion],
+                derived: true,
+                ..Default::default()
+            };
+            write(&mut store, Write::Deployments(writes));
+            let state = store.snapshot();
+            for old in before.allocs_by_deployment("d1") {
+                let mut want = old.as_ref().clone();
+                if canaries && ["healthy", "unhealthy"].contains(&&*old.id) {
+                    let status = want.deployment_status.as_mut().unwrap();
+                    (status.canary, status.modify_index) = (false, 6);
+                    (want.modify_index, want.alloc_modify_index) = (6, 6);
+                }
+                assert_eq!(state.alloc(&old.id).unwrap().as_ref(), &want);
+            }
+            let g = group(&store, "g");
+            assert!(g.promoted && !group(&store, "other").promoted);
+            assert_eq!(g.placed_canaries.unwrap().len(), 3);
+            assert_eq!((g.healthy_allocs, g.unhealthy_allocs), (1, 1));
+        }
+    }
+
     // req: STS-4, spec 05 §3 (a change that comes too late writes nothing, its
     // evaluation neither; another one goes on)
     #[test]

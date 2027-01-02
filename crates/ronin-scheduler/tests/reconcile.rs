@@ -663,7 +663,12 @@ fn canaries_wait_for_promotion() {
             ..Default::default()
         },
     );
-    let r = run(&cluster(allocs), Some(&j), Some(&promoted));
+    let r = run(&cluster(allocs.clone()), Some(&j), Some(&promoted));
+    // The promotion itself changes the canary: the plan is the same.
+    let canary = allocs.last_mut().unwrap();
+    canary.deployment_status.as_mut().unwrap().canary = false;
+    let normal = run(&cluster(allocs), Some(&j), Some(&promoted));
+    assert_eq!(format!("{r:?}"), format!("{normal:?}"));
     assert_eq!(desired(&r).destructive_update, 1);
     assert_eq!(desired(&r).stop, 1);
     // The old allocation sharing the canary's index goes, so the rollout

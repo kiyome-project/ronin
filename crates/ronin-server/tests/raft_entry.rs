@@ -203,6 +203,7 @@ fn every_write() -> Vec<Write> {
                 unless_ended: true,
                 evaluation: s("e9"),
                 seen_version: Some(3),
+                canaries: true,
             }],
             alloc_health: vec![AllocHealth {
                 alloc_id: s("a1"),
@@ -554,7 +555,7 @@ fn an_old_change_of_a_node_has_no_seed() {
 }
 
 /// The field that says that an entry has the meaning of this build, and what came with it.
-const NEW_FIELDS: [&str; 9] = [
+const NEW_FIELDS: [&str; 10] = [
     "derived",
     "away",
     "recorded",
@@ -564,6 +565,7 @@ const NEW_FIELDS: [&str; 9] = [
     "checked",
     "progress",
     "seen_version",
+    "canaries",
 ];
 
 /// `write` as an earlier build wrote it: without [`NEW_FIELDS`].

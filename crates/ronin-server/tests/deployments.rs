@@ -479,6 +479,7 @@ fn healthy_canaries_wait_for_promotion_or_are_auto_promoted() {
             require_progress_by: Some(clock.now() + Duration::from_mins(10)),
         }]
     );
+    assert!(u.canaries);
     assert_eq!(u.status, "running");
     // The schedulers place the rest once the promotion is in (the first
     // look of a new leader asks too).

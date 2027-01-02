@@ -39,8 +39,8 @@ use serde::{Deserialize, Serialize};
 use crate::Leader;
 use crate::applier::{self, PlanResult, Ticket, no_placement};
 use crate::deployments::{
-    DEPLOYMENT_RUNNING, DeploymentWrites, TERMINAL as DEPLOYMENT_TERMINAL, canary, go_nanos,
-    health, rolling_back,
+    DEPLOYMENT_RUNNING, DeploymentWrites, Promotion, TERMINAL as DEPLOYMENT_TERMINAL, canary,
+    go_nanos, health, rolling_back,
 };
 use crate::dispatch::{DispatchRequest, dispatched_child};
 use crate::drainer::DrainWrites;
@@ -2382,6 +2382,9 @@ fn deployments(
                 }
             }
         }
+        if u.canaries {
+            end_canaries(txn, &d.id, &u.promote, applied);
+        }
         if u.stable {
             mark_stable(txn, &d, applied);
         }
@@ -2440,6 +2443,29 @@ fn set_health(a: &mut Allocation, healthy: bool, timestamp: GoTime, index: u64) 
         modify_index: index,
         canary,
     }));
+}
+
+/// Makes normal allocations of the live canaries of the deployment `id` in the
+/// `promoted` groups.
+fn end_canaries(txn: &mut Txn<'_>, id: &str, promoted: &[Promotion], applied: &mut Applied) {
+    let of = |a: &Allocation| promoted.iter().any(|p| p.group == a.task_group);
+    let allocs = txn.state().allocs_by_deployment(id);
+    let canaries = allocs.filter(|a| is_live(a) && canary(a) && of(a));
+    let canaries: Vec<Allocation> = canaries.map(|a| a.as_ref().clone()).collect();
+    for a in canaries {
+        let status = a.deployment_status.map(|s| {
+            Box::new(AllocDeploymentStatus {
+                canary: false,
+                modify_index: txn.index(),
+                ..*s
+            })
+        });
+        let a = Allocation {
+            deployment_status: status,
+            ..a
+        };
+        write_alloc(txn, a, true, applied);
+    }
 }
 
 /// Marks the deployment's job version stable, and the job if it still is

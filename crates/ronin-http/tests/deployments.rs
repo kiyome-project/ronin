@@ -876,6 +876,9 @@ mod writes {
         let d = dep(&log);
         let groups = d.task_groups.as_ref().unwrap();
         assert!(groups["g"].as_ref().unwrap().promoted);
+        let canary = s.alloc("c1").unwrap();
+        assert!(!canary.deployment_status.as_ref().unwrap().canary);
+        assert_eq!(canary.alloc_modify_index, index + 1);
         let queued = leader.with(ronin_server::Leader::take_deployment_writes);
         assert!(queued.is_empty(), "{queued:?}");
     }

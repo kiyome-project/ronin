@@ -61,6 +61,8 @@ pub const ALLOCATION_UPDATE_DESIRED_STATUS: &str = "AllocationUpdateDesiredStatu
 pub const ALLOCATION_UPDATED: &str = "AllocationUpdated";
 /// The deployment watcher's writes.
 pub const DEPLOYMENT_STATUS_UPDATE: &str = "DeploymentStatusUpdate";
+/// A promotion.
+pub const DEPLOYMENT_PROMOTION: &str = "DeploymentPromotion";
 /// A node's eligibility.
 pub const NODE_ELIGIBILITY: &str = "NodeEligibility";
 /// A node's drain set, cancelled or completed.
@@ -162,7 +164,15 @@ pub fn tag(write: &Write) -> Tag {
         {
             Tag::of(ALLOCATION_UPDATE_DESIRED_STATUS)
         }
-        // Promotions and allocation health are deployment writes too.
+        // Promotions alone, with their canaries and evaluations (recorded).
+        Write::Deployments(w)
+            if !w.updates.is_empty()
+                && w.updates.iter().all(|u| !u.promote.is_empty())
+                && w.alloc_health.is_empty()
+                && w.reschedule.is_empty() =>
+        {
+            Tag::of(DEPLOYMENT_PROMOTION)
+        }
         Write::Deployments(_) => Tag::of(DEPLOYMENT_STATUS_UPDATE),
         Write::SetVariable { .. } | Write::DeleteVariable { .. } | Write::LapseLocks(_) => {
             Tag::of(VARIABLE_UPDATED)
