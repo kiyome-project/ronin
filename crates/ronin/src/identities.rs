@@ -1361,7 +1361,15 @@ pub(crate) mod tests {
         let left = CancellationToken::new();
         left.cancel();
         let body = encode(&heartbeat("initializing")).unwrap();
-        let answer = rpc.call(METHOD_UPDATE_STATUS, &body, false, &left).await;
+        let answer = rpc
+            .call(
+                METHOD_UPDATE_STATUS,
+                &body,
+                false,
+                &rpc.patience(None),
+                &left,
+            )
+            .await;
         let answer: NodeUpdateResponse = ronin_rpc::decode(&answer.unwrap()).unwrap();
         assert_eq!(answer.signed_identity, None);
         let state = rpc.api.log.reader().snapshot();

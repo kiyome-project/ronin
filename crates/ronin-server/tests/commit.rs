@@ -5491,7 +5491,9 @@ mod deployment_counts {
     use ronin_server::{AllocHealth, DeploymentUpdate, DeploymentWrites};
     use ronin_state::StateExt;
     use ronin_structs::go::GoTime;
-    use ronin_structs::{AllocDeploymentStatus, DeploymentState, Node};
+    use ronin_structs::{
+        AllocDeploymentStatus, DeploymentState, Node, ReschedulePolicy, TaskGroup,
+    };
 
     /// A running deployment `d1` of the groups `g` and `other`.
     fn deployment() -> Deployment {
@@ -5642,6 +5644,46 @@ mod deployment_counts {
         assert_eq!((counts(&store), modified(&store)), ((2, 0, 2), 8));
         write(&mut store, reports(&[("b", Some(true)), ("a", Some(true))]));
         assert_eq!((counts(&store), modified(&store)), ((2, 2, 0), 9));
+    }
+
+    // req: STS-4, WIRE-001 (a follower may pass the same report on twice, each time
+    // with a seed of its own: its job is evaluated once and the health counts once,
+    // but it is written again)
+    #[test]
+    fn a_report_that_comes_twice_counts_once() {
+        let mut store = empty();
+        let mut txn = store.next_txn();
+        txn.upsert_job(Job {
+            task_groups: Some(vec![TaskGroup {
+                name: "g".into(),
+                reschedule_policy: Some(Box::new(ReschedulePolicy {
+                    unlimited: true,
+                    ..ReschedulePolicy::default()
+                })),
+                ..TaskGroup::default()
+            }]),
+            ..job()
+        });
+        txn.commit();
+        let placed = plan(vec![new("a", false)], vec![], Some(deployment()));
+        write(&mut store, placed);
+        for (seed, evals, index) in [("one", 1, 6), ("two", 0, 7)] {
+            let mut report = reports(&[("a", Some(false))]);
+            let Write::ClientUpdates {
+                updates, seed: s, ..
+            } = &mut report
+            else {
+                unreachable!()
+            };
+            updates[0].client_status = "failed".into();
+            *s = seed.into();
+            let applied = write(&mut store, report);
+            assert_eq!(applied.evals.len(), evals, "{seed}");
+            assert_eq!((counts(&store), modified(&store)), ((1, 0, 1), 6));
+            let state = store.snapshot();
+            assert_eq!(state.evals().count(), 1);
+            assert_eq!(state.alloc("a").unwrap().modify_index, index);
+        }
     }
 
     // req: STS-4 (as recorded, steps 34 to 38: a canary is named; one that an
