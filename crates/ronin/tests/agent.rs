@@ -997,7 +997,7 @@ async fn the_dev_agent_drains_a_node() {
     use ronin_server::applier::{PlanQueue, PlanResult};
     use ronin_server::commit::Write;
     use ronin_server::plan_request::PlanRequest;
-    use ronin_structs::Allocation;
+    use ronin_structs::{AllocDeploymentStatus, Allocation};
     let agent = Agent::start(&dev(), Ports::ephemeral(), rng())
         .await
         .unwrap();
@@ -1028,6 +1028,11 @@ async fn the_dev_agent_drains_a_node() {
                     node_id: node_id.into(),
                     desired_status: "run".into(),
                     client_status: "running".into(),
+                    // Without it the drain waits.
+                    deployment_status: Some(Box::new(AllocDeploymentStatus {
+                        healthy: Some(true),
+                        ..Default::default()
+                    })),
                     job: Some(Arc::new(job)),
                     ..Default::default()
                 }],
@@ -1068,18 +1073,14 @@ async fn the_dev_agent_drains_a_node() {
 // deadline, and the job comes back once the node is eligible)
 #[tokio::test]
 async fn a_drain_without_another_node_ends_and_the_job_comes_back() {
-    use ronin_server::commit::{ClientHealth, ClientUpdate, Submission, Write};
+    use ronin_server::commit::{Submission, Write};
     use ronin_state::Snapshot;
     let agent = Agent::start(&dev(), Ports::ephemeral(), rng())
         .await
         .unwrap();
     let (addr, log) = (agent.http_addr, agent.log());
-    let node_id = "00000000-0000-0000-0000-0000000000aa";
-    let node = ronin_structs::Node {
-        id: node_id.into(),
-        ..test_node()
-    };
-    log.write(Write::UpsertNode(Box::new(node))).await.unwrap();
+    let node_id = NODE;
+    log.write(the_node()).await.unwrap();
     log.write(Write::Register {
         job: Box::new(test_job()),
         eval_id: Some("e1".into()),
@@ -1097,28 +1098,7 @@ async fn a_drain_without_another_node_ends_and_the_job_comes_back() {
         }
         panic!("never: {what}");
     };
-    let wanted = |s: &Snapshot| {
-        let mut all = s.allocs().filter(|a| a.desired_status == "run");
-        all.next().map(|a| a.id.clone())
-    };
-    let report = async |id: &str, client_status: &str| {
-        let health = ClientHealth {
-            healthy: true,
-            timestamp: ronin_structs::go::GoTime::default(),
-        };
-        let update = ClientUpdate {
-            id: id.into(),
-            client_status: client_status.into(),
-            health: Some(health),
-            ..ClientUpdate::default()
-        };
-        let write = Write::ClientUpdates {
-            node_id: node_id.into(),
-            updates: vec![update],
-            seed: "seed".into(),
-        };
-        log.write(write).await.unwrap();
-    };
+    let wanted = |s: &Snapshot| wanted(s, "web").pop();
     let put = async |what: &str, body: &str| {
         let path = format!("/v1/node/{node_id}/{what}");
         let answer = request(addr, "POST", &path, body).await;
@@ -1128,12 +1108,12 @@ async fn a_drain_without_another_node_ends_and_the_job_comes_back() {
 
     let state = until("placed", &|s| wanted(s).is_some()).await;
     let first = wanted(&state).unwrap();
-    report(&first, "running").await;
+    report(&agent, std::slice::from_ref(&first), "running").await;
     put("drain", r#"{"DrainSpec": {"Deadline": 3600000000000}}"#).await;
     let state = until("stopped", &|s| wanted(s).is_none() && blocked(s)).await;
     let a = state.alloc(&first).unwrap();
     assert_eq!(a.desired_description, "alloc is being migrated");
-    report(&first, "complete").await;
+    report(&agent, std::slice::from_ref(&first), "complete").await;
     let drains = |s: &Snapshot| s.node(node_id).unwrap().drain_strategy.is_some();
     let state = until("the drain ended", &|s| !drains(s)).await;
     assert!(blocked(&state) && wanted(&state).is_none());
@@ -1147,6 +1127,115 @@ async fn a_drain_without_another_node_ends_and_the_job_comes_back() {
     // As recorded: neither names the other.
     assert_eq!(second.previous_allocation, "");
     assert_eq!(state.alloc(&first).unwrap().next_allocation, "");
+    agent.stop().await.unwrap();
+}
+
+/// An ID that the node routes take.
+const NODE: &str = "00000000-0000-0000-0000-0000000000aa";
+
+fn the_node() -> ronin_server::commit::Write {
+    ronin_server::commit::Write::UpsertNode(Box::new(ronin_structs::Node {
+        id: NODE.into(),
+        ..test_node()
+    }))
+}
+
+/// The allocations of `job` that are wanted, by ID.
+fn wanted(s: &ronin_state::Snapshot, job: &str) -> Vec<String> {
+    let all = s.allocs_by_job("default", job);
+    let wanted = all.filter(|a| a.desired_status == "run");
+    let mut ids: Vec<_> = wanted.map(|a| a.id.clone()).collect();
+    ids.sort();
+    ids
+}
+
+/// The client of [`NODE`] reports `ids` as `client_status`, and healthy.
+async fn report(agent: &Agent, ids: &[String], client_status: &str) {
+    use ronin_server::commit::{ClientHealth, ClientUpdate, Write};
+    let update = |id: &String| ClientUpdate {
+        id: id.clone(),
+        client_status: client_status.into(),
+        health: Some(ClientHealth {
+            healthy: true,
+            timestamp: ronin_structs::go::GoTime::default(),
+        }),
+        ..ClientUpdate::default()
+    };
+    let write = Write::ClientUpdates {
+        node_id: NODE.into(),
+        updates: ids.iter().map(update).collect(),
+        seed: "seed".into(),
+    };
+    agent.log().write(write).await.unwrap();
+}
+
+// req: SCH-001, SNAP-001, RFT-004 (as recorded, `allocs.json`, `returns`,
+// `three`: what a drain stopped comes back beside the others, without a new
+// deployment; also after a restore, and when another leader took over)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_job_fills_up_after_a_restore_and_a_new_leader() {
+    use ronin_server::commit::{Submission, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let agent = Agent::start(&server(dir.path()), own_ports(), rng())
+        .await
+        .unwrap();
+    let mut job = test_job();
+    let group = &mut job.task_groups.as_mut().unwrap()[0];
+    group.count = 3;
+    group.update = Some(Box::new(ronin_structs::UpdateStrategy {
+        max_parallel: 1,
+        progress_deadline: 600_000_000_000,
+        ..Default::default()
+    }));
+    let log = agent.log();
+    log.write(the_node()).await.unwrap();
+    log.write(Write::Register {
+        job: Box::new(job),
+        eval_id: Some("e1".into()),
+        submission: Submission::Carried,
+    })
+    .await
+    .unwrap();
+    let s = until(&log.reader(), "placed", |s| wanted(s, "web").len() == 3).await;
+    report(&agent, &wanted(&s, "web"), "running").await;
+    let deployments = |s: &ronin_state::Snapshot| -> Vec<String> {
+        s.deployments().map(|d| d.status.clone()).collect()
+    };
+    until(&log.reader(), "deployed", |s| {
+        deployments(s) == ["successful"]
+    })
+    .await;
+    let drain = &format!("/v1/node/{NODE}/drain");
+    let spec = r#"{"DrainSpec": {"Deadline": 3600000000000}}"#;
+    call(agent.http_addr, "POST", drain, spec).await;
+    let blocked = |s: &ronin_state::Snapshot| s.evals().any(|e| e.status == "blocked");
+    until(&log.reader(), "one stopped", |s| {
+        wanted(s, "web").len() == 2 && blocked(s)
+    })
+    .await;
+
+    let path = "/v1/operator/snapshot";
+    let (_, saved) = answer_bytes(agent.http_addr, "GET", path, b"").await;
+    let (head, why) = answer_bytes(agent.http_addr, "PUT", path, &saved).await;
+    assert_eq!(status(&head), 200, "{}", String::from_utf8_lossy(&why));
+    drop(log);
+    let rpc = agent.rpc_addr().port();
+    agent.stop().await.unwrap();
+
+    let ports = Ports {
+        rpc,
+        ..Ports::ephemeral()
+    };
+    let args = server(dir.path());
+    let agent = once_closed(|| Agent::start(&args, ports, rng())).await;
+    let log = agent.log();
+    let s = log.reader().snapshot();
+    assert!(wanted(&s, "web").len() == 2 && blocked(&s));
+    let spec = r#"{"DrainSpec": null, "MarkEligible": true}"#;
+    call(agent.http_addr, "POST", drain, spec).await;
+    let back = |s: &ronin_state::Snapshot| wanted(s, "web").len() == 3 && !blocked(s);
+    let s = until(&log.reader(), "back", back).await;
+    assert_eq!(deployments(&s), ["successful"]);
     agent.stop().await.unwrap();
 }
 

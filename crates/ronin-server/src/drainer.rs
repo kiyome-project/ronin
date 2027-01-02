@@ -9,7 +9,8 @@
 //!   at a time per task group, across all draining nodes. A migration is in
 //!   flight until the marked allocation stops and its replacement is
 //!   healthy (or reported unhealthy after `healthy_deadline`). One that finds
-//!   no place stays in flight: the next ones wait until the deadline, as
+//!   no place stays in flight, and so does any other of the group whose
+//!   health nobody knows yet: the next ones wait until the deadline, as
 //!   recorded (`docs/protocol/scheduler.md`);
 //! - batch and sysbatch allocations are left to finish until the deadline;
 //! - system allocations are drained last, once every other allocation on the
@@ -356,9 +357,8 @@ impl Drainer {
     }
 
     /// Migrations of `group` in flight: marked allocations (including
-    /// `forced` ones of this pass) still on their node, and live
-    /// replacements of marked allocations not yet reported healthy or
-    /// unhealthy.
+    /// `forced` ones of this pass) still on their node, and live ones not
+    /// yet reported healthy or unhealthy.
     fn in_flight(
         &self,
         state: &State,
@@ -375,10 +375,7 @@ impl Drainer {
                         && a.deployment_status
                             .as_deref()
                             .and_then(|d| d.healthy)
-                            .is_none()
-                        && state
-                            .alloc(&a.previous_allocation)
-                            .is_some_and(|p| self.is_marked(p)))
+                            .is_none())
             })
             .count()
     }

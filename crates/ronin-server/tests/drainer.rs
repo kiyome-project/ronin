@@ -99,8 +99,10 @@ fn job(id: &str, kind: &str, max_parallel: Option<i64>) -> Job {
     }
 }
 
+/// One that runs and is healthy.
 fn alloc(id: &str, node: &str, job: &Job) -> Allocation {
     Allocation {
+        deployment_status: healthy(Some(true)),
         id: id.into(),
         node_id: node.into(),
         namespace: "default".into(),
@@ -131,15 +133,18 @@ fn stopped(a: Allocation) -> Allocation {
     }
 }
 
-fn replacement(id: &str, of: &str, node: &str, job: &Job, healthy: Option<bool>) -> Allocation {
+fn healthy(healthy: Option<bool>) -> Option<Box<AllocDeploymentStatus>> {
+    healthy?;
+    Some(Box::new(AllocDeploymentStatus {
+        healthy,
+        ..Default::default()
+    }))
+}
+
+fn replacement(id: &str, of: &str, node: &str, job: &Job, health: Option<bool>) -> Allocation {
     Allocation {
         previous_allocation: of.into(),
-        deployment_status: healthy.map(|h| {
-            Box::new(AllocDeploymentStatus {
-                healthy: Some(h),
-                ..Default::default()
-            })
-        }),
+        deployment_status: healthy(health),
         ..alloc(id, node, job)
     }
 }
@@ -304,6 +309,36 @@ fn a_replacement_without_a_place_holds_up_the_others() {
     let allocs = vec![stopping(marked(a("a1"))), a("a2"), a("a3")];
     d.update(&state(vec![node("n1", Some(strategy(0)))], allocs, vec![]));
     assert_eq!(taken(&mut d).migrate, ["a2"]);
+}
+
+// req: spec 05 §3 (as recorded, `allocs.json`, `returns`, `slow` and `slow-three`:
+// while nobody knows the health of an allocation the drain waits for it)
+#[test]
+fn an_allocation_of_unknown_health_holds_up_the_drain() {
+    for count in [1, 3] {
+        let mut web = job("web", "service", None);
+        web.task_groups.as_mut().unwrap()[0].count = count;
+        let all = |health: Option<bool>| {
+            let one = |i| Allocation {
+                deployment_status: healthy(health),
+                ..alloc(&format!("a{i}"), "n1", &web)
+            };
+            (0..count).map(one).collect::<Vec<_>>()
+        };
+        let n1 = |deadline| vec![node("n1", Some(strategy(deadline)))];
+        let (mut d, _) = drainer();
+        d.update(&state(n1(0), all(None), vec![]));
+        assert_eq!(d.take(), []);
+        // One that is reported unhealthy is not waited for (not recorded).
+        for health in [true, false] {
+            let (mut d, _) = drainer();
+            d.update(&state(n1(0), all(Some(health)), vec![]));
+            assert_eq!(taken(&mut d).migrate, ["a0"], "{health}");
+        }
+        // The deadline passes.
+        d.update(&state(n1(-1), all(None), vec![]));
+        assert_eq!(i64::try_from(taken(&mut d).migrate.len()), Ok(count));
+    }
 }
 
 // req: spec 05 §3 (drainer: migrate stanza pacing)
