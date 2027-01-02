@@ -574,6 +574,38 @@ fn failing_by_hand_rolls_back_when_the_job_auto_reverts() {
     );
 }
 
+// req: spec 05 §3 (deployment watcher: auto-revert: a version that was registered after
+// the deployment's, and has no plan yet, is not rolled back; ronin's own)
+#[test]
+fn no_revert_of_a_newer_version() {
+    let reverting = DeploymentState {
+        auto_revert: true,
+        progress_deadline: 0,
+        ..group(1)
+    };
+    let s = |healthy| {
+        state(
+            deployment(vec![("web", reverting.clone())]),
+            vec![alloc("a1", "web", healthy)],
+            vec![job(1, true, 5), job(2, false, 1), job(3, false, 7)],
+        )
+    };
+    let (mut w, _) = watcher();
+    let fails = [
+        w.fail(&s(None), "d1").unwrap(),
+        watcher()
+            .0
+            .set_alloc_health(&s(None), "d1", &[], &["a1".into()])
+            .unwrap()
+            .unwrap(),
+        update(&mut watcher().0, &s(Some(false))).unwrap(),
+    ];
+    for u in fails {
+        assert_eq!((u.status.as_str(), u.revert_to), ("failed", None));
+        assert!(!u.status_description.contains("rolling back"));
+    }
+}
+
 // req: spec 05 §3 (deployment watcher: auto-revert only to another
 // specification: versions differing only in status, description, indexes,
 // submit time and tag are the same specification)

@@ -43,7 +43,8 @@
 //!   progress deadline while it waits: nothing it does can make progress;
 //! - a deployment without task groups is left alone;
 //! - auto-revert rolls back to a stable version older than the
-//!   deployment's;
+//!   deployment's, and not if a newer one was registered meanwhile: that
+//!   one would be undone;
 //! - an allocation becoming healthy creates an evaluation of the job
 //!   (`deployment-watcher`, as in the docs' `eval list` sample) so the
 //!   schedulers place the next batch; so do a promotion, a failure by
@@ -451,9 +452,14 @@ fn spec(job: &Job) -> Job {
 }
 
 /// The version to roll back to: the most recent stable one older than the
-/// deployment's, if its specification differs from the current job's.
+/// deployment's, if its specification differs from the job's. None if the job has
+/// a version after the deployment's: that one goes on, and has no plan yet, which
+/// cancels the deployment.
 fn revert_target(state: &State, d: &Deployment) -> Option<u64> {
     let current = state.job(&d.namespace, &d.job_id)?;
+    if current.version != d.job_version {
+        return None;
+    }
     let stable = state
         .job_versions(&d.namespace, &d.job_id)
         .filter(|j| j.stable && j.version < d.job_version)
