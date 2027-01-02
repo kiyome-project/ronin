@@ -6,9 +6,10 @@
 //! [`crate::system`] with placements pinned to their nodes and no
 //! deployment), applies the stops to an
 //! [`Overlay`] so their capacity is free, places what the reconciler asks
-//! for (a destructive or migrate stop, and that of a failed allocation, only
-//! when the replacement is placed: an update that cannot be placed keeps the
-//! old allocation), and returns the [`Plan`] with the evaluation's [`Outcome`]. It is
+//! for (a destructive stop, and that of a failed allocation, only when the
+//! replacement is placed: an update that cannot be placed keeps the old
+//! allocation, but a drained one stops also without a place elsewhere), and
+//! returns the [`Plan`] with the evaluation's [`Outcome`]. It is
 //! pure (SCH-007): the server creates IDs and allocations and writes.
 //!
 //! The evaluation completes even when placements fail: they go to
@@ -113,10 +114,8 @@ pub fn process<V: ClusterView>(
         .stop
         .iter()
         .filter(|s| {
-            matches!(
-                s.reason,
-                StopReason::Destructive | StopReason::Migrate | StopReason::Failed
-            ) && replaced.contains(s.alloc_id.as_str())
+            matches!(s.reason, StopReason::Destructive | StopReason::Failed)
+                && replaced.contains(s.alloc_id.as_str())
         })
         .map(|s| s.alloc_id.as_str())
         .collect();

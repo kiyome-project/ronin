@@ -8,7 +8,9 @@
 //! - service allocations migrate at most `migrate.max_parallel` (default 1)
 //!   at a time per task group, across all draining nodes. A migration is in
 //!   flight until the marked allocation stops and its replacement is
-//!   healthy (or reported unhealthy after `healthy_deadline`);
+//!   healthy (or reported unhealthy after `healthy_deadline`). One that finds
+//!   no place stays in flight: the next ones wait until the deadline, as
+//!   recorded (`docs/protocol/scheduler.md`);
 //! - batch and sysbatch allocations are left to finish until the deadline;
 //! - system allocations are drained last, once every other allocation on the
 //!   node has stopped, and never with `IgnoreSystemJobs`;
@@ -54,6 +56,7 @@ use kiyome_core::{Clock, IdGen};
 use serde::{Deserialize, Serialize};
 
 use crate::leader::wall_deadline;
+use crate::plan_request::DESIRED_RUN;
 use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
 use ronin_state::State;
 use ronin_structs::go::GoTime;
@@ -315,9 +318,11 @@ impl Drainer {
 
         // Forced marks of this pass count against max_parallel too.
         let forced: HashSet<String> = mark.iter().map(|a| a.id.clone()).collect();
-        for ((namespace, job_id, group), mut allocs) in waiting {
-            let free = max_parallel(state, allocs.first().copied())
-                .saturating_sub(self.in_flight(state, &forced, namespace, job_id, group));
+        for (group, mut allocs) in waiting {
+            let (max_parallel, count) = pace(state, allocs.first().copied());
+            let in_flight =
+                self.in_flight(state, &forced, group) + self.missing(state, count, group);
+            let free = max_parallel.saturating_sub(in_flight);
             allocs.sort_by(|a, b| (a.create_index, &a.id).cmp(&(b.create_index, &b.id)));
             mark.extend(allocs.into_iter().take(free));
         }
@@ -335,6 +340,21 @@ impl Drainer {
         marked_in_state(alloc) || self.marking.contains(&alloc.id)
     }
 
+    /// How many of the `count` allocations of a group have no place: neither one
+    /// that is wanted, ended or not, nor a marked one still on its node.
+    fn missing(
+        &self,
+        state: &State,
+        count: usize,
+        (namespace, job_id, group): (&str, &str, &str),
+    ) -> usize {
+        let there = state
+            .allocs_by_job(namespace, job_id)
+            .filter(|a| a.task_group == group)
+            .filter(|a| a.desired_status == DESIRED_RUN || on_node(a) && self.is_marked(a));
+        count.saturating_sub(there.count())
+    }
+
     /// Migrations of `group` in flight: marked allocations (including
     /// `forced` ones of this pass) still on their node, and live
     /// replacements of marked allocations not yet reported healthy or
@@ -343,9 +363,7 @@ impl Drainer {
         &self,
         state: &State,
         forced: &HashSet<String>,
-        namespace: &str,
-        job_id: &str,
-        group: &str,
+        (namespace, job_id, group): (&str, &str, &str),
     ) -> usize {
         state
             .allocs_by_job(namespace, job_id)
@@ -427,20 +445,18 @@ fn class_of(state: &State, alloc: &Allocation) -> Class {
     }
 }
 
-/// The group's `migrate.max_parallel`; 1 when unset or not positive.
-fn max_parallel(state: &State, alloc: Option<&Arc<Allocation>>) -> usize {
-    alloc
-        .and_then(|a| {
-            job_of(state, a)?
-                .task_groups
-                .as_ref()?
-                .iter()
-                .find(|g| g.name == a.task_group)?
-                .migrate
-                .as_deref()
-                .map(|m| m.max_parallel)
-        })
-        .and_then(|n| usize::try_from(n).ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(1)
+/// The `migrate.max_parallel` of the group of `alloc`, 1 when unset or not
+/// positive, and its count, 0 when the group is unknown.
+fn pace(state: &State, alloc: Option<&Arc<Allocation>>) -> (usize, usize) {
+    let group = alloc.and_then(|a| {
+        let mut groups = job_of(state, a)?.task_groups.iter().flatten();
+        groups.find(|g| g.name == a.task_group)
+    });
+    let positive = |n: i64| usize::try_from(n).ok().filter(|n| *n > 0);
+    let migrate = group.and_then(|g| g.migrate.as_deref());
+    let max_parallel = migrate.and_then(|m| positive(m.max_parallel)).unwrap_or(1);
+    (
+        max_parallel,
+        group.and_then(|g| positive(g.count)).unwrap_or(0),
+    )
 }

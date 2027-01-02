@@ -510,9 +510,10 @@ fn replacements_are_placed_before_new_allocations() {
     assert_eq!(o.queued["g"], 1);
 }
 
-// req: SCH-001 (a migration that cannot be placed leaves the allocation on the draining node)
+// req: SCH-001 (as recorded, `allocs.json`, `drains`: a drained allocation stops
+// also if no other node takes its replacement)
 #[test]
-fn an_unplaceable_migration_keeps_the_allocation() {
+fn a_migration_without_a_place_stops_the_allocation() {
     let j = job(vec![group("g", 1, 400)]);
     let mut draining = node("n0");
     draining.scheduling_eligibility = "ineligible".into();
@@ -526,8 +527,10 @@ fn an_unplaceable_migration_keeps_the_allocation() {
         .with_alloc(a0.clone())
         .with_alloc(hog);
     let (p, o) = ok(&v, Some(&j));
-    assert!(p.stop.is_empty(), "{:?}", stops(&p));
+    assert_eq!(stops(&p), [("a0", "n0", StopReason::Migrate)]);
+    assert!(p.place.is_empty());
     assert_eq!(o.queued["g"], 1);
+    assert!(o.blocked.is_some());
     // With room elsewhere it moves.
     let v = MemView::new("global")
         .with_node(node("n0"))

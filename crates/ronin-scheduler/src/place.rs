@@ -10,7 +10,7 @@
 //!
 //! Replacements go first, so the capacity their old allocations free is
 //! theirs. An old allocation whose stop waits on its replacement
-//! (`deferred`: destructive updates and migrations) is hidden only while
+//! (`deferred`: a destructive update) is hidden only while
 //! its replacement is placed, and shown again when that fails, so an
 //! update that cannot be placed leaves the old version running.
 //!

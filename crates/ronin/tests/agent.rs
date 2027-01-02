@@ -1063,6 +1063,93 @@ async fn the_dev_agent_drains_a_node() {
     agent.stop().await.unwrap();
 }
 
+// req: spec 05 §3, SCH-001 (as recorded, `allocs.json`, `drains`: a service whose
+// only node drains is stopped at once and waits, the drain ends before its
+// deadline, and the job comes back once the node is eligible)
+#[tokio::test]
+async fn a_drain_without_another_node_ends_and_the_job_comes_back() {
+    use ronin_server::commit::{ClientHealth, ClientUpdate, Submission, Write};
+    use ronin_state::Snapshot;
+    let agent = Agent::start(&dev(), Ports::ephemeral(), rng())
+        .await
+        .unwrap();
+    let (addr, log) = (agent.http_addr, agent.log());
+    let node_id = "00000000-0000-0000-0000-0000000000aa";
+    let node = ronin_structs::Node {
+        id: node_id.into(),
+        ..test_node()
+    };
+    log.write(Write::UpsertNode(Box::new(node))).await.unwrap();
+    log.write(Write::Register {
+        job: Box::new(test_job()),
+        eval_id: Some("e1".into()),
+        submission: Submission::Carried,
+    })
+    .await
+    .unwrap();
+    let until = async |what: &str, holds: &dyn Fn(&Snapshot) -> bool| {
+        for _ in 0..400 {
+            let state = log.reader().snapshot();
+            if holds(&state) {
+                return state;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("never: {what}");
+    };
+    let wanted = |s: &Snapshot| {
+        let mut all = s.allocs().filter(|a| a.desired_status == "run");
+        all.next().map(|a| a.id.clone())
+    };
+    let report = async |id: &str, client_status: &str| {
+        let health = ClientHealth {
+            healthy: true,
+            timestamp: ronin_structs::go::GoTime::default(),
+        };
+        let update = ClientUpdate {
+            id: id.into(),
+            client_status: client_status.into(),
+            health: Some(health),
+            ..ClientUpdate::default()
+        };
+        let write = Write::ClientUpdates {
+            node_id: node_id.into(),
+            updates: vec![update],
+            seed: "seed".into(),
+        };
+        log.write(write).await.unwrap();
+    };
+    let put = async |what: &str, body: &str| {
+        let path = format!("/v1/node/{node_id}/{what}");
+        let answer = request(addr, "POST", &path, body).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    };
+    let blocked = |s: &Snapshot| s.evals().any(|e| e.status == "blocked");
+
+    let state = until("placed", &|s| wanted(s).is_some()).await;
+    let first = wanted(&state).unwrap();
+    report(&first, "running").await;
+    put("drain", r#"{"DrainSpec": {"Deadline": 3600000000000}}"#).await;
+    let state = until("stopped", &|s| wanted(s).is_none() && blocked(s)).await;
+    let a = state.alloc(&first).unwrap();
+    assert_eq!(a.desired_description, "alloc is being migrated");
+    report(&first, "complete").await;
+    let drains = |s: &Snapshot| s.node(node_id).unwrap().drain_strategy.is_some();
+    let state = until("the drain ended", &|s| !drains(s)).await;
+    assert!(blocked(&state) && wanted(&state).is_none());
+    let node = state.node(node_id).unwrap();
+    assert_eq!(node.scheduling_eligibility, "ineligible");
+
+    put("eligibility", r#"{"Eligibility": "eligible"}"#).await;
+    let state = until("back", &|s| wanted(s).is_some() && !blocked(s)).await;
+    let second = state.alloc(&wanted(&state).unwrap()).unwrap();
+    assert_eq!(second.node_id, node_id);
+    // As recorded: neither names the other.
+    assert_eq!(second.previous_allocation, "");
+    assert_eq!(state.alloc(&first).unwrap().next_allocation, "");
+    agent.stop().await.unwrap();
+}
+
 // req: API-001 (the node routes over a real socket: the built-in pools at
 // index 1, a pool created and deleted, a drain of an unknown node; jobs
 // HTTP API Task 57)

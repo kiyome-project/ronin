@@ -99,7 +99,7 @@ Recorded with `devenv/scripts/alloc-interop.sh`, twice (`fixtures/wire/rpc/nomad
 | the node is back and the replacement is kept: the original | `alloc not needed due to job update` | as recorded | `back-replacement`, `back-best` the first time |
 | another version, also a reverted one | `alloc is being updated due to job update` | as recorded | `reverted*` |
 | the job is stopped | `alloc not needed due to job update` | as recorded | `stopped`, `waits` |
-| its node is drained | `alloc is being migrated` | as recorded; without another node it is not stopped | `migrating`, `drains` |
+| its node is drained | `alloc is being migrated` | as recorded, with another node or without | `migrating`, `drains` |
 | its node is drained, and the job is a `sysbatch` one | `alloc not needed as node is tainted` | none: ronin marks it with `DesiredTransition.Migrate`, but its scheduler does not stop it (read from the source) | `fixtures/api/recorded/node_eligibility.json`, `e-sb-allocs`, `f-sb-allocs` |
 | the group's count is lower | `alloc not needed due to job update` | as recorded | `fixtures/cli/recorded/cli-phase1-flags.json`, `status-web-web2` |
 
@@ -156,6 +156,7 @@ Recorded twice, alike, with one client, the only node (run `drains` of `devenv/s
 - **The end of the drain.** With a deadline of 1 h it was still under way after 90 s, when it was cancelled. At the deadline of 30 s the event is `Node drain complete` with `deadline_reached` `true`, in the write after the marks, before the two had stopped.
 - **The evaluations.** Each `node-drain` is `complete`, with the number of allocations that have no place as `QueuedAllocations`: 1, and 3 at the deadline. Each makes a `queued-allocs` one that is `blocked`, `created to place remaining allocations`. There is one for each job: with the second the first is `canceled`, `existing blocked evaluation exists for job "three"`. It places all that are missing once the node is eligible.
 - **No links:** what is placed from the blocked evaluation has no `PreviousAllocation`.
+- **ronin does the same,** but for the end of the drain: its drain is `complete` once the allocations have stopped on the client, also at the deadline. So a service with more allocations than `max_parallel` holds up a drain without a place elsewhere until its deadline, and for good without one.
 - **A deployment** was made for a job all of whose allocations were stopped. ronin was not compared there.
 
 ### Constraint operands

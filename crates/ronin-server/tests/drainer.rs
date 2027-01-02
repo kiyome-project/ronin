@@ -86,7 +86,7 @@ fn job(id: &str, kind: &str, max_parallel: Option<i64>) -> Job {
         job_modify_index: 3,
         task_groups: Some(vec![TaskGroup {
             name: "g".into(),
-            count: 4,
+            count: 1,
             migrate: max_parallel.map(|n| {
                 Box::new(MigrateStrategy {
                     max_parallel: n,
@@ -254,7 +254,6 @@ fn an_unhealthy_or_lost_replacement_lets_the_drain_go_on() {
                 ..replacement("r1", "a1", "n2", &web, None)
             }],
         ),
-        ("never placed", vec![]),
         (
             "replacement stopping",
             vec![stopping(replacement("r1", "a1", "n2", &web, None))],
@@ -266,6 +265,45 @@ fn an_unhealthy_or_lost_replacement_lets_the_drain_go_on() {
         d.update(&state(vec![node("n1", Some(strategy(0)))], allocs, vec![]));
         assert_eq!(taken(&mut d).migrate, ["a2"], "{name}");
     }
+}
+
+// req: spec 05 §3 (as recorded, `allocs.json`, `drains`: while a replacement finds
+// no place the next ones are not marked, until the deadline)
+#[test]
+fn a_replacement_without_a_place_holds_up_the_others() {
+    let sized = |count, max_parallel| {
+        let mut j = job("web", "service", Some(max_parallel));
+        j.task_groups.as_mut().unwrap()[0].count = count;
+        j
+    };
+    for (count, max_parallel, want) in [
+        (3, 1, vec![]),
+        // Another may move.
+        (3, 2, vec!["a2"]),
+        // Nothing is missing of a group that shrank.
+        (2, 1, vec!["a2"]),
+    ] {
+        let web = sized(count, max_parallel);
+        let a = |id| alloc(id, "n1", &web);
+        let (mut d, clock) = drainer();
+        let drain = || Some(started(&clock, 3600 * 1_000_000_000));
+        let allocs = vec![stopped(marked(a("a1"))), a("a2"), a("a3")];
+        d.update(&state(vec![node("n1", drain())], allocs.clone(), vec![]));
+        let migrate: Vec<_> = d.take().into_iter().flat_map(|w| w.migrate).collect();
+        assert_eq!(migrate, want, "{count}, {max_parallel}");
+        // The deadline passes.
+        let over = Some(strategy(-1));
+        d.update(&state(vec![node("n1", over)], allocs, vec![]));
+        let rest = 2 - want.len();
+        assert_eq!(taken(&mut d).migrate.len(), rest);
+    }
+    // One that still stops counts once.
+    let web = sized(3, 2);
+    let a = |id| alloc(id, "n1", &web);
+    let (mut d, _) = drainer();
+    let allocs = vec![stopping(marked(a("a1"))), a("a2"), a("a3")];
+    d.update(&state(vec![node("n1", Some(strategy(0)))], allocs, vec![]));
+    assert_eq!(taken(&mut d).migrate, ["a2"]);
 }
 
 // req: spec 05 §3 (drainer: migrate stanza pacing)
