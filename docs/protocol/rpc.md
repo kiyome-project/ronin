@@ -8,7 +8,7 @@ Status: draft from the Phase 0 codec spike (ADR-0013). Covers the framing and ms
 |---|---|---|
 | Recording of a Nomad 2.0.7 client↔server connection through a TCP proxy (`spikes/codec-msgpack/capture/capture.sh`), stored in `fixtures/wire/rpc/nomad-2.0.7/conns/` | observed | All framing facts below; the msgpack corpus |
 | Recordings of a 2.0.7 client and server with and without the signed node identity (`devenv/scripts/client-interop.sh`), `fixtures/wire/rpc/nomad-2.0.7/null-identity.json` | observed | §4, a client without a signed node identity |
-| Recordings of a 2.0.7 client whose servers are ronin (the same script, runs `ronin`, `ronin-ttl`, `ronin-3` and `ronin-moves`), `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json` | observed | §4, a client with ronin as its server |
+| Recordings of a 2.0.7 client whose servers are ronin (the same script, runs `ronin`, `ronin-ttl`, `ronin-3`, `ronin-moves` and `ronin-away`), `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json` | observed | §4, a client with ronin as its server |
 | The same right and wrong calls of made-up nodes to a 2.0.7 server, twice, and to ronin (`devenv/scripts/rpc-errors.sh`), `fixtures/wire/rpc/nomad-2.0.7/rpc-errors.json` | observed | §4, what a server refuses |
 | Recordings of three 2.0.7 servers that stop, are killed and return, with a 2.0.7 client and made-up nodes (`devenv/scripts/servers-interop.sh`), `fixtures/wire/rpc/nomad-2.0.7/three-servers.json` | observed | §4, three servers |
 | `github.com/hashicorp/yamux` `spec.md` | MPL-2.0 | yamux header layout, cross-checked against the capture |
@@ -596,7 +596,7 @@ Its own secret, its identity and an empty one are taken ("How identities are ren
 
 - `MigrateTokens` in the answers to the client that gets the replacement has one entry: under the ID of the replacement, not of the allocation that it replaces, 88 characters of URL-safe base64. How it is made: [`migrate-token.md`](migrate-token.md). The client that loses the allocation gets none.
 - The new allocation had the data of the old one when its task started, and it started after the old one was `complete`.
-- ronin does the same. That a 2.0.7 client brings the data along with the token of a ronin server was not run yet.
+- ronin does the same. With ronin as the server the client got the token, and the data came along ("A client with ronin as its server", `data`).
 
 ### What a client asks before a replacement starts
 
@@ -855,7 +855,7 @@ A rejection has the fields of the entry and `Reason`.
 
 ### A client with ronin as its server
 
-`devenv/scripts/client-interop.sh ronin{,-ttl,-3,-moves}{,-2}` runs 2.0.7 clients against ronin: `ronin` has one server behind the recording proxy, `ronin-ttl` the same with a node pool whose `NodeIdentityTTL` is 60 s, `ronin-3` three servers and two clients without a proxy, `ronin-moves` one server and two clients, each behind a proxy. ACLs and TLS are off, all tasks are `raw_exec`. Each run is made twice, the second time as `-2`, all with one build of ronin, and fails if one of the checks below does. The facts are in `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`, by run; `differs_the_second_time` names each value in which the two times differ. The calls and the client's warnings in it are those of the first client. All of this was seen with ronin. What a 2.0.7 server does is in the sections above, and is named here where it is compared.
+`devenv/scripts/client-interop.sh ronin{,-ttl,-3,-moves,-away}{,-2}` runs 2.0.7 clients against ronin: `ronin` has one server behind the recording proxy, `ronin-ttl` the same with a node pool whose `NodeIdentityTTL` is 60 s, `ronin-3` three servers and two clients without a proxy, `ronin-moves` one server and two clients, each behind a proxy, `ronin-away` three servers and two clients without a proxy. ACLs and TLS are off, but for the ACLs of the clients in `ronin-moves`; all tasks are `raw_exec`. Each run is made twice, the second time as `-2`, all with one build of ronin, and fails if one of the checks below does. The facts are in `fixtures/wire/rpc/nomad-2.0.7/client-on-ronin.json`, by run, but for `ronin-away`, which is newer than the file; `differs_the_second_time` names each value in which the two times differ. The calls and the client's warnings in it are those of the first client. All of this was seen with ronin. What a 2.0.7 server does is in the sections above, and is named here where it is compared.
 
 - **It gets and stays `ready`**, for 5 minutes with one server: 2 without an allocation, 3 while one runs. It registers twice, the second time some seconds after the first, as with a 2.0.7 server.
 - **It runs jobs.** Each job below has one task and names no identity of its own:
@@ -898,7 +898,21 @@ A rejection has the fields of the entry and `Reason`.
   - *The questions* are those of "What a client asks before a replacement starts", and ronin's answers let each replacement start. For a `lost` allocation and a failed one the first answer is enough. An allocation that is moved a second time causes no question about the first one.
   - *`nomad alloc status`* shows the replacement and the recorded texts: `alloc is being migrated`, `alloc is lost since its node is down`, and none for a failed one.
   - *By hand* (`hand`, 3 allocations, while its client reports): `nomad deployment pause` stops the rollout after the allocation that is under way, `resume` ends it, `promote` takes a canary, and `fail` leaves the other two at the version before. The counts go on for the allocation that was placed.
-  - *`ephemeral_disk { migrate = true }`* (`data`): the job runs on the other node. Nothing is said of its data: ronin made no migrate token when this was run. It does now ("An allocation whose data moves", above), but the run was not made again.
+  - *`ephemeral_disk { migrate = true }`* (`data`): the first task writes a small file in a folder and one of 8 MB. When the first node drains, the client of the replacement got the token, its request for the old allocation's data was answered by the first client after the replacement was placed, and the data came along: the new task finds both files with the same contents, as it starts. After the second client was killed the job starts on the first node with new data, as nobody can be asked for the old. (Measured 2027-01-02; the fixture was not made again for it.)
+  - *A job changed in place* (`kept`, another `meta` of its group): the client fetched the allocation with the new version of the job, and its task ran on.
+- **A client that is away** (`ronin-away`, measured 2027-01-02, two times). The first client is paused with its tasks until its node has missed its heartbeat, and then goes on, three times. Each job has one allocation there; `reschedule` has a constant `delay`.
+
+| Absence | The job's `disconnect` | While it is away | Once it is back |
+|---|---|---|---|
+| in time: the node is `disconnected`, then `initializing` and `ready` | `lost_after` 1 h, `keep_original` | `unknown`; a replacement runs on the second node after the `delay` of 5 s | the original runs on, the replacement is stopped |
+| | the same with `keep_replacement` | the same | the original is stopped, the replacement runs on |
+| | the same with `replace = false` | `unknown`, no replacement | the original runs on, alone |
+| | `lost_after` 10 s | a replacement after 5 s; then `lost` | the original ends, the replacement runs on |
+| too late: `disconnected`, `down`, then `ready` | `lost_after` 10 s, with each of the three | `lost`; a replacement after 5 s, with `replace = false` after 10 s | the originals end, the replacements run on |
+| in time, and the leader is killed meanwhile | as in the first three rows, with a `delay` of 45 s; and `lost_after` 60 s with `replace = false` | the leader goes before any of these times is over. Replacements after 45 s, and after 60 s for the last one, once each | as in the first rows |
+
+  - *Two tasks of one job* ran together for 1 s at most, right after the return. The task itself looks for the signal to stop once a second.
+  - *A task that fails four times* (`exponential`, `attempts` 4) is replaced 5 s, 10 s, 20 s and 40 s after each end; the leader is killed in the third of these waits. The deployment is `successful`, with 5 placed, 1 healthy and 4 unhealthy.
 - **Another leader.** With three servers the node stays `ready` when the leader is killed, and when the next one is stopped in order. A service runs on meanwhile: the same allocation, and its task is not started again. It can be stopped at the last leader. A batch job whose task ends after a change of the leader is `complete` and its job `dead` at the new one within 3 s, after both changes; once it took 17 s, since the client first tried for 10 s to reach the server that had been stopped. The client takes the servers from the answers to its heartbeats. Its log names a call that failed at a server that went away, not the same one each time.
   - *A replacement waits for an election.* In `ronin-3` an allocation is stopped on the first client, the leader goes in the same second, and the second client, which was paused until then, asks about the allocation before its own while the leader changes. The old task ended 3 s to 4 s after the leader went, and the new one started 0.2 s to 0.3 s after that end where the leader was killed, and 0.8 s to 2.2 s where it was stopped (four runs, measured 2027-01-02; the fixture was not made again for it). Before ronin made a call again at the next leader it was 42.5 s after a kill (once): the question ended with an error, and the client asks again only 31 s to 57 s after one ("What a client asks before a replacement starts"). That is still so if nobody leads for longer than 5 s.
 - **Not served yet:** `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`; the answer is `unknown method <name>`. So jobs with a Nomad service or with a template that reads a variable were not run.
