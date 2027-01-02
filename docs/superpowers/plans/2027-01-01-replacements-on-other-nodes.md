@@ -23,7 +23,7 @@ The Global Constraints of `2026-12-28-node-registration.md` and `2026-12-31-allo
 
 - **Q1. Migration of data** (`ephemeral_disk { migrate = true }`) needs a migrate token, whose making is not recorded (`rpc.md` §5). It is left for the second part. Here such a job has to start on the other node, with an empty disk if need be; `README.md` says so.
 - **Q2. Native services, `Variables.Read`, `ACL.WhoAmI`** stay out, as in M3a.
-- **Q3. A drained node without a place elsewhere:** the allocation is stopped all the same, and the evaluation blocks for the replacement, as recorded for one service (`cli-nodes.json`, `drain-monitor-alloc`). `migrate.max_parallel` still bounds how many at once.
+- **Q3. A drained node without a place elsewhere:** the allocation is stopped all the same, and the evaluation blocks for the replacement. Recorded in Task 5 (run `drains`): `migrate.max_parallel` still bounds how many at once, and one whose replacement finds no place stays in flight. So with more allocations than that the drain waits for its deadline.
 - **Q4. Texts** are changed where the table in `scheduler.md` has a recorded one. The four cases that it names as not recorded keep ronin's text until the second part.
 
 ## Review Focus
@@ -78,7 +78,7 @@ The Global Constraints of `2026-12-28-node-registration.md` and `2026-12-31-allo
 
 - [ ] **Step 1: failing tests, links:** the replaced allocation gets `NextAllocation` in the write that places the replacement, for each reason but a stop; when the applier refuses the placement, the link is not written.
 - [ ] **Step 2: failing tests, texts:** the table in `scheduler.md` row by row, with the exact words. A failed allocation becomes `stop`, without a description, when its replacement is placed. A test that demands an old text changes with it.
-- [ ] **Step 3: failing tests, Q3:** one node, one healthy service, a drain with a deadline of 1 h: the allocation is stopped at once, the evaluation is `blocked`, the drain ends; the node is made eligible again and the job is placed there. With `count = 3` and `max_parallel = 1` they stop one after another.
+- [ ] **Step 3: failing tests, Q3:** one node, one healthy service, a drain with a deadline of 1 h: the allocation is stopped at once, the evaluation is `blocked`, the drain ends; the node is made eligible again and the job is placed there. With `count = 3` and `max_parallel = 1` one stops, and the others at the deadline.
 - [ ] **Step 4:** Build it. `compat-sched` and `compat-api` pass; rows done become "as recorded". Commit.
 
 ### Task 6: The counts of a deployment
