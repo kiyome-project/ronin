@@ -202,6 +202,9 @@ add = [
   { name = "IdentitySigningKeyID", wire = "IdentitySigningKeyID", type = "string", evidence = "Node.UpdateStatus request: string" },
 ]
 
+[types.RescheduleTracker]
+add = [{ name = "LastReschedule", wire = "LastReschedule", type = "string", evidence = "Alloc.GetAllocs response of devenv/scripts/alloc-interop.sh: string \"ok\" or \"no placement\", in each tracker" }]
+
 [types.Resources]
 add = [
   { name = "SecretsMB", wire = "SecretsMB", type = "int", evidence = "task resources: int 0" },

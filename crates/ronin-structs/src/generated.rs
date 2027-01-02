@@ -7302,19 +7302,23 @@ pub struct RescheduleTracker {
     /// Wire key `Events`, Go type `[]*RescheduleEvent`.
     #[serde(rename = "Events")]
     pub events: Option<Vec<RescheduleEvent>>,
+    /// Wire key `LastReschedule`, Go type `string`.
+    #[serde(rename = "LastReschedule")]
+    pub last_reschedule: String,
 }
 
 impl Serialize for RescheduleTracker {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut st = s.serialize_struct("RescheduleTracker", 1)?;
+        let mut st = s.serialize_struct("RescheduleTracker", 2)?;
         st.serialize_field("Events", &self.events)?;
+        st.serialize_field("LastReschedule", &self.last_reschedule)?;
         st.end()
     }
 }
 
 impl GoZero for RescheduleTracker {
     fn is_go_zero(&self) -> bool {
-        self.events.is_go_zero()
+        self.events.is_go_zero() && self.last_reschedule.is_go_zero()
     }
 }
 

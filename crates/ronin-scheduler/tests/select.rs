@@ -366,6 +366,7 @@ fn reschedule_tracker(prev: &[&str]) -> ronin_structs::RescheduleTracker {
                 })
                 .collect(),
         ),
+        ..Default::default()
     }
 }
 

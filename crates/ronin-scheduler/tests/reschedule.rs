@@ -71,6 +71,7 @@ fn failed(failed_at: i64, events: &[i64]) -> Allocation {
                         })
                         .collect(),
                 ),
+                ..Default::default()
             })
         }),
         ..Default::default()

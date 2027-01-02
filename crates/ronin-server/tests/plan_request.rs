@@ -370,6 +370,7 @@ fn rescheduled_allocations_extend_the_tracker() {
         client_status: "failed".into(),
         reschedule_tracker: Some(Box::new(RescheduleTracker {
             events: Some(vec![first.clone()]),
+            ..Default::default()
         })),
         ..old("a1", "n1", &j)
     };
@@ -382,13 +383,9 @@ fn rescheduled_allocations_extend_the_tracker() {
     let r = run(&s, &j, &p, &[]);
     let a = &upserts(&r, "n2")[0];
     assert_eq!(a.previous_allocation, "a1");
-    let events = a
-        .reschedule_tracker
-        .as_ref()
-        .unwrap()
-        .events
-        .clone()
-        .unwrap();
+    let tracker = a.reschedule_tracker.as_ref().unwrap();
+    assert_eq!(tracker.last_reschedule, "ok");
+    let events = tracker.events.clone().unwrap();
     // Service default: 30s doubling, the second reschedule waits 60s.
     assert_eq!(
         events,

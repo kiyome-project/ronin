@@ -377,5 +377,6 @@ fn reschedule_tracker(
     });
     RescheduleTracker {
         events: Some(events),
+        last_reschedule: "ok".to_owned(),
     }
 }
