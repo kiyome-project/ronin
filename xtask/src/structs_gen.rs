@@ -23,8 +23,9 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
         "    pub nodes: Option<Bytes>,\n",
         "    pub nodes: Option<crate::numa::NumaNodes>,\n",
     ),
-    // A node's secret, the tokens that a client sends for it and the signed
-    // identities of the node and its tasks are in no `Debug` text.
+    // A node's secret, the tokens that a client sends for it, the signed
+    // identities of the node and its tasks and the migrate tokens are in no
+    // `Debug` text.
     (
         "Node",
         "    pub secret_id: String,\n",
@@ -114,6 +115,11 @@ const FIELD_TYPES: &[(&str, &str, &str)] = &[
         "Allocation",
         "    pub signed_identities: Option<IndexMap<String, String>>,\n",
         "    pub signed_identities: Option<IndexMap<String, crate::secret::Secret>>,\n",
+    ),
+    (
+        "NodeClientAllocsResponse",
+        "    pub migrate_tokens: Option<IndexMap<String, String>>,\n",
+        "    pub migrate_tokens: Option<IndexMap<String, crate::secret::Secret>>,\n",
     ),
     ("JobDiff", OBJECTS, OBJECT_TEXTS),
     ("TaskGroupDiff", OBJECTS, OBJECT_TEXTS),

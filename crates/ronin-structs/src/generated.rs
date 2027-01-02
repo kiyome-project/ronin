@@ -5441,7 +5441,7 @@ pub struct NodeClientAllocsResponse {
     pub last_contact: i64,
     /// Wire key `MigrateTokens`, Go type `map[string]string`.
     #[serde(rename = "MigrateTokens")]
-    pub migrate_tokens: Option<IndexMap<String, String>>,
+    pub migrate_tokens: Option<IndexMap<String, crate::secret::Secret>>,
     /// Wire key `NextToken`, Go type `string`.
     #[serde(rename = "NextToken")]
     pub next_token: String,

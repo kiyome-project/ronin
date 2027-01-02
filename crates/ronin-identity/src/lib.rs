@@ -6,6 +6,8 @@
 //! makes, and nothing else: one algorithm (`RS256`), one key. It judges
 //! no times: that is up to the caller, which knows what it asks for.
 //!
+//! [`migrate_token`] makes a token of another kind, a keyed hash.
+//!
 //! How the group gets its key, and why there is one: ADR-0018.
 
 use std::fmt;
@@ -18,7 +20,9 @@ use aws_lc_rs::signature::{
     KeyPair as _, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_SHA256, UnparsedPublicKey,
 };
 use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
+use blake2::Blake2bMac512;
+use blake2::digest::{KeyInit as _, Mac as _};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -216,6 +220,19 @@ impl SigningKey {
     }
 }
 
+/// The token with which a client fetches the data of the allocation `alloc` from
+/// the node that has it, whose secret is `secret` (`docs/protocol/migrate-token.md`
+/// §1); `None` if that one is empty or has over 64 bytes.
+#[must_use]
+pub fn migrate_token(secret: &str, alloc: &str) -> Option<String> {
+    if secret.is_empty() {
+        return None;
+    }
+    let mut hash = Blake2bMac512::new_from_slice(secret.as_bytes()).ok()?;
+    hash.update(alloc.as_bytes());
+    Some(URL_SAFE.encode(hash.finalize().into_bytes()))
+}
+
 /// The bytes of one `part` of a token.
 fn decoded(part: &str) -> Result<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(part).map_err(|_| Error::Malformed)
@@ -286,6 +303,49 @@ mod tests {
         HWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5A\
         XLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw";
     // typos:on
+
+    // typos:off (encoded bytes)
+    /// The vectors of `docs/protocol/migrate-token.md` §4: key, message, token.
+    const MIGRATE: [(&str, &str, &str); 5] = [
+        (
+            "3f1c2d84-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+            "b7e6d5c4-1a2b-4f3e-9d8c-7f6e5d4c3b2a",
+            "C5SHymnNSS8T7wcHK7owQaFGH6sNZlkTdKZXN-8y_HNVsffPLWpm-NW7I_PYDRBkukkfilTKGX3fXyjhr1FQ9w==",
+        ),
+        (
+            "b7e6d5c4-1a2b-4f3e-9d8c-7f6e5d4c3b2a",
+            "3f1c2d84-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+            "jSJR7cNXeFZP_nHWj_Ede6YZOP21og4pbu5QpL0rcmL_hjqTVnF681ak17_no79lgFsAaj4mROOiPt71DPOtVA==",
+        ),
+        (
+            "k",
+            "a",
+            "q9hyJZkflzRAj5xx0hzQSHDG9W-GuPFOKKmPcwchGGNJQO3zm2QsmoVjw0ewvgjI5JwgnySYw8gB9bqbhJ6u1Q==",
+        ),
+        (
+            "Schlüssel-鍵-🔑",
+            "alloc-é",
+            "4Ua7id8PpQSXMR82xsEidq2t_0S0bgPnuGyBTgXhzNvkXfjQL6XnC35WuDWUASE5-KrJHQYjHhQZyRvei9yWdA==",
+        ),
+        (
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "b7e6d5c4-1a2b-4f3e-9d8c-7f6e5d4c3b2ab7e6d5c4-1a2b-4f3e-9d8c-7f6e5d4c3b2a\
+             b7e6d5c4-1a2b-4f3e-9d8c-7f6e5d4c3b2ab7e6d5c4-1a2b-4f3e-9d8c-7f6e5d4c3b2a",
+            "4t2qJvUqtSib3-bvhE8OuyVEN0sNj8GXB16LZIUXL8WqZaZOk0LteHp8hK1XxvL8tKl3NPpOoJjNWMSbcRRZaA==",
+        ),
+    ];
+    // typos:on
+
+    // req: WIRE-001
+    #[test]
+    fn migrate_tokens_are_those_of_the_vectors() {
+        for (secret, alloc, want) in MIGRATE {
+            assert_eq!(migrate_token(secret, alloc).as_deref(), Some(want));
+        }
+        for secret in [String::new(), "k".repeat(65)] {
+            assert_eq!(migrate_token(&secret, "a"), None);
+        }
+    }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct Claims {

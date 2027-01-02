@@ -20,13 +20,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
+use indexmap::IndexMap;
 use kiyome_rpc::{Body, ChargedReply, ErrorReply, Reply};
 use ronin_gossip::ServerTags;
 use ronin_http::blocking::{DEFAULT_WAIT, jittered};
 use ronin_http::forward::LEADER_WAIT;
 use ronin_http::job_routes::ERR_NO_LEADER;
 use ronin_http::{Api, Forwarder as _};
-use ronin_identity::SigningKey;
+use ronin_identity::{SigningKey, migrate_token};
 use ronin_rpc::{
     METHOD_GET_ALLOC, METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS, METHOD_GET_NODE,
     METHOD_REGISTER, METHOD_SIGN_IDENTITIES, METHOD_UPDATE_ALLOC, METHOD_UPDATE_STATUS, encode,
@@ -42,6 +43,7 @@ use ronin_server::nodes::{
     check_reports, check_status, client_updates, computed_class, decode, decode_updates, full,
     known, merge, next_status, with_key,
 };
+use ronin_server::plan_request::{DESIRED_EVICT, DESIRED_STOP};
 use ronin_server::runtime::blocking;
 use ronin_server::{Leader, LeaderHandle};
 use ronin_state::{Snapshot, State, Table, WatchKey, WatchSet};
@@ -60,7 +62,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::identities::{
     ERR_NO_ALLOC, ERR_NO_IDENTITIES, ERR_NO_KEY, ERR_SIGNATURES, MAX_SIGNATURES, Unsigned, by_name,
-    lists,
+    group, lists,
 };
 use crate::rpc::{ERR_BROKEN, ERR_NO_ROOM, PoolForwarder, room};
 
@@ -181,6 +183,23 @@ const ERR_WAITS: &str = "too many large reads are waiting; repeat the read";
 
 /// From how many IDs on a thread is set aside to look them up (provisional).
 const LONG: usize = 256;
+
+/// By the ID of each allocation of the node `id` whose data is on another node, the
+/// token to fetch them there (`docs/protocol/migrate-token.md` §2). It is made from
+/// that node's secret, so only for an answer to the node `id`.
+fn migrate_tokens(state: &State, id: &str) -> IndexMap<String, Secret> {
+    let token = |alloc: &Arc<Allocation>| {
+        let disk = group(alloc)?.ephemeral_disk.as_ref()?;
+        if !disk.migrate || [DESIRED_STOP, DESIRED_EVICT].contains(&&*alloc.desired_status) {
+            return None;
+        }
+        let old = state.alloc(&alloc.previous_allocation)?;
+        let there = state.node(&old.node_id).filter(|node| node.id != id)?;
+        let token = migrate_token(there.secret_id.as_str(), &old.id)?;
+        Some((alloc.id.clone(), token.into()))
+    };
+    state.allocs_by_node(id).filter_map(token).collect()
+}
 
 /// Runs `look`, which goes through `ids`.
 fn through<R>(ids: &BTreeSet<String>, look: impl FnOnce() -> R) -> R {
@@ -691,6 +710,7 @@ impl NodeRpc {
                 });
             }
         };
+        let tokens = state.map(|s| migrate_tokens(s, id)).unwrap_or_default();
         let allocs = state.into_iter().flat_map(|s| s.allocs_by_node(id));
         let allocs = allocs.map(|a| (a.id.clone(), a.alloc_modify_index));
         let allocs = Some(allocs.collect());
@@ -700,7 +720,7 @@ impl NodeRpc {
             index: allocs_index(state.unwrap_or(&now)).max(least),
             known_leader,
             last_contact,
-            migrate_tokens: Some(<_>::default()),
+            migrate_tokens: Some(tokens),
             ..NodeClientAllocsResponse::default()
         })?)
     }
@@ -1743,7 +1763,6 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::rpc::tests::api;
-    use indexmap::IndexMap;
     use kiyome_core::{Env, RandomIdGen, SystemClock, SystemRng};
     use kiyome_testkit::FakeClock;
     use ronin_http::{AgentInfo, SelfOnly, StaticCluster};
@@ -1758,7 +1777,7 @@ pub(crate) mod tests {
     use ronin_server::plan_request::PlanRequest;
     use ronin_server::worker::BoxFuture;
     use ronin_state::{StateReader, StateStore, Txn};
-    use ronin_structs::{AllocUpdateRequest, Job};
+    use ronin_structs::{AllocUpdateRequest, EphemeralDisk, Job, TaskGroup};
     use serde_json::{Value, json};
     use std::pin::{Pin, pin};
 
@@ -2525,6 +2544,123 @@ pub(crate) mod tests {
         });
         kept.at(9, |txn| txn.upsert_alloc(alloc("c", "other", 9)));
         assert_eq!(allocs(&rpc, read(0)).await, Ok(told(9, &["a", "b"])));
+    }
+
+    /// An allocation that moved to the node of [`request`] from [`OTHER`].
+    struct Moved {
+        disk: Option<EphemeralDisk>,
+        new: Allocation,
+        old: Option<Allocation>,
+        secret: Option<String>,
+    }
+
+    type Change = dyn Fn(&mut Moved);
+
+    // typos:off (encoded bytes; the first vector of `docs/protocol/migrate-token.md`)
+    const OLD_SECRET: &str = "3f1c2d84-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
+    const OLD: &str = "b7e6d5c4-1a2b-4f3e-9d8c-7f6e5d4c3b2a";
+    const MOVES: &str =
+        "C5SHymnNSS8T7wcHK7owQaFGH6sNZlkTdKZXN-8y_HNVsffPLWpm-NW7I_PYDRBkukkfilTKGX3fXyjhr1FQ9w==";
+    // typos:on
+
+    /// The server after `change`, and the migrate tokens in its answer to the node of
+    /// [`request`].
+    async fn moved(change: impl FnOnce(&mut Moved)) -> (NodeRpc, IndexMap<String, Secret>) {
+        let mut moved = Moved {
+            disk: Some(EphemeralDisk {
+                migrate: true,
+                ..EphemeralDisk::default()
+            }),
+            new: Allocation {
+                previous_allocation: OLD.into(),
+                task_group: "g".into(),
+                desired_status: "run".into(),
+                ..alloc("new", ID, 8)
+            },
+            old: Some(alloc(OLD, OTHER, 8)),
+            secret: Some(OLD_SECRET.into()),
+        };
+        change(&mut moved);
+        let group = TaskGroup {
+            name: "g".into(),
+            ephemeral_disk: moved.disk.map(Box::new),
+            ..TaskGroup::default()
+        };
+        let job = Job {
+            task_groups: Some(vec![group]),
+            ..Job::default()
+        };
+        moved.new.job = Some(Arc::new(job));
+        let (rpc, kept, _) = reading();
+        kept.at(8, |txn| {
+            txn.upsert_alloc(moved.new);
+            if let Some(old) = moved.old {
+                txn.upsert_alloc(old);
+            }
+            if let Some(secret) = moved.secret {
+                txn.upsert_node(Node {
+                    id: OTHER.into(),
+                    secret_id: secret.into(),
+                    ..Node::default()
+                });
+            }
+        });
+        let answer = allocs(&rpc, read(0)).await.unwrap();
+        assert!(answer.allocs.unwrap().contains_key("new"));
+        (rpc, answer.migrate_tokens.unwrap())
+    }
+
+    // req: WIRE-001, SEC-004 (`docs/protocol/migrate-token.md` §2: the node with the
+    // replacement alone gets the token for the data of the allocation before it,
+    // whatever the clients say of the two; no `Debug` text has it)
+    #[tokio::test]
+    async fn a_replacement_gets_a_token_for_its_data() {
+        let has: [&Change; 3] = [&|_| {}, &|m| m.disk.as_mut().unwrap().sticky = true, &|m| {
+            m.new.client_status = "running".into();
+            let old = m.old.as_mut().unwrap();
+            old.client_status = "lost".into();
+            old.desired_status = "stop".into();
+        }];
+        for change in has {
+            let (rpc, tokens) = moved(change).await;
+            assert!(!format!("{tokens:?}").contains(MOVES));
+            assert_eq!(tokens, IndexMap::from([("new".into(), MOVES.into())]));
+            let other = NodeSpecificRequest {
+                node_id: OTHER.into(),
+                auth_token: OLD_SECRET.into(),
+                ..read(0)
+            };
+            assert_eq!(allocs(&rpc, other).await, Ok(told(8, &[OLD])));
+        }
+    }
+
+    // req: WIRE-001 (`docs/protocol/migrate-token.md` §1 and §2)
+    #[tokio::test]
+    async fn without_data_that_moves_there_is_no_token() {
+        let none: [(&str, &Change); 12] = [
+            ("no disk", &|m| m.disk = None),
+            ("neither", &|m| m.disk = Some(EphemeralDisk::default())),
+            ("sticky", &|m| {
+                m.disk = Some(EphemeralDisk {
+                    sticky: true,
+                    ..EphemeralDisk::default()
+                });
+            }),
+            ("no group", &|m| m.new.task_group = "other".into()),
+            ("the first", &|m| m.new.previous_allocation = String::new()),
+            ("the same node", &|m| {
+                m.old.as_mut().unwrap().node_id = ID.into();
+            }),
+            ("collected", &|m| m.old = None),
+            ("its node is gone", &|m| m.secret = None),
+            ("stopped", &|m| m.new.desired_status = "stop".into()),
+            ("evicted", &|m| m.new.desired_status = "evict".into()),
+            ("a long key", &|m| m.secret = Some("k".repeat(65))),
+            ("no key", &|m| m.secret = Some(String::new())),
+        ];
+        for (why, change) in none {
+            assert_eq!(moved(change).await.1, IndexMap::new(), "{why}");
+        }
     }
 
     // req: WIRE-001 (a read waits for a change to an allocation of its node: a

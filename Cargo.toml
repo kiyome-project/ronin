@@ -46,6 +46,7 @@ ronin-identity = { path = "crates/ronin-identity" }
 anyhow = "1.0.104"
 aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.22.1"
+blake2 = "0.11.0"
 croner = { version = "4.0.1", default-features = false, features = ["jiff"] }
 clap = { version = "4.6.7", features = ["derive"] }
 flate2 = "1.1.10"

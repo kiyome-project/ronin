@@ -15,7 +15,8 @@ use ronin_state::State;
 use ronin_structs::go::GoTime;
 use ronin_structs::secret::Secret;
 use ronin_structs::{
-    Allocation, Node, RejectedTaskIdentity, SignedTaskIdentity, Task, TaskIdentityRequest,
+    Allocation, Node, RejectedTaskIdentity, SignedTaskIdentity, Task, TaskGroup,
+    TaskIdentityRequest,
 };
 use serde::Serialize;
 use tokio::sync::Semaphore;
@@ -76,11 +77,16 @@ where
     }
 }
 
+/// The group of `alloc`, in the job that it carries.
+pub(crate) fn group(alloc: &Allocation) -> Option<&TaskGroup> {
+    let groups = alloc.job.as_ref().and_then(|job| job.task_groups.as_ref());
+    groups.and_then(|all| all.iter().find(|g| g.name == alloc.task_group))
+}
+
 /// The tasks of `alloc`.
 fn tasks(alloc: &Allocation) -> &[Task] {
-    let groups = alloc.job.as_ref().and_then(|job| job.task_groups.as_ref());
-    let group = groups.and_then(|all| all.iter().find(|g| g.name == alloc.task_group));
-    group.and_then(|g| g.tasks.as_deref()).unwrap_or_default()
+    let tasks = group(alloc).and_then(|g| g.tasks.as_deref());
+    tasks.unwrap_or_default()
 }
 
 /// Identities of tasks that are not signed yet.

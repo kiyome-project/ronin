@@ -24,7 +24,7 @@ Versions are the latest stable releases from crates.io/npm as of **2026-10-15**.
 | HTTP client | reqwest | 0.13.5 |
 | WebSocket | tokio-tungstenite | 0.30.0 |
 | gRPC (plugins) | tonic / prost | 0.14.6 / 0.14.4 |
-| TLS / crypto | rustls / tokio-rustls / aws-lc-rs / rcgen / x509-parser / sha2 / blake3 / argon2 | 0.23.46 / 0.26.6 / 1.20.0 / 0.14.10 / 0.18.1 / 0.11.1 / 1.8.7 / 0.6.0 |
+| TLS / crypto | rustls / tokio-rustls / aws-lc-rs / rcgen / x509-parser / sha2 / blake2 / blake3 / argon2 | 0.23.46 / 0.26.6 / 1.20.0 / 0.14.10 / 0.18.1 / 0.11.1 / 0.11.0 / 1.8.7 / 0.6.0 |
 | JWT | in-house on aws-lc-rs for ronin's own identities (ADR-018); jsonwebtoken for the tokens of auth methods (ACL-003) | — / 11.1.0 |
 | Raft | openraft | 0.9.26 |
 | Storage | redb | 4.4.0 |
