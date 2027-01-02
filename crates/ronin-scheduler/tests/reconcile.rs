@@ -560,7 +560,8 @@ fn destructive_updates_roll_with_a_deployment() {
 
 // req: SCH-001 (a failed deployment of this version places no missing
 // allocation either: recorded `backlog` `fd-evaluations`, the watcher's
-// evaluation with `Place` 0 and `QueuedAllocations` 0)
+// evaluation with `Place` 0 and `QueuedAllocations` 0, and `allocs.json`,
+// `returns`, `failed` and `failed-three`)
 #[test]
 fn a_failed_deployment_places_no_missing_allocations() {
     let j = rolling(2, 1, 0);
@@ -569,6 +570,10 @@ fn a_failed_deployment_places_no_missing_allocations() {
     assert!(r.place.is_empty(), "{:?}", places(&r));
     assert_eq!(desired(&r).place, 0);
     assert!(r.deployment.is_none());
+    let mut there = alloc("a", 0, 2, "n1");
+    there.job = Some(Arc::new(j.clone()));
+    let r = run(&cluster(vec![there]), Some(&j), Some(&failed_dep));
+    assert_eq!((desired(&r).place, desired(&r).ignore), (0, 1));
     // An older version's failed deployment does not hold the new one back.
     let old_dep = deployment(1, "failed", DeploymentState::default());
     let r = run(&cluster(vec![]), Some(&j), Some(&old_dep));
@@ -1177,4 +1182,49 @@ fn a_failed_allocation_above_the_count_gets_no_stop() {
     let r = run(&v, Some(&job(1)), None);
     assert_eq!(r.stop, vec![]);
     assert_eq!(r.place, vec![]);
+}
+
+fn with_update(mut j: Job, max_parallel: i64, canary: i64) -> Job {
+    group(&mut j).update = Some(Box::new(UpdateStrategy {
+        max_parallel,
+        canary,
+        ..Default::default()
+    }));
+    j
+}
+
+// req: SCH-001 (as recorded, `allocs.json`, `drains` and `returns`, `three` and
+// `by-two`: what is missing beside others of the version is placed without a
+// new deployment, which would wait for the health of all)
+#[test]
+fn what_is_missing_beside_others_gets_no_deployment() {
+    let j = with_update(job(3), 1, 0);
+    let there = || vec![alloc("a", 1, 1, "n1"), alloc("b", 2, 1, "n1")];
+    // None: the version came by an update in place.
+    for status in ["successful", "running", "paused", "cancelled", ""] {
+        let d = deployment(1, status, DeploymentState::default());
+        let d = (!status.is_empty()).then_some(&d);
+        let r = run(&cluster(there()), Some(&j), d);
+        assert_eq!(places(&r), [(name(0), None, false, false)], "{status}");
+        assert_eq!(r.deployment, None, "{status}");
+    }
+    // Nor if the others are on the move, as at the deadline of a drain.
+    let done = deployment(1, "successful", DeploymentState::default());
+    let mut moving = there();
+    for a in &mut moving {
+        a.desired_transition.migrate = Some(true);
+    }
+    let r = run(&cluster(moving), Some(&j), Some(&done));
+    assert_eq!((desired(&r).migrate, desired(&r).place), (2, 1));
+    assert_eq!(r.deployment, None);
+    // With none left there is a new one.
+    let r = run(&cluster(vec![]), Some(&j), Some(&done));
+    assert_eq!(desired(&r).place, 3);
+    assert!(r.deployment.is_some());
+    // And with a new version, whose count is higher.
+    let mut more = with_update(job(3), 1, 0);
+    more.version = 2;
+    let r = run(&cluster(there()), Some(&more), Some(&done));
+    assert_eq!((desired(&r).in_place_update, desired(&r).place), (2, 1));
+    assert!(r.deployment.is_some());
 }

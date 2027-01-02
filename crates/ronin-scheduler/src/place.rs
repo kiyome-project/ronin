@@ -10,9 +10,9 @@
 //!
 //! Replacements go first, so the capacity their old allocations free is
 //! theirs. An old allocation whose stop waits on its replacement
-//! (`deferred`: a destructive update) is hidden only while
-//! its replacement is placed, and shown again when that fails, so an
-//! update that cannot be placed leaves the old version running.
+//! (`deferred`: a destructive update, or a failed one that is rescheduled)
+//! is hidden only while its replacement is placed, and shown again when that
+//! fails, so an update that cannot be placed leaves the old version running.
 //!
 //! A place pinned to a node (system schedulers) is tried there only.
 //! After a group's first failed placement its other unpinned placements

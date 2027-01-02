@@ -791,3 +791,40 @@ fn a_failed_allocation_stops_with_its_replacement() {
         assert!(o.blocked.is_some());
     }
 }
+
+// req: SCH-001 (what comes back after a loss that found no room is placed
+// without a new deployment, as after a drain: recorded `returns`)
+#[test]
+fn a_lost_allocation_comes_back_without_a_deployment() {
+    let mut j = job(vec![group("g", 2, 800)]);
+    j.task_groups.as_mut().unwrap()[0].update = Some(Box::new(UpdateStrategy {
+        max_parallel: 1,
+        ..Default::default()
+    }));
+    let d = Deployment {
+        id: "d1".into(),
+        job_version: j.version,
+        status: "successful".into(),
+        task_groups: Some(IndexMap::from([(
+            "g".to_string(),
+            Some(DeploymentState::default()),
+        )])),
+        ..Default::default()
+    };
+    let mut lost = alloc("a0", 0, &j, "n0", 800);
+    let stays = alloc("a1", 1, &j, "n1", 800);
+    let mut down = nodes(2);
+    std::sync::Arc::make_mut(&mut down.nodes[0]).status = "down".into();
+    let v = down.with_alloc(lost.clone()).with_alloc(stays.clone());
+    let (p, o) = run(&v, &eval("service"), Some(&j), Some(&d), 1).unwrap();
+    assert_eq!(stops(&p), [("a0", "n0", StopReason::Lost)]);
+    assert!(p.place.is_empty() && p.deployment.is_none() && o.blocked.is_some());
+    // Its node is back.
+    lost.desired_status = "stop".into();
+    lost.client_status = "lost".into();
+    let v = nodes(2).with_alloc(lost).with_alloc(stays);
+    let (p, _) = run(&v, &eval("service"), Some(&j), Some(&d), 1).unwrap();
+    assert_eq!(p.place.len(), 1);
+    assert_eq!(p.place[0].place.previous, None);
+    assert!(p.deployment.is_none() && !p.place[0].in_deployment);
+}

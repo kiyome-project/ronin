@@ -271,11 +271,15 @@ enum Slot<'a> {
     New(&'a Allocation, Why),
 }
 
-impl Slot<'_> {
-    fn name(&self) -> &str {
-        match self {
-            Slot::Keep(a, _) | Slot::New(a, _) => &a.name,
+impl<'a> Slot<'a> {
+    fn alloc(&self) -> &'a Allocation {
+        match *self {
+            Slot::Keep(a, _) | Slot::New(a, _) => a,
         }
+    }
+
+    fn name(&self) -> &'a str {
+        &self.alloc().name
     }
 }
 
@@ -531,8 +535,8 @@ impl GroupCtx<'_> {
 
     /// Places new allocations up to `count` at the lowest free indexes;
     /// none while this version's deployment of the group failed (recorded
-    /// with no allocation, `backlog` `fd-evaluations`: the watcher's
-    /// evaluation places 0; provisional beyond that, plan Q137).
+    /// with no allocation left, `backlog` `fd-evaluations` and `allocs.json`
+    /// `failed`, and beside others, `failed-three`).
     fn fill(&self, slots: &[Slot<'_>], count: usize, out: &mut Reconciled) -> usize {
         let failed = self
             .current
@@ -645,7 +649,11 @@ impl GroupCtx<'_> {
             canaries_placed: canaries.len(),
             promoted: state.is_some_and(|s| s.promoted),
             failed: self.current.is_some_and(|d| d.status == "failed"),
-            place: fill,
+            place: if slots.iter().all(|s| self.is_old(s.alloc())) {
+                fill
+            } else {
+                0
+            },
         };
         let rollout = plan(Some(update), &progress);
         for (i, a) in old.iter().enumerate() {

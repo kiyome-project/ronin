@@ -22,7 +22,8 @@ pub struct Progress {
     pub promoted: bool,
     /// Whether the current deployment failed.
     pub failed: bool,
-    /// Allocations to place for the group's count (not updates).
+    /// Allocations to place for the group's count (not updates), if the group
+    /// has none of this version: beside others they need no deployment.
     pub place: usize,
 }
 
