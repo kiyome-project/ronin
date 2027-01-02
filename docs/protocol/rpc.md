@@ -214,6 +214,7 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
   - *Streams:* 256 for each session of a client. One more ends the session, and with it all its calls.
   - *Sessions:* the 1024 connections, 256 from each address ("Connections" in §1). So strangers can keep 262 144 calls waiting on a server, one address 65 536. There is no limit of its own for waiting calls, or for each node.
   - *Bodies:* a request has at most 1 MiB and 64 KiB; all that are being read share 256 MiB, and the answers that are not sent yet share another 256 MiB.
+  - *Rounds to the majority:* before it says nil (`Alloc.GetAlloc`, `Node.GetNode`) a leader asks a majority, which dials every voter. Calls share these rounds: one that comes while one runs takes the outcome of the next, which began after it came. So at most one runs and one is waited for, however many calls a write ends. Without a majority a call may wait for both, 5 s each.
 
 **ronin** serves `Alloc.GetAllocs`, with which a client fetches the allocations that it was told of. It is a blocking read as `Node.GetClientAllocs`: what is said there of its time, of which server answers, of one that is behind or lacks the node, of a call without a leader and of what bounds it holds here too, but for this:
 
@@ -546,9 +547,11 @@ So nil as the answer to the first question, or to the one about the node, lets a
 
 - **Unlike `Alloc.GetAllocs`,** an answer that comes without news still has the allocation.
 - **ronin** serves both as recorded, as blocking reads like `Alloc.GetAllocs` (above), but for this:
-  - *What a node may ask for* is what it needs: its own allocations and the one that an own one names as `PreviousAllocation`, but not the one before that; itself and the node of that previous allocation. Anything else is answered as an unknown ID, with the same `Index` and the same end of a wait. That is ronin's own rule. Whose the question is comes from `AuthToken` alone.
-  - *nil comes from a leader only,* since it starts a replacement at once. A server that lacks the allocation or the node, or does not know of one that would allow the question, asks the leader, also with `AllowStale` and at the end of a wait. The leader says nil only once a majority has confirmed that it leads, and its state has all that was committed by then. Without a leader, or without that majority, the error is `No cluster leader`. What a server has it answers itself with `AllowStale`.
-  - *An ID that is no UUID,* and an empty one, is an unknown one: nil, where the reference has an error. No client was seen to send one.
+  - *What a node may ask for* is what it needs: its own allocations and the one that an own one names as `PreviousAllocation`, but not the one before that; itself and the node of that previous allocation. That is ronin's own rule. Whose the question is comes from `AuthToken` alone.
+  - *`Alloc.GetAlloc` for any other ID* is one error, at once and the same whether that allocation exists or not: `no allocation of this node has this ID or replaces the one that has`. It is not nil, since nil starts a replacement: after a restore, or once the replacement itself was collected, no allocation of the node names the one before any more, though that one may still run. nil is only for one that an own allocation names and that is gone.
+  - *`Node.GetNode` for any other ID* is nil, as for an unknown one, with the same `Index` and the same end of a wait.
+  - *Who says so.* A server that lacks the allocation or the node, or does not know of one that would allow the question, asks the leader, also with `AllowStale` and at the end of a wait. If the leader has it, but no news, the call waits on. The leader says nil only once a majority has confirmed that it leads, and its state has all that was committed by then. Without a leader, or without that majority, the error is `No cluster leader`. What a server has it answers itself with `AllowStale`.
+  - *An ID that is not 36 characters long* gets the recorded errors. One of that length that is no UUID was not recorded; it is as any other.
   - *An unknown node:* a `Node.UpdateAlloc` does not end the wait.
   - *A restore* ends an open wait.
   - *The size* of an answer counts as with `Alloc.GetAllocs`, and the same errors come without room, or from a follower that has to ask the leader for one larger than 16 MiB. Such an error holds the replacement back until the client asks again.

@@ -112,6 +112,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Debug};
 use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -893,7 +894,14 @@ pub struct RaftLog {
     /// Held by a restore from its proposal until it is applied, and by an
     /// outbox batch.
     restoring: tokio::sync::Mutex<()>,
+    /// How many rounds to the majority [`RaftLog::confirmed_index`] has started.
+    rounds: AtomicU64,
+    /// Held by the round that runs; the number and the outcome of the last one.
+    round: tokio::sync::Mutex<(u64, Committed)>,
 }
+
+/// The index that a majority confirmed as committed, `None` in an empty log.
+type Committed = Result<Option<u64>, LogError>;
 
 impl Debug for RaftLog {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -911,6 +919,7 @@ impl RaftLog {
     /// # Errors
     /// [`OpenError`] when the directory, the log store, the snapshots or
     /// openraft fail.
+    #[allow(clippy::too_many_lines)] // a field for each part
     pub async fn open(
         cfg: RaftLogConfig,
         deps: LogDeps,
@@ -1019,6 +1028,8 @@ impl RaftLog {
             spread_wait: cfg.spread_wait,
             one_restore: Arc::default(),
             restoring: tokio::sync::Mutex::default(),
+            rounds: AtomicU64::new(0),
+            round: tokio::sync::Mutex::new((0, Ok(None))),
         });
         let every = Duration::from_millis(cfg.heartbeat_ms);
         tokio::spawn(heartbeats(Arc::downgrade(&log), log.raft.metrics(), every));
@@ -1455,21 +1466,15 @@ impl RaftLog {
     /// can exceed. The state has no limit here: an apply can take longer, such
     /// as that of a large restore.
     ///
+    /// Each round dials every voter, so many calls share one: a call that comes
+    /// while one runs takes the outcome of the next, which so has all that was
+    /// committed when the call came. Without a majority it may wait for both.
+    ///
     /// # Errors
     /// [`LogError::NotLeader`] when this server does not lead, or no majority
     /// says so; [`LogError::Halted`], also once the log halts or stops.
     pub async fn confirmed_index(&self) -> Result<u64, LogError> {
-        let confirmed = async {
-            loop {
-                if let Ok((committed, _)) = self.raft.get_read_log_id().await {
-                    return Ok(committed.map(|id| id.index));
-                }
-                self.leading()?;
-                tokio::time::sleep(LOST_POLL).await;
-            }
-        };
-        let confirmed = tokio::time::timeout(LEADER_WAIT, confirmed).await;
-        let committed = confirmed.unwrap_or_else(|_| Err(LogError::NotLeader(String::new())))?;
+        let committed = self.committed().await?;
         let raft = self.raft.wait(None);
         tokio::select! {
             biased;
@@ -1483,6 +1488,30 @@ impl RaftLog {
             return Err(LogError::Halted(reason));
         }
         Ok(self.reader().snapshot().index())
+    }
+
+    /// The outcome of a round that started after this call.
+    async fn committed(&self) -> Committed {
+        let before = self.rounds.load(Ordering::SeqCst);
+        let mut round = self.round.lock().await;
+        if round.0 <= before {
+            let number = self.rounds.fetch_add(1, Ordering::SeqCst) + 1;
+            let asked = tokio::time::timeout(LEADER_WAIT, self.ask_majority()).await;
+            let outcome = asked.unwrap_or_else(|_| Err(LogError::NotLeader(String::new())));
+            *round = (number, outcome);
+        }
+        round.1.clone()
+    }
+
+    /// Asks until a majority confirms, or this server leads no more.
+    async fn ask_majority(&self) -> Committed {
+        loop {
+            if let Ok((committed, _)) = self.raft.get_read_log_id().await {
+                return Ok(committed.map(|id| id.index));
+            }
+            self.leading()?;
+            tokio::time::sleep(LOST_POLL).await;
+        }
     }
 
     /// The address other servers reach this one at.
@@ -1866,7 +1895,6 @@ mod tests {
     use kiyome_rpc::{Reply, Router, serve_session};
     use kiyome_testkit::SeededRng;
     use ronin_structs::Evaluation;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
     use crate::LeaderConfig;
@@ -2012,6 +2040,42 @@ mod tests {
         drop(next.unwrap());
         assert_eq!(at(), before);
         assert!(log.pulls.archives.unstage().is_none(), "its state stays");
+        log.shutdown().await;
+    }
+
+    // req: RFT-002, WIRE-001 (many questions for the index at once make two rounds to
+    // the majority: one runs, and who comes meanwhile shares the next. None takes the
+    // outcome of a round that had begun before it asked)
+    #[tokio::test]
+    async fn questions_for_the_index_share_a_round() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = lead(dir.path(), |_| ()).await;
+        let index = log.confirmed_index().await.unwrap();
+        let rounds = || log.rounds.load(Ordering::SeqCst);
+        assert_eq!(rounds(), 1);
+        let asks = |n| {
+            let mut all = tokio::task::JoinSet::new();
+            for _ in 0..n {
+                let log = Arc::clone(&log);
+                all.spawn(async move { log.confirmed_index().await });
+            }
+            all
+        };
+        for answer in asks(1000).join_all().await {
+            assert_eq!(answer, Ok(index));
+        }
+        assert!(rounds() <= 3, "{}", rounds());
+
+        // One runs that had begun before they came.
+        let (before, old) = (rounds(), || Err(LogError::Halted("old".into())));
+        let mut running = log.round.lock().await;
+        let mut all = asks(100);
+        let none = tokio::time::timeout(Duration::from_millis(50), all.join_next()).await;
+        assert!(none.is_err(), "{none:?}");
+        *running = (before, old());
+        drop(running);
+        assert!(all.join_all().await.iter().all(|a| *a == Ok(index)));
+        assert_eq!(rounds(), before + 1);
         log.shutdown().await;
     }
 

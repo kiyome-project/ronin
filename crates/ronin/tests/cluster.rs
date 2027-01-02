@@ -664,7 +664,7 @@ async fn has_one_of_each(at: &Agent, (node, alloc): (&str, &str)) {
                 ..AllocGetRequest::default()
             };
             let answer = call::<AllocGetResponse>(at, "Alloc.GetAlloc", &ask).await;
-            assert_eq!(answer.unwrap().alloc.is_some(), there, "{id}");
+            assert_eq!(answer.is_ok_and(|a| a.alloc.is_some()), there, "{id}");
         }
         for (id, there) in [(node, true), (alloc, false)] {
             let ask = NodeSpecificRequest {

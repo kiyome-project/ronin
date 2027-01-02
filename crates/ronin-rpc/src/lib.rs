@@ -7,8 +7,9 @@
 //! [`METHOD_UPDATE_STATUS`], [`METHOD_UPDATE_ALLOC`], [`METHOD_GET_CLIENT_ALLOCS`],
 //! [`METHOD_GET_ALLOCS`], [`METHOD_GET_ALLOC`], [`METHOD_GET_NODE`],
 //! [`METHOD_SIGN_IDENTITIES`]) and ronin-internal methods ([`METHOD_HTTP`],
-//! [`METHOD_NODE`], [`METHOD_ELECT`], [`METHOD_ARCHIVE`], [`METHOD_STAGE`], [`METHOD_RESTORE`], [`METHOD_INDEX`],
-//! [`METHOD_BOOTSTRAP`]; WIRE-004, ADR-0017); every other byte is refused.
+//! [`METHOD_NODE`], [`METHOD_ELECT`], [`METHOD_ARCHIVE`], [`METHOD_STAGE`],
+//! [`METHOD_RESTORE`], [`METHOD_INDEX`], [`METHOD_BOOTSTRAP`]; WIRE-004, ADR-0017);
+//! every other byte is refused.
 
 use std::collections::HashMap;
 use std::io;

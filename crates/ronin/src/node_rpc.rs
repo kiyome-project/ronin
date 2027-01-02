@@ -47,7 +47,7 @@ use ronin_structs::{
     NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest, TaskIdentityRequest,
 };
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 use tokio_util::sync::CancellationToken;
 
@@ -63,6 +63,14 @@ const ERR_NO_NODE: &str = "the request has no node";
 /// How many requests over [`SMALL_BODY`] are decoded and checked at once: a hostile
 /// registration takes about 50 MiB and 30 ms (measured; provisional).
 static TURNS: Semaphore = Semaphore::const_new(4);
+
+/// An allocation that is none of the client's and that none of them replaces, whether
+/// it exists or not (ronin's own).
+const ERR_NOT_OWN: &str = "no allocation of this node has this ID or replaces the one that has";
+/// An ID that is no UUID, as recorded.
+const ERR_ALLOC_ID: &str = "alloc lookup failed: index error: UUID must be 36 characters";
+const ERR_NODE_ID_LEN: &str = "node lookup failed: index error: UUID must be 36 characters";
+const ERR_NO_NODE_ID: &str = "missing node ID";
 
 /// What the IDs of all fetches that wait, and the entries of requests to sign, may
 /// take together, in units of [`ID_LEN`] bytes and at least one for each (provisional).
@@ -159,8 +167,9 @@ impl NodeRpc {
     ///
     /// - `Node.GetClientAllocs`: the allocations of its node.
     /// - `Alloc.GetAllocs`: those that it names, if they are its node's.
-    /// - `Alloc.GetAlloc`: one that it has or that one of its own replaces, and
-    ///   `Node.GetNode`: itself or the node of that one; nil for any other.
+    /// - `Alloc.GetAlloc`: one that it has or that one of its own replaces, nil if
+    ///   that one is gone, and an error for any other.
+    /// - `Node.GetNode`: itself or the node of such a one; nil for any other.
     /// - `Alloc.SignIdentities`: identities of the tasks of its node, each signed, or
     ///   with the reason why not.
     ///
@@ -211,6 +220,7 @@ impl NodeRpc {
             token,
             at: self.now(),
             holder: None,
+            link: None,
             seen,
         };
         if passed_on {
@@ -235,6 +245,7 @@ impl NodeRpc {
                 Err(e) => return Err(e),
             }
         }
+        question.well_formed()?;
         // 0 and less stand for the default.
         let wait = u64::try_from(wait).ok().filter(|n| *n > 0);
         let wait = wait.map_or(DEFAULT_WAIT, Duration::from_nanos);
@@ -267,6 +278,19 @@ impl NodeRpc {
                     drop(state);
                     set
                 }
+                Look::Unlinked(set) => {
+                    drop(state);
+                    // The leader has what there is, whatever the client has seen.
+                    let asked = Question {
+                        seen: 0,
+                        ..question.clone()
+                    };
+                    let answer = self.ask(&asked, 0).await?;
+                    if !is_old(&answer, question.seen)? {
+                        return Ok(answer);
+                    }
+                    set
+                }
                 Look::Gone(set) => {
                     drop(state);
                     // It may have been registered again.
@@ -294,7 +318,7 @@ impl NodeRpc {
         let here = Some(&*state).filter(|s| question.known(s));
         let caught_up = here.is_some() && state.index() >= question.seen;
         // That there is none is for the leader to say.
-        let says = !question.lacks(&state);
+        let says = !question.single(&state).is_some_and(Single::lacks);
         if says && (any_server && caught_up || self.leader().is_ok()) {
             if away && here.is_none() {
                 return Err(question.refusal(&state).to_owned());
@@ -352,20 +376,23 @@ impl NodeRpc {
         forwarder.node(method, &body).await
     }
 
-    /// [`Self::ask`] on the leader. That there is no such allocation or node starts a
-    /// replacement at once, also while the one before it runs: it is said only once a
-    /// majority confirmed that this server leads, of a state with all that was
-    /// committed by then.
+    /// [`Self::ask`] on the leader. That an allocation is gone starts its replacement
+    /// at once, also while it runs: nil is said only once a majority confirmed that
+    /// this server leads, of a state with all that was committed by then.
     async fn as_leader(&self, question: &Question) -> Result<Body, String> {
-        let mut state = self.known_to_leader(question)?;
-        if question.lacks(&state)
+        let mut question = question.clone();
+        let mut state = self.known_to_leader(&question)?;
+        question.well_formed()?;
+        let single = question.single(&state);
+        if single.is_some_and(Single::lacks)
+            && !question.refuses(single)
             && let Some(forwarder) = &self.forwarder
         {
             drop(state);
             let confirmed = forwarder.index().await?;
             state = self.known_to_leader(&question.from(confirmed))?;
         }
-        self.told(Some(&state), question, question.seen).await
+        self.told(Some(&state), &question, question.seen).await
     }
 
     /// The state of this server, which leads and knows the client of `question`.
@@ -405,39 +432,41 @@ impl NodeRpc {
             }
             What::One(id) => {
                 let state = state.ok_or(ERR_PERMISSION)?;
-                let alloc = question.one(state, id);
-                let index = alloc.map_or_else(|| allocs_index(state), |a| a.modify_index);
-                let answer = AllocGetResponse {
-                    alloc: alloc.map(|alloc| {
-                        Box::new(Allocation {
-                            signed_identities: None,
-                            ..Allocation::clone(alloc)
-                        })
-                    }),
-                    index,
-                    known_leader,
-                    last_contact,
-                    ..AllocGetResponse::default()
-                };
-                return blocking(|| self.charged(encode(&answer)?));
+                question.link(state).ok_or(ERR_NOT_OWN)?;
+                let alloc = state.alloc(id);
+                return blocking(|| {
+                    self.charged(encode(&AllocGetResponse {
+                        alloc: alloc.map(|alloc| {
+                            Box::new(Allocation {
+                                signed_identities: None,
+                                ..Allocation::clone(alloc)
+                            })
+                        }),
+                        index: alloc.map_or_else(|| allocs_index(state), |a| a.modify_index),
+                        known_leader,
+                        last_contact,
+                        ..AllocGetResponse::default()
+                    })?)
+                });
             }
             What::Peer(id) => {
                 let state = state.ok_or(ERR_PERMISSION)?;
-                let node = question.peer(state, id);
-                let index =
-                    node.map_or_else(|| last_write(state, Table::Nodes), |n| n.modify_index);
-                return self.charged(encode(&NodeGetResponse {
-                    node: node.map(|node| {
-                        Box::new(Node {
-                            secret_id: Secret::default(),
-                            ..Node::clone(node)
-                        })
-                    }),
-                    index,
-                    known_leader,
-                    last_contact,
-                    ..NodeGetResponse::default()
-                })?);
+                let node = question.link(state).and_then(|_| state.node(id));
+                return blocking(|| {
+                    self.charged(encode(&NodeGetResponse {
+                        node: node.map(|node| {
+                            Box::new(Node {
+                                secret_id: Secret::default(),
+                                ..Node::clone(node)
+                            })
+                        }),
+                        index: node
+                            .map_or_else(|| last_write(state, Table::Nodes), |n| n.modify_index),
+                        known_leader,
+                        last_contact,
+                        ..NodeGetResponse::default()
+                    })?)
+                });
             }
         };
         let allocs = state.into_iter().flat_map(|s| s.allocs_by_node(id));
@@ -1015,6 +1044,9 @@ struct Question {
     /// Whose `token` is, once an identity was found good: a node and its secret,
     /// which are looked up from then on.
     holder: Option<(String, Secret)>,
+    /// Of a question for one allocation or node, the ID of what made it the client's
+    /// to ask: looked at first from then on, before all its allocations.
+    link: Option<String>,
     /// The index that the client has seen.
     seen: u64,
 }
@@ -1121,35 +1153,71 @@ impl Question {
         }
     }
 
-    /// The allocation `id`, if it is the client's own or one of its own names it as
-    /// the one before. Any other is as one that does not exist: ronin's own rule.
-    fn one<'a>(&self, state: &'a State, id: &str) -> Option<&'a Arc<Allocation>> {
-        let nodes = self.nodes(state);
-        state.alloc(id).filter(|alloc| {
-            nodes.iter().any(|n| n.id == alloc.node_id)
-                || own_allocs(state, &nodes).any(|a| a.previous_allocation == id)
-        })
-    }
-
-    /// The node `id`, if it is the client's own or that of an allocation that one of
-    /// its own names as the one before; any other is as in [`Self::one`].
-    fn peer<'a>(&self, state: &'a State, id: &str) -> Option<&'a Arc<Node>> {
-        let nodes = self.nodes(state);
-        state.node(id).filter(|_| {
-            nodes.iter().any(|n| n.id == id)
-                || own_allocs(state, &nodes)
-                    .filter_map(|a| state.alloc(&a.previous_allocation))
-                    .any(|before| before.node_id == id)
-        })
-    }
-
-    /// Whether the answer from `state` would be nil.
-    fn lacks(&self, state: &State) -> bool {
+    /// Why the ID that is asked for is none, as recorded.
+    fn well_formed(&self) -> Result<(), &'static str> {
         match &self.what {
-            What::One(id) => self.one(state, id).is_none(),
-            What::Peer(id) => self.peer(state, id).is_none(),
-            What::OfNode(_) | What::These(_) | What::Sign(..) => false,
+            What::One(id) if id.len() != ID_LEN => Err(ERR_ALLOC_ID),
+            What::Peer(id) if id.is_empty() => Err(ERR_NO_NODE_ID),
+            What::Peer(id) if id.len() != ID_LEN => Err(ERR_NODE_ID_LEN),
+            _ => Ok(()),
         }
+    }
+
+    /// What lets the client ask for this allocation or node: the ID of its own node,
+    /// or of an allocation of its own that is the one asked for or names it, or one on
+    /// that node, as the one before. `None`, for any other, is ronin's own rule. It is
+    /// found before what is asked for is looked up, so the time does not tell either
+    /// whether that exists.
+    fn link(&self, state: &State) -> Option<String> {
+        let nodes = self.nodes(state);
+        let names = |a: &Allocation| match &self.what {
+            What::One(id) => a.id == *id || a.previous_allocation == *id,
+            What::Peer(id) => {
+                let before = state.alloc(&a.previous_allocation);
+                before.is_some_and(|before| before.node_id == *id)
+            }
+            _ => false,
+        };
+        if let What::Peer(id) = &self.what
+            && nodes.iter().any(|n| n.id == *id)
+        {
+            return Some(id.clone());
+        }
+        let kept = self.link.as_deref().and_then(|link| state.alloc(link));
+        let kept = kept.filter(|a| nodes.iter().any(|n| n.id == a.node_id) && names(a));
+        let all = || nodes.iter().flat_map(|n| state.allocs_by_node(&n.id));
+        let found = kept.or_else(|| {
+            let scan = || all().find(|a| names(a));
+            if all().nth(LONG).is_some() {
+                blocking(scan)
+            } else {
+                scan()
+            }
+        });
+        found.map(|a| a.id.clone())
+    }
+
+    /// What `state` says of the one allocation or node that is asked for; `None` for
+    /// any other question.
+    fn single(&mut self, state: &State) -> Option<Single> {
+        let (is_node, id) = match &self.what {
+            What::One(id) => (false, id),
+            What::Peer(id) => (true, id),
+            _ => return None,
+        };
+        let link = self.link(state);
+        let there = match link {
+            None => Some(Single::Unlinked),
+            Some(_) if is_node => state.node(id).map(|n| Single::There(n.modify_index)),
+            Some(_) => state.alloc(id).map(|a| Single::There(a.modify_index)),
+        };
+        self.link = link;
+        there.or(Some(Single::Gone))
+    }
+
+    /// Whether the answer to `single` is [`ERR_NOT_OWN`].
+    fn refuses(&self, single: Option<Single>) -> bool {
+        matches!((&self.what, single), (What::One(_), Some(Single::Unlinked)))
     }
 
     /// The method and the request with which a follower asks the leader.
@@ -1205,7 +1273,7 @@ impl Question {
 
     /// What `state` has for the client. `before` is what the last look saw at a
     /// state that was not behind.
-    fn look(&self, state: &State, before: &mut Option<(u64, usize, u64)>) -> Look {
+    fn look(&mut self, state: &State, before: &mut Option<(u64, usize, u64)>) -> Look {
         match &self.what {
             What::OfNode(id) => self.look_of_node(state, id, before),
             // What the client is told of that is no matter of time.
@@ -1214,14 +1282,12 @@ impl Question {
                 through(ids, || self.look_at_these(state, ids, before))
             }
             What::One(id) => {
-                let modified = self.one(state, id).map(|a| a.modify_index);
                 let key = WatchKey::Alloc(id.clone());
-                self.look_at_one(state, (Table::Allocs, &key), modified, before)
+                self.look_at_one(state, (Table::Allocs, &key), before)
             }
             What::Peer(id) => {
-                let modified = self.peer(state, id).map(|n| n.modify_index);
                 let key = WatchKey::Node(id.clone());
-                self.look_at_one(state, (Table::Nodes, &key), modified, before)
+                self.look_at_one(state, (Table::Nodes, &key), before)
             }
         }
     }
@@ -1284,28 +1350,35 @@ impl Question {
         Ok(set)
     }
 
-    /// For one allocation or node with this key in this table, and its `ModifyIndex`
-    /// if `state` has it for the client.
+    /// For one allocation or node, with this key in this table.
     fn look_at_one(
-        &self,
+        &mut self,
         state: &State,
         (table, key): (Table, &WatchKey),
-        modified: Option<u64>,
         before: &mut Option<(u64, usize, u64)>,
     ) -> Look {
         let mut set = match self.look_at_client(state) {
             Ok(set) => set,
             Err(look) => return look,
         };
+        let single = self.single(state);
+        let refused = self.refuses(single);
+        let modified = match single {
+            Some(Single::There(modified)) => Some(modified),
+            _ => None,
+        };
         let now = (
             state.restored_at(),
             usize::from(modified.is_some()),
             modified.unwrap_or(0),
         );
-        let changed = before.replace(now).is_some_and(|before| before != now);
+        // A server that only learns that the client may ask has no news of it.
+        let changed = !refused && before.replace(now).is_some_and(|before| before != now);
         // As recorded: without it, the last write to any is the news.
         let index = modified.unwrap_or_else(|| last_write(state, table));
-        if changed || self.seen == 0 || index > self.seen {
+        let news = refused || changed || self.seen == 0 || index > self.seen;
+        let unlinked = matches!(single, Some(Single::Unlinked));
+        if news && !unlinked {
             return Look::News;
         }
         if modified.is_some() {
@@ -1314,6 +1387,9 @@ impl Question {
             set.table(table);
             // One that comes may have it as the one before.
             set.table(Table::Allocs);
+        }
+        if news {
+            return Look::Unlinked(set);
         }
         Look::Nothing(set)
     }
@@ -1357,8 +1433,28 @@ enum Look {
     News,
     /// The node is not here, or has another secret; what to wait for.
     Gone(WatchSet),
+    /// By this state the client may not ask for it. The state may be behind, so the
+    /// leader is asked; what to wait for if that has no news.
+    Unlinked(WatchSet),
     /// What to wait for.
     Nothing(WatchSet),
+}
+
+/// What a state says of one allocation or node.
+#[derive(Clone, Copy)]
+enum Single {
+    /// It is there, with this `ModifyIndex`.
+    There(u64),
+    /// The client may ask for it, but it is gone.
+    Gone,
+    /// The client may not ask for it.
+    Unlinked,
+}
+
+impl Single {
+    fn lacks(self) -> bool {
+        !matches!(self, Self::There(_))
+    }
 }
 
 /// The index of an answer about allocations: that of their table, as recorded,
@@ -1373,12 +1469,19 @@ fn last_write(state: &State, table: Table) -> u64 {
     state.table_index(table).max(state.restored_at()).max(1)
 }
 
-/// All allocations of `nodes`.
-fn own_allocs<'a>(
-    state: &'a State,
-    nodes: &[&'a Node],
-) -> impl Iterator<Item = &'a Arc<Allocation>> {
-    nodes.iter().flat_map(|node| state.allocs_by_node(&node.id))
+/// Whether `answer`, for one allocation or node, has it as the client saw it at
+/// `seen`.
+fn is_old(answer: &[u8], seen: u64) -> Result<bool, String> {
+    /// The rest may be as large as a job.
+    #[derive(Deserialize)]
+    struct Told {
+        #[serde(rename = "Index")]
+        index: u64,
+        #[serde(rename = "Alloc", alias = "Node")]
+        single: Option<IgnoredAny>,
+    }
+    let told: Told = blocking(|| ronin_rpc::decode(answer))?;
+    Ok(told.single.is_some() && told.index <= seen)
 }
 
 /// A failed write, as its client is told.
@@ -2906,6 +3009,7 @@ pub(crate) mod tests {
             token: SECRET.into(),
             at: 0,
             holder: None,
+            link: None,
             seen: 10,
         };
         let asked = AllocsGetRequest {
@@ -2931,11 +3035,21 @@ pub(crate) mod tests {
         assert!(old.upgrade().is_none());
     }
 
+    /// `name` as an ID of the right length, which [`one_of`] and [`peer_of`] shorten
+    /// again.
+    pub(crate) fn long(name: &str) -> String {
+        format!("{name:-<ID_LEN$}")
+    }
+
+    fn short(id: &str) -> String {
+        id.trim_end_matches('-').to_owned()
+    }
+
     /// What a client asks for the allocation `id` that has seen `seen`.
     pub(crate) fn one(id: &str, seen: u64) -> AllocGetRequest {
         AllocGetRequest {
             region: "global".into(),
-            alloc_id: id.into(),
+            alloc_id: long(id),
             auth_token: SECRET.into(),
             allow_stale: true,
             min_query_index: seen,
@@ -2946,7 +3060,7 @@ pub(crate) mod tests {
     /// What a client asks for the node `id` that has seen `seen`.
     pub(crate) fn peer(id: &str, seen: u64) -> NodeSpecificRequest {
         NodeSpecificRequest {
-            node_id: id.into(),
+            node_id: long(id),
             secret_id: Secret::default(),
             allow_stale: true,
             ..read(seen)
@@ -2972,14 +3086,14 @@ pub(crate) mod tests {
         let answer: AllocGetResponse = ronin_rpc::decode(answer)?;
         let alloc = answer.alloc;
         assert!(alloc.iter().all(|a| a.signed_identities.is_none()));
-        Ok((answer.index, alloc.map(|a| a.id)))
+        Ok((answer.index, alloc.map(|a| short(&a.id))))
     }
 
     pub(crate) fn peer_of(answer: &[u8]) -> Single {
         let answer: NodeGetResponse = ronin_rpc::decode(answer)?;
         let node = answer.node;
         assert!(node.iter().all(|n| n.secret_id == Secret::default()));
-        Ok((answer.index, node.map(|n| n.id)))
+        Ok((answer.index, node.map(|n| short(&n.id))))
     }
 
     async fn asked_one(rpc: &NodeRpc, req: AllocGetRequest) -> Single {
@@ -2997,17 +3111,22 @@ pub(crate) mod tests {
         peer_of(&answer.unwrap().map_err(|e| e.text)?)
     }
 
-    /// `id` on `node`, written at `index`, which replaces `before`.
+    /// `id` on `node`, written at `index`.
+    pub(crate) fn on(id: &str, node: &str, index: u64) -> Allocation {
+        alloc(&long(id), &long(node), index)
+    }
+
+    /// The same, which replaces `before`.
     pub(crate) fn replaces(before: &str, id: &str, node: &str, index: u64) -> Allocation {
         Allocation {
-            previous_allocation: before.into(),
-            ..alloc(id, node, index)
+            previous_allocation: long(before),
+            ..on(id, node, index)
         }
     }
 
-    fn named(id: &str, index: u64) -> Node {
+    pub(crate) fn named(id: &str, index: u64) -> Node {
         Node {
-            id: id.into(),
+            id: long(id),
             secret_id: format!("the secret of {id}").into(),
             modify_index: index,
             ..Node::default()
@@ -3021,7 +3140,7 @@ pub(crate) mod tests {
         let (rpc, kept, clock) = reading();
         kept.at(6, |txn| txn.upsert_node(named("near", 6)));
         kept.at(7, |txn| txn.upsert_node(named("far", 7)));
-        kept.at(8, |txn| txn.upsert_alloc(alloc("first", "far", 8)));
+        kept.at(8, |txn| txn.upsert_alloc(on("first", "far", 8)));
         kept.at(9, |txn| {
             txn.upsert_alloc(Allocation {
                 signed_identities: Some([("t".to_owned(), SECRET.into())].into()),
@@ -3031,34 +3150,48 @@ pub(crate) mod tests {
         kept.at(10, |txn| {
             txn.upsert_alloc(replaces("before", "own", ID, 10));
         });
-        kept.at(11, |txn| txn.upsert_alloc(alloc("x", "far", 11)));
+        kept.at(11, |txn| txn.upsert_alloc(on("x", "far", 11)));
         (rpc, kept, clock)
     }
 
-    // req: WIRE-001, SEC-004 (one allocation: its own or the one that one of its own
-    // replaces, never with identities. Any other, also the one before that, is nil
-    // like one that does not exist, with the index of the last write to any: ronin's
-    // own rule. The node's secret and its identity are both taken, nothing else)
-    #[tokio::test]
-    async fn a_client_gets_its_own_allocation_and_the_one_before() {
+    fn not_own() -> Single {
+        Err(ERR_NOT_OWN.to_owned())
+    }
+
+    /// [`replacing`], with the key for identities since 12, and the node's identity.
+    fn replacing_with_key() -> (NodeRpc, Arc<Kept>, Secret) {
         let (rpc, kept, _) = replacing();
         kept.at(12, |txn| {
             let key = crate::identities::tests::KEY.pkcs8().unwrap();
             txn.set_missing_signing_key(key.into());
         });
         let identity = crate::identities::tests::signed_by_key(&rpc);
+        (rpc, kept, identity)
+    }
+
+    // req: WIRE-001, SEC-004 (one allocation: its own or the one that one of its own
+    // replaces, never with identities, and nil if that one is gone. Any other, also
+    // the one before that, gets one error, whether it exists or not: ronin's own rule)
+    #[tokio::test]
+    async fn a_client_gets_its_own_allocation_and_the_one_before() {
+        let (rpc, kept, identity) = replacing_with_key();
+        kept.at(13, |txn| {
+            txn.upsert_alloc(replaces("collected", "later", ID, 13));
+        });
         for allow_stale in [true, false] {
             for (id, seen, want) in [
                 ("own", 0, has(10, "own")),
                 ("own", 9, has(10, "own")),
                 ("before", 0, has(9, "before")),
                 ("before", 8, has(9, "before")),
-                ("first", 0, no(11)),
-                ("x", 0, no(11)),
-                ("x", 10, no(11)),
-                ("nope", 0, no(11)),
-                ("nope", 10, no(11)),
-                ("", 0, no(11)),
+                ("collected", 0, no(13)),
+                ("collected", 12, no(13)),
+                ("first", 0, not_own()),
+                ("x", 0, not_own()),
+                ("nope", 0, not_own()),
+                // They do not wait either.
+                ("x", 13, not_own()),
+                ("nope", 13, not_own()),
             ] {
                 for token in [&SECRET.into(), &identity] {
                     let req = AllocGetRequest {
@@ -3069,49 +3202,84 @@ pub(crate) mod tests {
                     assert_eq!(asked_one(&rpc, req).await, want, "{id} {seen}");
                 }
             }
-            for token in ["", "other", ID] {
-                for (id, seen) in [("own", 0), ("nope", 0), ("own", 11), ("nope", 11)] {
+        }
+    }
+
+    // req: ACL-004, SEC-004, WIRE-001 (both go by the node that the token is of: not
+    // by another secret, nor by the identity of one of its tasks)
+    #[tokio::test]
+    async fn one_allocation_or_node_needs_the_nodes_token() {
+        let (rpc, _, _) = replacing_with_key();
+        let (now, jti) = (rpc.now() * 1_000_000_000, "jti".to_owned());
+        let claims = ronin_server::identities::TaskClaims::new(
+            "global",
+            &on("own", ID, 10),
+            "t",
+            None,
+            now,
+            jti,
+        );
+        let of_task = crate::identities::tests::KEY.sign(&claims).unwrap();
+        for token in ["", "other", ID, &of_task] {
+            for allow_stale in [true, false] {
+                for (id, seen) in [("own", 0), ("nope", 0), ("own", 12), ("nope", 12)] {
                     let req = AllocGetRequest {
                         auth_token: token.into(),
                         allow_stale,
                         ..one(id, seen)
                     };
-                    let refused = asked_one(&rpc, req).await;
-                    assert_eq!(refused, Err(ERR_PERMISSION.to_owned()), "{token} {id}");
+                    let refused = Err(ERR_PERMISSION.to_owned());
+                    assert_eq!(asked_one(&rpc, req).await, refused, "{token} {id}");
                     let req = NodeSpecificRequest {
                         auth_token: token.into(),
                         allow_stale,
                         ..peer(ID, seen)
                     };
-                    let refused = asked_peer(&rpc, req).await;
-                    assert_eq!(refused, Err(ERR_PERMISSION.to_owned()), "{token} {id}");
+                    assert_eq!(asked_peer(&rpc, req).await, refused, "{token}");
                 }
             }
         }
     }
 
+    // req: WIRE-001 (as recorded: an ID that is no UUID is an error)
+    #[tokio::test]
+    async fn an_id_that_is_none_is_refused() {
+        let (rpc, _, _) = replacing();
+        for (id, node_text) in [("", ERR_NO_NODE_ID), ("nope", ERR_NODE_ID_LEN)] {
+            for (seen, allow_stale) in [(0, true), (0, false), (11, true)] {
+                let req = AllocGetRequest {
+                    alloc_id: id.into(),
+                    allow_stale,
+                    ..one("", seen)
+                };
+                let refused = asked_one(&rpc, req).await;
+                assert_eq!(refused, Err(ERR_ALLOC_ID.to_owned()));
+                let req = NodeSpecificRequest {
+                    node_id: id.into(),
+                    allow_stale,
+                    ..peer("", seen)
+                };
+                let refused = asked_peer(&rpc, req).await;
+                assert_eq!(refused, Err(node_text.to_owned()));
+            }
+        }
+    }
+
     // req: WIRE-001 (as recorded: a wait ends with a write to that allocation, not to
-    // another, and when it is collected; without it, any write to an allocation ends
-    // it. Whether it does not exist or is another node's is not seen by that)
+    // another, and when it is collected)
     #[tokio::test]
     async fn a_wait_for_one_allocation_ends_with_its_change() {
-        /// The ID, what is written after that, and the answer, if it is one.
-        type Case = (&'static str, Allocation, Option<Single>);
-        let cases: [Case; 9] = [
-            ("before", replaces("first", "before", "near", 12), {
-                Some(has(12, "before"))
-            }),
-            ("own", alloc("own", ID, 12), Some(has(12, "own"))),
-            ("before", alloc("x", "far", 12), None),
-            ("before", alloc("new", ID, 12), None),
+        for (id, written, want) in [
+            (
+                "before",
+                replaces("first", "before", "near", 12),
+                Some(has(12, "before")),
+            ),
+            ("own", on("own", ID, 12), Some(has(12, "own"))),
+            ("before", on("x", "far", 12), None),
+            ("before", on("new", ID, 12), None),
             ("before", replaces("before", "own", ID, 12), None),
-            ("x", alloc("x", "far", 12), Some(no(12))),
-            ("nope", alloc("x", "far", 12), Some(no(12))),
-            ("first", alloc("new", ID, 12), Some(no(12))),
-            // It is the one before only now.
-            ("x", replaces("x", "new", ID, 12), Some(has(11, "x"))),
-        ];
-        for (id, written, want) in cases {
+        ] {
             let (rpc, kept, clock) = replacing();
             let mut call = pin!(asked_one(&rpc, one(id, 11)));
             assert_eq!(now(&mut call).await, None, "{id}");
@@ -3124,16 +3292,54 @@ pub(crate) mod tests {
                 assert_eq!(now(&mut call).await, Some(has(9, "before")), "{what}");
             }
         }
-        for id in ["own", "before"] {
-            let (rpc, kept, _) = replacing();
-            let mut call = pin!(asked_one(&rpc, one(id, 11)));
-            assert_eq!(now(&mut call).await, None);
-            kept.at(12, |txn| {
-                txn.delete_alloc(id).unwrap();
-            });
-            assert_eq!(now(&mut call).await, Some(no(12)), "collected");
+        let (rpc, kept, _) = replacing();
+        let mut call = pin!(asked_one(&rpc, one("before", 11)));
+        assert_eq!(now(&mut call).await, None);
+        kept.at(12, |txn| {
+            txn.delete_alloc(&long("before")).unwrap();
+        });
+        assert_eq!(now(&mut call).await, Some(no(12)), "collected");
+        // It is gone, and the next write to any is the news.
+        let mut call = pin!(asked_one(&rpc, one("before", 12)));
+        assert_eq!(now(&mut call).await, None);
+        kept.at(13, |txn| txn.upsert_alloc(on("x", "far", 13)));
+        assert_eq!(now(&mut call).await, Some(no(13)));
+    }
+
+    // req: WIRE-001, SNAP-001 (once no allocation of the node names the one before
+    // any more, as after a restore, that one may still run: an error, and not nil,
+    // which would start a second task)
+    #[tokio::test]
+    async fn without_its_own_allocation_a_client_gets_no_nil() {
+        let (rpc, kept, _) = replacing();
+        let mut old = Vec::new();
+        {
+            let (_, early, _) = reading();
+            early.at(9, |txn| txn.upsert_alloc(on("before", "near", 9)));
+            let state = early.reader().snapshot();
+            ronin_state::StateExt::write_snapshot(&*state, &mut old).unwrap();
         }
-        // A restore answers once, and does not send the client round in a loop.
+        let mut call = pin!(asked_one(&rpc, one("before", 11)));
+        assert_eq!(now(&mut call).await, None);
+        kept.0.lock().unwrap().restore(20, &old).unwrap();
+        assert!(kept.reader().snapshot().alloc(&long("before")).is_some());
+        assert_eq!(now(&mut call).await, Some(not_own()));
+        for seen in [0, 20] {
+            assert_eq!(asked_one(&rpc, one("before", seen)).await, not_own());
+        }
+
+        let (rpc, kept, clock) = replacing();
+        let mut call = pin!(asked_one(&rpc, one("before", 11)));
+        assert_eq!(now(&mut call).await, None);
+        kept.at(12, |txn| {
+            txn.delete_alloc(&long("own")).unwrap();
+        });
+        clock.advance(Duration::from_mins(6));
+        assert_eq!(now(&mut call).await, Some(not_own()));
+        assert_eq!(asked_one(&rpc, one("before", 0)).await, not_own());
+        assert_eq!(asked_one(&rpc, one("own", 0)).await, not_own());
+
+        // A restore that has both answers once, and makes no loop.
         let (rpc, kept, _) = replacing();
         let mut call = pin!(asked_one(&rpc, one("before", 9)));
         assert_eq!(now(&mut call).await, None);
@@ -3141,57 +3347,50 @@ pub(crate) mod tests {
         assert_eq!(now(&mut call).await, Some(has(9, "before")));
         let mut call = pin!(asked_one(&rpc, one("before", 9)));
         assert_eq!(now(&mut call).await, None);
-        // The node is purged.
         kept.purge(21);
         let refused = Some(Err(ERR_PERMISSION.to_owned()));
         assert_eq!(now(&mut call).await, refused);
     }
 
-    // req: WIRE-001 (`MaxQueryTime` as in the other reads, for what is there and for
-    // what is not)
+    // req: WIRE-001 (`MaxQueryTime` as in the other reads)
     #[tokio::test]
     async fn a_wait_for_one_allocation_ends_after_its_time() {
         for (asked, secs) in [(0, 300), (16_000_000_000, 16), (i64::MAX, 600)] {
-            for (id, want) in [("before", has(9, "before")), ("x", no(11))] {
-                let (rpc, _, clock) = replacing();
-                let req = AllocGetRequest {
-                    max_query_time: asked,
-                    ..one(id, 11)
-                };
-                let mut call = pin!(asked_one(&rpc, req));
-                assert_eq!(now(&mut call).await, None);
-                let wait = Duration::from_secs(secs);
-                clock.advance(wait.mul_f64(0.999));
-                assert_eq!(now(&mut call).await, None, "{asked}");
-                clock.advance(wait.mul_f64(0.001 + 1.0 / 16.0));
-                assert_eq!(now(&mut call).await, Some(want), "{asked}");
-            }
+            let (rpc, _, clock) = replacing();
+            let req = AllocGetRequest {
+                max_query_time: asked,
+                ..one("before", 11)
+            };
+            let mut call = pin!(asked_one(&rpc, req));
+            assert_eq!(now(&mut call).await, None);
+            let wait = Duration::from_secs(secs);
+            clock.advance(wait.mul_f64(0.999));
+            assert_eq!(now(&mut call).await, None, "{asked}");
+            clock.advance(wait.mul_f64(0.001 + 1.0 / 16.0));
+            assert_eq!(now(&mut call).await, Some(has(9, "before")), "{asked}");
         }
     }
 
     // req: WIRE-001, WIRE-004 (nil starts a replacement at once: no server says it
-    // without a leader, also where a stale answer will do. What is there it says)
+    // without a leader, also where a stale answer will do, nor that the client may
+    // not ask. What is there it says)
     #[tokio::test]
     async fn without_a_leader_nothing_is_said_to_be_missing() {
-        let (rpc, kept, clock) = replacing();
+        let (rpc, kept, _) = replacing();
         rpc.api.leader.as_ref().unwrap().with(Leader::revoke);
         let refused = || Err(ERR_NO_LEADER.to_owned());
         assert_eq!(asked_one(&rpc, one("own", 0)).await, has(10, "own"));
         assert_eq!(asked_one(&rpc, one("before", 0)).await, has(9, "before"));
         assert_eq!(asked_peer(&rpc, peer("near", 0)).await, has(6, "near"));
-        for id in ["nope", "x"] {
-            assert_eq!(asked_one(&rpc, one(id, 0)).await, refused());
-            let mut call = pin!(asked_one(&rpc, one(id, 11)));
-            assert_eq!(now(&mut call).await, None);
-            clock.advance(Duration::from_mins(6));
-            assert_eq!(now(&mut call).await, Some(refused()));
+        for seen in [0, 11] {
+            assert_eq!(asked_one(&rpc, one("x", seen)).await, refused());
         }
         assert_eq!(asked_peer(&rpc, peer("far", 0)).await, refused());
         // Collected here, which the leader has to confirm.
         let mut call = pin!(asked_one(&rpc, one("before", 11)));
         assert_eq!(now(&mut call).await, None);
         kept.at(12, |txn| {
-            txn.delete_alloc("before").unwrap();
+            txn.delete_alloc(&long("before")).unwrap();
         });
         assert_eq!(now(&mut call).await, Some(refused()));
     }
@@ -3201,34 +3400,36 @@ pub(crate) mod tests {
     // with the index of the last write to any node. A wait ends as recorded)
     #[tokio::test]
     async fn a_client_gets_its_own_node_and_the_one_before() {
-        let (rpc, kept, _) = replacing();
-        kept.at(12, |txn| {
+        let (rpc, kept, identity) = replacing_with_key();
+        kept.at(13, |txn| {
             let node = Node::clone(request().node.as_ref().unwrap());
             txn.upsert_node(Node {
-                modify_index: 12,
+                modify_index: 13,
                 ..node
             });
         });
-        for allow_stale in [true, false] {
-            for (id, want) in [
-                (ID, has(12, ID)),
-                ("near", has(6, "near")),
-                ("far", no(12)),
-                ("nope", no(12)),
-                ("", no(12)),
-            ] {
-                let req = NodeSpecificRequest {
-                    allow_stale,
-                    ..peer(id, 0)
-                };
-                assert_eq!(asked_peer(&rpc, req).await, want, "{id}");
+        for (id, want) in [
+            (ID, has(13, ID)),
+            ("near", has(6, "near")),
+            ("far", no(13)),
+            ("nope", no(13)),
+        ] {
+            for allow_stale in [true, false] {
+                for token in [&SECRET.into(), &identity] {
+                    let req = NodeSpecificRequest {
+                        auth_token: token.clone(),
+                        allow_stale,
+                        ..peer(id, 0)
+                    };
+                    assert_eq!(asked_peer(&rpc, req).await, want, "{id}");
+                }
             }
         }
         // A server that is behind catches up by a write to a node.
-        let mut call = pin!(asked_peer(&rpc, peer("near", 13)));
+        let mut call = pin!(asked_peer(&rpc, peer("near", 14)));
         assert_eq!(now(&mut call).await, None);
-        kept.at(14, |txn| txn.upsert_node(named("near", 14)));
-        assert_eq!(now(&mut call).await, Some(has(14, "near")));
+        kept.at(15, |txn| txn.upsert_node(named("near", 15)));
+        assert_eq!(now(&mut call).await, Some(has(15, "near")));
         for (id, written, want) in [
             ("near", "near", Some(has(13, "near"))),
             ("near", "far", None),
@@ -3238,7 +3439,7 @@ pub(crate) mod tests {
             let (rpc, kept, _) = replacing();
             let mut call = pin!(asked_peer(&rpc, peer(id, 11)));
             assert_eq!(now(&mut call).await, None);
-            kept.has_alloc("new", 12);
+            kept.at(12, |txn| txn.upsert_alloc(on("new", ID, 12)));
             assert_eq!(now(&mut call).await, None, "an allocation");
             kept.at(13, |txn| txn.upsert_node(named(written, 13)));
             assert_eq!(now(&mut call).await, want, "{id} {written}");
@@ -3249,6 +3450,46 @@ pub(crate) mod tests {
         assert_eq!(now(&mut call).await, None);
         kept.at(12, |txn| txn.upsert_alloc(replaces("x", "new", ID, 12)));
         assert_eq!(now(&mut call).await, Some(has(7, "far")));
+    }
+
+    // req: WIRE-001, SEC-004 (a secret that two nodes have stands for both, an
+    // identity for its node alone; also among many allocations)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_shared_secret_stands_for_both_nodes() {
+        let (rpc, kept, identity) = replacing_with_key();
+        kept.at(13, |txn| {
+            txn.upsert_node(Node {
+                secret_id: SECRET.into(),
+                ..named("twin", 13)
+            });
+            for n in 0..=LONG {
+                txn.upsert_alloc(on(&format!("a{n}"), "twin", 13));
+            }
+            txn.upsert_alloc(replaces("x", "z", "twin", 13));
+        });
+        for (token, alloc, node) in [
+            (&SECRET.into(), has(11, "x"), has(7, "far")),
+            (&identity, not_own(), no(13)),
+        ] {
+            let req = AllocGetRequest {
+                auth_token: token.clone(),
+                ..one("x", 0)
+            };
+            assert_eq!(asked_one(&rpc, req).await, alloc);
+            let req = NodeSpecificRequest {
+                auth_token: token.clone(),
+                ..peer("far", 0)
+            };
+            assert_eq!(asked_peer(&rpc, req).await, node);
+        }
+        // Once the one that it came from is purged, its allocations do not count.
+        let mut call = pin!(asked_one(&rpc, one("x", 13)));
+        assert_eq!(now(&mut call).await, None);
+        kept.at(14, |txn| {
+            txn.delete_node(&long("twin")).unwrap();
+        });
+        kept.at(15, |txn| txn.upsert_alloc(on("x", "far", 15)));
+        assert_eq!(now(&mut call).await, Some(not_own()));
     }
 
     // req: WIRE-001 (one allocation counts to the budgets as a fetch of several)

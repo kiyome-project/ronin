@@ -81,7 +81,8 @@ const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 /// election on this server's Raft `log`, [`METHOD_REGISTER`],
 /// [`METHOD_UPDATE_STATUS`], [`METHOD_UPDATE_ALLOC`], [`METHOD_GET_CLIENT_ALLOCS`],
 /// [`METHOD_GET_ALLOCS`], [`METHOD_GET_ALLOC`], [`METHOD_GET_NODE`] and
-/// [`METHOD_SIGN_IDENTITIES`], which a client calls for its node, and [`METHOD_NODE`], with which a follower passes it on,
+/// [`METHOD_SIGN_IDENTITIES`], which a client calls for its node, and [`METHOD_NODE`],
+/// with which a follower passes it on,
 /// [`METHOD_ARCHIVE`] and [`METHOD_STAGE`], with which servers hand each other
 /// the archives of restores, [`METHOD_RESTORE`] and [`METHOD_INDEX`], what a
 /// follower needs of its leader for a restore and a save (raft restore plan Q6,
@@ -2240,24 +2241,20 @@ pub(crate) mod tests {
         }
     }
 
-    // req: WIRE-001, WIRE-004 (a follower answers from its own state what is there. It
-    // may be behind, so what it lacks the leader has or has not: the allocation, or
-    // that one of the client's own replaces it)
+    // req: WIRE-001, WIRE-004, SEC-004 (a follower answers from its own state what is
+    // there. It may be behind, so the leader says what it lacks: the allocation, or
+    // that one of the client's own replaces it. No answer has an identity)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_follower_that_is_behind_says_of_nothing_that_it_is_missing() {
         let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
         let [leader, follower] = &leader_and_follower(&dirs).await;
-        let near = |txn: &mut ronin_state::Txn<'_>| {
-            txn.upsert_node(ronin_structs::Node {
-                id: "near".into(),
-                secret_id: "its own".into(),
-                modify_index: 7,
-                ..ronin_structs::Node::default()
-            });
-        };
+        let near = |txn: &mut ronin_state::Txn<'_>| txn.upsert_node(node_rpc::named("near", 7));
         let before = |index| {
             move |txn: &mut ronin_state::Txn<'_>| {
-                txn.upsert_alloc(node_rpc::alloc("before", "near", index));
+                txn.upsert_alloc(Allocation {
+                    signed_identities: Some([("t".to_owned(), "a token".into())].into()),
+                    ..node_rpc::on("before", "near", index)
+                });
             }
         };
         let own = |txn: &mut ronin_state::Txn<'_>| {
@@ -2267,11 +2264,13 @@ pub(crate) mod tests {
         leader.kept.at(7, near);
         leader.kept.at(8, before(8));
         leader.kept.at(9, own);
+        let not_own = follower.one("nope", 0, false).await;
+        assert!(not_own.is_err());
         for stale in [true, false] {
             // The follower has neither, then the one before, but not for whom.
             assert_eq!(follower.one("before", 0, stale).await, has(8, "before"));
             assert_eq!(follower.peer("near", stale).await, has(7, "near"));
-            assert_eq!(follower.one("nope", 0, stale).await, no(9));
+            assert_eq!(follower.one("nope", 0, stale).await, not_own);
         }
         follower.kept.at(7, near);
         follower.kept.at(8, before(8));
@@ -2279,18 +2278,17 @@ pub(crate) mod tests {
             assert_eq!(follower.one("before", 0, stale).await, has(8, "before"));
             assert_eq!(follower.peer("near", stale).await, has(7, "near"));
         }
-        // A write here that is no news of it: the leader is asked all the same.
+        // The leader has no news of it, now and after a write here: it waits on.
         let mut open = pin!(follower.one("before", 8, true));
         assert!(waits(&mut open).await);
         follower.kept.has_alloc("another", 9);
-        assert_eq!(open.await, has(8, "before"));
-
+        assert!(waits(&mut open).await);
         // Once it has both, a stale answer is its own, and so is the wait.
         follower.kept.at(10, own);
+        assert!(waits(&mut open).await);
         leader.kept.at(11, before(11));
         assert_eq!(follower.one("before", 0, true).await, has(8, "before"));
         assert_eq!(follower.one("before", 0, false).await, has(11, "before"));
-        let mut open = pin!(follower.one("before", 8, true));
         assert!(waits(&mut open).await);
         follower.kept.at(11, before(11));
         assert_eq!(open.await, has(11, "before"));
@@ -2305,15 +2303,18 @@ pub(crate) mod tests {
         }
     }
 
-    // req: WIRE-001, WIRE-004 (also a leader says that there is none only of a state
+    // req: WIRE-001, WIRE-004 (also a leader says that one is gone only of a state
     // that has all that was committed when it was asked, as its majority confirms)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_leader_says_that_one_is_missing_only_when_it_is_sure() {
         let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
         let [leader, follower] = &leader_and_follower(&dirs).await;
         for server in [leader, follower] {
-            server.kept.has_alloc("own", 8);
-            assert_eq!(server.one("nope", 0, true).await, no(8));
+            server.kept.at(8, |txn| {
+                let id = node_rpc::request().node.unwrap().id;
+                txn.upsert_alloc(node_rpc::replaces("gone", "own", &id, 8));
+            });
+            assert_eq!(server.one("gone", 0, true).await, no(8));
         }
         // What the group committed, its state lacks.
         let mut committed = 0;
@@ -2324,14 +2325,17 @@ pub(crate) mod tests {
         let behind = Err(ERR_NO_LEADER.to_owned());
         for server in [leader, follower] {
             for stale in [true, false] {
-                assert_eq!(server.one("nope", 0, stale).await, behind);
+                assert_eq!(server.one("gone", 0, stale).await, behind);
                 assert_eq!(server.peer("nope", stale).await, behind);
+                // That it may not ask needs no majority.
+                let refused = server.one("nope", 0, stale).await.unwrap_err();
+                assert!(refused.contains("of this node"), "{refused}");
                 assert_eq!(server.one("own", 0, stale).await, has(8, "own"));
             }
         }
         leader.kept.has_alloc("another", committed);
         for server in [leader, follower] {
-            assert_eq!(server.one("nope", 0, true).await, no(committed));
+            assert_eq!(server.one("gone", 0, true).await, no(committed));
         }
         for server in [follower, leader] {
             server.log.shutdown().await;

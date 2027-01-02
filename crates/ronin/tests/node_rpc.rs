@@ -478,8 +478,8 @@ async fn a_reported_status_is_shown() {
 }
 
 // req: WIRE-001, SEC-004 (what a client asks before a replacement starts: an
-// allocation with its job and without identities, a node without its secret; what
-// is unknown is nil and no error)
+// allocation with its job and without identities, a node without its secret, and no
+// error for an unknown node)
 #[tokio::test]
 async fn a_client_asks_for_one_allocation_and_one_node() {
     let agent = start(Ports::ephemeral()).await.unwrap();
@@ -512,8 +512,8 @@ async fn a_client_asks_for_one_allocation_and_one_node() {
     assert_eq!(got.job.as_ref().unwrap().id, "j");
     assert_eq!(got.signed_identities, None);
     fetch.alloc_id = id.clone();
-    let unknown: AllocGetResponse = client.call("Alloc.GetAlloc", &fetch).await.unwrap();
-    assert_eq!((unknown.alloc, unknown.index), (None, one.index));
+    let unknown = client.call::<_, Value>("Alloc.GetAlloc", &fetch).await;
+    assert!(unknown.unwrap_err().contains("no allocation of this node"));
 
     ask.min_query_index = 0;
     let itself: NodeGetResponse = client.call("Node.GetNode", &ask).await.unwrap();
