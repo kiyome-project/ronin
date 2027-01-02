@@ -68,7 +68,8 @@ def one_job($job):
         next: $eval[$last.NextEval // ""], blocked: $eval[$last.BlockedEval // ""],
         did: ($last.PlanAnnotations.DesiredTGUpdates // {} | map_values(filled) | filled | if keys - ["g"] == [] then .g // {} else . end)} | filled)),
     deployments: (job("Deployment"; $job) | group_by(.is.JobVersion) | map({version: .[0].is.JobVersion,
-      went: (map("\(.is.Status) (\(.is.StatusDescription))") | changes)}))};
+      went: (map("\(.is.Status) (\(.is.StatusDescription))") | changes),
+      counts: (map(.is.TaskGroups | map_values("placed \(.PlacedAllocs), healthy \(.HealthyAllocs), unhealthy \(.UnhealthyAllocs)")) | changes)}))};
 # What each write made of a node.
 def went: map("\(.is.Status) by \(.by), last event \(.is.Events[-1].Message)") | changes;
 # Seconds between times in milliseconds, as a class.
