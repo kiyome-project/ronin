@@ -359,6 +359,11 @@ fn refused_dial(e: &CallError) -> bool {
     matches!(e, CallError::Io(e) if e.kind() == ErrorKind::ConnectionRefused)
 }
 
+/// Whether the connection broke after the request may have been sent.
+fn broken(e: &CallError) -> bool {
+    matches!(e, CallError::Io(_)) && !refused_dial(e)
+}
+
 /// What a client is told when its node's call to the leader ends with `e`.
 fn node_error(e: CallError) -> String {
     if refused_dial(&e) {
@@ -391,7 +396,9 @@ impl PoolForwarder {
     }
 
     /// What the leader answers to `method`, which a client called for its node;
-    /// `None` when this server leads or no leader is known.
+    /// `None` when this server leads or no leader is known. If the leader goes
+    /// meanwhile, the error is [`ERR_NO_LEADER`] once there is another one, which the
+    /// call may then be made at; it can be done twice.
     pub(crate) async fn node(&self, method: &str, body: &[u8]) -> Result<Option<Vec<u8>>, String> {
         let Some((leader, addr)) = self.target() else {
             return Ok(None);
@@ -402,12 +409,34 @@ impl PoolForwarder {
             method: method.to_owned(),
             body: body.to_vec(),
         })?;
+        let call = async {
+            let answer = self.pool.call(&addr, METHOD_NODE, &request).await;
+            if answer.as_ref().is_err_and(broken) {
+                // For `another_leads`.
+                tokio::time::sleep(self.leader_wait).await;
+            }
+            answer.map(Some).map_err(node_error)
+        };
         tokio::select! {
             biased;
-            answer = self.pool.call(&addr, METHOD_NODE, &request) => {
-                answer.map(Some).map_err(node_error)
-            }
+            answer = call => answer,
+            () = self.another_leads(leader) => Err(ERR_NO_LEADER.to_owned()),
             () = self.given_up(leader) => Err(ERR_LEADERSHIP_LOST.to_owned()),
+        }
+    }
+
+    /// Ends once a server other than `leader` leads that can be asked, which may be
+    /// this one.
+    async fn another_leads(&self, leader: u64) {
+        let mut metrics = self.log.raft().metrics();
+        let other = |m: &RaftMetrics<_, _>| {
+            let members = m.membership_config.membership();
+            m.current_leader
+                .is_some_and(|l| l != leader && members.get_node(&l).is_some())
+        };
+        if metrics.wait_for(other).await.is_err() {
+            // Raft has ended: `given_up` says so.
+            std::future::pending::<()>().await;
         }
     }
 
@@ -1342,6 +1371,15 @@ pub(crate) mod tests {
     /// The forwarder of a follower whose leader's address is `leads_at`, where
     /// a test answers for it. The leader itself is shut down.
     async fn followed(dirs: &[tempfile::TempDir; 2], leads_at: String) -> PoolForwarder {
+        followed_with(dirs, leads_at, None).await
+    }
+
+    /// [`followed`], with server `NODE + 3` in the group at the address `other`.
+    async fn followed_with(
+        dirs: &[tempfile::TempDir; 2],
+        leads_at: String,
+        other: Option<String>,
+    ) -> PoolForwarder {
         let leader = test_log(dirs[0].path(), (NODE, leads_at.clone(), true)).await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -1353,9 +1391,15 @@ pub(crate) mod tests {
             Methods::default(),
             CancellationToken::new(),
         ));
-        let learner = BasicNode::new(addr);
-        let added = leader.raft().add_learner(NODE + 1, learner, true).await;
-        added.unwrap();
+        for (node, addr, caught_up) in other
+            .map(|other| (NODE + 3, other, false))
+            .into_iter()
+            .chain([(NODE + 1, addr, true)])
+        {
+            let learner = BasicNode::new(addr);
+            let added = leader.raft().add_learner(node, learner, caught_up).await;
+            added.unwrap();
+        }
         let forwarder = forwarder(&log);
         until("the follower knows its leader", &|| {
             forwarder.leader().as_ref() == Some(&leads_at)
@@ -1394,11 +1438,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// Serves `router` on `listener`.
+    /// Serves `router` on `listener`, but no Raft.
     async fn fake(listener: TcpListener, router: impl Router) {
         loop {
             let (mut io, peer) = listener.accept().await.unwrap();
-            assert_eq!(io.read_u8().await.unwrap(), SESSION_BYTE);
+            if io.read_u8().await.unwrap() != SESSION_BYTE {
+                continue;
+            }
             let config = session_config();
             tokio::spawn(serve_session(Box::new(io), peer, router.clone(), config));
         }
@@ -2583,6 +2629,55 @@ pub(crate) mod tests {
         let answer = tokio::time::timeout(WAIT, call).await.expect("answered");
         assert_eq!(answer.unwrap(), Err(ERR_LEADERSHIP_LOST.to_owned()));
         forwarder.log.shutdown().await;
+    }
+
+    // req: WIRE-001, WIRE-004 (a call that was with the leader when it went goes to
+    // the next one as soon as there is one, whether the old one is silent or its
+    // connection broke; without another leader it ends with the error it had)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_call_at_a_leader_that_goes_is_made_at_the_next_one() {
+        for (breaks, next) in [(false, true), (true, true), (true, false)] {
+            let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+            let listen = async || {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap().to_string();
+                (listener, addr)
+            };
+            let ((old, old_addr), (new, new_addr)) = (listen().await, listen().await);
+            let (asks, mut asked) = unbounded_channel();
+            tokio::spawn(fake(new, Fake(Some(|_| Ok(encode(&()).unwrap())), asks)));
+            let mut forwarder = followed_with(&dirs, old_addr, Some(new_addr)).await;
+            forwarder.leader_wait = if next { WAIT * 2 } else { WAIT / 200 };
+            let forwarder = Arc::new(forwarder);
+            let nodes = NodeRpc {
+                forwarder: Some(Arc::clone(&forwarder)),
+                ..node_rpc::leading()
+            };
+            let methods = node_methods(None, nodes);
+            let mut call = pin!(methods.call(METHOD_REGISTER.into(), registration(), PEER));
+            let mut io = tokio::select! {
+                _ = &mut call => panic!("answered"),
+                io = old.accept() => io.unwrap().0,
+            };
+            assert_eq!(io.read_u8().await.unwrap(), SESSION_BYTE);
+            let _silent = (!breaks).then_some(io);
+            if next {
+                assert!(waits(&mut call).await);
+                follow(&forwarder, 9, NODE + 3).await;
+            }
+            let answer = tokio::time::timeout(WAIT, call).await.expect("answered");
+            if next {
+                assert_eq!(answer.unwrap(), encode(&()).unwrap());
+                assert_eq!(asked.recv().await.unwrap(), METHOD_NODE);
+            } else {
+                let error = answer.unwrap_err().text;
+                assert!(
+                    ![ERR_NO_LEADER, ERR_LEADERSHIP_LOST].contains(&&*error),
+                    "{error}"
+                );
+            }
+            forwarder.log.shutdown().await;
+        }
     }
 
     /// Tells of each request, and answers it once it has a turn.
