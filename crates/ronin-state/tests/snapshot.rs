@@ -629,6 +629,27 @@ fn a_raft_snapshot_has_what_a_save_lacks() {
     assert_eq!(again, save);
 }
 
+// req: SNAP-001 (ADR-0018: an operator's save has no signing key and takes that of the
+// running group; a snapshot of the group keeps its own)
+#[test]
+fn a_save_takes_the_running_signing_key() {
+    let mut store = StateStore::new();
+    let mut txn = store.next_txn();
+    txn.set_missing_signing_key(b"own".to_vec().into());
+    let s = txn.commit();
+    let (mut save, mut raft) = (Vec::new(), Vec::new());
+    s.write_snapshot(&mut save).unwrap();
+    s.write_raft_snapshot(&mut raft).unwrap();
+    let running = SecretBytes::from(b"running".to_vec());
+    for (bytes, before, after) in [(save, None, "running"), (raft, Some("own"), "own")] {
+        let mut decoded = StateStore::decode_snapshot(&bytes).unwrap();
+        let key = decoded.signing_key().map(SecretBytes::as_bytes);
+        assert_eq!(key, before.map(str::as_bytes));
+        decoded.set_missing_signing_key(Some(&running));
+        assert_eq!(decoded.signing_key().unwrap().as_bytes(), after.as_bytes());
+    }
+}
+
 // req: FSM-3, SNAP-001 (raft restore Task 6: ronin's own record is read
 // strictly. A field of a later build would be lost without a word, and two
 // records would hide one of them)
