@@ -516,6 +516,16 @@ fn another_version_replaces_one_that_is_unknown() {
     let mut same = with(|g| g.count = 1);
     same.version = 2;
     idle(&run(&v, &same));
+    // Nor does one whose deployment has failed: it replaces nothing any more.
+    let d = Deployment {
+        id: "d".into(),
+        job_id: "web".into(),
+        job_version: 2,
+        status: "failed".into(),
+        ..Default::default()
+    };
+    new.update.max_parallel = 1;
+    idle(&run_as(&v, &new, &eval("other"), Some(&d), NOW));
 }
 
 // req: SCH-001 (recorded, `chain-*`: P is unknown, its replacement R fails. R is

@@ -408,22 +408,15 @@ impl GroupCtx<'_> {
                 continue;
             }
             let unknown = a.client_status == "unknown";
-            if unknown && a.followup_eval_id.is_empty() {
-                // An earlier build called it so: no evaluation waits for it.
-                let at = lost_at(a, Some(self.job));
-                out.delayed.extend(at.map(|at| Delayed {
-                    alloc_id: a.id.clone(),
-                    at,
-                    reason: Later::Disconnect,
-                }));
-            }
+            self.ask_end(a, out);
             if self.waiting_canary(a) {
                 self.returned(a, out);
                 acc.canaries.push(a);
             } else if unknown {
                 // Otherwise its replacement holds the place.
                 if !sets.replaced.contains(a.id.as_str()) {
-                    let slot = self.unknown(view, a, changes, steps);
+                    let named = view.eval(&a.followup_eval_id).map(AsRef::as_ref);
+                    let slot = self.unknown(a, named, changes, steps);
                     acc.slots.push(slot);
                 }
             } else {
@@ -456,18 +449,31 @@ impl GroupCtx<'_> {
         disconnect.and_then(|d| d.replace).unwrap_or(true)
     }
 
+    /// Asks for the end of `a` if it is `unknown` and no evaluation waits for it: an
+    /// earlier build called it so.
+    fn ask_end(&self, a: &Allocation, out: &mut Reconciled) {
+        if a.client_status == "unknown" && a.followup_eval_id.is_empty() {
+            let at = lost_at(a, Some(self.job));
+            out.delayed.extend(at.map(|at| Delayed {
+                alloc_id: a.id.clone(),
+                at,
+                reason: Later::Disconnect,
+            }));
+        }
+    }
+
     /// What becomes of `a`, which is `unknown` and has no replacement. One is placed
-    /// if the evaluation that `a` waits for is an `alloc-reschedule` whose time is
+    /// if `named`, the evaluation that `a` waits for, is an `alloc-reschedule` whose time is
     /// over, or is gone: collected, since its replacement found no place for long.
     /// Any evaluation does it then, as the one that waits for room.
-    fn unknown<'a, V: ClusterView>(
+    fn unknown<'a>(
         &self,
-        view: &V,
         a: &'a Allocation,
+        named: Option<&Evaluation>,
         changes: &mut Changes<'a>,
         steps: &mut Steps,
     ) -> Slot<'a> {
-        let due = match view.eval(&a.followup_eval_id) {
+        let due = match named {
             Some(e) => {
                 e.triggered_by == TRIGGER_ALLOC_RESCHEDULE && unix_nanos(&e.wait_until) <= self.now
             }

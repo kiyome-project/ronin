@@ -58,7 +58,8 @@ pub fn classify<'a, V: ClusterView>(
     for &alloc in allocs {
         let id = alloc.id.as_str();
         let (superseded, replaced) = (sets.superseded.contains(id), sets.replaced.contains(id));
-        let set = match kind(view, job, superseded, replaced, alloc, now) {
+        let node = view.node(&alloc.node_id).map(|n| n.status.as_str());
+        let set = match kind(node, job, superseded, replaced, alloc, now) {
             Kind::Untainted => &mut sets.untainted,
             Kind::Migrate => &mut sets.migrate,
             Kind::Lost => &mut sets.lost,
@@ -117,8 +118,9 @@ fn replaced<'a>(allocs: &[&'a Allocation], superseded: &HashSet<&'a str>) -> Has
     all.chain(before).collect()
 }
 
-fn kind<V: ClusterView>(
-    view: &V,
+/// Where `alloc` belongs, whose node has the status `node`, if there is one.
+fn kind(
+    node: Option<&str>,
     job: &Job,
     superseded: bool,
     replaced: bool,
@@ -136,7 +138,6 @@ fn kind<V: ClusterView>(
     if client == "failed" || t.reschedule == Some(true) || t.force_reschedule == Some(true) {
         return if replaced { Kind::Ignore } else { Kind::Failed };
     }
-    let node = view.node(&alloc.node_id).map(|n| n.status.as_str());
     let unknown = client == "unknown";
     let over = || lost_at(alloc, Some(job)).is_some_and(|at| at <= now);
     if matches!(node, None | Some("down")) || client == "lost" || unknown && over() {
