@@ -3013,7 +3013,16 @@
             "NodeModifyIndex": [
               "Index"
             ]
-          }
+          },
+          "allocations": [
+            "batch on node-3: stop, lost, alloc is lost since its node is down",
+            "batch-red on node-3: stop, lost, alloc is lost since its node is down",
+            "service on node-3: stop, lost, alloc is lost since its node is down",
+            "service-red on node-3: stop, lost, alloc is lost since its node is down",
+            "system on node-3: stop, lost, alloc is lost since its node is down",
+            "system-pool-all on node-3: stop, lost, alloc is lost since its node is down",
+            "system-red on node-3: stop, lost, alloc is lost since its node is down"
+          ]
         },
         "23-beat-ready-ineligible": {
           "answers": {
@@ -3187,7 +3196,16 @@
             "NodeModifyIndex": [
               "Index"
             ]
-          }
+          },
+          "allocations": [
+            "batch on node-3: stop, lost, alloc is lost since its node is down",
+            "batch-red on node-3: stop, lost, alloc is lost since its node is down",
+            "service on node-3: stop, lost, alloc is lost since its node is down",
+            "service-red on node-3: stop, lost, alloc is lost since its node is down",
+            "system on node-3: stop, lost, alloc is lost since its node is down",
+            "system-pool-all on node-3: stop, lost, alloc is lost since its node is down",
+            "system-red on node-3: stop, lost, alloc is lost since its node is down"
+          ]
         },
         "27-register-ready": {
           "answers": {
@@ -3493,7 +3511,13 @@
             "NodeModifyIndex": [
               "Index"
             ]
-          }
+          },
+          "allocations": [
+            "batch on node-3: stop, lost, alloc is lost since its node is down",
+            "service on node-3: stop, lost, alloc is lost since its node is down",
+            "system on node-3: stop, lost, alloc is lost since its node is down",
+            "system-pool-all on node-3: stop, lost, alloc is lost since its node is down"
+          ]
         },
         "31-new-ready": {
           "answers": {
@@ -3549,6 +3573,1599 @@
             "system on node-3: run, pending",
             "system-pool-all on node-3: run, pending"
           ]
+        }
+      }
+    },
+    "away": {
+      "evaluated": {
+        "1-disconnected": {
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": [
+              "Cluster: Node heartbeat missed"
+            ]
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-2": [
+              "node-update, complete",
+              "max-disconnect-timeout, pending, created for delayed disconnect timeout"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "allocations": [
+            "on-2 on node-2: run, unknown"
+          ]
+        },
+        "2-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-2": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "3-reports": {
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "after the last missed heartbeat",
+          "evaluations": {
+            "on-2": [
+              "reconnect, failed, maximum attempts reached (2)",
+              "max-plan-attempts, blocked, created due to placement conflicts"
+            ]
+          },
+          "older_evaluations": [
+            "on-2: max-disconnect-timeout, pending, then canceled"
+          ],
+          "allocations": [
+            "on-2 on node-2: run, running"
+          ]
+        },
+        "4-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "on-2": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "older_evaluations": [
+            "on-2: max-plan-attempts, blocked, then complete"
+          ]
+        }
+      },
+      "unknown": {
+        "before": {
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": [
+              "Cluster: Node heartbeat missed"
+            ]
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-3": [
+              "node-update, complete",
+              "max-disconnect-timeout, pending, created for delayed disconnect timeout"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "allocations": [
+            "on-3 on node-3: run, unknown"
+          ],
+          "jobs": {
+            "batch-elsewhere": "running",
+            "on-2": "running",
+            "on-3": "running",
+            "on-4": "running",
+            "on-5": "running",
+            "on-6": "running",
+            "on-7": "running",
+            "on-7-other": "running",
+            "on-8": "running",
+            "on-9": "dead",
+            "service-elsewhere": "running",
+            "sysbatch-elsewhere": "running",
+            "system-elsewhere": "running"
+          }
+        },
+        "1-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-3": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "2-beat": {
+          "answers": {
+            "beat": {
+              "Index": 0,
+              "NodeModifyIndex": 0,
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat"
+        },
+        "3-beat": {
+          "answers": {
+            "beat": {
+              "Index": 0,
+              "NodeModifyIndex": 0,
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat"
+        }
+      },
+      "unknown-initializing": {
+        "before": {
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "jobs": {
+            "batch-elsewhere": "running",
+            "on-2": "running",
+            "on-3": "running",
+            "on-4": "running",
+            "on-5": "running",
+            "on-6": "running",
+            "on-7": "running",
+            "on-7-other": "running",
+            "on-8": "running",
+            "on-9": "dead",
+            "service-elsewhere": "running",
+            "sysbatch-elsewhere": "running",
+            "system-elsewhere": "running"
+          }
+        },
+        "1-says-initializing": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-4": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "2-says-initializing": {
+          "answers": {
+            "beat": {
+              "Index": 0,
+              "NodeModifyIndex": 0,
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat"
+        },
+        "3-beat": {
+          "answers": {
+            "beat": {
+              "Index": 0,
+              "NodeModifyIndex": 0,
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat"
+        },
+        "4-beat": {
+          "answers": {
+            "beat": {
+              "Index": 0,
+              "NodeModifyIndex": 0,
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat"
+        },
+        "5-reports": {
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "after the last missed heartbeat",
+          "evaluations": {
+            "on-4": [
+              "reconnect, failed, maximum attempts reached (2)",
+              "max-plan-attempts, blocked, created due to placement conflicts"
+            ]
+          },
+          "older_evaluations": [
+            "on-4: max-disconnect-timeout, pending, then canceled"
+          ],
+          "allocations": [
+            "on-4 on node-4: run, running"
+          ]
+        },
+        "6-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "on-4": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "older_evaluations": [
+            "on-4: max-plan-attempts, blocked, then complete"
+          ]
+        }
+      },
+      "stopped-while-disconnected": {
+        "before": {
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": [
+              "Cluster: Node heartbeat missed"
+            ]
+          },
+          "last_report": "before the last missed heartbeat",
+          "jobs": {
+            "batch-elsewhere": "running",
+            "on-2": "running",
+            "on-3": "running",
+            "on-4": "running",
+            "on-5": "running",
+            "on-6": "running",
+            "on-7": "running",
+            "on-7-other": "running",
+            "on-8": "running",
+            "on-9": "dead",
+            "service-elsewhere": "running",
+            "sysbatch-elsewhere": "running",
+            "system-elsewhere": "running"
+          }
+        },
+        "1-stopped": {
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-5": [
+              "job-deregister, complete"
+            ]
+          },
+          "allocations": [
+            "on-5 on node-5: stop, unknown, alloc not needed due to job update"
+          ]
+        },
+        "2-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-5": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "3-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "on-5": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        }
+      },
+      "stopped-while-initializing": {
+        "before": {
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "jobs": {
+            "batch-elsewhere": "running",
+            "on-2": "running",
+            "on-3": "running",
+            "on-4": "running",
+            "on-5": "pending",
+            "on-6": "running",
+            "on-7": "running",
+            "on-7-other": "running",
+            "on-8": "running",
+            "on-9": "dead",
+            "service-elsewhere": "running",
+            "sysbatch-elsewhere": "running",
+            "system-elsewhere": "running"
+          }
+        },
+        "1-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-6": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "2-stopped": {
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-6": [
+              "job-deregister, complete"
+            ]
+          },
+          "allocations": [
+            "on-6 on node-6: stop, unknown, alloc not needed due to job update"
+          ]
+        },
+        "3-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "on-6": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "4-beat": {
+          "answers": {
+            "beat": {
+              "Index": 0,
+              "NodeModifyIndex": 0,
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          }
+        }
+      },
+      "one-of-two": {
+        "before": {
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "jobs": {
+            "batch-elsewhere": "running",
+            "on-2": "running",
+            "on-3": "running",
+            "on-4": "running",
+            "on-5": "pending",
+            "on-6": "pending",
+            "on-7": "running",
+            "on-7-other": "running",
+            "on-8": "running",
+            "on-9": "dead",
+            "service-elsewhere": "running",
+            "sysbatch-elsewhere": "running",
+            "system-elsewhere": "running"
+          }
+        },
+        "1-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 3,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-7": [
+              "node-update, complete"
+            ],
+            "on-7-other": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "2-reports-one": {
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "after the last missed heartbeat",
+          "evaluations": {
+            "on-7": [
+              "reconnect, failed, maximum attempts reached (2)",
+              "max-plan-attempts, blocked, created due to placement conflicts"
+            ]
+          },
+          "older_evaluations": [
+            "on-7: max-disconnect-timeout, pending, then canceled"
+          ],
+          "allocations": [
+            "on-7 on node-7: run, running"
+          ]
+        },
+        "3-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 3,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "on-7": [
+              "node-update, complete"
+            ],
+            "on-7-other": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "older_evaluations": [
+            "on-7: max-plan-attempts, blocked, then complete"
+          ]
+        },
+        "4-reports-the-other": {
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "evaluations": {
+            "on-7-other": [
+              "reconnect, complete"
+            ]
+          },
+          "older_evaluations": [
+            "on-7-other: max-disconnect-timeout, pending, then canceled"
+          ],
+          "allocations": [
+            "on-7-other on node-7: run, running"
+          ]
+        },
+        "5-beat": {
+          "answers": {
+            "beat": {
+              "Index": 0,
+              "NodeModifyIndex": 0,
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          }
+        }
+      },
+      "reports-about-nothing": {
+        "before": {
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "jobs": {
+            "batch-elsewhere": "running",
+            "on-2": "running",
+            "on-3": "running",
+            "on-4": "running",
+            "on-5": "pending",
+            "on-6": "pending",
+            "on-7": "running",
+            "on-7-other": "running",
+            "on-8": "running",
+            "on-9": "dead",
+            "service-elsewhere": "running",
+            "sysbatch-elsewhere": "running",
+            "system-elsewhere": "running"
+          }
+        },
+        "1-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "on-8": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "2-reports": {
+          "answers": {
+            "update": {
+              "Index": "new"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "last_report": "after the last missed heartbeat"
+        },
+        "3-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 2,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "on-8": [
+              "node-update, complete"
+            ],
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        }
+      },
+      "says-so-ended": {
+        "before": {
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "jobs": {
+            "batch-elsewhere": "running",
+            "on-2": "running",
+            "on-3": "running",
+            "on-4": "running",
+            "on-5": "pending",
+            "on-6": "pending",
+            "on-7": "running",
+            "on-7-other": "running",
+            "on-8": "running",
+            "on-9": "dead",
+            "service-elsewhere": "running",
+            "sysbatch-elsewhere": "running",
+            "system-elsewhere": "running"
+          }
+        },
+        "1-says-disconnected": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 1,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "2-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 1,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "before the last missed heartbeat",
+          "evaluations": {
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "3-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 1,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        }
+      },
+      "says-so-without-any": {
+        "before": {
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "no",
+            "events": []
+          },
+          "jobs": {
+            "batch-elsewhere": "running",
+            "on-2": "running",
+            "on-3": "running",
+            "on-4": "running",
+            "on-5": "pending",
+            "on-6": "pending",
+            "on-7": "running",
+            "on-7-other": "running",
+            "on-8": "running",
+            "on-9": "dead",
+            "service-elsewhere": "running",
+            "sysbatch-elsewhere": "running",
+            "system-elsewhere": "running"
+          }
+        },
+        "1-says-disconnected": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 1,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "disconnected",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "none",
+          "evaluations": {
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "2-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 1,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "initializing",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "last_report": "none",
+          "evaluations": {
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "3-beat": {
+          "answers": {
+            "beat": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 1,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "system-elsewhere": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        }
+      }
+    },
+    "changes": {
+      "changes": {
+        "01-device": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 4,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "class": "another",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "batch": [
+              "node-update, complete"
+            ],
+            "service": [
+              "node-update, complete"
+            ],
+            "system": [
+              "node-update, complete"
+            ],
+            "system-large": [
+              "node-update, complete",
+              "queued-allocs, canceled, existing blocked evaluation exists for job \"system-large\"",
+              "queued-allocs, blocked, created to place remaining allocations"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "older_evaluations": [
+            "system-large: queued-allocs, blocked, then complete"
+          ]
+        },
+        "02-device-gone": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 4,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "class": "another",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "batch": [
+              "node-update, complete"
+            ],
+            "service": [
+              "node-update, complete"
+            ],
+            "system": [
+              "node-update, complete"
+            ],
+            "system-large": [
+              "node-update, complete",
+              "queued-allocs, canceled, existing blocked evaluation exists for job \"system-large\"",
+              "queued-allocs, blocked, created to place remaining allocations"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "older_evaluations": [
+            "system-large: queued-allocs, blocked, then complete"
+          ]
+        },
+        "03-volume": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 4,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "batch": [
+              "node-update, complete"
+            ],
+            "service": [
+              "node-update, complete"
+            ],
+            "system": [
+              "node-update, complete"
+            ],
+            "system-large": [
+              "node-update, complete",
+              "queued-allocs, canceled, existing blocked evaluation exists for job \"system-large\"",
+              "queued-allocs, blocked, created to place remaining allocations"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "older_evaluations": [
+            "system-large: queued-allocs, blocked, then complete"
+          ]
+        },
+        "04-volume-gone": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 4,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "batch": [
+              "node-update, complete"
+            ],
+            "service": [
+              "node-update, complete"
+            ],
+            "system": [
+              "node-update, complete"
+            ],
+            "system-large": [
+              "node-update, complete",
+              "queued-allocs, canceled, existing blocked evaluation exists for job \"system-large\"",
+              "queued-allocs, blocked, created to place remaining allocations"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "older_evaluations": [
+            "system-large: queued-allocs, blocked, then complete"
+          ]
+        },
+        "05-driver-unhealthy": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 4,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "batch": [
+              "node-update, complete"
+            ],
+            "service": [
+              "node-update, complete"
+            ],
+            "system": [
+              "node-update, complete"
+            ],
+            "system-large": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          },
+          "older_evaluations": [
+            "system-large: queued-allocs, blocked, then complete"
+          ]
+        },
+        "06-driver-healthy": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 4,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "batch": [
+              "node-update, complete"
+            ],
+            "service": [
+              "node-update, complete"
+            ],
+            "system": [
+              "node-update, complete"
+            ],
+            "system-large": [
+              "node-update, complete",
+              "queued-allocs, blocked, created to place remaining allocations"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
+        },
+        "07-cpu": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "system-large": [
+              "queued-allocs, blocked, created to place remaining allocations"
+            ]
+          },
+          "older_evaluations": [
+            "system-large: queued-allocs, blocked, then complete"
+          ]
+        },
+        "08-cpu-back": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "system-large": [
+              "queued-allocs, blocked, created to place remaining allocations"
+            ]
+          },
+          "older_evaluations": [
+            "system-large: queued-allocs, blocked, then complete"
+          ]
+        },
+        "09-memory": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": 0,
+              "EvalIDs": null,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "written": "Index",
+            "events": []
+          },
+          "older_evaluations": [
+            "batch-large: queued-allocs, blocked, then complete",
+            "service-large: queued-allocs, blocked, then complete",
+            "system-large: queued-allocs, blocked, then complete"
+          ],
+          "allocations": [
+            "batch-large on node-3: run, pending",
+            "service-large on node-3: run, pending",
+            "system-large on node-3: run, pending"
+          ]
+        },
+        "10-class-and-memory": {
+          "answers": {
+            "register": {
+              "Index": "new",
+              "NodeModifyIndex": "Index",
+              "EvalCreateIndex": "Index + 1",
+              "EvalIDs": 6,
+              "HeartbeatTTL": "10 to 20 s"
+            }
+          },
+          "node": {
+            "Status": "ready",
+            "SchedulingEligibility": "eligible",
+            "NodePool": "default",
+            "class": "another",
+            "written": "Index",
+            "events": []
+          },
+          "evaluations": {
+            "batch": [
+              "node-update, complete"
+            ],
+            "batch-large": [
+              "node-update, complete"
+            ],
+            "service": [
+              "node-update, complete"
+            ],
+            "service-large": [
+              "node-update, complete"
+            ],
+            "system": [
+              "node-update, complete"
+            ],
+            "system-large": [
+              "node-update, complete"
+            ]
+          },
+          "of_node_update": {
+            "CreateIndex": [
+              "Index + 1"
+            ],
+            "NodeModifyIndex": [
+              "Index"
+            ]
+          }
         }
       }
     },
@@ -6573,8 +8190,7 @@
             ]
           },
           "allocations": [
-            "system-runs on node-3: stop, lost, alloc is lost since its node is down",
-            "system-runs on node-3: stop, lost, alloc is lost since its node is down"
+            "system-runs on node-3: stop, lost, alloc is lost since its node is down (2 of them)"
           ]
         },
         "new-ready": {
@@ -7105,5 +8721,16 @@
       }
     }
   },
-  "differs_the_second_time": {}
+  "differs_the_second_time": {
+    "away.stopped-while-disconnected.before.node.events": {
+      "only_first": [
+        "Cluster: Node heartbeat missed"
+      ],
+      "only_second": []
+    },
+    "away.stopped-while-disconnected.before.node.written": {
+      "only_first": "Index",
+      "only_second": "no"
+    }
+  }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a 2.0.7 server makes of nodes that register, go down and return, and
-# which evaluations follow, in five runs. The nodes are made up (`xtask
+# which evaluations follow, in seven runs. The nodes are made up (`xtask
 # fixtures rpc-call`), no Go client. Runs on the host: it starts containers,
 # isolated by spikes/codec-msgpack/capture/isolated.sh.
 #   odd      heartbeats with an odd status and another region, registrations in
@@ -11,14 +11,19 @@
 #   jobs     jobs of each type, in two pools, two datacenters and two classes: which
 #            are evaluated when a node registers, becomes `ready`, gets another
 #            class, is made eligible, goes `down` and is purged
+#   away     what lets a node that was `disconnected` become `ready`: with
+#            allocations that are `unknown`, stopped, ended, or none; and
+#            which jobs are evaluated meanwhile
+#   changes  a node registers with other resources, devices, volumes or
+#            another health of its driver, while jobs wait for room
 #   index    what the answers of the HTTP API have as `EvalCreateIndex`, with no
 #            job in the state and with jobs of several kinds
 #   texts    the `DesiredDescription` of allocations that make room for a job of a
 #            higher priority, and of those whose job comes to refuse their node
-#   devenv/scripts/node-interop.sh [odd|returns|jobs|index|texts][-2] ... | facts
+#   devenv/scripts/node-interop.sh [odd|returns|jobs|away|changes|index|texts][-2] ... | facts
 # Without a name it makes each run twice; `-2` is the second time. Raw output in
-# target/node-interop/<run>/; an older one is kept beside it. Once all ten are
-# there it writes fixtures/wire/rpc/nomad-2.0.7/nodes.json; `facts` does only that.
+# target/node-interop/<run>/; an older one is kept beside it. Once all
+# fourteen are there it writes fixtures/wire/rpc/nomad-2.0.7/nodes.json; `facts` does only that.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -315,6 +320,104 @@ run_jobs() {
   act jobs 31-new-ready 3 "$ready"
 }
 
+run_away() {
+  local n beat='{do: "beat"}' says='{do: "beat", body: {Status: "initializing"}}' gone='{do: "beat", body: {Status: "disconnected"}}'
+  # An ID that no allocation has.
+  local nothing='{do: "update", allocs: ["00000000-0000-4000-8000-000000000098"], status: "running"}'
+  local keeps='.TaskGroups[0].Disconnect = {LostAfter: 3600000000000, Replace: false}'
+  up
+  for n in 1 2 3 4 5 6 7 8 9 10; do
+    calls "listed.start.$n" "[{\"name\": \"register\", \"do\": \"register\", \"n\": $n}, {\"name\": \"beat\", \"do\": \"beat\", \"n\": $n}]"
+  done
+  none_failed "$RAW"/listed.start.*.jsonl
+  BEATING=(1 2 3 4 5 6 7 8 9 10)
+  for n in 2 3 4 5 6 7 8 9; do job "on-$n" batch "on(\"node-$n\") | $keeps"; done
+  job on-7-other batch "on(\"node-7\") | $keeps"
+  # None of these has an allocation but on node-1.
+  for n in system sysbatch service batch; do job "$n-elsewhere" "$n" 'on("node-1")'; done
+  for n in 1 2 3 4 5 6 7 8 9; do reports "$n" running; done
+  reports 9 complete
+  look evaluated before 2
+  BEATING=(1 3 4 5 6 7 8 9 10)
+  away 2
+  look evaluated 1-disconnected 2
+  act evaluated 2-beat 2 "$beat"
+  reports 2 running
+  look evaluated 3-reports 2
+  act evaluated 4-beat 2 "$beat"
+
+  BEATING=(1 2 9 10)
+  away 3 4 5 6 7 8
+  look unknown before 3
+  for n in 1 2 3; do act unknown "$n-beat" 3 "$beat"; done
+  look unknown-initializing before 4
+  act unknown-initializing 1-says-initializing 4 "$says"
+  act unknown-initializing 2-says-initializing 4 "$says"
+  act unknown-initializing 3-beat 4 "$beat"
+  act unknown-initializing 4-beat 4 "$beat"
+  reports 4 running
+  look unknown-initializing 5-reports 4
+  act unknown-initializing 6-beat 4 "$beat"
+  look stopped-while-disconnected before 5
+  api job/on-5 -X DELETE >/dev/null
+  look stopped-while-disconnected 1-stopped 5
+  for n in 2 3; do act stopped-while-disconnected "$n-beat" 5 "$beat"; done
+  look stopped-while-initializing before 6
+  act stopped-while-initializing 1-beat 6 "$beat"
+  api job/on-6 -X DELETE >/dev/null
+  look stopped-while-initializing 2-stopped 6
+  for n in 3 4; do act stopped-while-initializing "$n-beat" 6 "$beat"; done
+  look one-of-two before 7
+  act one-of-two 1-beat 7 "$beat"
+  reports 7 running on-7
+  look one-of-two 2-reports-one 7
+  act one-of-two 3-beat 7 "$beat"
+  reports 7 running on-7-other
+  look one-of-two 4-reports-the-other 7
+  act one-of-two 5-beat 7 "$beat"
+  look reports-about-nothing before 8
+  act reports-about-nothing 1-beat 8 "$beat"
+  act reports-about-nothing 2-reports 8 "$nothing"
+  act reports-about-nothing 3-beat 8 "$beat"
+  # These two miss no heartbeat, but say themselves that they are away. A
+  # heartbeat in between would bring them back before the one that is looked at.
+  for n in 9 10; do
+    local case=says-so-ended
+    BEATING=(1 2 10)
+    if [ "$n" = 10 ]; then
+      case='says-so-without-any'
+      BEATING=(1 2)
+    fi
+    look "$case" before "$n"
+    act "$case" 1-says-disconnected "$n" "$gone"
+    act "$case" 2-beat "$n" "$beat"
+    act "$case" 3-beat "$n" "$beat"
+  done
+}
+
+run_changes() {
+  local type ready='{do: "register", node: {Status: "ready"}}'
+  up
+  calls listed.nodes '[{"name": "1", "do": "register", "n": 1, "node": {"Status": "ready"}}, {"name": "3", "do": "register", "n": 3, "node": {"Status": "ready"}}]'
+  none_failed "$RAW/listed.nodes.jsonl"
+  BEATING=(1 3)
+  for type in system service batch; do job "$type" "$type" 'on("node-3")'; done
+  for type in system service batch; do job "$type-large" "$type" 'on("node-3") | memory(5000)'; done
+  reports 3 running
+  look changes before 3
+  act changes 01-device 3 "$ready | .node.NodeResources = {Devices: [{Vendor: \"v\", Type: \"t\", Name: \"n\", Instances: [{ID: \"i\", Healthy: true}]}]}"
+  act changes 02-device-gone 3 "$ready"
+  act changes 03-volume 3 "$ready | .node.HostVolumes = {v: {Name: \"v\", Path: \"/tmp\"}}"
+  act changes 04-volume-gone 3 "$ready"
+  act changes 05-driver-unhealthy 3 "$ready | .node.Drivers = {raw_exec: {Healthy: false, HealthDescription: \"made up\"}}"
+  act changes 06-driver-healthy 3 "$ready"
+  act changes 07-cpu 3 "$ready | .node.NodeResources = {Cpu: {CpuShares: 8000}}"
+  act changes 08-cpu-back 3 "$ready"
+  act changes 09-memory 3 "$ready | .node.NodeResources = {Memory: {MemoryMB: 16384}}"
+  # With the room that it has now.
+  act changes 10-class-and-memory 3 "$ready | .node.NodeClass = \"other\" | .node.NodeResources = {Memory: {MemoryMB: 16384}}"
+}
+
 run_index() {
   local round
   up
@@ -423,6 +526,6 @@ facts() { # run, directory of its raw output
 }
 
 OUT=target/node-interop
-RUNS=(odd returns jobs index texts)
+RUNS=(odd returns jobs away changes index texts)
 make_runs "$@"
 make_fixture nodes.json "Nomad 2.0.7 server, ACLs off, no TLS; made-up nodes"

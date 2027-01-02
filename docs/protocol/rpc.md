@@ -253,14 +253,14 @@ The `rmpv` crate re-encodes only 91 of 161 messages identically (it writes `str8
 
 **Evaluations when a node changes** (`spec/05-server.md` §3). They have the trigger `node-update`, `NodeID` and `NodeModifyIndex`, as recorded. Which jobs get one:
 
-| The node | Jobs that get an evaluation at ronin | The reference (run `jobs`, below) |
+| The node | Jobs that get an evaluation at ronin | The reference (runs `jobs` and `away`, below) |
 |---|---|---|
-| goes `down` or `disconnected`, also when the time of a disconnected one is up | each with an allocation on the node that has not ended | when it goes `down`: these but for `sysbatch` jobs, and each `system` job that takes the node, also if the node is ineligible (to change in M3b) |
+| goes `down` or `disconnected`, also when the time of a disconnected one is up | each with an allocation on the node that has not ended | when it goes `down` or `disconnected`: these but for `sysbatch` jobs, and each `system` job that takes the node, with an allocation there or without; when it goes `down` also if the node is ineligible, which was not tried for `disconnected` (to change in M3b) |
 | becomes `ready`, by a registration or a heartbeat | the same as above; if the node is eligible, also each `system` and `sysbatch` job whose pool and datacenters take it | no `sysbatch` job, and the `system` jobs also if the node is ineligible (to change in M3b) |
 | stays `ready` and registers with another `ComputedClass` | as when it becomes `ready` | the same jobs as when it becomes `ready`. But what counts is not the class, see below (to change in M3b) |
 | is made eligible again, by a drain with `MarkEligible` or by the eligibility route | each `service` and `batch` job with an allocation on the node that has not ended, and each `system` job whose pool and datacenters take the node; no `sysbatch` job | the same |
 | is purged | each with an allocation on the node that has not ended | as when it goes `down` (to change in M3b) |
-| becomes or stays `initializing`, or changes nothing of the above | none | none for a new node; when a `disconnected` node becomes `initializing`, each job with an allocation on it that has not ended (`scheduler.md`; to change in M3b) |
+| becomes or stays `initializing`, or changes nothing of the above | none | none for a new node; when a `disconnected` node becomes `initializing`, and when it then becomes `ready`, the same jobs as when it goes `disconnected` (run `away`, below; to change in M3b) |
 
 - A stopped job, and a periodic or parameterized one itself, gets none as a `system` or `sysbatch` job. A job that is gone gets none at all.
 - **At most two** evaluations of one job, node and this trigger are `pending` at a time; further ones are left out (provisional). One would not do: it may be running already, on a state from before the change. Of two one has not started, since a job's evaluations run one after another, and it will see the change. So a node that flaps does not pile them up. There is one gap: an evaluation that has reached its delivery limit gives up its turn before it is written as `failed`, so for that moment both can be running, and a change then waits for the job's next evaluation.
@@ -373,9 +373,9 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 
 ### Nodes that register, go down and return
 
-`devenv/scripts/node-interop.sh` ran a 2.0.7 server with made-up nodes, without a Go client, in five runs, each made twice. ACLs and TLS off. After each call it waited until the scheduler had nothing to do, and looked at the node, the evaluations and the allocations. The facts are in `fixtures/wire/rpc/nomad-2.0.7/nodes.json`, by run, case and call; the two times gave the same. The made-up nodes kept the order of their calls; a client sends its registration and its heartbeat together, so there the two can overtake each other.
+`devenv/scripts/node-interop.sh` ran a 2.0.7 server with made-up nodes, without a Go client, in seven runs, each made twice. ACLs and TLS off. After each call it waited until the scheduler had nothing to do, and looked at the node, the evaluations and the allocations. The facts are in `fixtures/wire/rpc/nomad-2.0.7/nodes.json`, by run, case and call; the two times gave the same, but for one look in `away`: in one pass the heartbeat of that node had been missed since the look before, in the other earlier. The made-up nodes kept the order of their calls; a client sends its registration and its heartbeat together, so there the two can overtake each other. What is said of ronin comes from reading its code; the script was not run against it.
 
-**A registration never changes the status of a node that the server knows** (run `returns`). It is written (`Index` is new), whatever `Status` it sends, and the node keeps the one that it has. Only a heartbeat changes it.
+**A registration does not change the status of a node that the server knows** (run `returns`). `ready` and `initializing` were tried, no other one: the registration is written (`Index` is new), and the node keeps the status that it has. Only a heartbeat changes it.
 
 | The node is | `Node.Register` with `ready` or `initializing` | `Node.UpdateStatus` with `ready` |
 |---|---|---|
@@ -383,8 +383,19 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 | `ready` | stays `ready`, also if `initializing` was sent; no event | `Index` 0, nothing written |
 | `down` | stays `down`, no event; the answer has a `HeartbeatTTL` of 0. So also the second time, by identity, with an allocation on the node and without | `ready`, with the event `Node reregistered by heartbeat`, whether it had registered before or not |
 | `disconnected` | stays `disconnected`, no event; `HeartbeatTTL` as always | `initializing`, without an event |
-| `initializing` after `disconnected` | stays `initializing` | stays `initializing`, `Index` 0, until a `Node.UpdateAlloc` of the node was taken; the next heartbeat after it makes it `ready`, without an event |
+| `initializing` after `disconnected` | stays `initializing` | `ready`, without an event, or it stays `initializing`, with `Index` 0: see the next table |
 
+**What makes a node `ready` that was `disconnected`** (run `away`; `odd` for the last row). The first heartbeat, with `ready` or `initializing`, makes it `initializing`. After that:
+
+| Its allocations | The next heartbeats with `ready` |
+|---|---|
+| one is `unknown`, and its job still runs (case `unknown`) | `Index` 0, it stays `initializing`. So also after two heartbeats with `initializing` (`unknown-initializing`) |
+| the same, and a `Node.UpdateAlloc` of the node was taken while it was `initializing` (`evaluated`, `unknown-initializing`) | the first one makes it `ready` |
+| two are `unknown`, and the `Node.UpdateAlloc` names only one of them (`one-of-two`); or one is, and it names only an ID that no allocation has (`reports-about-nothing`) | the same |
+| its job was stopped, while it was `disconnected` or while it was `initializing`; the allocation has the `DesiredStatus` `stop` and is still `unknown` (`stopped-while-*`) | `ready` with the first one, without any `Node.UpdateAlloc` |
+| its only one had ended before (`says-so-ended`), or it never had one (`says-so-without-any`, and `status` in `odd`). These nodes missed no heartbeat, but sent `disconnected` themselves | the same |
+
+- **The rule,** as far as these cases go: an `unknown` allocation that is still to run keeps the node `initializing` until a `Node.UpdateAlloc` of the node was taken, whatever that names; without one, the second heartbeat makes the node `ready`. Registrations and heartbeats with `initializing` in between change nothing of that. Not tried: a `Node.UpdateAlloc` before the first heartbeat, an allocation whose job went to another version meanwhile, and one that was replaced elsewhere.
 - **A heartbeat with `initializing`** makes a `down` node `initializing`, with the event `Node reregistered by heartbeat`; a registration leaves it there, and the next heartbeat with `ready` makes it `ready`, without another event.
 - **Both at once** (`down-together`): the heartbeat was written first, and made the node `ready`, with its event; the registration came one index later and wrote `down` over it, so the node was `down` until the next heartbeat. So in each of the four tries, with an allocation on the node and without.
 - **So the two ways of "Allocations that go wrong"** are one rule and a race. In `down` the node was `down` when the registration came. In `cannot-fetch` the whole server had been paused: in its events `Node heartbeat missed` has the index right before that of the registration, and a heartbeat that came with the registration wrote nothing, so the node was still `ready` when both were read. That the registration took the status `ready` from before the node went `down`, and wrote it over that one, is inferred. The event `Node re-registered` was seen only there, when a registration made a `down` node `ready`; none of the made-up calls gave it.
@@ -415,21 +426,23 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 | goes `down`, eligible or not | each that takes it | each with an allocation there that has not ended | none, though one ran there |
 | registers again and stays `down` | each that takes it | none had an allocation there any more | none |
 | becomes `ready` again, eligible or not | each that takes it | the same | none |
-| registers with another class, datacenter, attribute, metadata or driver, eligible or not | each that takes it | each with an allocation there that has not ended | none |
-| registers with the same, with more memory, or in another pool | none | none | none |
+| registers with another class, datacenter, attribute, metadata, driver, health of a driver, device or host volume; if it is ineligible only the class was tried | each that takes it | each with an allocation there that has not ended | none |
+| registers with the same, with more CPU or memory or less, or in another pool | none | none | none |
+| becomes `disconnected`, `initializing` after that, or `ready` after that (run `away`) | each that takes it, with an allocation there or without | each with an allocation there that has not ended | none |
 | is made eligible | each that takes it | each with an allocation there that has not ended | none |
 | is purged | each that took it | the same | none |
 
 - **A `system` job takes the node** if its datacenters and its pool do; the pool `all` takes each node. Its constraints do not count: one that they refuse is evaluated too, also one that they refuse on every node. One of another pool, of another datacenter, or stopped is not.
 - **`sysbatch` jobs** get none at all: not one that the node would take, not one whose allocation runs there. So none is placed on a new node; and the allocation of one that ran there is still `run` and `running` while the node is `down`, and after its purge.
-- **A blocked evaluation** of a `service` or `batch` job is released when the node becomes `ready`, is made eligible, or has another class that fits, and places what is missing. There is no new one.
-- **What counts as a change:** attributes and metadata under `unique.` too, though the node keeps its `ComputedClass` then, and a driver, with which it also did. Another pool does not, though the `ComputedClass` is another one. Larger resources do not. ronin goes by its `ComputedClass` alone, which has the pool and the drivers and not `unique.` (to change in M3b).
-- **An allocation stays on a node that does not fit any more** when the node changes: `service`, `batch` and `system` jobs with a constraint on the class were evaluated, and nothing was stopped. With another datacenter, which the jobs do not name, `service` and `batch` jobs were evaluated and the `system` job there was not; nothing was stopped either. Once the node was `down` their allocations were `lost`, and not placed there again. ronin stops that of a `system` or `sysbatch` job (`scheduler.md`; to change in M3b).
+- **A blocked evaluation** of a `service` or `batch` job is released when the node becomes `ready`, is made eligible, or has another class that fits, and places what is missing. There is no new one. So also when a node registers with more memory, which evaluates nothing itself: jobs of the types `service`, `batch` and `system` that waited for memory got their allocations at once (run `changes`, `09-memory`).
+- **What counts as a change:** attributes and metadata under `unique.` too, though the node keeps its `ComputedClass` then, and a driver, with which it also did. Another pool does not, though the `ComputedClass` is another one. More or less CPU or memory does not. A driver that is only unhealthy counts, and so do a device and a host volume that come or go (run `changes`, each alone). ronin goes by its `ComputedClass` alone, which has the pool and the drivers and not `unique.` (to change in M3b).
+- **An allocation stays on a node that does not fit any more** when the node changes: `service`, `batch` and `system` jobs with a constraint on the class were evaluated, and nothing was stopped. With another datacenter, which the jobs do not name, `service` and `batch` jobs were evaluated and the `system` job there was not; nothing was stopped either. ronin stops that of a `system` or `sysbatch` job (`scheduler.md`; to change in M3b).
 
 **The indexes.** The node and its evaluations are two writes at the reference, over RPC and over HTTP: the node has `Index` as its `ModifyIndex`, and each evaluation `Index` plus one as its `CreateIndex` and `Index` as its `NodeModifyIndex`. So also when a heartbeat is missed. The evaluations of one change are one write.
 
 - **Without an evaluation** `EvalIDs` is nil, and `EvalCreateIndex` is 0 or `Index` plus one. It is `Index` plus one if the state has an allocation of this node, also one that has ended, whose job is stopped, or of a `sysbatch` job, and the call is one that evaluates: the node becomes `ready`, registers while it is `down`, is made eligible, or is purged. Then there is a second write, without anything in it: the next one had `Index` plus two. Without an allocation of the node and without a `system` job for it, it is 0, and there is no second write. So also with a job in the state that runs on another node.
-- **A call that does not evaluate** (registers with nothing new, is ineligible or eligible already, sets or cancels a drain) has 0, whatever is in the state.
+- **A call that does not evaluate** has 0, whatever is in the state: the node registers with nothing new; it is made ineligible, or what it is already; a drain is set or cancelled.
+- **Two calls are in neither group:** `PUT /v1/node/:id/evaluate`, whose evaluations are its only write (`http-api.md`), and a registration that changes the node while it is `ready`. That one always had evaluations here, so what it answers without any was not seen.
 - The routes of the HTTP API are in `http-api.md`.
 
 ### What a node asks and reports about its own allocations
@@ -672,16 +685,18 @@ A limit of the setup: the proxy of a server that is gone still takes a connectio
 
 | | The call was sent | What became of it |
 |---|---|---|
-| `gap`: the leader is killed, a follower is asked. There was a new leader after 1.9 s the first time and 2.6 s the second; both times it was the follower that was asked | until 1.5 s, the second time until 2.6 s | `rpc error: failed to get conn: rpc error: lead thread didn't get connection`, all at the same moment, 10.2 s after the kill, so 7.6 s to 9.7 s after they were sent |
-| | from 2.0 s on, the second time from 3.1 s on | taken, all at the same moment, 3.0 s and 3.7 s after the kill; later ones at once |
+| `gap`: the leader is killed, a follower is asked. The follower that was asked leads itself from 1.9 s on the first time and from 2.6 s the second | until 1.5 s, the second time until 2.6 s: before it leads | `rpc error: failed to get conn: rpc error: lead thread didn't get connection`, all at the same moment, 10.2 s after the kill, so 7.6 s to 9.7 s after they were sent |
+| | from 2.0 s on, the second time from 3.1 s on: when it leads | taken, all at the same moment, 3.0 s and 3.7 s after the kill, so about 1 s after it was elected; later ones at once |
 | `alone`: both followers are killed, the leader is asked, and they are back after 30 s | in the first second | a heartbeat and a read are taken at once. A registration, which writes, ends with `leadership lost while committing log` after about 0.15 s (once each time) |
 | | until 5 s before it leads again | `No cluster leader` after 5 s and up to a sixteenth more |
 | | so that the 5 s end just when it leads again | `Not ready to serve consistent reads` after 5 s (two or three of each kind) |
-| | in the last 4 s before | taken, 1 s to 5 s after it was sent |
+| | in the last 4 s before | taken, about 1 s after it leads again, 1 s to 5 s after it was sent |
 | `leaves`: the leader gets SIGTERM with `leave_on_terminate`, a follower is asked. Another one leads after 2.0 s and 2.9 s | until 1.1 s, the second time until 1.3 s | `rpc error: No cluster leader` at the same moment, 2.9 s and 3.1 s after the stop: the answer of the one that leaves (inferred from the `rpc error: `) |
 | | from then until there is another leader | taken once there is one, at most 1.2 s after it was sent; one heartbeat each time got `rpc error: stream closed`, after 0.4 s and 0.7 s |
 
-- **So a server that knows that there is no leader waits up to 5 s for one,** and then does the call; the client sees a slow answer, no error. What fails is a call that the server had passed on to the leader that went, before it noticed.
+- **A server that knows that there is no leader waits up to 5 s for one,** and then does the call (`alone`, `leaves`, `no-leader`); the client sees a slow answer, no error. `gap` does not show such a wait.
+- **A leader that was just elected** holds the calls for about 1 s before it does them (`gap`, `alone`).
+- **A call that is passed on to the leader that went** may fail, with an error of the connection or `No cluster leader`. In `gap` each one sent before the follower led did; in `leaves` several that were sent before there was another leader were taken. What decides it was not recorded, nor when the follower noticed: the script looks at the leader twice a second, so for a call that was sent while that changed, the facts say only that (`as that changes`).
 - **A leader that is left alone** says that there is none about a second after the others went, and is elected again at once when they are back (here within 1 s). Meanwhile the made-up node stayed `ready`.
 - **A sample of two each,** with one made-up node. In `gap` the follower that was asked became the leader both times, so how a call that waited is passed on to another one was seen only in `leaves` and `no-leader`.
 
@@ -892,10 +907,12 @@ A rejection has the fields of the entry and `Reason`.
 | Why a `system` job stays, and the drain with it, if the last other job on the node is a `sysbatch` one that ends by itself (`scheduler.md`) | not needed: ronin ends the drain | older source |
 | Canaries on a node that is away, a `system` job without a running deployment on one that is away, `stop_on_client_after`, a drain that finds no place for a `batch` job (for services it is recorded: `scheduler.md`, "A drain without another node") | M3b; the client's side M6 | recording |
 | For how long an allocation has to run until the delays of its `reschedule` block start again, once `max_delay` is reached: with 8 s it is between 6 s and 10 s (`scheduler.md`); and whether that counts from the start of the task or from the placement | M3b: `max_delay` itself fits | recording, with a longer `max_delay` |
+| When a `disconnected` node becomes `ready` if it reports its allocations before its first heartbeat, or if its `unknown` allocation is of an older version or was replaced elsewhere | M3b: for any other order the rule is there ("Nodes that register, go down and return") | recording, as `node-interop.sh` |
+| Which other changes of a registration evaluate the jobs of the node: links, CSI plugins, networks, host networks, the reserved resources, disk, the health of a device; and a change of CPU or memory together with an ineligible node | M3b: none of them, until it is known | recording, as the run `changes` of `node-interop.sh` |
 | How little of a delay must be left for `alloc-failure` to place the replacement itself (1 s is little enough, 2 s is not) | M3b: a delay of 1 s is allowed, so a job can have it; 1 s as the bound fits | recording, with a `delay` between 1 s and 2 s |
 | Whether a reschedule delay that is just as long as the `interval` still places a replacement: one that is longer does not (`scheduler.md`) | M3b: "longer than" fits | recording, with `exponential` from 2 s and an `interval` of 32 s |
 | P is `unknown`, its replacement has failed and the next one runs: which of the two is stopped when P is back. It went both ways, whatever `reconcile` says | M3b | older source, or more runs |
-| Whether a `reconnect` that begins once the node is `ready` ever fails (`scheduler.md`: as far as can be seen those that failed had begun before) | not needed: the end is the same, so ronin can do without | recording |
+| Whether a `reconnect` that begins once the node is `ready` ever fails (`scheduler.md`: as far as can be seen those that failed had begun before; one that was made to begin later did not, in the run `away` of `node-interop.sh`) | not needed: the end is the same, so ronin can do without | recording |
 | While a client waits for the allocation before its own: nil, since that one is purged or collected meanwhile, and an error. ronin answers nil. For a *collected* one the client was seen to start the replacement then (`ronin-moves`); for a purged one it was not run | M3b | recording, as `replaces` |
 | A chain: P stops slowly on node A, its replacement R waits for it on B and is drained, and R2 on C waits for R alone. Could R2 start while the task of P still runs | M3b, second part | recording, as `replaces`, with three clients |
 | `Alloc.GetAlloc` or `Node.GetNode` without an answer; a client that is restarted while it waits for the allocation before its own; a replacement that is stopped while the client gets errors | M3b | recording, as `replaces` |

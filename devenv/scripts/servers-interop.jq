@@ -95,12 +95,15 @@ def course($asked; $one; $since; $until):
 def leaders($asked; $since): $watch | map(select(.server == $asked and .ms > $since))
   | reduce .[] as $x ([]; if length > 0 and .[-1].leader == $x.leader then . else . + [$x] end)
   | map("\(if .leader == "" then "none" else .leader | role end) after \(.ms - $since | seconds) s");
-# The calls of `stream` by what their server said of its leader when each was sent.
+# The calls of `stream` by what their server said of its leader in the looks before
+# and after each was sent, which are up to 0.5 s apart.
 def streamed($asked): ($watch | map(select(.server == $asked))) as $seen
   | ([$at.gone, $at["leader gone"]] | map(select(. != null)) | .[0]) as $went
   | ($seen | map(select(.ms < $went)) | .[-1].leader) as $old
   | $stream | map(. as $c | ($seen | map(select(.ms <= $c.at)) | .[-1].leader) as $now
-      | {name, when: (if $c.at < $went then "before" elif $now == "" then "without a leader"
+      | ($seen | first(.[] | select(.ms > $c.at)) // {leader: $now} | .leader) as $next
+      | {name, when: (if $c.at < $went then "before" elif $now != $next then "as that changes"
+          elif $now == "" then "without a leader"
           elif $now == $old and ($at.back == null or $c.at < $at.back) then "the old leader still named" else "with a leader again" end),
         what: (if .error then (.error | text) elif .ms < 1000 then "taken at once" else "taken after a wait" end), ms, late: (.at - $went | seconds)})
   | group_by(.name) | map({key: .[0].name, value: (group_by(.when) | map({key: .[0].when, value: (group_by(.what) | map({key: .[0].what, value: (if .[0].what == "taken at once" then true

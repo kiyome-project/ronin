@@ -976,30 +976,37 @@
     "gap": {
       "calls": {
         "beat": {
+          "as that changes": {
+            "taken at once": true
+          },
           "before": {
             "taken at once": true
           },
           "the old leader still named": {
-            "rpc error: failed to get conn: rpc error: lead thread didn't get connection": "3 sent 0 to 2 s after it went, took 8666 to 9690 ms",
-            "taken at once": true
+            "rpc error: failed to get conn: rpc error: lead thread didn't get connection": "3 sent 0 to 2 s after it went, took 8666 to 9690 ms"
           },
           "with a leader again": {
             "taken at once": true
           }
         },
         "read": {
+          "as that changes": {
+            "taken after a wait": "1 sent 2 to 2 s after it went, took 1063 to 1063 ms"
+          },
           "before": {
             "taken at once": true
           },
           "the old leader still named": {
-            "rpc error: failed to get conn: rpc error: lead thread didn't get connection": "3 sent 0 to 2 s after it went, took 8666 to 9690 ms",
-            "taken after a wait": "1 sent 2 to 2 s after it went, took 1063 to 1063 ms"
+            "rpc error: failed to get conn: rpc error: lead thread didn't get connection": "3 sent 0 to 2 s after it went, took 8666 to 9690 ms"
           },
           "with a leader again": {
             "taken at once": true
           }
         },
         "read-stale": {
+          "as that changes": {
+            "taken at once": true
+          },
           "before": {
             "taken at once": true
           },
@@ -1011,12 +1018,14 @@
           }
         },
         "register": {
+          "as that changes": {
+            "taken after a wait": "1 sent 2 to 2 s after it went, took 1013 to 1013 ms"
+          },
           "before": {
             "taken at once": true
           },
           "the old leader still named": {
-            "rpc error: failed to get conn: rpc error: lead thread didn't get connection": "3 sent 0 to 2 s after it went, took 8667 to 9690 ms",
-            "taken after a wait": "1 sent 2 to 2 s after it went, took 1013 to 1013 ms"
+            "rpc error: failed to get conn: rpc error: lead thread didn't get connection": "3 sent 0 to 2 s after it went, took 8667 to 9690 ms"
           },
           "with a leader again": {
             "taken at once": true
@@ -1035,10 +1044,11 @@
     "alone": {
       "calls": {
         "beat": {
-          "before": {
+          "as that changes": {
+            "taken after a wait": "1 sent 31 to 31 s after it went, took 1150 to 1150 ms",
             "taken at once": true
           },
-          "the old leader still named": {
+          "before": {
             "taken at once": true
           },
           "with a leader again": {
@@ -1047,14 +1057,15 @@
           "without a leader": {
             "No cluster leader": "50 sent 1 to 26 s after it went, took 5002 to 5276 ms",
             "Not ready to serve consistent reads": "3 sent 26 to 27 s after it went, took 5057 to 5161 ms",
-            "taken after a wait": "8 sent 28 to 31 s after it went, took 1150 to 4907 ms"
+            "taken after a wait": "7 sent 28 to 31 s after it went, took 1647 to 4907 ms"
           }
         },
         "read": {
-          "before": {
+          "as that changes": {
+            "taken after a wait": "1 sent 31 to 31 s after it went, took 1271 to 1271 ms",
             "taken at once": true
           },
-          "the old leader still named": {
+          "before": {
             "taken at once": true
           },
           "with a leader again": {
@@ -1063,14 +1074,14 @@
           "without a leader": {
             "No cluster leader": "51 sent 1 to 26 s after it went, took 5006 to 5262 ms",
             "Not ready to serve consistent reads": "2 sent 27 to 27 s after it went, took 5036 to 5058 ms",
-            "taken after a wait": "8 sent 28 to 31 s after it went, took 1271 to 4821 ms"
+            "taken after a wait": "7 sent 28 to 31 s after it went, took 1872 to 4821 ms"
           }
         },
         "read-stale": {
-          "before": {
+          "as that changes": {
             "taken at once": true
           },
-          "the old leader still named": {
+          "before": {
             "taken at once": true
           },
           "with a leader again": {
@@ -1081,11 +1092,12 @@
           }
         },
         "register": {
+          "as that changes": {
+            "leadership lost while committing log": "1 sent 1 to 1 s after it went, took 148 to 148 ms",
+            "taken after a wait": "1 sent 31 to 31 s after it went, took 1186 to 1186 ms"
+          },
           "before": {
             "taken at once": true
-          },
-          "the old leader still named": {
-            "leadership lost while committing log": "1 sent 1 to 1 s after it went, took 148 to 148 ms"
           },
           "with a leader again": {
             "taken at once": true
@@ -1093,7 +1105,7 @@
           "without a leader": {
             "No cluster leader": "51 sent 1 to 26 s after it went, took 5001 to 5272 ms",
             "Not ready to serve consistent reads": "2 sent 27 to 27 s after it went, took 5041 to 5045 ms",
-            "taken after a wait": "8 sent 28 to 31 s after it went, took 1186 to 4833 ms"
+            "taken after a wait": "7 sent 28 to 31 s after it went, took 1771 to 4833 ms"
           }
         }
       },
@@ -1110,22 +1122,25 @@
     "leaves": {
       "calls": {
         "beat": {
+          "as that changes": {
+            "rpc error: stream closed": "1 sent 2 to 2 s after it went, took 448 to 448 ms",
+            "taken at once": true
+          },
           "before": {
             "taken at once": true
           },
           "the old leader still named": {
             "rpc error: No cluster leader": "2 sent 1 to 1 s after it went, took 1873 to 2375 ms",
-            "rpc error: stream closed": "1 sent 2 to 2 s after it went, took 448 to 448 ms",
             "taken at once": true
           },
           "with a leader again": {
             "taken at once": true
-          },
-          "without a leader": {
-            "taken at once": true
           }
         },
         "read": {
+          "as that changes": {
+            "taken at once": true
+          },
           "before": {
             "taken at once": true
           },
@@ -1135,12 +1150,12 @@
           },
           "with a leader again": {
             "taken at once": true
-          },
-          "without a leader": {
-            "taken at once": true
           }
         },
         "read-stale": {
+          "as that changes": {
+            "taken at once": true
+          },
           "before": {
             "taken at once": true
           },
@@ -1149,12 +1164,12 @@
           },
           "with a leader again": {
             "taken at once": true
-          },
-          "without a leader": {
-            "taken at once": true
           }
         },
         "register": {
+          "as that changes": {
+            "taken at once": true
+          },
           "before": {
             "taken at once": true
           },
@@ -1163,9 +1178,6 @@
             "taken at once": true
           },
           "with a leader again": {
-            "taken at once": true
-          },
-          "without a leader": {
             "taken at once": true
           }
         }
@@ -1213,9 +1225,17 @@
       "only_first": 31,
       "only_second": 30
     },
-    "alone.calls.beat.the old leader still named.No cluster leader": {
+    "alone.calls.beat.as that changes.No cluster leader": {
       "only_first": null,
       "only_second": "1 sent 1 to 1 s after it went, took 5267 to 5267 ms"
+    },
+    "alone.calls.beat.as that changes.taken after a wait": {
+      "only_first": "1 sent 31 to 31 s after it went, took 1150 to 1150 ms",
+      "only_second": null
+    },
+    "alone.calls.beat.the old leader still named.taken at once": {
+      "only_first": null,
+      "only_second": true
     },
     "alone.calls.beat.without a leader.No cluster leader": {
       "only_first": "50 sent 1 to 26 s after it went, took 5002 to 5276 ms",
@@ -1226,16 +1246,28 @@
       "only_second": "2 sent 26 to 26 s after it went, took 5162 to 5199 ms"
     },
     "alone.calls.beat.without a leader.taken after a wait": {
-      "only_first": "8 sent 28 to 31 s after it went, took 1150 to 4907 ms",
+      "only_first": "7 sent 28 to 31 s after it went, took 1647 to 4907 ms",
       "only_second": "8 sent 27 to 30 s after it went, took 1534 to 5006 ms"
     },
-    "alone.calls.beat.without a leader.taken at once": {
+    "alone.calls.read-stale.the old leader still named.taken at once": {
       "only_first": null,
       "only_second": true
     },
-    "alone.calls.read.the old leader still named.No cluster leader": {
+    "alone.calls.read.as that changes.No cluster leader": {
       "only_first": null,
       "only_second": "1 sent 1 to 1 s after it went, took 5095 to 5095 ms"
+    },
+    "alone.calls.read.as that changes.taken after a wait": {
+      "only_first": "1 sent 31 to 31 s after it went, took 1271 to 1271 ms",
+      "only_second": "1 sent 31 to 31 s after it went, took 1073 to 1073 ms"
+    },
+    "alone.calls.read.as that changes.taken at once": {
+      "only_first": true,
+      "only_second": null
+    },
+    "alone.calls.read.the old leader still named.taken at once": {
+      "only_first": null,
+      "only_second": true
     },
     "alone.calls.read.without a leader.No cluster leader": {
       "only_first": "51 sent 1 to 26 s after it went, took 5006 to 5262 ms",
@@ -1246,15 +1278,27 @@
       "only_second": "2 sent 26 to 26 s after it went, took 5001 to 5186 ms"
     },
     "alone.calls.read.without a leader.taken after a wait": {
-      "only_first": "8 sent 28 to 31 s after it went, took 1271 to 4821 ms",
-      "only_second": "9 sent 27 to 31 s after it went, took 1073 to 4990 ms"
+      "only_first": "7 sent 28 to 31 s after it went, took 1872 to 4821 ms",
+      "only_second": "8 sent 27 to 30 s after it went, took 1676 to 4990 ms"
     },
-    "alone.calls.register.the old leader still named.No cluster leader": {
+    "alone.calls.register.as that changes.No cluster leader": {
       "only_first": null,
       "only_second": "1 sent 1 to 1 s after it went, took 5153 to 5153 ms"
     },
-    "alone.calls.register.the old leader still named.leadership lost while committing log": {
+    "alone.calls.register.as that changes.leadership lost while committing log": {
       "only_first": "1 sent 1 to 1 s after it went, took 148 to 148 ms",
+      "only_second": null
+    },
+    "alone.calls.register.as that changes.taken after a wait": {
+      "only_first": "1 sent 31 to 31 s after it went, took 1186 to 1186 ms",
+      "only_second": null
+    },
+    "alone.calls.register.as that changes.taken at once": {
+      "only_first": null,
+      "only_second": true
+    },
+    "alone.calls.register.the old leader still named.leadership lost while committing log": {
+      "only_first": null,
       "only_second": "1 sent 1 to 1 s after it went, took 164 to 164 ms"
     },
     "alone.calls.register.the old leader still named.taken at once": {
@@ -1270,12 +1314,8 @@
       "only_second": "2 sent 26 to 26 s after it went, took 5046 to 5138 ms"
     },
     "alone.calls.register.without a leader.taken after a wait": {
-      "only_first": "8 sent 28 to 31 s after it went, took 1186 to 4833 ms",
+      "only_first": "7 sent 28 to 31 s after it went, took 1771 to 4833 ms",
       "only_second": "8 sent 27 to 30 s after it went, took 1458 to 5135 ms"
-    },
-    "alone.calls.register.without a leader.taken at once": {
-      "only_first": null,
-      "only_second": true
     },
     "follower.behind": {
       "only_first": [
@@ -1314,29 +1354,49 @@
       ],
       "only_second": []
     },
+    "gap.calls.beat.as that changes.rpc error: failed to get conn: rpc error: lead thread didn't get connection": {
+      "only_first": null,
+      "only_second": "1 sent 3 to 3 s after it went, took 7597 to 7597 ms"
+    },
+    "gap.calls.beat.as that changes.taken at once": {
+      "only_first": true,
+      "only_second": null
+    },
     "gap.calls.beat.the old leader still named.rpc error: failed to get conn: rpc error: lead thread didn't get connection": {
       "only_first": "3 sent 0 to 2 s after it went, took 8666 to 9690 ms",
-      "only_second": "5 sent 1 to 3 s after it went, took 7597 to 9609 ms"
+      "only_second": "4 sent 1 to 2 s after it went, took 8098 to 9609 ms"
+    },
+    "gap.calls.beat.the old leader still named.taken at once": {
+      "only_first": null,
+      "only_second": true
+    },
+    "gap.calls.read.as that changes.rpc error: failed to get conn: rpc error: lead thread didn't get connection": {
+      "only_first": null,
+      "only_second": "1 sent 3 to 3 s after it went, took 7599 to 7599 ms"
+    },
+    "gap.calls.read.as that changes.taken after a wait": {
+      "only_first": "1 sent 2 to 2 s after it went, took 1063 to 1063 ms",
+      "only_second": null
     },
     "gap.calls.read.the old leader still named.rpc error: failed to get conn: rpc error: lead thread didn't get connection": {
       "only_first": "3 sent 0 to 2 s after it went, took 8666 to 9690 ms",
-      "only_second": "5 sent 1 to 3 s after it went, took 7599 to 9608 ms"
-    },
-    "gap.calls.read.the old leader still named.taken after a wait": {
-      "only_first": "1 sent 2 to 2 s after it went, took 1063 to 1063 ms",
-      "only_second": null
+      "only_second": "4 sent 1 to 2 s after it went, took 8099 to 9608 ms"
     },
     "gap.calls.read.the old leader still named.taken at once": {
       "only_first": null,
       "only_second": true
     },
-    "gap.calls.register.the old leader still named.rpc error: failed to get conn: rpc error: lead thread didn't get connection": {
-      "only_first": "3 sent 0 to 2 s after it went, took 8667 to 9690 ms",
-      "only_second": "5 sent 1 to 3 s after it went, took 7598 to 9608 ms"
+    "gap.calls.register.as that changes.rpc error: failed to get conn: rpc error: lead thread didn't get connection": {
+      "only_first": null,
+      "only_second": "1 sent 3 to 3 s after it went, took 7598 to 7598 ms"
     },
-    "gap.calls.register.the old leader still named.taken after a wait": {
+    "gap.calls.register.as that changes.taken after a wait": {
       "only_first": "1 sent 2 to 2 s after it went, took 1013 to 1013 ms",
       "only_second": null
+    },
+    "gap.calls.register.the old leader still named.rpc error: failed to get conn: rpc error: lead thread didn't get connection": {
+      "only_first": "3 sent 0 to 2 s after it went, took 8667 to 9690 ms",
+      "only_second": "4 sent 1 to 2 s after it went, took 8099 to 9608 ms"
     },
     "gap.calls.register.the old leader still named.taken at once": {
       "only_first": null,
@@ -1513,17 +1573,25 @@
       "only_first": 35,
       "only_second": 43
     },
+    "leaves.calls.beat.as that changes.rpc error: stream closed": {
+      "only_first": "1 sent 2 to 2 s after it went, took 448 to 448 ms",
+      "only_second": null
+    },
     "leaves.calls.beat.the old leader still named.rpc error: No cluster leader": {
       "only_first": "2 sent 1 to 1 s after it went, took 1873 to 2375 ms",
       "only_second": "3 sent 0 to 1 s after it went, took 1769 to 2775 ms"
     },
     "leaves.calls.beat.the old leader still named.rpc error: stream closed": {
-      "only_first": "1 sent 2 to 2 s after it went, took 448 to 448 ms",
+      "only_first": null,
       "only_second": "1 sent 2 to 2 s after it went, took 665 to 665 ms"
     },
     "leaves.calls.beat.the old leader still named.taken after a wait": {
       "only_first": null,
       "only_second": "1 sent 2 to 2 s after it went, took 1208 to 1208 ms"
+    },
+    "leaves.calls.beat.the old leader still named.taken at once": {
+      "only_first": true,
+      "only_second": null
     },
     "leaves.calls.read.the old leader still named.rpc error: No cluster leader": {
       "only_first": "2 sent 1 to 1 s after it went, took 1871 to 2375 ms",
