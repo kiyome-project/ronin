@@ -4,7 +4,7 @@
 #     --slurpfile allocations allocations.json --slurpfile collected collected.json \
 #     --slurpfile calls conns/calls.jsonl --slurpfile calls2 conns-2/calls.jsonl -f client-moves.jq
 # `ran` is what the tasks of `mover` wrote, by one clock: `<client> start <job>
-# <allocation> <seconds> ...` and `<client> end <job>
+# <allocation> <seconds> <starts that its data has seen> <sum of the rest>` and `<client> end <job>
 # <allocation> <seconds>`. Those without an end on the client that was killed ended then.
 def runs: reduce .[] as $x ([]; if .[-1] == $x then . else . + [$x] end);
 # The questions of one client about the allocation or the node before, answered.
@@ -17,7 +17,7 @@ def asked: (map(select(.dir == "s2c")) | INDEX("\(.conn)/\(.stream)/\(.header.Se
       elif .body.AllocID then $answer.body.Alloc.ClientStatus // "nil" else $answer.body.Node.Name // "nil" end)"});
 ($killed | tonumber) as $killed
 | ($ran | split("\n") | map(select(. != "") | split(" ")
-    | {client: .[0], what: .[1], job: .[2], id: .[3], at: (.[4] | tonumber)})) as $ran
+    | {client: .[0], what: .[1], job: .[2], id: .[3], at: (.[4] | tonumber), starts: .[5], sum: .[6]})) as $ran
 | ($ran | group_by(.id) | map(sort_by(.at) | . as $all | to_entries[] | select(.value.what == "start")
     | $all[.key + 1] as $next | .value + (
       if $next.what == "end" then {end: $next.at, killed: false}
@@ -44,6 +44,9 @@ def asked: (map(select(.dir == "s2c")) | INDEX("\(.conn)/\(.stream)/\(.header.Se
         seconds_after: ($new.at - $old.end | . * 100 | round / 100),
         asked: ($asked | flatten | map(select(.id == $move.from) | .says) | runs),
         shown: ($status[$move.from] | if . then "\(.client), \(.desired), \(.description)\(
-          if .next == $move.to then "" else ", without the replacement" end)" else null end)})
+          if .next == $move.to then "" else ", without the replacement" end)" else null end)}
+      # By what the two tasks read.
+      + if $new.job != "data" then {} else {data: (if $new.sum == $old.sum then "as it was, and \($new.starts) starts"
+        elif $new.starts == "1" then "new" else "another" end)} end)
     | sort_by(.from, .job, .seconds_after))
 }

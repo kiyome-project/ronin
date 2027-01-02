@@ -9,7 +9,7 @@
 # after each. Runs on the host: it starts containers, isolated by
 # capture/isolated.sh.
 #
-# Four more runs have ronin as the server, and fail (exit status 1, a line
+# Five more runs have ronin as the server, and fail (exit status 1, a line
 # `client interop: FAIL ...`) if the client does not live and work with it.
 #   ronin    one server behind the proxy. The client gets ready within 30 s and
 #            stays so for 5 minutes, without an allocation and with one that
@@ -37,15 +37,23 @@
 #            there is the second node: two tasks fail, one while its deployment
 #            runs; the first node drains; the second client is killed, and comes
 #            back. Each time all run again on the other node, also a job with
-#            `migrate = true`. Last, an allocation is collected while the other client
+#            `migrate = true`, whose data comes along from the node that drains. Last, an allocation is collected while the other client
 #            waits for its end. No task started before the one before it had
 #            ended. The CLI pauses, resumes, promotes and fails deployments
 #            meanwhile, and the counts of all deployments are right, but for that of
 #            the last job, which nothing looks at.
+#   ronin-away  three servers and two clients, without a proxy. The first client is
+#            paused three times until its node has missed its heartbeat, and goes on:
+#            in time for its jobs but the one with a short `lost_after`; too late for
+#            all of them; and after the leader was killed while two jobs wait for a
+#            replacement and one for the end of its `lost_after`. Meanwhile a task
+#            on the second client fails four times, with longer and longer delays.
+#            Each time the allocation is left that the job's `disconnect` block
+#            says, and only for the time of the return two tasks of a job run.
 # For the fixture each is made twice with one build, the second time as <run>-2:
-#   devenv/scripts/client-interop.sh ronin{,-ttl,-3,-moves}{,-2}
+#   devenv/scripts/client-interop.sh ronin{,-ttl,-3,-moves,-away}{,-2}
 # All there is:
-#   devenv/scripts/client-interop.sh [null-identity|calls|ronin[-2]|ronin-ttl[-2]|ronin-3[-2]|ronin-moves[-2] ...] | facts
+#   devenv/scripts/client-interop.sh [null-identity|calls|ronin[-2]|ronin-ttl[-2]|ronin-3[-2]|ronin-moves[-2]|ronin-away[-2] ...] | facts
 # Raw output in target/client-interop/<run>/, with tokens; an older one is kept
 # beside it: conns/ (bytes and calls.jsonl), status.txt, marks.txt, the node,
 # allocations, logs. Once the runs are there it writes their facts to
@@ -60,7 +68,7 @@ RAW=''
 # shellcheck source=spikes/codec-msgpack/capture/isolated.sh
 . "$ROOT/spikes/codec-msgpack/capture/isolated.sh"
 OUT=target/client-interop
-RUNS=(ronin ronin-ttl ronin-3 ronin-moves)
+RUNS=(ronin ronin-ttl ronin-3 ronin-moves ronin-away)
 
 # watch_node <seconds>: a line `<time> <id> <status> <eligibility>` every 5 s.
 watch_node() {
@@ -571,13 +579,19 @@ run_ronin_3() {
 
 # The task of `mover`. It writes when it starts and ends to /tmp/ran of its
 # client, by a clock that all containers share, with the number of starts that
-# its data has seen. It takes 3 s to stop, so that a wait for its end shows, and
-# fails on a client that has /tmp/fail-<job>.
+# its data has seen and the sum of the rest of it. What it finds no data of an
+# earlier start in gets a small file in a folder and one of 8 MB, both of its own.
+# It takes 3 s to stop, so that a wait for its end shows, and fails on a client
+# that has /tmp/fail-<job>.
 # shellcheck disable=SC2016 # the task's shell expands it
 MOVER='say() { echo "$1 $NOMAD_JOB_NAME $NOMAD_ALLOC_ID $(cut -d" " -f1 /proc/uptime) $2" >>/tmp/ran; }
 trap "sleep 3; say end; exit 0" INT TERM
-echo started >>"$NOMAD_ALLOC_DIR/data/starts"
-say start "$(grep -c started "$NOMAD_ALLOC_DIR/data/starts")"
+cd "$NOMAD_ALLOC_DIR/data"
+if [ ! -e starts ]; then
+  mkdir -p one/two; echo "$NOMAD_ALLOC_ID" >one/two/small; head -c 8000000 /dev/urandom >big
+fi
+echo started >>starts
+say start "$(grep -c started starts) $(sha256sum one/two/small big | sha256sum | cut -d" " -f1)"
 while [ ! -e "/tmp/fail-$NOMAD_JOB_NAME" ]; do sleep 1; done
 sleep 1; say end; exit 1'
 # mover <name> [jq filter on its group]: a service with that task.
@@ -786,6 +800,9 @@ run_ronin_moves() {
     elif .killed then "complete, stop, alloc is lost since its node is down"
     elif .job == "fails" or .job == "broken" then "failed, stop, <none>"
     else "complete, stop, alloc is being migrated" end)' || fail "nomad alloc status shows something else"
+  # Nothing can bring the data of a client that was killed.
+  moved '[.moves[] | select(.job == "data") | .data == if .killed then "new" else "as it was, and 2 starts" end] == [true, true]' ||
+    fail "the data did not come along, or came from nowhere"
   moved '.moves[] | select(.job == "collected") | .asked[-1] == "Alloc.GetAlloc: nil"' || fail "the collected one was still there"
   mark end
 }
@@ -808,10 +825,164 @@ idle() {
   [ "$code" = 1 ]
 }
 
-# The facts of a run with ronin, for make_fixture; ronin-3 has no proxies.
+# The task of `apart`. It writes to /tmp/ran of its client, by the clock of MOVER,
+# when it starts and ends and each second between, so that what a pause leaves out
+# shows. Each line of /tmp/fail-<job> lets one start of it fail.
+# shellcheck disable=SC2016 # the task's shell expands it
+TICKER='say() { echo "$1 $NOMAD_JOB_NAME $NOMAD_ALLOC_ID $(cut -d" " -f1 /proc/uptime)" >>/tmp/ran; }
+trap "say end; exit 0" INT TERM
+say start
+if [ -s "/tmp/fail-$NOMAD_JOB_NAME" ]; then sed -i 1d "/tmp/fail-$NOMAD_JOB_NAME"; say end; exit 1; fi
+while sleep 1; do say runs; done'
+# apart <name> <jq filter on its group>: a service with that task, at server 0.
+apart() {
+  job 0 "$1" service "$TICKER" '.Update = {MaxParallel: 1, HealthCheck: "task_states", MinHealthyTime: 1000000000,
+      HealthyDeadline: 60000000000, ProgressDeadline: 600000000000}
+    | .RestartPolicy = {Attempts: 0, Mode: "fail", Interval: 10000000000, Delay: 1000000000} | '"$2"
+}
+# waits_for <name> <lost_after> <reconcile> <replace> <delay>, both times in seconds:
+# such a service that waits for a client that is away.
+waits_for() {
+  apart "$1" ".Disconnect = {LostAfter: ${2}000000000, Reconcile: \"$3\", Replace: $4}
+    | .ReschedulePolicy = {Delay: ${5}000000000, DelayFunction: \"constant\", MaxDelay: 0, Unlimited: true}"
+}
+# The allocations of such a job, the oldest first, while the first client is away ...
+STILL='[["client-1", "run", "unknown"]]'
+BOTH='[["client-1", "run", "unknown"], ["client-2", "run", "running"]]'
+LOST='[["client-1", "stop", "lost"], ["client-2", "run", "running"]]'
+# ... and once it is back.
+ALONE='[["client-1", "run", "running"]]'
+ORIGINAL='[["client-1", "run", "running"], ["client-2", "stop", "complete"]]'
+REPLACEMENT='[["client-1", "stop", "complete"], ["client-2", "run", "running"]]'
+are() { allocs "$1" "$2" "map([.NodeName, .DesiredStatus, .ClientStatus]) == $3"; } # server, job, one of these
+# all_are <seconds> <server> <<job> <one of these>...>
+all_are() {
+  local limit=$1 asked=$2
+  shift 2
+  while [ $# -gt 0 ]; do
+    within "$limit" "$1 as $2" are "$asked" "$1" "$2"
+    shift 2
+  done
+}
+# leaves <absence> <jobs...>: the first client is paused, with its tasks, until its
+# node is `disconnected` and the allocations of these jobs `unknown`; they are kept.
+leaves() {
+  local name
+  mark "$1"
+  podman pause codec-client >/dev/null
+  echo "$1 left $(uptime)" >>"$RAW/absences.txt"
+  shift
+  within 45 "the paused client disconnected" is 0 disconnected
+  for name in "$@"; do
+    within 10 "$name unknown" are 0 "$name" "$STILL"
+    api 0 "allocation/$(api 0 "job/$name/allocations" | "${JQ[@]}" -r '.[0].ID')" >>"$RAW/unknown.jsonl"
+  done
+}
+# returns <absence> <server asked> <<job> <how it is then>...>: it goes on, and all
+# is settled and stays so.
+returns() {
+  local name=$1 asked=$2
+  shift 2
+  echo "$name back $(uptime)" >>"$RAW/absences.txt"
+  podman unpause codec-client >/dev/null
+  mark "$name-back"
+  within 60 "the client ready again" is "$asked" ready
+  all_are 60 "$asked" "$@"
+  stays_ready "$asked" 20
+  all_are 1 "$asked" "$@"
+}
+# For so many seconds two tasks of a job may run on clients that are reached: the
+# time of a return, in which the client may first try for 10 s to reach a server that
+# is gone, and then gives the task that is not kept 5 s to end. Seen: 1 s, in which
+# the task of `apart` looks for a signal once.
+RETURN=15
+run_ronin_away() {
+  local n name first asked raw TWO
+  ronin_prepare "$1"
+  for n in 0 1 2; do ronin_up "$n" 3; done
+  within 60 "a leader" leads 0 >/dev/null
+  client_up codec-client 10.89.77.30 /capture/client-three.hcl -log-level=DEBUG -node=client-1
+  within 30 "the node ready" is 0 ready
+  mark place
+  waits_for original 3600 keep_original true 5
+  waits_for replacement 3600 keep_replacement true 5
+  waits_for alone 3600 keep_original false 5
+  waits_for short 10 keep_original true 5
+  for name in original replacement alone short; do within 30 "$name deployed" deployed "$name" 1 successful 1 1 0; done
+  client_up codec-client-2 10.89.77.31 /capture/client-three-2.hcl -log-level=DEBUG -node=client-2
+  within 30 "the second client ready" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "ready")'
+  TWO=$(api 0 nodes | "${JQ[@]}" -r '.[] | select(.Name == "client-2") | .ID')
+
+  leaves in-time original replacement alone short
+  all_are 30 0 original "$BOTH" replacement "$BOTH" short "$LOST" alone "$STILL"
+  sleep 10
+  is 0 disconnected || fail "the node is not disconnected while jobs wait for it"
+  returns in-time 0 original "$ORIGINAL" replacement "$REPLACEMENT" alone "$ALONE" short "$REPLACEMENT"
+  for name in original replacement short; do stopped 0 "$name" 2; done
+  stopped 0 alone
+
+  eligible "$TWO" ineligible
+  waits_for late-original 10 keep_original true 5
+  waits_for late-replacement 10 keep_replacement true 5
+  waits_for late-alone 10 keep_original false 5
+  for name in late-original late-replacement late-alone; do within 30 "$name deployed" deployed "$name" 1 successful 1 1 0; done
+  eligible "$TWO" eligible
+  leaves too-late late-original late-replacement late-alone
+  all_are 30 0 late-original "$LOST" late-replacement "$LOST" late-alone "$LOST"
+  within 60 "the node that nobody waits for down" is 0 down
+  returns too-late 0 late-original "$REPLACEMENT" late-replacement "$REPLACEMENT" late-alone "$REPLACEMENT"
+
+  eligible "$TWO" ineligible
+  waits_for led-original 3600 keep_original true 45
+  waits_for led-replacement 3600 keep_replacement true 45
+  waits_for led-alone 3600 keep_original false 45
+  waits_for led-short 60 keep_original false 45
+  for name in led-original led-replacement led-alone led-short; do within 30 "$name deployed" deployed "$name" 1 successful 1 1 0; done
+  eligible "$TWO" eligible
+  podman exec codec-client-2 sh -c 'printf "\n\n\n\n" >/tmp/fail-fails'
+  leaves leader led-original led-replacement led-alone led-short
+  apart fails '.ReschedulePolicy = {Attempts: 4, Interval: 3600000000000, Delay: 5000000000,
+    DelayFunction: "exponential", MaxDelay: 3600000000000, Unlimited: false}'
+  # Now all wait: the next one of `fails` for 20 s, the others for what is left of their time.
+  within 40 "fails failed three times" allocs 0 fails 'map(.ClientStatus) == ["failed", "failed", "failed"]'
+  first=$(leads 0) || fail "no leader"
+  asked=$(((first + 1) % 3))
+  mark kill
+  podman kill "${SERVERS[$first]}" >/dev/null
+  within 30 "another leader" other_leads "$asked" "$first"
+  mark elected
+  for name in led-original led-replacement led-alone led-short; do
+    are "$asked" "$name" "$STILL" || fail "$name did not wait, or the election took too long"
+  done
+  all_are 60 "$asked" led-original "$BOTH" led-replacement "$BOTH" led-short "$LOST" led-alone "$STILL"
+  within 90 "the fifth of fails running" allocs "$asked" fails 'map(.ClientStatus) == ["failed", "failed", "failed", "failed", "running"]'
+  within 30 "fails deployed with the fifth one" sees "$asked" job/fails/deployments \
+    'map([.Status, (.TaskGroups.g | .PlacedAllocs, .HealthyAllocs, .UnhealthyAllocs)]) == [["successful", 5, 1, 4]]'
+  is "$asked" disconnected || fail "the node is not disconnected for the new leader"
+  returns leader "$asked" led-original "$ORIGINAL" led-replacement "$REPLACEMENT" led-alone "$ALONE" led-short "$REPLACEMENT"
+
+  mark check
+  ran
+  state_at "$asked"
+  for name in $("${JQ[@]}" -r '.[].ID' <"$RAW/allocations.json"); do api "$asked" "allocation/$name"; done >"$RAW/whole.jsonl"
+  # `dev` has the repository at another path.
+  raw=${RAW#"$ROOT/"}
+  "$ROOT/dev" jq -n --rawfile ran "$raw/ran.txt" --rawfile absences "$raw/absences.txt" \
+    --slurpfile unknown "$raw/unknown.jsonl" --slurpfile whole "$raw/whole.jsonl" -f devenv/scripts/client-away.jq >"$RAW/away.json"
+  away '.ran_while_paused == []' || fail "a task of the paused client ran, so nothing is known of two at once"
+  away "all(.seconds_together[]; . <= $RETURN)" || fail "two tasks of a job ran for more than $RETURN s"
+  away '.fails | map(.delay) == [5, 10, 20, 40]' || fail "not the delays of fails that were to be"
+  away 'all(.fails[], .replaced[]; .seconds >= .delay and .seconds < .delay + 3)' || fail "a replacement came too early or too late"
+  away '.replaced | map(.job) == ["late-alone", "late-original", "late-replacement", "led-original", "led-replacement",
+    "led-short", "original", "replacement", "short"]' || fail "not the replacements that were to be"
+  mark end
+}
+away() { "${JQ[@]}" -e "$1" <"$RAW/away.json" >/dev/null; }
+
+# The facts of a run with ronin, for make_fixture; ronin-3 and ronin-away have no proxies.
 facts() {
   local name given=()
-  for name in calls:conns/calls.jsonl calls2:conns-2/calls.jsonl told:told.json before:drained-before.json drain:drained-end.json moves:moves.json; do
+  for name in calls:conns/calls.jsonl calls2:conns-2/calls.jsonl told:told.json before:drained-before.json drain:drained-end.json moves:moves.json away:away.json; do
     given+=(--slurpfile "${name%%:*}" "$([ -f "$2/${name#*:}" ] && echo "$2/${name#*:}" || echo /dev/null)")
   done
   for name in jobs allocations evaluations deployments; do given+=(--slurpfile "$name" "$2/$name.json"); done
@@ -829,6 +1000,7 @@ for mode in "$@"; do
     ronin-ttl | ronin-ttl-2) run_ronin_ttl "$mode" ;;
     ronin-3 | ronin-3-2) run_ronin_3 "$mode" ;;
     ronin-moves | ronin-moves-2) run_ronin_moves "$mode" ;;
+    ronin-away | ronin-away-2) run_ronin_away "$mode" ;;
     facts) continue ;;
     *) echo "no run $mode" >&2; exit 2 ;;
   esac

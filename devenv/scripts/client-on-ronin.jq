@@ -1,11 +1,12 @@
 # The facts of one run with ronin of client-interop.sh, `ronin`, `ronin-ttl`,
-# `ronin-3` or `ronin-moves`, from its raw output, as {<run>: ...}; two-passes.jq
+# `ronin-3`, `ronin-moves` or `ronin-away`, from its raw output, as {<run>: ...}; two-passes.jq
 # puts the two times together. The calls and the warnings are those of the first
 # client. No token is in here, and no address but those of the run's network.
 def lines: split("\n") | map(select(. != ""));
 def clean: gsub("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"; "<uuid>") | gsub("<uuid>/t/[0-9a-f]{8}"; "<uuid>/t/<id>")
   | gsub("\\[::1\\]:[0-9]+|127\\.0\\.0\\.1:[0-9]+|localhost:[0-9]+"; "<itself>")
-  | gsub("(?<a>10\\.89\\.77\\.[0-9]+):[0-9]{5}"; "\(.a):<port>");
+  | gsub("(?<a>10\\.89\\.77\\.[0-9]+):[0-9]{5}"; "\(.a):<port>")
+  | gsub("(?<k>req_latency|heartbeat_ttl|since_last_heartbeat)=[^ ]+"; "\(.k)=<time>");
 # Without what repeats the one before.
 def runs: reduce .[] as $x ([]; if .[-1] == $x then . else . + [$x] end);
 def gaps: [.[:-1], .[1:]] | transpose | map(.[1] - .[0] | round);
@@ -42,6 +43,8 @@ def asked: map(select(.dir == "c2s"));
       | "\(.[2]) \(.[3])\(if .[4] == "true" then " draining" else "" end)") | runs),
     jobs: $by_job,
     client_warnings: ($log | lines | map(capture("^ *[0-9T:-]+\\.[0-9]+Z (?<v>\\[(WARN|ERROR)\\].*)$").v | clean)
+      # How full the disk is says nothing of ronin.
+      | map(select(contains("client.gc: garbage collection skipped") | not))
       | map(select($run != "ronin-moves" or (contains("migrate_disk") | not))) | unique)
   } + if $calls == [] then {} else {
     calls: ($rpcs | map(line) | unique)
@@ -62,7 +65,7 @@ def asked: map(select(.dir == "c2s"));
       | ($ran | lines | map(split(" ") | select(.[2] == $job) | {key: "\(.[1]) on \(.[0])", value: (.[4] | tonumber)}) | from_entries)
       | {key: $job, value: {ended: (.["end on client-1"] - $went | round), started: (.["start on client-2"] - $went | round)}})
       | from_entries)
-  } end + if $run != "ronin-moves" then {} else $moves[0] end + if $run != "ronin" then {} else {
+  } end + if $run != "ronin-moves" then {} else $moves[0] end + ($away[0] // {}) + if $run != "ronin" then {} else {
     calls_per_minute: ([["idle", "ends"], ["running", "update"]] | map(. as [$from, $to] | {key: $from,
       value: ($rpcs | map(select(.t >= $at[$from] and .t < $at[$to])) | group_by(.method)
         | map({key: .[0].method, value: (length * 600 / ($at[$to] - $at[$from]) | round / 10)}) | from_entries)}) | from_entries),
