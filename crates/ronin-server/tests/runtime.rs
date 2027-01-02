@@ -564,6 +564,7 @@ mod plans {
         txn.upsert_node(Node {
             id: "n1".into(),
             status: "ready".into(),
+            scheduling_eligibility: "eligible".into(),
             ..Default::default()
         });
         txn.commit();

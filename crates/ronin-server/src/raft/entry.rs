@@ -81,6 +81,11 @@
 //!   job does not go any more;
 //! - 41 and 42: the node gets no event.
 //!
+//! Kinds 1 and 38 have the field `checked` since 2027-01-02, which leaders set: each
+//! server checks the plan again as it applies the entry
+//! ([`apply`](crate::applier::apply)), so what the entries before it changed can still
+//! refuse a part. Without it, it is false, and the plan applies as the leader sent it.
+//!
 //! Kind [`GROUP_KIND`], 37, is no [`Write`]: its payload is the 16 bytes of
 //! a Raft group ID the leader of a group without one proposes (raft safety
 //! plan Q1). It carries `ignore_unknown`, and [`decode`] does not know it.

@@ -24,6 +24,7 @@ fn node(id: &str, status: &str) -> Node {
     Node {
         id: id.into(),
         status: status.into(),
+        scheduling_eligibility: "eligible".into(),
         node_resources: Some(Box::new(NodeResources {
             cpu: NodeCpuResources {
                 cpu_shares: 1000,
@@ -321,19 +322,18 @@ fn updates_rebase_on_the_latest_allocation() {
     );
     let c = &r.committed.stop["n2"][0];
     assert_eq!(c.client_status, "complete", "it ended meanwhile");
-    // "b" was stopped meanwhile: its in-place update does not revive it.
+    // "b" was stopped meanwhile: its in-place update does not revive it. "c" completed:
+    // it is not marked unknown.
     let upserts: Vec<&Allocation> = r.committed.upsert.values().flatten().collect();
     let ids: Vec<&str> = upserts.iter().map(|a| a.id.as_str()).collect();
-    assert_eq!(ids, ["c", "f", "g", "h"]);
+    assert_eq!(ids, ["f", "g", "h"]);
     // A live allocation is marked; one only updated keeps its status.
-    assert_eq!(upserts[2].client_status, "unknown");
-    assert_eq!(upserts[3].client_status, "running");
-    // "c" completed: no longer marked unknown.
-    assert_eq!(upserts[0].client_status, "complete");
-    assert_eq!(upserts[1].followup_eval_id, "f1");
-    assert_eq!(upserts[1].client_status, "failed");
-    assert_eq!(upserts[1].reschedule_tracker, tracker("no placement"));
-    assert_eq!(upserts[2].reschedule_tracker, None);
+    assert_eq!(upserts[1].client_status, "unknown");
+    assert_eq!(upserts[2].client_status, "running");
+    assert_eq!(upserts[0].followup_eval_id, "f1");
+    assert_eq!(upserts[0].client_status, "failed");
+    assert_eq!(upserts[0].reschedule_tracker, tracker("no placement"));
+    assert_eq!(upserts[1].reschedule_tracker, None);
 }
 
 fn evicted(a: Allocation, by: &str) -> Allocation {
@@ -410,39 +410,214 @@ fn a_rejected_preemptor_evicts_nothing() {
     assert_eq!(r.rejected, [("n1".to_string(), "cpu".to_string())]);
 }
 
-// req: STS-4 (a failed or migrating allocation with a place for its replacement
-// waits for it, so its stop is dropped with that one; a lost one stops all the
-// same, and one that migrates without a place)
+fn replacing(id: &str, node: &str, cpu: i64) -> Allocation {
+    Allocation {
+        previous_allocation: id.into(),
+        ..alloc(&format!("new-{id}"), node, cpu)
+    }
+}
+
+// req: STS-4 (an allocation with a place for its replacement waits for it: if that one
+// is refused it is not stopped, whatever it is replaced for; one that is lost with its
+// node stops all the same, and so does one without a replacement)
 #[test]
 fn a_rejected_replacement_leaves_the_allocation() {
-    let stored = |id: &str, client_status: &str| {
-        let mut a = Allocation {
-            client_status: client_status.into(),
-            create_index: 3,
-            ..alloc(id, "n2", 100)
-        };
-        // The lost one was on a node that drained.
-        a.desired_transition.migrate = ["migrates", "lost", "alone"].contains(&id).then_some(true);
-        a
+    // The node, and what its client and the plan say of each.
+    let all = [
+        ("failed", "n2", "failed", "failed"),
+        ("other", "n2", "failed", "failed"),
+        ("updated", "n2", "running", "running"),
+        ("late", "away", "unknown", "lost"),
+        ("lost", "n3", "running", "lost"),
+        ("purged", "gone", "running", "lost"),
+        ("alone", "n2", "running", "running"),
+    ];
+    let stored = |id: &str, node: &str, client_status: &str| Allocation {
+        client_status: client_status.into(),
+        create_index: 3,
+        ..alloc(id, node, 100)
     };
-    let all = ["failed", "other", "migrates", "running", "lost", "alone"];
-    let status = |id| if id == "other" { "failed" } else { id };
-    let s = state(all.map(|id| stored(id, status(id))).to_vec());
-    let replacing = |id: &str, node: &str| Allocation {
-        previous_allocation: id.into(),
-        ..alloc(&format!("new-{id}"), node, 100)
-    };
-    // `n3` is down.
-    let place = |id| replacing(id, if id == "other" { "n1" } else { "n3" });
-    let stop = |id| stopped(stored(id, status(id)));
-    let placed = all.into_iter().filter(|id| *id != "alone").map(place);
-    let plan = request(placed.collect(), all.map(stop).to_vec());
-    let r = apply(&s, plan);
+    let mut store = StateStore::new();
+    let mut txn = store.txn(42).unwrap();
+    for (id, status) in [
+        ("n1", "ready"),
+        ("n2", "ready"),
+        ("n3", "down"),
+        ("away", "disconnected"),
+    ] {
+        txn.upsert_node(node(id, status));
+    }
+    for (id, node, is, _) in all {
+        txn.upsert_alloc(stored(id, node, is));
+    }
+    let s = txn.commit();
+    let placed = all.iter().filter(|(id, ..)| *id != "alone");
+    let placed =
+        placed.map(|(id, ..)| replacing(id, if *id == "other" { "n1" } else { "n3" }, 100));
+    let stop = all.map(|(id, node, _, says)| stopped(stored(id, node, says)));
+    let r = apply(&s, request(placed.collect(), stop.to_vec()));
     assert_eq!(ids(&r.committed.upsert), ["new-other"]);
-    assert_eq!(
-        ids(&r.committed.stop),
-        ["other", "running", "lost", "alone"]
+    assert_eq!(ids(&r.committed.stop), ["other", "alone", "lost", "purged"]);
+}
+
+// req: STS-4 (a stop that is dropped leaves its node's room taken for the same plan, in
+// whatever order the nodes are looked at, and also if that refuses another one)
+#[test]
+fn a_dropped_stop_keeps_its_room() {
+    // `b` moves from n2 to the room of `a` on n1, `a` to n3, and `c` to that of `b`.
+    let s = |n3| {
+        let mut store = StateStore::new();
+        let mut txn = store.txn(42).unwrap();
+        for (id, status) in [("n1", "ready"), ("n2", "ready"), ("n3", n3)] {
+            txn.upsert_node(node(id, status));
+        }
+        txn.upsert_alloc(alloc("a", "n1", 800));
+        txn.upsert_alloc(alloc("b", "n2", 800));
+        txn.commit()
+    };
+    let moves = [
+        replacing("a", "n3", 800),
+        replacing("b", "n1", 800),
+        alloc("c", "n2", 800),
+    ];
+    for order in [[0, 1, 2], [2, 1, 0], [1, 0, 2], [1, 2, 0]] {
+        let placed = order.map(|i| moves[i].clone()).to_vec();
+        let stops = [("a", "n1"), ("b", "n2")].map(|(id, node)| stopped(alloc(id, node, 800)));
+        let plan = request(placed, stops.to_vec());
+        let r = apply(&s("down"), plan.clone());
+        assert!(r.committed.is_empty(), "{order:?}: {:?}", r.committed);
+        let mut why = r.rejected;
+        why.sort();
+        let want = [("n1", "cpu"), ("n2", "cpu"), ("n3", "node is not ready")];
+        assert_eq!(why, want.map(|(n, w)| (n.to_owned(), w.to_owned())));
+        assert!(apply(&s("ready"), plan).rejected.is_empty());
+    }
+}
+
+// req: STS-4 (nothing new comes to a node that takes no new work any more; what is there
+// is updated, marked and stopped)
+#[test]
+fn a_node_that_is_ineligible_or_drains_rejects() {
+    let mut store = StateStore::new();
+    let mut txn = store.txn(42).unwrap();
+    txn.upsert_node(Node {
+        scheduling_eligibility: "ineligible".into(),
+        ..node("closed", "ready")
+    });
+    txn.upsert_node(Node {
+        drain_strategy: Some(Box::default()),
+        ..node("drains", "ready")
+    });
+    let of = |id: &str, node: &str| Allocation {
+        create_index: 3,
+        ..alloc(id, node, 100)
+    };
+    for a in [of("a", "closed"), of("b", "drains"), of("c", "drains")] {
+        txn.upsert_alloc(a);
+    }
+    let s = txn.commit();
+    let marked = Allocation {
+        client_status: "unknown".into(),
+        ..of("b", "drains")
+    };
+    let placed = vec![
+        alloc("x", "closed", 100),
+        of("a", "closed"),
+        alloc("y", "drains", 100),
+        marked,
+    ];
+    let r = apply(&s, request(placed, vec![stopped(of("c", "drains"))]));
+    assert_eq!(ids(&r.committed.upsert), ["a", "b"]);
+    assert_eq!(ids(&r.committed.stop), ["c"]);
+    let why = |n: &str| (n.to_owned(), "node takes no new allocations".to_owned());
+    assert_eq!(r.rejected, ["closed", "drains"].map(why));
+}
+
+// req: STS-4, SCH-001 (an allocation of a job that runs to its end, and that ended while
+// the plan to stop it was made, stays done: nothing runs it again)
+#[test]
+fn one_that_ended_by_itself_stays_done() {
+    let job = |kind: &str, version| {
+        Some(Arc::new(Job {
+            namespace: "default".into(),
+            id: "web".into(),
+            r#type: kind.into(),
+            version,
+            ..Job::default()
+        }))
+    };
+    for (kind, ended, version, stays) in [
+        ("sysbatch", "complete", 1, true),
+        ("sysbatch", "failed", 1, true),
+        // The new version is to run there.
+        ("sysbatch", "complete", 0, false),
+        ("batch", "complete", 1, true),
+        ("batch", "complete", 0, true),
+        ("batch", "failed", 1, true),
+        ("batch", "failed", 0, false),
+        ("sysbatch", "running", 1, false),
+        ("service", "complete", 1, false),
+    ] {
+        let was = Allocation {
+            create_index: 3,
+            job: job(kind, version),
+            ..alloc("a", "n1", 800)
+        };
+        let is = Allocation {
+            client_status: ended.into(),
+            ..was.clone()
+        };
+        let s = state(vec![is.clone()]);
+        for says in ["running", "lost"] {
+            let stop = Allocation {
+                client_status: says.into(),
+                ..stopped(was.clone())
+            };
+            let mut plan = request(vec![replacing("a", "n1", 800)], vec![stop]);
+            plan.job = job(kind, 1);
+            let r = apply(&s, plan);
+            assert!(r.rejected.is_empty());
+            let case = format!("{kind} {ended} {version} {says}");
+            assert_eq!(r.committed.upsert.is_empty(), stays, "{case}");
+            assert_eq!(r.committed.stop.is_empty(), stays, "{case}");
+        }
+        // One that had ended when the plan was made is stopped as planned.
+        let mut plan = request(vec![], vec![stopped(is)]);
+        plan.job = job(kind, 1);
+        assert_eq!(ids(&apply(&s, plan).committed.stop), ["a"]);
+    }
+}
+
+// req: STS-4, SCH-003 (a victim that ended by itself is not evicted, so its job is not
+// evaluated to run it again)
+#[test]
+fn a_victim_that_ended_stays_done() {
+    let done = Job {
+        namespace: "default".into(),
+        id: "done".into(),
+        r#type: "batch".into(),
+        ..Job::default()
+    };
+    let mut store = StateStore::new();
+    let mut txn = store.txn(42).unwrap();
+    txn.upsert_node(node("n1", "ready"));
+    let v = of_job(alloc("v", "n1", 800), "default", "done");
+    txn.upsert_alloc(Allocation {
+        client_status: "complete".into(),
+        job: Some(Arc::new(done.clone())),
+        ..v.clone()
+    });
+    txn.upsert_job(done);
+    let s = txn.commit();
+    let mut plan = request(
+        vec![preempting(alloc("b", "n1", 800), &["v"])],
+        vec![evicted(v, "b")],
     );
+    plan.evals = vec![job_eval("default", "done", "preemption")];
+    let r = apply(&s, plan);
+    assert!(r.committed.stop.is_empty() && r.committed.evals.is_empty());
+    let b = &r.committed.upsert["n1"][0];
+    assert_eq!((b.id.as_str(), &b.preempted_allocations), ("b", &None));
 }
 
 fn of_job(a: Allocation, namespace: &str, job: &str) -> Allocation {
@@ -586,7 +761,8 @@ fn a_stopped_job_gets_no_new_allocations() {
 }
 
 // req: STS-4 (an allocation that ended on its client while the plan was made keeps
-// its end: a stop, a preemption and a mark write no client status over it)
+// its end: a stop and a preemption write no client status over it, and a mark is left
+// out with the evaluation that it names)
 #[test]
 fn an_ended_allocation_keeps_its_end() {
     let running = Allocation {
@@ -615,15 +791,18 @@ fn an_ended_allocation_keeps_its_end() {
             preempted_by_allocation: "p".into(),
             ..says("running")
         };
-        for (upsert, stop, desired) in [
-            (vec![], vec![stopped(says("lost"))], "stop"),
-            (vec![], vec![evicted], "evict"),
-            (vec![says("unknown")], vec![], "run"),
-        ] {
-            let r = apply(&s, request(upsert, stop));
-            let lists = [r.committed.stop, r.committed.upsert];
-            let got = lists.iter().flat_map(IndexMap::values).flatten().next();
-            let got = got.unwrap();
+        let marked = Allocation {
+            followup_eval_id: "end".into(),
+            ..says("unknown")
+        };
+        assert!(
+            apply(&s, request(vec![marked], vec![]))
+                .committed
+                .is_empty()
+        );
+        for (stop, desired) in [(stopped(says("lost")), "stop"), (evicted, "evict")] {
+            let r = apply(&s, request(vec![], vec![stop]));
+            let got = &r.committed.stop["n1"][0];
             assert_eq!(got.client_status, ended.client_status);
             assert_eq!(got.desired_status, desired);
         }

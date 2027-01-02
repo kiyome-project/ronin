@@ -447,6 +447,20 @@ impl Leader {
         }
     }
 
+    /// Reports, before [`Self::committed`], what the plan of `ticket` lost when the
+    /// servers checked it again in the write at Raft `index`
+    /// ([`PlanResult::checked`]): its worker plans again.
+    pub fn refused(&mut self, ticket: Ticket, rejected: &[(String, String)], index: u64) {
+        let out = self.in_flight.as_mut().filter(|(t, _)| *t == ticket);
+        if let Some((_, result)) = out {
+            result.rejected = rejected.to_vec();
+            result.refresh_index = Some(index);
+            if result.committed.all_at_once {
+                result.committed = PlanRequest::default();
+            }
+        }
+    }
+
     /// Reports that the write of `ticket` could not be committed: it is
     /// dropped, and the next plan may go out.
     pub fn failed(&mut self, ticket: Ticket) {

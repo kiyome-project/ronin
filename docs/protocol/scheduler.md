@@ -219,8 +219,7 @@ Recorded twice, alike, with one client, the only node (run `drains` of `devenv/s
 - **No links:** what is placed from the blocked evaluation has no `PreviousAllocation`.
 - **ronin does the same,** also with a real client (run `ronin-moves` of `devenv/scripts/client-interop.sh`), but for the end of the drain: its drain is `complete` once the allocations have stopped on the client, also at the deadline. So a service with more allocations than `max_parallel` holds up a drain without a place elsewhere until its deadline, and without one for as long as nothing else changes (watched at the reference for 90 s here and for 142 s in an earlier trial, at ronin for about 7 s).
 - **A deployment.** What is placed beside others of its version gets no new one, and the last one stays `successful`. Recorded for a deployment that is `successful` or still `running`; ronin does the same for a `paused` or `cancelled` one, and for a version that had none (inferred): a new one would wait for the health of all, and only the new allocations report one. The same holds for what a `lost` allocation without room leaves to place. If no allocation of the group was left there is a new deployment (`one`, and `three` after the deadline).
-- **A failed or migrating allocation whose replacement the leader refuses,** because the node changed meanwhile, is not stopped at ronin: it found a place, and the scheduler tries again. Not recorded.
-- **A destructive update whose replacement the leader refuses** is stopped all the same at ronin, and what then fills its place has no `PreviousAllocation`, so that a client on another node does not wait for the end of the old task. What the reference does is not recorded: provisional, and to change in M3b.
+- **A replacement that the leader refuses:** see "Plans that are refused" below.
 
 What else holds up a drain, and what comes back (run `returns`, twice, alike). Of `stopped`, `slow-stopped` and `failed-three` one allocation was stopped by `alloc stop` before, with the node `ineligible`. Then the node drained without a deadline for 75 s, the drain was cancelled, and it drained again with a deadline of 5 s:
 
@@ -263,6 +262,17 @@ Recorded twice, alike, with one client, the only node (run `systems` of `devenv/
 Each step of `constraints.json` places one allocation on the single node that satisfies its
 constraint: `=`, `!=`, `regexp`, `version`, `set_contains` and `is_set` on client meta, and
 `${node.class}`.
+
+## Plans that are refused
+
+Workers plan on their own view of the state, so the leader checks each plan before it is written, and each server checks it once more as it applies the entry. What the reference checks was not recorded; only what follows from too many refusals is ("When an allocation ends or its node is away", `max-plan-attempts`). All of this is ronin's own.
+
+- **New allocations** are refused on a node that is gone, not `ready`, ineligible or drains, or has no room for them, and all those of a job that was stopped meanwhile. A node that refuses one refuses all that the plan has for it. This holds for each type of job: the scheduler gives no type a new allocation on an ineligible node. What is there already is not refused for its node: an update in place, a stop, and the marks `unknown` and back.
+- **What a new allocation replaces** is stopped only together with it: after an update, a drain, `alloc stop`, a failure, or the end of `lost_after`, and so is one that it preempts. If the new one is refused, the old one runs on, and the next plan replaces it with the same `PreviousAllocation`. So a client on another node always waits for the end of the old task.
+- **Applied in any case** is a stop without a replacement (the job was stopped, `count` is lower), and that of an allocation that is lost with its node, which is `down` or gone. What then fills its place has no `PreviousAllocation`.
+- **No node gets more than it has room for.** Room that an allocation would have freed stays taken if its stop is dropped, and that can refuse another new allocation of the same plan. Two plans that were made from the same state are checked one after the other.
+- **One that has ended by itself since the plan was made stays done:** an allocation of a `batch` or `sysbatch` job that is `complete` or `failed` is not stopped then, and the replacement is left out. But if the job has another version by now, that one runs: for a `sysbatch` job always, for a `batch` job if the allocation has failed.
+- **With `all_at_once`** one refusal refuses the whole plan.
 
 ## The work of an evaluation
 

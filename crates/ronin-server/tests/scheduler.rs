@@ -253,6 +253,7 @@ impl PlanSink for Sink {
                 refresh_index: Some(Self::next_index(&store) + 1),
                 derived: false,
                 away: false,
+                checked: false,
             }
         } else if self.mode == Mode::Reject {
             PlanResult {
@@ -261,6 +262,7 @@ impl PlanSink for Sink {
                 refresh_index: Some(snapshot.index()),
                 derived: false,
                 away: false,
+                checked: false,
             }
         } else {
             apply(&snapshot, plan)
@@ -456,6 +458,28 @@ async fn a_rejected_node_is_retried_on_fresh_state() {
     assert_eq!(s.eval("e1").unwrap().status, "complete");
     // The retry planned on the state the rejection named.
     assert!(plans[1].snapshot_index > plans[0].snapshot_index);
+}
+
+// req: STS-4, SCH-001 (an allocation whose update is refused runs on, and the next plan
+// replaces it with the link: its client waits for the end of the old task)
+#[tokio::test]
+async fn a_refused_update_is_planned_again_with_its_link() {
+    let (old, mut new) = (job("service", 1, 600), job("service", 1, 700));
+    new.version = 1;
+    let first = Allocation {
+        job_id: "web".into(),
+        name: "web.g[0]".into(),
+        task_group: "g".into(),
+        job: Some(Arc::new(old)),
+        ..other("a0", "n1", 600)
+    };
+    let sink = Sink::new(store(&["n1", "n2"], Some(new), vec![first]), Mode::Race);
+    run_eval(&sink, eval("pending")).await.unwrap();
+    assert_eq!(sink.plans.lock().unwrap().len(), 2);
+    let s = sink.snapshot();
+    assert_eq!(s.alloc("a0").unwrap().desired_status, "stop");
+    let after = job_allocs(&s).into_iter().find(|a| a.id != "a0").unwrap();
+    assert_eq!(after.previous_allocation, "a0");
 }
 
 // req: STS-4 (retries are bounded, scheduler plan Q38)
@@ -1197,6 +1221,7 @@ impl PlanSink for FirstPlan {
                 refresh_index: Some(index),
                 derived: false,
                 away: false,
+                checked: false,
             };
             Ok((result, index))
         } else {

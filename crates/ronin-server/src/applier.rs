@@ -6,15 +6,18 @@
 //! higher evaluation priority first, then in submission order, and
 //! [`apply`] checks each against the latest state before it is committed:
 //!
-//! - a node that gets new allocations must exist, be `ready`, and take
-//!   them next to its live allocations, without those the plan stops
-//!   ([`node_takes`]); a node that fails loses all its new allocations,
-//!   and the result names it with the reason and carries the state index
-//!   as `refresh_index`, so the worker plans again on fresher state;
+//! - a node that gets new allocations must exist, take new work
+//!   ([`takes_new`]), and take them next to its live allocations, without those
+//!   the plan stops ([`node_takes`]); a node that fails loses all its new
+//!   allocations, and the result names it with the reason and carries the state
+//!   index as `refresh_index`, so the worker plans again on fresher state;
 //! - with `all_at_once`, any rejection rejects the whole plan; otherwise
 //!   the evictions of a rejected node's new allocations (preemption) are
-//!   dropped with them, and the stops of failed allocations, which wait for
-//!   their replacement;
+//!   dropped with them, and the stops of the allocations that they replace, but
+//!   for one that is lost with its node. A dropped stop leaves its node's room
+//!   taken, so that node is checked again without it;
+//! - an allocation of a job that runs to its end, and that ended by itself since
+//!   the plan was made, is not stopped, and nothing runs it again;
 //! - an eviction of an allocation the latest state no longer runs (another
 //!   plan evicted or stopped it) is dropped, so a victim keeps its first
 //!   preemptor; a new allocation lists only the victims the plan still
@@ -27,11 +30,13 @@
 //!   `unknown` on a still live allocation, a follow-up ID, and a tracker that
 //!   says that there was no place. Those of
 //!   allocations the state no longer has are dropped, and so are updates
-//!   of allocations no longer meant to run. Eligibility and drains are not
-//!   checked again.
+//!   of allocations no longer meant to run. No node is checked for them.
 //! - a job stopped since the plan was made gets no new allocations: each
 //!   node that would get some is rejected with [`REJECT_JOB_STOPPED`], so
 //!   the worker plans again and stops what runs.
+//!
+//! Each server checks the plan once more as it applies the log entry
+//! ([`PlanResult::checked`]), since other entries may have come between.
 //!
 //! An allocation is new when its `CreateIndex` is 0: the FSM sets it when
 //! the allocation is first committed.
@@ -39,22 +44,26 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
+use indexmap::{IndexMap, IndexSet};
 use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
+use ronin_scheduler::filters::ready as takes_new;
 use ronin_scheduler::reschedule::NO_PLACEMENT;
 use ronin_scheduler::verify::node_takes;
 use ronin_state::State;
-use ronin_structs::{Allocation, RescheduleTracker};
+use ronin_structs::{Allocation, Job, RescheduleTracker};
 use serde::{Deserialize, Serialize};
 
-use crate::commit::ALLOC_FAILED;
+use crate::commit::{ALLOC_COMPLETE, ALLOC_FAILED};
 use crate::eval_writes::TRIGGER_PREEMPTION;
-use crate::leader::NODE_READY;
+use crate::leader::{NODE_DOWN, NODE_READY};
 use crate::plan_request::{CLIENT_LOST, CLIENT_UNKNOWN, DESIRED_RUN, PlanRequest};
 
 /// Rejection reason: the node is not in the state.
 pub const REJECT_NO_NODE: &str = "node not found";
 /// Rejection reason: the node is not `ready`.
 pub const REJECT_NOT_READY: &str = "node is not ready";
+/// Rejection reason: the node is ineligible or drains.
+pub const REJECT_NO_NEW: &str = "node takes no new allocations";
 /// Rejection reason: the plan's job was stopped since the plan was made.
 pub const REJECT_JOB_STOPPED: &str = "job is stopped";
 
@@ -81,61 +90,36 @@ pub struct PlanResult {
     /// `AllocStates`, and that no allocation of a node that is back becomes `unknown`.
     #[serde(default)]
     pub away: bool,
+    /// Whether each server checks the plan again ([`apply`]) as it applies the entry,
+    /// against the state that the entries before it left. Set for the log, and false in
+    /// the entries of earlier builds.
+    #[serde(default)]
+    pub checked: bool,
 }
 
 /// Checks `plan` against `state`. See the module docs.
+///
+/// Log entries use this at the apply ([`PlanResult::checked`]), with what it calls:
+/// another answer needs a new field of the entry.
 #[must_use]
 pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
+    leave_done(state, &mut plan);
     for list in plan.stop.values_mut() {
         *list = list.iter().filter_map(|a| rebase_stop(state, a)).collect();
     }
     for list in plan.upsert.values_mut() {
-        *list = list
-            .iter()
+        *list = std::mem::take(list)
+            .into_iter()
             .filter_map(|a| {
-                if is_new(a) {
-                    Some(a.clone())
+                if is_new(&a) {
+                    Some(a)
                 } else {
-                    rebase_update(state, a)
+                    rebase_update(state, &a)
                 }
             })
             .collect();
     }
-    let job_stopped = plan
-        .job
-        .as_ref()
-        .and_then(|j| state.job(&j.namespace, &j.id))
-        .is_some_and(|j| j.stop);
-    let mut rejected = Vec::new();
-    for (node_id, list) in &plan.upsert {
-        let adding: Vec<&Allocation> = list.iter().filter(|a| is_new(a)).collect();
-        if adding.is_empty() {
-            continue;
-        }
-        let reason = match state.node(node_id) {
-            _ if job_stopped => Some(REJECT_JOB_STOPPED.to_owned()),
-            None => Some(REJECT_NO_NODE.to_owned()),
-            Some(n) if n.status != NODE_READY => Some(REJECT_NOT_READY.to_owned()),
-            Some(n) => {
-                let stopping: HashSet<&str> = plan
-                    .stop
-                    .get(node_id)
-                    .into_iter()
-                    .flatten()
-                    .map(|a| a.id.as_str())
-                    .collect();
-                let live: Vec<&Allocation> = state
-                    .allocs_by_node(node_id)
-                    .filter(|a| !stopping.contains(a.id.as_str()))
-                    .map(AsRef::as_ref)
-                    .collect();
-                node_takes(n, &live, &adding).err()
-            }
-        };
-        if let Some(reason) = reason {
-            rejected.push((node_id.clone(), reason));
-        }
-    }
+    let (rejected, dropped) = check(state, &plan);
     if !rejected.is_empty() {
         if plan.all_at_once {
             plan.upsert.clear();
@@ -144,26 +128,15 @@ pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
             plan.cancel_deployment = None;
             plan.evals.clear();
         } else {
-            let mut dropped: HashSet<String> = HashSet::new();
-            let mut unreplaced: HashSet<String> = HashSet::new();
-            for (node_id, list) in &mut plan.upsert {
-                if rejected.iter().any(|(n, _)| n == node_id) {
-                    for a in list.iter().filter(|a| is_new(a)) {
-                        dropped.insert(a.id.clone());
-                        unreplaced.insert(a.previous_allocation.clone());
-                    }
-                    list.retain(|a| !is_new(a));
-                }
+            for (_, list) in plan
+                .upsert
+                .iter_mut()
+                .filter(|(n, _)| rejected.contains_key(*n))
+            {
+                list.retain(|a| !is_new(a));
             }
-            // No eviction without its preemptor, no failed or migrating
-            // allocation stopped without the replacement that had a place.
-            let waits = |a: &Allocation| {
-                let migrates = a.desired_transition.migrate == Some(true);
-                (a.client_status == ALLOC_FAILED || migrates && a.client_status != CLIENT_LOST)
-                    && unreplaced.contains(&a.id)
-            };
             for list in plan.stop.values_mut() {
-                list.retain(|a| !dropped.contains(&a.preempted_by_allocation) && !waits(a));
+                list.retain(|a| !dropped.contains(&a.id));
             }
         }
     }
@@ -173,10 +146,133 @@ pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
     let refresh_index = (!rejected.is_empty()).then(|| state.index());
     PlanResult {
         committed: plan,
-        rejected,
+        rejected: rejected.into_iter().collect(),
         refresh_index,
-        derived: false,
-        away: false,
+        ..PlanResult::default()
+    }
+}
+
+/// The nodes that do not take the new allocations of `plan`, each with the reason,
+/// and the stops that are dropped with them.
+fn check(state: &State, plan: &PlanRequest) -> (IndexMap<String, String>, HashSet<String>) {
+    let stops: HashMap<&str, &Allocation> = plan
+        .stop
+        .values()
+        .flatten()
+        .map(|a| (a.id.as_str(), a))
+        .collect();
+    // New allocation → what the plan stops for it alone.
+    let mut tied: HashMap<&str, Vec<&Allocation>> = HashMap::new();
+    for a in plan.upsert.values().flatten().filter(|a| is_new(a)) {
+        let replaced = stops.get(a.previous_allocation.as_str());
+        let replaced = replaced.filter(|s| !lost_with_node(state, s));
+        tied.entry(&a.id).or_default().extend(replaced);
+    }
+    for a in stops.values() {
+        if let Some(own) = tied.get_mut(a.preempted_by_allocation.as_str()) {
+            own.push(a);
+        }
+    }
+    let mut rejected: IndexMap<String, String> = IndexMap::new();
+    let mut dropped: HashSet<String> = HashSet::new();
+    let mut unchecked: IndexSet<&str> = plan.upsert.keys().map(String::as_str).collect();
+    // A dropped stop takes its room back, which another new allocation may have.
+    while !unchecked.is_empty() {
+        for node_id in std::mem::take(&mut unchecked) {
+            let list = plan.upsert.get(node_id).into_iter().flatten();
+            let adding: Vec<&Allocation> = list.filter(|a| is_new(a)).collect();
+            if adding.is_empty() || rejected.contains_key(node_id) {
+                continue;
+            }
+            let stays = |id: &str| !stops.contains_key(id) || dropped.contains(id);
+            let Err(reason) = takes(state, plan.job.as_deref(), node_id, &adding, stays) else {
+                continue;
+            };
+            rejected.insert(node_id.to_owned(), reason);
+            for a in adding
+                .iter()
+                .filter_map(|a| tied.get(a.id.as_str()))
+                .flatten()
+            {
+                dropped.insert(a.id.clone());
+                unchecked.insert(&a.node_id);
+            }
+        }
+    }
+    (rejected, dropped)
+}
+
+/// Whether the node `node_id` takes `adding` of `job` beside its allocations that
+/// stay, else why not.
+fn takes(
+    state: &State,
+    job: Option<&Job>,
+    node_id: &str,
+    adding: &[&Allocation],
+    stays: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    let job = job.and_then(|j| state.job(&j.namespace, &j.id));
+    if job.is_some_and(|j| j.stop) {
+        return Err(REJECT_JOB_STOPPED.to_owned());
+    }
+    let node = state.node(node_id).ok_or(REJECT_NO_NODE)?;
+    if node.status != NODE_READY {
+        return Err(REJECT_NOT_READY.to_owned());
+    }
+    if !takes_new(node) {
+        return Err(REJECT_NO_NEW.to_owned());
+    }
+    let live = state.allocs_by_node(node_id).filter(|a| stays(&a.id));
+    let live: Vec<&Allocation> = live.map(AsRef::as_ref).collect();
+    node_takes(node, &live, adding)
+}
+
+/// Whether the planned `stop` says that the allocation is gone with its node: then
+/// nothing of it is left to run until its replacement has a place.
+fn lost_with_node(state: &State, stop: &Allocation) -> bool {
+    let node = state.node(&stop.node_id);
+    stop.client_status == CLIENT_LOST && node.is_none_or(|n| n.status == NODE_DOWN)
+}
+
+/// Leaves out the stops of allocations that [`stays_done`], with their replacements.
+fn leave_done(state: &State, plan: &mut PlanRequest) {
+    let job = plan.job.as_deref();
+    let stops = plan.stop.values().flatten();
+    let done: HashSet<String> = stops
+        .filter(|a| stays_done(state, job, a))
+        .map(|a| a.id.clone())
+        .collect();
+    for list in plan.stop.values_mut() {
+        list.retain(|a| !done.contains(&a.id));
+    }
+    for list in plan.upsert.values_mut() {
+        list.retain(|a| !is_new(a) || !done.contains(&a.previous_allocation));
+    }
+}
+
+/// Whether the allocation that `stop` of a plan for `job` would stop has ended by
+/// itself since, and its job does not run it again as it is. What a failed one of a
+/// batch job waits for is made with the report of its failure.
+fn stays_done(state: &State, job: Option<&Job>, stop: &Allocation) -> bool {
+    let ended = |a: &Allocation| [ALLOC_COMPLETE, ALLOC_FAILED].contains(&a.client_status.as_str());
+    let current = state.alloc(&stop.id);
+    let current = current.filter(|a| a.desired_status == DESIRED_RUN && ended(a));
+    let job = if stop.preempted_by_allocation.is_empty() {
+        job
+    } else {
+        state.job(&stop.namespace, &stop.job_id).map(AsRef::as_ref)
+    };
+    let (Some(current), Some(job), false) = (current, job, ended(stop)) else {
+        return false;
+    };
+    let same = current
+        .job
+        .as_ref()
+        .is_none_or(|own| own.version == job.version);
+    match job.r#type.as_str() {
+        "sysbatch" => same,
+        "batch" => same || current.client_status == ALLOC_COMPLETE,
+        _ => false,
     }
 }
 
@@ -237,17 +333,19 @@ fn rebase_stop(state: &State, planned: &Allocation) -> Option<Allocation> {
 
 /// The latest copy of an updated allocation with the plan's changes (its
 /// job, a disconnect, a follow-up); `None` when it is gone or no longer
-/// meant to run.
+/// meant to run, or ended before its disconnect was noted: then the follow-up that
+/// comes with that is not its own.
 fn rebase_update(state: &State, planned: &Allocation) -> Option<Allocation> {
     let current = state.alloc(&planned.id)?;
-    if current.desired_status != DESIRED_RUN {
+    let unknown = planned.client_status == CLIENT_UNKNOWN;
+    if current.desired_status != DESIRED_RUN || unknown && !is_live(current) {
         return None;
     }
     let mut a = (**current).clone();
     if planned.job.is_some() {
         a.job.clone_from(&planned.job);
     }
-    if planned.client_status == CLIENT_UNKNOWN && is_live(current) {
+    if unknown {
         CLIENT_UNKNOWN.clone_into(&mut a.client_status);
     }
     if !planned.followup_eval_id.is_empty() {

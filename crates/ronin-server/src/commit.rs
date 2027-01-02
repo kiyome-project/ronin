@@ -36,7 +36,7 @@ use ronin_structs::{
 use serde::{Deserialize, Serialize};
 
 use crate::Leader;
-use crate::applier::{PlanResult, Ticket, no_placement};
+use crate::applier::{self, PlanResult, Ticket, no_placement};
 use crate::deployments::{
     DEPLOYMENT_RUNNING, DeploymentWrites, TERMINAL as DEPLOYMENT_TERMINAL, canary, go_nanos, health,
 };
@@ -498,6 +498,8 @@ pub enum VersionRef {
 pub struct Applied {
     /// The leader's tickets this write commits.
     pub tickets: Vec<Ticket>,
+    /// The nodes that did not take the new allocations of the plan, and why.
+    pub refused: Vec<(String, String)>,
     /// Evaluations written.
     pub evals: Vec<Arc<Evaluation>>,
     /// Jobs written, and the stored job of a registration that changed
@@ -1020,7 +1022,7 @@ const DESC_CLIENT_UNKNOWN: &str = "alloc is unknown since its node is disconnect
 /// The allocation as it stands now with a plan's changes to it: those the
 /// applier rebased it with (its desired status and description, a lost or
 /// unknown client status, its preemption, job and follow-up, and that it found no
-/// place). What was written since the plan was applied stays, the end on its client
+/// place). What was written since the leader checked the plan stays, the end on its client
 /// too. A field that it reads of `planned` has to be in [`changes`]. `derived`:
 /// [`PlanResult::derived`].
 fn planned_onto(current: &Allocation, planned: Allocation, derived: bool) -> Allocation {
@@ -1085,7 +1087,14 @@ fn plan(
     allocs_written: &mut Vec<(String, String)>,
 ) {
     let (derived, away) = (result.derived, result.away);
-    let request = result.committed;
+    let request = if result.checked {
+        // Other entries may have come between the leader's check and this one.
+        let again = applier::apply(txn.state(), result.committed);
+        applied.refused = again.rejected;
+        again.committed
+    } else {
+        result.committed
+    };
     // Previous allocation → what was really placed for it; the newest one wins.
     let placed = request.upsert.values().flatten();
     let placed = placed.filter(|a| derived && txn.state().alloc(&a.id).is_none());
@@ -2527,6 +2536,9 @@ fn delete_evals(
 /// longer waits for are ignored.
 pub fn report(leader: &mut Leader, applied: &Applied, index: u64) {
     for &t in &applied.tickets {
+        if !applied.refused.is_empty() {
+            leader.refused(t, &applied.refused, index);
+        }
         leader.committed(t, index);
     }
     for e in &applied.evals {
@@ -2568,6 +2580,7 @@ pub fn report(leader: &mut Leader, applied: &Applied, index: u64) {
 fn plan_write(ticket: Ticket, mut result: PlanResult) -> Write {
     result.derived = true;
     result.away = true;
+    result.checked = true;
     let request = &mut result.committed;
     let mut updates = request.upsert.values().flatten();
     if request.job.is_some() && updates.any(|a| a.job.is_none()) {

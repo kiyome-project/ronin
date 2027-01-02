@@ -123,6 +123,7 @@ fn every_write() -> Vec<Write> {
                 refresh_index: Some(8),
                 derived: true,
                 away: true,
+                checked: true,
             },
         ),
         Write::Evals(

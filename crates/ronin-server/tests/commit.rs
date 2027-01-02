@@ -4401,10 +4401,20 @@ mod jobs_once {
         }
     }
 
-    /// The store of [`store`] with `allocs` as well.
+    fn ready_node() -> Node {
+        Node {
+            id: "n1".into(),
+            status: "ready".into(),
+            scheduling_eligibility: "eligible".into(),
+            ..Node::default()
+        }
+    }
+
+    /// The store of [`store`] with the node `n1` and `allocs` as well.
     fn store_with(allocs: &[Allocation]) -> StateStore {
         let mut store = store();
         let mut txn = store.txn(4).unwrap();
+        txn.upsert_node(ready_node());
         for a in allocs {
             txn.upsert_alloc(a.clone());
         }
@@ -4682,14 +4692,107 @@ mod jobs_once {
             stop: by_node(vec![stopped(alloc("before", 4))]),
             ..Default::default()
         };
-        // There is no node `n1`.
+        at_node(&mut store, "down");
         let result = ronin_server::applier::apply(&store.snapshot(), plan);
         assert_eq!(result.rejected.len(), 1);
         replay(&mut store, &from_outbox(result.committed));
         let state = store.snapshot();
         let before = state.alloc("before").unwrap();
-        assert_eq!(before.desired_status, "stop");
+        assert_eq!(before.desired_status, "run");
         assert_eq!(before.next_allocation, "");
+    }
+
+    // req: STS-4, RFT-002 (each server checks a plan again as it applies the entry: what
+    // the entries before it changed refuses the same as it would have at the leader, who
+    // is told. An entry of an earlier build applies as it did)
+    #[test]
+    fn a_plan_is_checked_again_as_it_is_applied() {
+        let plan = PlanRequest {
+            upsert: by_node(vec![replacing("after", "before")]),
+            stop: by_node(vec![
+                stopped(alloc("before", 4)),
+                stopped(alloc("other", 4)),
+            ]),
+            ..Default::default()
+        };
+        let stored = [alloc("before", 4), alloc("other", 4)];
+        let closed = Node {
+            scheduling_eligibility: "ineligible".into(),
+            ..ready_node()
+        };
+        for (node, checked, moves) in [
+            (ready_node(), true, true),
+            (closed.clone(), true, false),
+            (closed, false, true),
+        ] {
+            let mut store = store_with(&stored);
+            let result = ronin_server::applier::apply(&store.snapshot(), plan.clone());
+            assert!(result.rejected.is_empty());
+            let mut write = from_outbox(result.committed);
+            let Write::PlanJobOnce(_, result) = &mut write else {
+                panic!("{write:?}");
+            };
+            result.checked = checked;
+            let mut txn = store.txn(6).unwrap();
+            txn.upsert_node(node);
+            txn.commit();
+            let applied = commit(&mut store, write);
+            assert_eq!(applied.refused.is_empty(), moves);
+            let state = store.snapshot();
+            let wanted = |id| state.alloc(id).map(|a| a.desired_status.clone());
+            assert_eq!(wanted("after").is_some(), moves);
+            let before = if moves { "stop" } else { "run" };
+            assert_eq!(wanted("before").as_deref(), Some(before));
+            assert_eq!(wanted("other").as_deref(), Some("stop"));
+        }
+    }
+
+    // req: STS-4 (two plans made from the same state do not both get the last room, also
+    // if the leader did not know of the first one when it checked the second)
+    #[test]
+    fn two_plans_do_not_share_the_last_room() {
+        let room = |id: &str| {
+            let cpu = ronin_structs::AllocatedCpuResources {
+                cpu_shares: 800,
+                ..Default::default()
+            };
+            let task = ronin_structs::AllocatedTaskResources {
+                cpu,
+                ..Default::default()
+            };
+            let resources = ronin_structs::AllocatedResources {
+                tasks: Some(IndexMap::from([("t".to_owned(), Some(task))])),
+                ..Default::default()
+            };
+            Allocation {
+                allocated_resources: Some(Box::new(resources)),
+                ..alloc(id, 0)
+            }
+        };
+        let mut store = store_with(&[]);
+        let mut n1 = ready_node();
+        let resources = n1.node_resources.get_or_insert_default();
+        resources.cpu.cpu_shares = 1000;
+        let mut txn = store.txn(5).unwrap();
+        txn.upsert_node(n1);
+        txn.commit();
+        let same = store.snapshot();
+        let writes = ["first", "second"].map(|id| {
+            let plan = PlanRequest {
+                upsert: by_node(vec![room(id)]),
+                ..Default::default()
+            };
+            let result = ronin_server::applier::apply(&same, plan);
+            assert!(result.rejected.is_empty());
+            from_outbox(result.committed)
+        });
+        for (write, index) in writes.into_iter().zip([6, 7]) {
+            let mut txn = store.txn(index).unwrap();
+            apply(&mut txn, write, NOW).unwrap();
+            txn.commit();
+        }
+        let state = store.snapshot();
+        assert!(state.alloc("first").is_some() && state.alloc("second").is_none());
     }
 
     // req: STS-4 (as recorded, `allocs.json`, `back-*`: what the server says of an
@@ -4739,7 +4842,10 @@ mod jobs_once {
         let now = from_outbox(plan.clone());
         let mut old = now.clone();
         match &mut old {
-            Write::Plan(_, result) | Write::PlanJobOnce(_, result) => result.away = false,
+            Write::Plan(_, result) | Write::PlanJobOnce(_, result) => {
+                result.away = false;
+                result.checked = false;
+            }
             other => panic!("{other:?}"),
         }
         [now, old].map(|write| {
@@ -4926,6 +5032,7 @@ mod jobs_once {
     fn store_of(jobs: &[&Arc<Job>]) -> StateStore {
         let mut store = store();
         let mut txn = store.txn(4).unwrap();
+        txn.upsert_node(ready_node());
         for job in jobs {
             txn.upsert_job(Arc::clone(job));
             txn.upsert_job_version(Arc::clone(job));
