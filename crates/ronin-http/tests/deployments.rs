@@ -925,10 +925,14 @@ mod writes {
         assert_eq!((left.updates.len(), left.evals.len()), (1, 1));
     }
 
-    /// A log in which a client's report comes before the first write (0), or right
-    /// after it (1).
+    /// A log in which a client's report comes right before the writes of deployments
+    /// with these numbers, from 0 on.
     #[derive(Debug)]
-    struct Overtaken(Arc<LocalLog>, std::sync::atomic::AtomicUsize);
+    struct Overtaken(
+        Arc<LocalLog>,
+        std::ops::Range<usize>,
+        std::sync::atomic::AtomicUsize,
+    );
 
     impl Log for Overtaken {
         fn write(
@@ -938,16 +942,12 @@ mod writes {
             '_,
             Result<(u64, ronin_server::commit::Applied), ronin_server::log::LogError>,
         > {
-            use std::sync::atomic::Ordering::SeqCst;
             Box::pin(async move {
-                if self.1.load(SeqCst) == 0 {
-                    self.0.write(report()).await?;
+                let nth = self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if self.1.contains(&nth) {
+                    self.0.write(report(nth % 2 == 1)).await?;
                 }
-                let written = self.0.write(write).await;
-                if self.1.fetch_sub(1, SeqCst) == 1 {
-                    self.0.write(report()).await?;
-                }
-                written
+                self.0.write(write).await
             })
         }
 
@@ -956,14 +956,14 @@ mod writes {
         }
     }
 
-    /// The client says that `a00000` is healthy.
-    fn report() -> Write {
+    /// The client says whether `a00000` is healthy.
+    fn report(healthy: bool) -> Write {
         use ronin_server::commit::{ClientHealth, ClientUpdate};
         let update = ClientUpdate {
             id: "a00000".into(),
             client_status: "running".into(),
             health: Some(ClientHealth {
-                healthy: true,
+                healthy,
                 timestamp: ronin_structs::go::GoTime::default(),
             }),
             ..Default::default()
@@ -972,28 +972,96 @@ mod writes {
             node_id: "n1".into(),
             updates: vec![update],
             seed: "seed".into(),
+            counts: true,
         }
     }
 
-    // req: API-002 (a report that counts moves the deployment: the change that an
-    // unhealthy mark asks for is then too late, and both are decided again. One that
-    // comes right after the change does not make it look lost)
+    /// The requests that the log overtakes, of a deployment with `more` allocations
+    /// beside the canary.
+    async fn overtaken(
+        more: usize,
+        by: std::ops::Range<usize>,
+    ) -> (ronin_http::Api, Arc<LocalLog>, Vec<String>) {
+        let (mut api, log, ids) = with_many(more).await;
+        api.log = Arc::new(Overtaken(Arc::clone(&log), by, 0.into()));
+        (api, log, ids)
+    }
+
+    // req: API-002 (reports that count move the deployment, but a pause, a failure and
+    // a mark do not depend on them: written once, whatever comes before)
     #[tokio::test]
-    async fn a_report_beside_a_mark_does_not_lose_the_failure() {
-        for after in [0, 1] {
-            let (mut api, log, _) = with_many(1).await;
-            api.log = Arc::new(Overtaken(Arc::clone(&log), after.into()));
-            let uri = "/v1/deployment/allocation-health/d1";
-            let r = post(&api, uri, &unhealthy(&["c1".into()])).await;
-            assert_eq!(r.status(), StatusCode::OK, "{after}");
-            let index = json_of(r).await["Index"].as_u64().unwrap();
+    async fn a_report_does_not_hold_up_what_does_not_depend_on_it() {
+        let mark = unhealthy(&["c1".into()]);
+        for (what, body, status) in [
+            (
+                "pause",
+                r#"{"DeploymentID": "d1", "Pause": true}"#,
+                "paused",
+            ),
+            ("fail", r#"{"DeploymentID": "d1"}"#, "failed"),
+            ("allocation-health", mark.as_str(), "failed"),
+        ] {
+            let (api, log, _) = overtaken(1, 0..usize::MAX).await;
+            let before = log.reader().snapshot().index();
+            let r = post(&api, &format!("/v1/deployment/{what}/d1"), body).await;
+            assert_eq!(r.status(), StatusCode::OK, "{what}");
             let d = dep(&log);
-            assert_eq!(
-                (d.status.as_str(), d.modify_index),
-                ("failed", index + after as u64)
-            );
-            let g = d.task_groups.as_ref().unwrap()["g"].as_ref().unwrap();
-            assert_eq!((g.healthy_allocs, g.unhealthy_allocs), (1, 1));
+            assert_eq!(json_of(r).await["Index"], before + 2, "{what}");
+            assert_eq!((d.status.as_str(), d.modify_index), (status, before + 2));
         }
+    }
+
+    // req: API-002, RFT-002 (a report between the parts of a large mark does not lose
+    // the failure, and all that was marked counts)
+    #[tokio::test]
+    async fn a_report_between_the_parts_of_a_mark_does_not_lose_the_failure() {
+        let (api, log, ids) = overtaken(5_001, 1..2).await;
+        let before = log.reader().snapshot().index();
+        let uri = "/v1/deployment/allocation-health/d1";
+        let r = post(&api, uri, &unhealthy(&ids[1..])).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(json_of(r).await["Index"], before + 1);
+        let (api, log, ids) = overtaken(5_002, 1..2).await;
+        let before = log.reader().snapshot().index();
+        let r = post(&api, uri, &unhealthy(&ids[1..])).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(json_of(r).await["Index"], before + 3);
+        let d = dep(&log);
+        assert_eq!((d.status.as_str(), d.modify_index), ("failed", before + 3));
+        let g = d.task_groups.as_ref().unwrap()["g"].as_ref().unwrap();
+        assert_eq!((g.healthy_allocs, g.unhealthy_allocs), (1, 5_001));
+    }
+
+    // req: API-002 (a promotion looks at the canaries, so it is decided again when a
+    // report overtakes it, but not without end; no try but the last one leaves an
+    // evaluation)
+    #[tokio::test]
+    async fn a_promotion_is_tried_again_up_to_a_limit() {
+        let uri = "/v1/deployment/promote/d1";
+        let body = r#"{"DeploymentID": "d1", "All": true}"#;
+        let promoted = |log: &LocalLog| {
+            let d = dep(log);
+            d.task_groups.as_ref().unwrap()["g"]
+                .as_ref()
+                .unwrap()
+                .promoted
+        };
+        let evals = |log: &LocalLog| {
+            let state = log.reader().snapshot();
+            state.evals().map(|e| e.id.clone()).collect::<Vec<_>>()
+        };
+        let (api, log, _) = overtaken(1, 0..1).await;
+        let r = post(&api, uri, body).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let eval = json_of(r).await["EvalID"].as_str().unwrap().to_owned();
+        assert!(promoted(&log) && evals(&log).contains(&eval));
+
+        let (api, log, _) = overtaken(1, 0..usize::MAX).await;
+        let r = post(&api, uri, body).await;
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(text(r).await, ronin_http::deployments::ERR_KEEPS_CHANGING);
+        assert!(!promoted(&log));
+        // Only the watcher's, of the reports that say healthy: every other one.
+        assert!(evals(&log).len() <= 10, "{}", evals(&log).len());
     }
 }

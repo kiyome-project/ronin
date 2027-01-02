@@ -235,6 +235,7 @@ fn a_deployment_succeeds_when_every_group_is_healthy_and_its_version_is_stable()
             promote: vec![],
             revert_to: None,
             stable: true,
+            ..DeploymentUpdate::default()
         }]
     );
 
@@ -736,6 +737,7 @@ fn any_write_makes_the_writes_not_empty() {
                 promote: vec![],
                 revert_to: None,
                 stable: false,
+                ..DeploymentUpdate::default()
             }],
             ..DeploymentWrites::default()
         },
@@ -1224,6 +1226,7 @@ fn promoting(id: &str, groups: usize) -> DeploymentUpdate {
         restarted: vec![],
         revert_to: None,
         stable: false,
+        ..DeploymentUpdate::default()
     }
 }
 
@@ -1253,10 +1256,18 @@ fn small_writes_stay_whole() {
         updates: vec![promoting("d1", 1), promoting("d2", 1)],
         alloc_health: reports(3),
         evals: vec![eval_of("e2", "d2"), eval_of("e3", "d3")],
-        more: false,
+        counts: true,
     };
-    for writes in [small, DeploymentWrites::default()] {
-        assert_eq!(writes.clone().parts(), [writes]);
+    let none = DeploymentWrites {
+        counts: true,
+        ..Default::default()
+    };
+    for writes in [small, none] {
+        let asked = DeploymentWrites {
+            counts: false,
+            ..writes.clone()
+        };
+        assert_eq!(asked.parts(), [writes]);
     }
 }
 
@@ -1280,7 +1291,7 @@ fn large_writes_are_split_into_parts() {
         updates,
         alloc_health: reports(10_001),
         evals,
-        more: false,
+        counts: false,
     };
     let parts = writes.clone().parts();
     let sizes: Vec<_> = parts
@@ -1300,8 +1311,7 @@ fn large_writes_are_split_into_parts() {
             (0, 0, 1),
         ]
     );
-    let more: Vec<_> = parts.iter().map(|p| p.more).collect();
-    assert_eq!(more, [true, true, false, false, false, false, false]);
+    assert!(parts.iter().all(|p| p.counts));
     let health: Vec<_> = parts.iter().flat_map(|p| p.alloc_health.clone()).collect();
     assert_eq!(health, writes.alloc_health);
     let first = &parts[2];
@@ -1312,6 +1322,70 @@ fn large_writes_are_split_into_parts() {
         }
     }
     assert_eq!(parts[6].evals, [eval_of("health", "other")]);
+}
+
+// req: spec 05 §3 (deployment watcher: of what is asked by hand all but a
+// promotion applies unless the deployment has ended; each names its evaluation)
+#[test]
+fn only_a_promotion_by_hand_depends_on_the_index() {
+    let (mut w, _) = watcher();
+    let s = state(
+        deployment(vec![("web", canaries(false))]),
+        vec![canary(healthy_at("a1", "web", 1))],
+        vec![],
+    );
+    let mut asked = |ask: &dyn Fn(&mut DeploymentWatcher)| {
+        w.take();
+        ask(&mut w);
+        let mut writes = w.take();
+        let u = writes.updates.pop().unwrap();
+        let evals: Vec<_> = writes.evals.iter().map(|e| e.id.clone()).collect();
+        let named: Vec<_> = Some(u.evaluation)
+            .filter(|e| !e.is_empty())
+            .into_iter()
+            .collect();
+        assert_eq!(evals, named);
+        (u.unless_ended, evals.len())
+    };
+    let bad = ["a1".to_owned()];
+    assert_eq!(asked(&|w| drop(w.promote(&s, "d1", None))), (false, 1));
+    assert_eq!(asked(&|w| drop(w.pause(&s, "d1", true))), (true, 0));
+    assert_eq!(asked(&|w| drop(w.pause(&s, "d1", false))), (true, 1));
+    assert_eq!(asked(&|w| drop(w.fail(&s, "d1"))), (true, 1));
+    let mark = |w: &mut DeploymentWatcher| drop(w.set_alloc_health(&s, "d1", &[], &bad));
+    assert_eq!(asked(&mark), (true, 1));
+}
+
+// req: spec 05 §3, RFT-002 (deployment watcher: while the parts of a large mark by
+// hand are written, the watcher leaves the failure to the request, which would else
+// be told that the deployment has ended)
+#[test]
+fn the_watcher_leaves_a_failure_by_hand_to_the_request() {
+    let (mut w, _) = watcher();
+    let strict = DeploymentState {
+        progress_deadline: 0,
+        ..group(2)
+    };
+    let before = state(
+        deployment(vec![("web", strict.clone())]),
+        vec![alloc("a1", "web", None), alloc("a2", "web", None)],
+        vec![],
+    );
+    let bad = ["a1".to_owned(), "a2".to_owned()];
+    w.set_alloc_health(&before, "d1", &[], &bad).unwrap();
+    w.take();
+    let between = state(
+        Deployment {
+            modify_index: 31,
+            ..deployment(vec![("web", strict)])
+        },
+        vec![alloc("a1", "web", Some(false)), alloc("a2", "web", None)],
+        vec![],
+    );
+    assert_eq!(update(&mut w, &between), None);
+    // A new leader knows of no request.
+    let (mut w, _) = watcher();
+    assert_eq!(update(&mut w, &between).unwrap().status, "failed");
 }
 
 // req: spec 05 §3, RFT-002 (deployment watcher: the log may take only the first

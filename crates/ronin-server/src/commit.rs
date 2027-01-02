@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use crate::Leader;
 use crate::applier::{PlanResult, Ticket};
 use crate::deployments::{
-    DEPLOYMENT_RUNNING, DeploymentWrites, TERMINAL as DEPLOYMENT_TERMINAL, canary, health,
+    DEPLOYMENT_RUNNING, DeploymentWrites, TERMINAL as DEPLOYMENT_TERMINAL, canary, go_nanos, health,
 };
 use crate::dispatch::{DispatchRequest, dispatched_child};
 use crate::drainer::DrainWrites;
@@ -414,6 +414,10 @@ pub enum Write {
         updates: Vec<ClientUpdate>,
         /// For the IDs of the evaluations.
         seed: String,
+        /// Whether the health counts in the deployments: false in the entries of
+        /// earlier builds, which did not count.
+        #[serde(default)]
+        counts: bool,
     },
     /// The private key that signs the group's identities, as PKCS#8. The first
     /// one applied counts; a later one changes nothing (ADR-0018).
@@ -575,7 +579,13 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         write,
         Write::NodesExpired { .. } | Write::NodeStatus { .. } | Write::RegisterNode { .. }
     );
-    let more = matches!(&write, Write::Deployments(writes) if writes.more);
+    // The only writes that place allocations or change their health.
+    let counts = match &write {
+        Write::Plan(_, result) | Write::PlanJobOnce(_, result) => result.counts,
+        Write::Deployments(writes) => writes.counts,
+        Write::ClientUpdates { counts, .. } => *counts,
+        _ => false,
+    };
     match write {
         Write::Plan(ticket, result) => {
             plan(txn, result, now, &mut applied, &mut allocs_written);
@@ -641,6 +651,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             node_id,
             updates,
             seed,
+            counts: _,
         } => client_updates(
             txn,
             (&node_id, &seed),
@@ -854,7 +865,9 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         }
     }
     debug_assert_eq!(txn.index(), index);
-    count(txn, &before, more, now);
+    if counts {
+        count(txn, &before, now);
+    }
     refresh_touched(txn, &before, allocs_written, of_nodes, &mut applied);
     Ok(applied)
 }
@@ -1165,12 +1178,10 @@ fn deployment(txn: &mut Txn<'_>, mut d: Deployment) {
 }
 
 /// Counts in their deployments what the write did to allocations: `before` is the
-/// state before it. Whatever write it is, each new allocation and each change of
-/// health counts once. Nothing else does: a count is not taken back when an
-/// allocation stops (recorded: `docs/protocol/rpc.md` §4) or is deleted. If `more`
-/// of the health follows, the deployments keep their `ModifyIndex`
-/// ([`DeploymentWrites::more`]).
-fn count(txn: &mut Txn<'_>, before: &State, more: bool, now: i64) {
+/// state before it. Each new allocation and each change of health counts once.
+/// Nothing else does: a count is not taken back when an allocation stops (recorded:
+/// `docs/protocol/rpc.md` §4) or is deleted.
+fn count(txn: &mut Txn<'_>, before: &State, now: i64) {
     // Each deployment is written once, however many allocations changed.
     let mut counted: IndexMap<String, Deployment> = IndexMap::new();
     for change in txn.changes() {
@@ -1200,7 +1211,7 @@ fn count(txn: &mut Txn<'_>, before: &State, more: bool, now: i64) {
                 canaries.push(a.id.clone());
             }
         }
-        // Not below zero: an earlier build counted nothing.
+        // Not below zero: the entries of an earlier build counted nothing.
         match was {
             Some(true) => g.healthy_allocs = (g.healthy_allocs - 1).max(0),
             Some(false) => g.unhealthy_allocs = (g.unhealthy_allocs - 1).max(0),
@@ -1213,12 +1224,8 @@ fn count(txn: &mut Txn<'_>, before: &State, more: bool, now: i64) {
         }
     }
     for mut d in counted.into_values() {
-        if more {
-            txn.upsert_deployment(d);
-        } else {
-            d.modify_time = now;
-            deployment(txn, d);
-        }
+        d.modify_time = now;
+        deployment(txn, d);
     }
 }
 
@@ -2044,11 +2051,11 @@ fn collect(
 }
 
 /// Deployment changes (each only if the deployment is still at the index
-/// it was decided at, and stamped with `now` as its `ModifyTime`:
+/// it was decided at, or has not ended, if that is enough, and stamped with `now` as
+/// its `ModifyTime`:
 /// recorded, `events.json` indexes 20, 21 and 29), allocation health, and
-/// their evaluations. The health of a deployment whose change came too late is
-/// left out: the request is decided again, and a watcher that saw the health
-/// alone could end the deployment before.
+/// their evaluations. A change that comes too late is left out, with the evaluation
+/// that it names.
 fn deployments(
     txn: &mut Txn<'_>,
     writes: DeploymentWrites,
@@ -2059,10 +2066,17 @@ fn deployments(
     let mut late = Vec::new();
     for u in writes.updates {
         let current = txn.state().deployment(&u.id);
-        let current = current.filter(|d| d.modify_index == u.modify_index);
+        let ended = |d: &Deployment| DEPLOYMENT_TERMINAL.contains(&d.status.as_str());
+        let current = current.filter(|d| {
+            if u.unless_ended {
+                !ended(d)
+            } else {
+                d.modify_index == u.modify_index
+            }
+        });
         let Some(d) = current.map(|d| d.as_ref().clone()) else {
             applied.updated = Some(false);
-            late.push(u.id);
+            late.push(u.evaluation);
             continue;
         };
         applied.updated.get_or_insert(true);
@@ -2084,8 +2098,12 @@ fn deployments(
         for (p, promote) in promoted.chain(u.restarted.iter().map(|p| (p, false))) {
             if let Some(Some(g)) = d.task_groups.as_mut().and_then(|g| g.get_mut(&p.group)) {
                 g.promoted |= promote;
-                if let Some(at) = p.require_progress_by {
-                    g.require_progress_by = go_time(at);
+                // One that is written meanwhile may be later.
+                let set = &g.require_progress_by;
+                let by = p.require_progress_by.map(go_time);
+                let by = by.filter(|by| !u.unless_ended || go_nanos(by) > go_nanos(set));
+                if let Some(by) = by {
+                    g.require_progress_by = by;
                 }
             }
         }
@@ -2098,9 +2116,7 @@ fn deployments(
         deployment(txn, d);
     }
     for h in writes.alloc_health {
-        let a = txn.state().alloc(&h.alloc_id);
-        let a = a.filter(|a| !late.contains(&a.deployment_id));
-        let Some(mut a) = a.map(|a| a.as_ref().clone()) else {
+        let Some(mut a) = txn.state().alloc(&h.alloc_id).map(|a| a.as_ref().clone()) else {
             continue;
         };
         set_health(&mut a, h.healthy, go_time(h.at), txn.index());
@@ -2109,6 +2125,9 @@ fn deployments(
     }
     // The watcher's evaluations take the write's time (recorded).
     for e in writes.evals {
+        if late.contains(&e.id) {
+            continue;
+        }
         let e = Evaluation {
             create_time: now,
             modify_time: now,
@@ -2309,6 +2328,7 @@ pub fn report(leader: &mut Leader, applied: &Applied, index: u64) {
 /// with all its jobs and with what clients reported, and it can be too large for
 /// the log.
 fn plan_write(ticket: Ticket, mut result: PlanResult) -> Write {
+    result.counts = true;
     let request = &mut result.committed;
     let mut updates = request.upsert.values().flatten();
     if request.job.is_some() && updates.any(|a| a.job.is_none()) {

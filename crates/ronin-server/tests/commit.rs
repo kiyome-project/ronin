@@ -891,6 +891,7 @@ mod outbox_parts {
                         }],
                         revert_to: Some(0),
                         stable: true,
+                        ..DeploymentUpdate::default()
                     },
                     DeploymentUpdate {
                         restarted: vec![],
@@ -901,6 +902,7 @@ mod outbox_parts {
                         promote: vec![],
                         revert_to: None,
                         stable: false,
+                        ..DeploymentUpdate::default()
                     },
                 ],
                 alloc_health: vec![
@@ -916,7 +918,7 @@ mod outbox_parts {
                     },
                 ],
                 evals: vec![Arc::new(eval("w1", "pending", 0))],
-                more: false,
+                counts: true,
             }),
         );
         let s = store.reader().snapshot();
@@ -994,6 +996,7 @@ mod outbox_parts {
                     }],
                     revert_to: Some(7),
                     stable: true,
+                    ..DeploymentUpdate::default()
                 }],
                 ..Default::default()
             }),
@@ -1081,6 +1084,7 @@ mod outbox_parts {
                     }],
                     revert_to: None,
                     stable: true,
+                    ..DeploymentUpdate::default()
                 }],
                 ..Default::default()
             }),
@@ -1158,6 +1162,7 @@ mod outbox_parts {
                     promote: vec![],
                     revert_to: None,
                     stable: false,
+                    ..DeploymentUpdate::default()
                 }],
                 alloc_health: vec![AllocHealth {
                     alloc_id: "c1".into(),
@@ -1225,6 +1230,7 @@ mod outbox_parts {
                     promote: vec![],
                     revert_to: Some(0),
                     stable: false,
+                    ..DeploymentUpdate::default()
                 }],
                 ..Default::default()
             }),
@@ -1436,6 +1442,7 @@ mod outbox_parts {
             restarted: vec![],
             revert_to: None,
             stable: false,
+            ..DeploymentUpdate::default()
         };
         let of_deployment = |d: usize| {
             Arc::new(Evaluation {
@@ -1457,7 +1464,7 @@ mod outbox_parts {
                 })
                 .collect(),
             evals: (0..3_000).map(of_deployment).collect(),
-            more: false,
+            counts: true,
         };
         let outbox = Outbox {
             drain: drainer.take(),
@@ -1619,6 +1626,7 @@ mod outbox_parts {
             restarted: vec![],
             revert_to: None,
             stable: false,
+            ..DeploymentUpdate::default()
         };
         let applied = commit(
             &mut store,
@@ -4962,6 +4970,7 @@ mod client_updates {
             node_id: "n1".into(),
             updates,
             seed: "seed".into(),
+            counts: true,
         }
     }
 
@@ -5409,6 +5418,7 @@ mod client_updates {
                 node_id: "n1".into(),
                 updates: ["1", "2", "3", "4"].map(|id| says(id, "failed")).into(),
                 seed: seed.into(),
+                counts: true,
             };
             let applied = try_at(&mut store, 10, write).unwrap();
             let of = applied
@@ -5474,9 +5484,10 @@ mod client_updates {
 mod deployment_counts {
     use super::*;
     use ronin_server::commit::{ClientHealth, ClientUpdate};
+    use ronin_server::deployments::Promotion;
     use ronin_server::gc::{GcPlan, Target};
     use ronin_server::{AllocHealth, DeploymentUpdate, DeploymentWrites};
-    use ronin_state::{StateExt, Table};
+    use ronin_state::StateExt;
     use ronin_structs::go::GoTime;
     use ronin_structs::{AllocDeploymentStatus, DeploymentState, Node};
 
@@ -5519,6 +5530,7 @@ mod deployment_counts {
         };
         let result = PlanResult {
             committed,
+            counts: true,
             ..Default::default()
         };
         Write::Plan(ticket(), result)
@@ -5539,6 +5551,7 @@ mod deployment_counts {
             node_id: "n1".into(),
             updates: of.iter().map(one).collect(),
             seed: "seed".into(),
+            counts: true,
         }
     }
 
@@ -5561,6 +5574,7 @@ mod deployment_counts {
             restarted: vec![],
             revert_to: None,
             stable: false,
+            ..DeploymentUpdate::default()
         }
     }
 
@@ -5643,6 +5657,7 @@ mod deployment_counts {
         let unhealthy = DeploymentWrites {
             updates: vec![change(5, "failed")],
             alloc_health: vec![by_hand("c", false)],
+            counts: true,
             ..Default::default()
         };
         let applied = write(&mut store, Write::Deployments(unhealthy));
@@ -5734,39 +5749,196 @@ mod deployment_counts {
         assert_eq!(counts(&store), (0, 2, 0));
     }
 
-    // req: STS-4, RFT-002 (the health by hand that comes before the change of a
-    // deployment in several writes counts, but leaves the `ModifyIndex`, or the
-    // change would come too late; of one that does nothing is written, and it is said)
+    // req: STS-4, spec 05 §3 (a change by hand that depends on nothing but that the
+    // deployment goes on applies whatever was written meanwhile, and leaves that as it
+    // is: the counts, a promotion and the later deadline that it set)
     #[test]
-    fn a_part_of_the_health_leaves_the_change_in_time() {
+    fn a_change_by_hand_applies_to_what_was_written_meanwhile() {
+        let at = |s| jiff::Timestamp::from_second(s).unwrap();
+        let by = |s| {
+            vec![Promotion {
+                group: "g".into(),
+                require_progress_by: Some(at(s)),
+            }]
+        };
         let mut store = empty();
-        let both = vec![new("a", false), new("b", false)];
-        write(&mut store, plan(both, vec![], Some(deployment())));
-        let part = |id: &str, more, updates| {
+        let canary = vec![new("c", true)];
+        write(&mut store, plan(canary, vec![], Some(deployment())));
+        write(&mut store, reports(&[("c", Some(true))]));
+        let all = |updates| {
             Write::Deployments(DeploymentWrites {
                 updates,
-                alloc_health: vec![by_hand(id, false)],
-                more,
+                counts: true,
                 ..Default::default()
             })
         };
-        let applied = write(&mut store, part("a", true, vec![]));
-        assert_eq!(applied.updated, None);
-        assert_eq!((counts(&store), modified(&store)), ((2, 0, 1), 4));
-        let index = store.snapshot().index();
-        let waits_on = store.snapshot().table_index(Table::Deployment);
-        assert_eq!(waits_on, index, "a reader that waits sees it");
-        write(&mut store, part("b", false, vec![change(4, "failed")]));
-        assert_eq!((counts(&store), modified(&store)), ((2, 0, 2), 6));
-        let late = Write::Deployments(DeploymentWrites {
-            updates: vec![change(4, "running")],
-            alloc_health: vec![by_hand("b", true)],
+        let promotion = DeploymentUpdate {
+            promote: by(100),
+            ..change(5, "running")
+        };
+        write(&mut store, all(vec![promotion]));
+        for (deadline, status, want) in [(90, "paused", 100), (110, "running", 110)] {
+            let change = DeploymentUpdate {
+                restarted: by(deadline),
+                unless_ended: true,
+                ..change(4, status)
+            };
+            let applied = write(&mut store, all(vec![change]));
+            assert_eq!(applied.updated, Some(true));
+            let g = group(&store, "g");
+            assert!(g.promoted);
+            assert_eq!(g.require_progress_by, GoTime::from_unix(want, 0));
+            assert_eq!((g.placed_allocs, g.healthy_allocs), (1, 1));
+            let state = store.snapshot();
+            assert_eq!(state.deployment("d1").unwrap().status, status);
+        }
+    }
+
+    // req: STS-4, spec 05 §3 (a change that comes too late writes nothing, its
+    // evaluation neither; another one goes on)
+    #[test]
+    fn a_late_change_writes_no_evaluation() {
+        for (ended, unless_ended) in [(true, true), (true, false), (false, false)] {
+            let mut store = empty();
+            let status = if ended { "cancelled" } else { "running" };
+            let before = Deployment {
+                status: status.into(),
+                ..deployment()
+            };
+            write(&mut store, plan(vec![], vec![], Some(before)));
+            let late = DeploymentUpdate {
+                evaluation: "its".into(),
+                revert_to: Some(0),
+                unless_ended,
+                ..change(3, "failed")
+            };
+            let writes = DeploymentWrites {
+                updates: vec![late],
+                evals: ["its", "other"]
+                    .map(|id| Arc::new(eval(id, "pending", 0)))
+                    .into(),
+                counts: true,
+                ..Default::default()
+            };
+            let applied = write(&mut store, Write::Deployments(writes));
+            assert_eq!(applied.updated, Some(false));
+            assert_eq!(modified(&store), 4);
+            let state = store.snapshot();
+            assert_eq!(state.deployment("d1").unwrap().status, status);
+            assert!(state.eval("its").is_none());
+            assert!(state.eval("other").is_some());
+        }
+    }
+
+    // req: STS-4, spec 05 §3 (a new version of the job cancels the deployment of the
+    // one before: a failure by hand that was decided earlier does not roll the new
+    // version back)
+    #[test]
+    fn a_failure_does_not_roll_back_a_newer_version() {
+        let mut store = empty();
+        let versions = [0, 1, 2].map(|version| Job {
+            version,
+            priority: 40 + i64::try_from(version).unwrap(),
+            stable: version == 0,
+            ..job()
+        });
+        let mut txn = store.next_txn();
+        for job in versions {
+            txn.upsert_job_version(job.clone());
+            txn.upsert_job(job);
+        }
+        txn.upsert_deployment(Deployment {
+            job_version: 1,
+            ..deployment()
+        });
+        txn.commit();
+        let cancels = PlanResult {
+            committed: PlanRequest {
+                cancel_deployment: Some("d1".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        write(&mut store, Write::Plan(ticket(), cancels));
+        let fails = DeploymentUpdate {
+            revert_to: Some(0),
+            unless_ended: true,
+            ..change(0, "failed")
+        };
+        let writes = DeploymentWrites {
+            updates: vec![fails],
+            counts: true,
+            ..Default::default()
+        };
+        write(&mut store, Write::Deployments(writes));
+        let state = store.snapshot();
+        assert_eq!(state.deployment("d1").unwrap().status, "cancelled");
+        let job = state.job("default", "web").unwrap();
+        assert_eq!((job.version, job.priority), (2, 42));
+    }
+
+    // req: STS-4 (one write counts in each deployment that it touches)
+    #[test]
+    fn two_deployments_in_one_write_count_apart() {
+        let mut store = empty();
+        let mut txn = store.next_txn();
+        txn.upsert_deployment(Deployment {
+            id: "d2".into(),
+            ..deployment()
+        });
+        txn.commit();
+        let other = |id: &str| Allocation {
+            deployment_id: "d2".into(),
+            ..new(id, false)
+        };
+        let all = vec![new("a", false), other("x"), new("b", false), other("y")];
+        write(&mut store, plan(all, vec![], Some(deployment())));
+        let health = [("x", Some(false)), ("a", Some(true)), ("b", Some(true))];
+        write(&mut store, reports(&health));
+        assert_eq!((counts(&store), modified(&store)), ((2, 2, 0), 6));
+        let state = store.snapshot();
+        let d2 = state.deployment("d2").unwrap();
+        let g = d2.task_groups.as_ref().unwrap()["g"].clone().unwrap();
+        assert_eq!(
+            (g.placed_allocs, g.healthy_allocs, g.unhealthy_allocs),
+            (2, 0, 1)
+        );
+        assert_eq!(d2.modify_index, 6);
+    }
+
+    // req: STS-4 (as recorded for a drain; provisional for the others: the other
+    // entries that write allocations place none and change no health, so they leave
+    // the counts and the deployment's index)
+    #[test]
+    fn a_drain_and_a_purge_leave_the_counts() {
+        use ronin_server::DrainWrites;
+        let drain = Write::Drain(DrainWrites {
+            migrate: vec!["a".into()],
             ..Default::default()
         });
-        assert_eq!(write(&mut store, late).updated, Some(false));
-        assert_eq!((counts(&store), modified(&store)), ((2, 0, 2), 6));
-        let state = store.snapshot();
-        assert_eq!(state.deployment("d1").unwrap().status, "failed");
+        let node = Write::NodePurge {
+            node_id: "n1".into(),
+        };
+        let job = |purge| Write::Deregister {
+            namespace: "default".into(),
+            job_id: "web".into(),
+            purge,
+            eval_id: "e".into(),
+        };
+        let stop = Write::StopAlloc {
+            alloc_id: "a".into(),
+            eval_id: "e".into(),
+        };
+        let writes = [drain, node, job(false), job(true), stop];
+        for other in writes {
+            let mut store = empty();
+            let both = vec![new("a", false), new("b", false)];
+            write(&mut store, plan(both, vec![], Some(deployment())));
+            write(&mut store, reports(&[("a", Some(true))]));
+            let what = format!("{other:?}");
+            write(&mut store, other);
+            assert_eq!((counts(&store), modified(&store)), ((2, 1, 0), 5), "{what}");
+        }
     }
 
     // req: STS-4, RFT-002 (the servers of a group have the same counts, whether one

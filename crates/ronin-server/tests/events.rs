@@ -769,6 +769,7 @@ fn every_write() -> Vec<Write> {
             node_id: s(),
             updates: vec![],
             seed: s(),
+            counts: true,
         },
         Write::SigningKey(vec![].into()),
     ]
@@ -1513,6 +1514,7 @@ async fn a_status_change_stamps_the_deployment() {
         restarted: vec![],
         revert_to: None,
         stable: false,
+        ..DeploymentUpdate::default()
     };
     let write = Write::Deployments(DeploymentWrites {
         updates: vec![update],

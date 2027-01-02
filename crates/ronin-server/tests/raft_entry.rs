@@ -29,9 +29,9 @@ use ronin_structs::autopilot::AutopilotConfig;
 use ronin_structs::go::{GoTime, Opaque};
 use ronin_structs::variable::{Items, VariableLock};
 use ronin_structs::{
-    AllocNetworkStatus, Allocation, Deployment, DrainSpec, DrainStrategy, Evaluation, Job,
-    JobSubmission, Namespace, Node, NodePool, SchedulerConfiguration, Task, TaskEvent, TaskGroup,
-    TaskState,
+    AllocNetworkStatus, Allocation, Deployment, DeploymentState, DrainSpec, DrainStrategy,
+    Evaluation, Job, JobSubmission, Namespace, Node, NodePool, SchedulerConfiguration, Task,
+    TaskEvent, TaskGroup, TaskState,
 };
 
 fn job() -> Job {
@@ -121,6 +121,7 @@ fn every_write() -> Vec<Write> {
                 },
                 rejected: vec![(s("n3"), s("node is not ready"))],
                 refresh_index: Some(8),
+                counts: true,
             },
         ),
         Write::Evals(
@@ -197,6 +198,8 @@ fn every_write() -> Vec<Write> {
                 }],
                 revert_to: Some(2),
                 stable: true,
+                unless_ended: true,
+                evaluation: s("e9"),
             }],
             alloc_health: vec![AllocHealth {
                 alloc_id: s("a1"),
@@ -204,7 +207,7 @@ fn every_write() -> Vec<Write> {
                 at: at(1_767_225_603),
             }],
             evals: vec![Arc::new(eval("e9"))],
-            more: true,
+            counts: true,
         }),
         Write::Register {
             job: Box::new(job()),
@@ -404,6 +407,7 @@ fn every_write() -> Vec<Write> {
                 }),
             }],
             seed: s("seed"),
+            counts: true,
         },
         Write::SigningKey(KEY.to_vec().into()),
     ]
@@ -498,6 +502,128 @@ fn a_registration_without_a_seed_is_read() {
         signing_key_id: String::new(),
     };
     assert_eq!(decode(&entry).unwrap(), Some(want));
+}
+
+/// The fields that say that an entry counts in deployments, and what came with them.
+const NEW_FIELDS: [&str; 3] = ["counts", "unless_ended", "evaluation"];
+
+/// `write` as an earlier build wrote it: without [`NEW_FIELDS`].
+fn of_an_earlier_build(write: &Write) -> Write {
+    fn strip(value: Opaque) -> Opaque {
+        let new = NEW_FIELDS.map(|f| kiyome_codec::to_vec(&f).unwrap());
+        match value {
+            Opaque::Map(fields) => Opaque::Map(
+                fields
+                    .into_iter()
+                    .filter(|(name, _)| !new.contains(&kiyome_codec::to_vec(name).unwrap()))
+                    .map(|(name, value)| (name, strip(value)))
+                    .collect(),
+            ),
+            Opaque::Array(items) => Opaque::Array(items.into_iter().map(strip).collect()),
+            other => other,
+        }
+    }
+    let mut entry = encode(write, 7, None).unwrap();
+    let payload = strip(kiyome_codec::from_slice(&entry.payload).unwrap());
+    let stripped = kiyome_codec::to_vec(&payload).unwrap();
+    assert!(stripped.len() < entry.payload.len(), "{write:?}");
+    entry.payload = stripped;
+    decode(&entry).unwrap().unwrap()
+}
+
+// req: FSM-1, RFT-002 (the log of a build that did not count allocations in their
+// deployment is replayed as it was applied: the change that ends a deployment, decided
+// at the index that the deployment had then, is not late)
+#[test]
+fn the_log_of_a_build_without_counts_ends_its_deployments() {
+    let version = |version, stable, priority| Job {
+        version,
+        stable,
+        priority,
+        ..job()
+    };
+    let placed = Allocation {
+        task_group: s("g"),
+        deployment_id: s("d1"),
+        deployment_status: Some(Box::default()),
+        create_index: 0,
+        ..alloc("a1")
+    };
+    let group = (s("g"), Some(DeploymentState::default()));
+    let plan = PlanRequest {
+        upsert: IndexMap::from([(s("n1"), vec![placed])]),
+        deployment: Some(Deployment {
+            id: s("d1"),
+            namespace: s("default"),
+            job_id: s("web"),
+            job_version: 1,
+            status: s("running"),
+            task_groups: Some(IndexMap::from([group])),
+            ..Deployment::default()
+        }),
+        ..PlanRequest::default()
+    };
+    let plan = PlanResult {
+        committed: plan,
+        counts: true,
+        ..PlanResult::default()
+    };
+    let report = |healthy| Write::ClientUpdates {
+        node_id: s("n1"),
+        updates: vec![ClientUpdate {
+            id: s("a1"),
+            client_status: s("running"),
+            health: Some(ClientHealth {
+                healthy,
+                timestamp: GoTime::from_unix(77, 0),
+            }),
+            ..ClientUpdate::default()
+        }],
+        seed: s("seed"),
+        counts: true,
+    };
+    for (healthy, status) in [(true, "successful"), (false, "failed")] {
+        let ends = Write::Deployments(DeploymentWrites {
+            updates: vec![DeploymentUpdate {
+                id: s("d1"),
+                modify_index: 4,
+                status: s(status),
+                stable: healthy,
+                revert_to: (!healthy).then_some(0),
+                ..DeploymentUpdate::default()
+            }],
+            counts: true,
+            ..DeploymentWrites::default()
+        });
+        for kind in [Write::Plan, Write::PlanJobOnce] {
+            let mut store = StateStore::new();
+            let mut txn = store.txn(3).unwrap();
+            txn.upsert_node(draining_node(false));
+            for job in [version(0, true, 40), version(1, false, 41)] {
+                txn.upsert_job_version(job.clone());
+                txn.upsert_job(job);
+            }
+            txn.commit();
+            let placed = kind(Ticket(1), plan.clone());
+            for write in [placed, report(healthy), ends.clone()] {
+                let mut txn = store.next_txn();
+                apply(&mut txn, of_an_earlier_build(&write), 7).unwrap();
+                txn.commit();
+            }
+            let state = store.snapshot();
+            let d = state.deployment("d1").unwrap();
+            assert_eq!((d.status.as_str(), d.modify_index), (status, 6));
+            let groups = d.task_groups.as_ref().unwrap();
+            assert_eq!(groups["g"], Some(DeploymentState::default()));
+            let job = state.job("default", "web").unwrap();
+            let want = if healthy {
+                (1, 41, true)
+            } else {
+                (2, 40, false)
+            };
+            assert_eq!((job.version, job.priority, job.stable), want);
+        }
+    }
 }
 
 // req: FSM-2, SNAP-001 (the deepest job that a client's archive may hold is

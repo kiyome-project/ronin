@@ -83,12 +83,14 @@
 //!
 //! The watcher keeps no deployment state of its own: [`DeploymentWatcher::update`]
 //! recomputes from the committed state. Each update it asks for names the
-//! deployment's `ModifyIndex`; it is not asked for again until the
-//! deployment changes, and the writer applies it only if the deployment is
+//! deployment's `ModifyIndex`, which each count moves too; it is not asked
+//! for again until the deployment changes, and the writer applies it only if the deployment is
 //! still at that index, applying updates in order. A successful update
 //! marks the job version stable in the same write, so a stale one does
-//! not. Each write is asked for once; the writer retries a failed write. Many
-//! go in several log entries ([`DeploymentWrites::parts`]).
+//! not. Of what is asked by hand only a promotion depends on the index: a
+//! pause, a resume and a failure apply unless the deployment has ended
+//! ([`DeploymentUpdate::unless_ended`]). Each write is asked
+//! for once; the writer retries a failed write. Many go in several log entries ([`DeploymentWrites::parts`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -131,9 +133,9 @@ pub const DESC_RESUMED: &str = "Deployment is running";
 /// job's status counts it, plan Q119).
 pub const TERMINAL: [&str; 3] = [DEPLOYMENT_SUCCESSFUL, DEPLOYMENT_FAILED, "cancelled"];
 
-/// A change to a deployment, to apply only if it is still at
-/// `modify_index`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A change to a deployment, to apply only if it is still at `modify_index`, or
+/// [`unless_ended`](Self::unless_ended).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeploymentUpdate {
     /// The deployment.
     pub id: String,
@@ -152,6 +154,14 @@ pub struct DeploymentUpdate {
     pub revert_to: Option<u64>,
     /// Mark the deployment's job version stable.
     pub stable: bool,
+    /// It does not depend on what else the deployment says: it applies at any
+    /// `ModifyIndex`, unless the deployment has ended.
+    #[serde(default)]
+    pub unless_ended: bool,
+    /// The evaluation that only makes sense with the change: it is not written if
+    /// the change comes too late.
+    #[serde(default)]
+    pub evaluation: String,
 }
 
 /// A group to mark promoted.
@@ -194,10 +204,10 @@ pub struct DeploymentWrites {
     pub alloc_health: Vec<AllocHealth>,
     /// Evaluations so the schedulers move the rollouts on.
     pub evals: Vec<Arc<Evaluation>>,
-    /// More of the health follows in the next part ([`DeploymentWrites::parts`]),
-    /// so what this one counts leaves each deployment's `ModifyIndex`.
+    /// Whether the health counts in the deployments: set by [`Self::parts`], and
+    /// false in the entries of earlier builds, which did not count.
     #[serde(default)]
-    pub more: bool,
+    pub counts: bool,
 }
 
 impl DeploymentWrites {
@@ -212,10 +222,10 @@ impl DeploymentWrites {
     /// with its evaluations, then the other evaluations. What fits stays in one
     /// part.
     ///
-    /// The writing may end after any part. The health before the changes moves no
-    /// `ModifyIndex` of a deployment ([`DeploymentWrites::more`]), so the changes
-    /// still apply, and a watcher that starts from the state decides on the health
-    /// that is there.
+    /// The writing may end after any part. The health moves the `ModifyIndex` of a
+    /// deployment that it counts in, but the change that comes with it applies
+    /// [`unless_ended`](DeploymentUpdate::unless_ended). A watcher that starts from
+    /// the state decides on the health that is there.
     #[must_use]
     pub fn parts(self) -> Vec<Self> {
         let mut by_deployment: IndexMap<String, Self> = IndexMap::new();
@@ -237,7 +247,10 @@ impl DeploymentWrites {
         let units = by_deployment.into_values().chain(others);
         let changes = packed(units, CHANGES_PER_WRITE, Self::items);
         let mut changes = changes.into_iter().map(|units| {
-            let mut part = Self::default();
+            let mut part = Self {
+                counts: true,
+                ..Self::default()
+            };
             for unit in units {
                 part.append(unit);
             }
@@ -247,11 +260,12 @@ impl DeploymentWrites {
         // The last of the health goes with the first changes.
         let shared = Self {
             alloc_health: health.next_back().unwrap_or_default().to_vec(),
+            counts: true,
             ..changes.next().unwrap_or_default()
         };
         let health = health.map(|c| Self {
             alloc_health: c.to_vec(),
-            more: true,
+            counts: true,
             ..Self::default()
         });
         health.chain([shared]).chain(changes).collect()
@@ -390,7 +404,7 @@ pub(crate) fn canary(alloc: &Allocation) -> bool {
 }
 
 /// Unix nanoseconds of a Go time, saturating.
-fn go_nanos(t: &GoTime) -> i64 {
+pub(crate) fn go_nanos(t: &GoTime) -> i64 {
     t.unix_secs()
         .saturating_mul(1_000_000_000)
         .saturating_add(i64::from(t.nsec))
@@ -454,13 +468,18 @@ fn failed(description: &str, revert_to: Option<u64>) -> String {
     }
 }
 
+/// No `ModifyIndex`: a request fails the deployment. It may write much health
+/// first, on which the watcher would else fail the deployment before, and the
+/// request would be told that it has ended.
+const FAILING: u64 = u64::MAX;
+
 /// The leader's deployment watcher. See the module docs.
 #[derive(Debug)]
 pub struct DeploymentWatcher {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGen>,
     enabled: bool,
-    /// Deployment → `ModifyIndex` of the last update asked for.
+    /// Deployment → `ModifyIndex` of the last update asked for, or [`FAILING`].
     asked: HashMap<String, u64>,
     /// Deployment → healthy allocations last seen.
     healthy_seen: HashMap<String, usize>,
@@ -538,7 +557,8 @@ impl DeploymentWatcher {
         for d in running {
             let groups = groups(state, d);
             self.follow_health(state, d, &groups);
-            if self.asked.get(&d.id) == Some(&d.modify_index) {
+            let asked = self.asked.get(&d.id);
+            if asked.is_some_and(|at| [d.modify_index, FAILING].contains(at)) {
                 continue;
             }
             if let Some(update) = self.decide(state, d, &groups, now, &mut deadline) {
@@ -560,11 +580,12 @@ impl DeploymentWatcher {
     }
 
     /// A `deployment-watcher` evaluation of the deployment's job, without
-    /// `JobModifyIndex`; the write stamps its times (recorded).
-    fn evaluate(&mut self, state: &State, d: &Deployment) {
+    /// `JobModifyIndex`; the write stamps its times (recorded). Its ID.
+    fn evaluate(&mut self, state: &State, d: &Deployment) -> String {
         let job = state.job(&d.namespace, &d.job_id);
+        let id = self.ids.generate().to_string();
         self.writes.evals.push(Arc::new(Evaluation {
-            id: self.ids.generate().to_string(),
+            id: id.clone(),
             namespace: d.namespace.clone(),
             job_id: d.job_id.clone(),
             deployment_id: d.id.clone(),
@@ -574,6 +595,7 @@ impl DeploymentWatcher {
             status: EVAL_PENDING.to_owned(),
             ..Default::default()
         }));
+        id
     }
 
     /// What the running deployment needs now, if anything; adds its next
@@ -613,8 +635,10 @@ impl DeploymentWatcher {
         }
         if canaries.iter().all(|g| g.state.auto_promote) {
             // The schedulers place the rest once the promotion is in.
-            self.evaluate(state, d);
-            return Some(promotion(d, &canaries, now));
+            return Some(DeploymentUpdate {
+                evaluation: self.evaluate(state, d),
+                ..promotion(d, &canaries, now)
+            });
         }
         (d.status_description != DESC_NEEDS_PROMOTION)
             .then(|| status(d, DEPLOYMENT_RUNNING, DESC_NEEDS_PROMOTION.to_owned()))
@@ -623,6 +647,18 @@ impl DeploymentWatcher {
     fn ask(&mut self, update: DeploymentUpdate) {
         self.asked.insert(update.id.clone(), update.modify_index);
         self.writes.updates.push(update);
+    }
+
+    /// Asks for the failure of `d` by hand, for `why`.
+    fn fail_by_hand(&mut self, state: &State, d: &Deployment, why: &str) -> DeploymentUpdate {
+        let update = DeploymentUpdate {
+            unless_ended: true,
+            evaluation: self.evaluate(state, d),
+            ..failure(state, d, &groups(state, d), why)
+        };
+        self.ask(update.clone());
+        self.asked.insert(d.id.clone(), FAILING);
+        update
     }
 
     /// The deployment `id`, if it has not ended; `action` names the
@@ -671,8 +707,11 @@ impl DeploymentWatcher {
         } else {
             promotion(d, &chosen, self.clock.now())
         };
+        let update = DeploymentUpdate {
+            evaluation: self.evaluate(state, d),
+            ..update
+        };
         self.ask(update.clone());
-        self.evaluate(state, d);
         Ok(update)
     }
 
@@ -704,11 +743,15 @@ impl DeploymentWatcher {
         } else {
             status(d, DEPLOYMENT_RUNNING, DESC_RESUMED.to_owned())
         };
-        let update = DeploymentUpdate { restarted, ..to };
-        self.ask(update.clone());
+        let mut update = DeploymentUpdate {
+            restarted,
+            unless_ended: true,
+            ..to
+        };
         if !pause {
-            self.evaluate(state, d);
+            update.evaluation = self.evaluate(state, d);
         }
+        self.ask(update.clone());
         Ok(update)
     }
 
@@ -719,10 +762,7 @@ impl DeploymentWatcher {
     /// See [`DeploymentError`].
     pub fn fail(&mut self, state: &State, id: &str) -> Result<DeploymentUpdate, DeploymentError> {
         let d = self.active(state, id, "fail")?;
-        let update = failure(state, d, &groups(state, d), DESC_MARKED_FAILED);
-        self.ask(update.clone());
-        self.evaluate(state, d);
-        Ok(update)
+        Ok(self.fail_by_hand(state, d, DESC_MARKED_FAILED))
     }
 
     /// Sets the health of allocations of the deployment by hand
@@ -769,10 +809,7 @@ impl DeploymentWatcher {
         if unhealthy.is_empty() {
             return Ok(None);
         }
-        let update = failure(state, d, &groups(state, d), DESC_UNHEALTHY);
-        self.ask(update.clone());
-        self.evaluate(state, d);
-        Ok(Some(update))
+        Ok(Some(self.fail_by_hand(state, d, DESC_UNHEALTHY)))
     }
 }
 
@@ -783,10 +820,7 @@ fn status(d: &Deployment, status: &str, description: String) -> DeploymentUpdate
         modify_index: d.modify_index,
         status: status.to_owned(),
         status_description: description,
-        promote: Vec::new(),
-        restarted: Vec::new(),
-        revert_to: None,
-        stable: false,
+        ..DeploymentUpdate::default()
     }
 }
 

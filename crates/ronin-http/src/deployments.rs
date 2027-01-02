@@ -44,6 +44,10 @@ use crate::writes::refused;
 /// 500: a deployment read without an ID (recorded, plan Q65).
 pub const ERR_NO_DEPLOYMENT_ID: &str = "missing deployment ID";
 
+/// 500: other writes changed the deployment before each try of a promotion (ronin's
+/// own text).
+pub const ERR_KEEPS_CHANGING: &str = "deployment keeps changing, try again";
+
 /// The query parameters of the deployment list.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DeploymentQuery {
@@ -334,6 +338,12 @@ async fn write_any(
     Ok(())
 }
 
+/// How often a request is asked at most (provisional). A try takes a write or two of
+/// the log, some milliseconds, and loses only to what comes within them. An
+/// allocation counts once or twice, and the canaries are healthy already, so ten lost
+/// tries in a row are no chance.
+const TRIES: usize = 10;
+
 /// A request to the leader's deployment watcher, on a state.
 type Ask<'a> =
     dyn Fn(&mut Leader, &Snapshot) -> Result<Option<DeploymentUpdate>, DeploymentError> + Sync + 'a;
@@ -342,15 +352,16 @@ type Ask<'a> =
 /// still had queued, and writes what it decided (module docs). Whatever the
 /// watcher queued meanwhile is written too, even when `ask` refuses: the
 /// watcher does not ask for it again. The answer's evaluation is the
-/// request's own. When the request's update loses to another write of the
-/// deployment, also one that only counts an allocation, it is asked again on the
-/// state that one left: every lost race is another writer's progress.
+/// request's own. A promotion looks at the canaries, so its update loses to any
+/// other write of the deployment, also one that only counts an allocation; every
+/// other request's only to the end of the deployment. One that lost is asked again
+/// on the state that the other write left, up to [`TRIES`] times.
 async fn ask(api: &Api, ask: &Ask<'_>) -> Result<Response, ApiError> {
     let leader = api
         .leader
         .as_ref()
         .ok_or_else(|| ApiError::Refused(ERR_NO_LEADER.to_owned()))?;
-    loop {
+    for _ in 0..TRIES {
         write_any(api, leader, leader.with(Leader::take_deployment_writes)).await?;
         let state = api.reader().snapshot();
         let (meanwhile, decided, own) = leader.with(|l| {
@@ -379,6 +390,7 @@ async fn ask(api: &Api, ask: &Ask<'_>) -> Result<Response, ApiError> {
         };
         return Ok(json_write(index, &body));
     }
+    Err(ApiError::Refused(ERR_KEEPS_CHANGING.to_owned()))
 }
 
 /// `POST`/`PUT /v1/deployment/pause/:id`: pauses or resumes (Q68).

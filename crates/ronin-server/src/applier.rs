@@ -69,6 +69,10 @@ pub struct PlanResult {
     pub rejected: Vec<(String, String)>,
     /// When something was rejected: the state index it was checked at.
     pub refresh_index: Option<u64>,
+    /// Whether the placements count in their deployment: set for the log, and
+    /// false in the entries of earlier builds, which did not count.
+    #[serde(default)]
+    pub counts: bool,
 }
 
 /// Checks `plan` against `state`. See the module docs.
@@ -163,6 +167,7 @@ pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
         committed: plan,
         rejected,
         refresh_index,
+        counts: false,
     }
 }
 

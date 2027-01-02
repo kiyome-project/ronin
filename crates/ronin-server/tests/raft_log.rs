@@ -929,6 +929,7 @@ async fn a_large_report_does_not_keep_a_job_from_being_stopped() {
             ..Default::default()
         }],
         seed: "seed".into(),
+        counts: true,
     };
     log.write(report).await.unwrap();
     let stop = Write::Deregister {
