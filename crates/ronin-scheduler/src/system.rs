@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexMap;
 use ronin_structs::{Allocation, Evaluation, Job, TaskGroup};
 
-use crate::alloc::{is_live, lost_at, returned};
+use crate::alloc::{is_live, lost_at, returned, unix_nanos};
 use crate::classify::classify;
 use crate::constraint::Matcher;
 use crate::feasible::Feasibility;
@@ -42,7 +42,8 @@ use crate::view::ClusterView;
 
 /// Reconciles the `system` (or, with `sysbatch`, `sysbatch`) job of `eval`
 /// (`job` is `None` once purged) with its allocations at `now`
-/// (Unix nanoseconds); it stops once the steps of `matcher` are spent.
+/// (Unix nanoseconds); it stops once the steps of `matcher` are spent. What `eval`
+/// waited for is over, also if the clock of this server is behind.
 pub fn reconcile_system<V: ClusterView>(
     view: &V,
     job: Option<&Job>,
@@ -51,6 +52,7 @@ pub fn reconcile_system<V: ClusterView>(
     now: i64,
     matcher: &mut Matcher,
 ) -> Reconciled {
+    let now = now.max(unix_nanos(&eval.wait_until));
     let mut out = Reconciled::default();
     let allocs: Vec<&Allocation> = view
         .allocs_by_job(&eval.namespace, &eval.job_id)

@@ -717,6 +717,9 @@ impl GroupCtx<'_> {
                 {
                     out.stop(a, StopReason::Shrink, false);
                 }
+                // It may still run where it is; those replaced for another reason are
+                // stopped already, or have ended.
+                Some(&Slot::New(a, Why::Disconnect)) => out.stop(a, StopReason::Shrink, false),
                 Some(Slot::New(_, Why::Migrate)) => out.desired_mut(&self.group.name).stop += 1,
                 _ => {}
             }

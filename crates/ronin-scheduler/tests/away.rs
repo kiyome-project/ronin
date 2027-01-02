@@ -232,6 +232,23 @@ fn a_replacement_waits_for_the_delay() {
     );
 }
 
+// req: SCH-001 (one that is away and is due to be replaced stops if the group has no
+// place for it any more, as any other above the count; the rest stays)
+#[test]
+fn one_above_the_count_is_stopped_though_it_is_away() {
+    let j = service();
+    let e = waiting("later", "alloc-reschedule", NOW);
+    let a = Allocation {
+        name: "web.g[1]".into(),
+        ..unknown(alloc("a", &j, "disconnected"), NOW, "later")
+    };
+    let v = cluster([a, alloc("b", &j, "ready")]).with_eval(e);
+    let r = run(&v, &j);
+    assert_eq!(stops(&r), [("a", StopReason::Shrink)]);
+    assert_eq!(places(&r), []);
+    assert_eq!(r.desired["g"].stop, 1);
+}
+
 // req: SCH-001 (recorded, `likes-1`: the replacement comes with its own
 // evaluation, and has a tracker. Another one places it too once the time is over:
 // one that waited for room, or if its own is gone)
@@ -648,14 +665,12 @@ fn one_that_is_back_is_updated() {
 }
 
 fn run_system(v: &MemView, j: &Job, now: i64) -> Reconciled {
+    run_system_as(v, j, &eval("other"), now)
+}
+
+fn run_system_as(v: &MemView, j: &Job, e: &Evaluation, now: i64) -> Reconciled {
     let sysbatch = j.r#type == "sysbatch";
-    let mut matcher = Matcher::default();
-    let eval = Evaluation {
-        namespace: "default".into(),
-        job_id: "web".into(),
-        ..Evaluation::default()
-    };
-    reconcile_system(v, Some(j), &eval, sysbatch, now, &mut matcher)
+    reconcile_system(v, Some(j), e, sysbatch, now, &mut Matcher::default())
 }
 
 /// The one node `n` with `status`, which any job may use.
@@ -743,8 +758,14 @@ fn a_system_job_does_not_wait_for_a_silent_client() {
         [delayed("a", since + LOST_AFTER, Later::Disconnect)]
     );
     assert!(r.stop.is_empty() && r.place.is_empty());
-    let asked = unknown(a, since, "end");
-    idle(&run_system(&one_node("ready", asked), &j, NOW));
+    let v = one_node("ready", unknown(a, since, "end"));
+    idle(&run_system(&v, &j, NOW));
+    // The evaluation that ends it does so also on a server whose clock is behind.
+    let end = since + LOST_AFTER;
+    let e = waiting("end", "max-disconnect-timeout", end);
+    let r = run_system_as(&v, &j, &e, end - S);
+    assert_eq!(stops(&r), [("a", StopReason::Lost)]);
+    idle(&run_system(&v, &j, end - S));
 }
 
 // req: SCH-001 (recorded, `sysbatch-plain`, `sysbatch-waits`: nothing happens)
