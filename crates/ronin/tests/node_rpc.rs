@@ -14,9 +14,10 @@ use ronin_rpc::{RAFT_BYTE, SESSION_BYTE, STREAM_BYTE, decode, encode, pool_confi
 use ronin_server::nodes::{client_updates, decode_updates};
 use ronin_structs::secret::Secret;
 use ronin_structs::{
-    AllocSignIdentitiesRequest, AllocUpdateRequest, Allocation, AllocsGetRequest,
-    AllocsGetResponse, GenericResponse, NodeClientAllocsResponse, NodeRegisterRequest,
-    NodeServerInfo, NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest, TaskState,
+    AllocGetRequest, AllocGetResponse, AllocSignIdentitiesRequest, AllocUpdateRequest, Allocation,
+    AllocsGetRequest, AllocsGetResponse, GenericResponse, NodeClientAllocsResponse,
+    NodeGetResponse, NodeRegisterRequest, NodeServerInfo, NodeSpecificRequest, NodeUpdateResponse,
+    NodeUpdateStatusRequest, TaskState,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -476,6 +477,56 @@ async fn a_reported_status_is_shown() {
     agent.stop().await.unwrap();
 }
 
+// req: WIRE-001, SEC-004 (what a client asks before a replacement starts: an
+// allocation with its job and without identities, a node without its secret; what
+// is unknown is nil and no error)
+#[tokio::test]
+async fn a_client_asks_for_one_allocation_and_one_node() {
+    let agent = start(Ports::ephemeral()).await.unwrap();
+    let client = Client::new(agent.rpc_addr());
+    let mut req = registration().await;
+    let node = req.node.as_mut().unwrap();
+    node.status = "ready".into();
+    runs_jobs(node);
+    let id = node.id.clone();
+    let _: NodeUpdateResponse = client.call("Node.Register", &req).await.unwrap();
+    http(&agent, "PUT", "/v1/jobs", &job()).await;
+    let mut ask = NodeSpecificRequest {
+        region: "global".into(),
+        node_id: id.clone(),
+        auth_token: SECRET.into(),
+        min_query_index: 1,
+        ..NodeSpecificRequest::default()
+    };
+    let told: Value = client.call("Node.GetClientAllocs", &ask).await.unwrap();
+    let alloc = told["Allocs"].as_object().unwrap().keys().next().unwrap();
+    let mut fetch = AllocGetRequest {
+        region: "global".into(),
+        alloc_id: alloc.clone(),
+        auth_token: SECRET.into(),
+        ..AllocGetRequest::default()
+    };
+    let one: AllocGetResponse = client.call("Alloc.GetAlloc", &fetch).await.unwrap();
+    let got = one.alloc.unwrap();
+    assert_eq!((&got.id, got.modify_index), (alloc, one.index));
+    assert_eq!(got.job.as_ref().unwrap().id, "j");
+    assert_eq!(got.signed_identities, None);
+    fetch.alloc_id = id.clone();
+    let unknown: AllocGetResponse = client.call("Alloc.GetAlloc", &fetch).await.unwrap();
+    assert_eq!((unknown.alloc, unknown.index), (None, one.index));
+
+    ask.min_query_index = 0;
+    let itself: NodeGetResponse = client.call("Node.GetNode", &ask).await.unwrap();
+    let got = itself.node.unwrap();
+    assert_eq!((&got.id, got.modify_index), (&id, itself.index));
+    assert_eq!(got.secret_id, Secret::default());
+    assert_eq!(got.attributes, req.node.unwrap().attributes);
+    ask.node_id = alloc.clone();
+    let unknown: NodeGetResponse = client.call("Node.GetNode", &ask).await.unwrap();
+    assert_eq!((unknown.node, unknown.index), (None, itself.index));
+    agent.stop().await.unwrap();
+}
+
 // req: SEC-004 (a node's secret, right or wrong, and the identities of the node and
 // its tasks are in no answer of the HTTP API but the snapshot, in no event and in nothing that the agent prints)
 #[test]
@@ -554,12 +605,16 @@ async fn show_everything() {
     };
     let mut with_altered = req.clone();
     with_altered.auth_token = altered;
-    let odd = json!({"Identities": SECRET, "AllocIDs": SECRET, "NodeID": 5, "SecretID": SECRET, "Status": [SECRET], "Node": SECRET, "Alloc": SECRET});
+    let odd = json!({"Identities": SECRET, "AllocIDs": SECRET, "AllocID": [SECRET], "NodeID": 5, "SecretID": SECRET, "Status": [SECRET], "Node": SECRET, "Alloc": SECRET});
     for why in [
         client.call::<_, Value>(method, &read).await,
         client.call(method, &odd).await,
         client.call("Alloc.GetAllocs", &fetch).await,
         client.call("Alloc.GetAllocs", &odd).await,
+        client.call("Alloc.GetAlloc", &fetch).await,
+        client.call("Alloc.GetAlloc", &odd).await,
+        client.call("Node.GetNode", &read).await,
+        client.call("Node.GetNode", &odd).await,
         client.call("Node.UpdateStatus", &beat).await,
         client.call("Node.UpdateStatus", &odd).await,
         client.call("Node.UpdateAlloc", &update).await,

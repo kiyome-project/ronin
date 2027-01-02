@@ -24,20 +24,23 @@ use ronin_http::snapshot::restore_error;
 use ronin_rpc::{
     ArchiveId, ArchivePart, ArchiveRequest, BootstrapRequest, ERR_TOO_LARGE, ElectRequest,
     GROUP_LEN, HttpRequest, HttpResponse, IndexRequest, MAX_VALUE, METHOD_ARCHIVE,
-    METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS, METHOD_HTTP,
-    METHOD_INDEX, METHOD_NODE, METHOD_PING, METHOD_REGISTER, METHOD_RESTORE,
-    METHOD_SIGN_IDENTITIES, METHOD_STAGE, METHOD_UPDATE_ALLOC, METHOD_UPDATE_STATUS, NodeRequest,
-    RestoreRequest, StageRequest, decode, encode, forward_error, pool_config, unknown_method,
+    METHOD_BOOTSTRAP, METHOD_ELECT, METHOD_GET_ALLOC, METHOD_GET_ALLOCS, METHOD_GET_CLIENT_ALLOCS,
+    METHOD_GET_NODE, METHOD_HTTP, METHOD_INDEX, METHOD_NODE, METHOD_PING, METHOD_REGISTER,
+    METHOD_RESTORE, METHOD_SIGN_IDENTITIES, METHOD_STAGE, METHOD_UPDATE_ALLOC,
+    METHOD_UPDATE_STATUS, NodeRequest, RestoreRequest, StageRequest, decode, encode, forward_error,
+    pool_config, unknown_method,
 };
 use ronin_server::log::LogError;
 use ronin_server::raft::{RaftLog, StageError};
 use ronin_server::snapshot::RestoreError;
 use ronin_server::worker::BoxFuture;
-use ronin_structs::{AllocSignIdentitiesRequest, AllocsGetRequest, NodeSpecificRequest};
+use ronin_structs::{
+    AllocGetRequest, AllocSignIdentitiesRequest, AllocsGetRequest, NodeSpecificRequest,
+};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
-use crate::node_rpc::NodeRpc;
+use crate::node_rpc::{NodeGetRequest, NodeRpc};
 
 /// No forwarded request is answered before the routes are built.
 const ERR_NOT_SERVING: &str = "the HTTP API is not serving yet";
@@ -77,8 +80,8 @@ const RESTORE_TIMEOUT: Duration = Duration::from_hours(1);
 /// server's routes once they are built, [`METHOD_ELECT`], which starts an
 /// election on this server's Raft `log`, [`METHOD_REGISTER`],
 /// [`METHOD_UPDATE_STATUS`], [`METHOD_UPDATE_ALLOC`], [`METHOD_GET_CLIENT_ALLOCS`],
-/// [`METHOD_GET_ALLOCS`] and [`METHOD_SIGN_IDENTITIES`], which a client calls for its
-/// node, and [`METHOD_NODE`], with which a follower passes it on,
+/// [`METHOD_GET_ALLOCS`], [`METHOD_GET_ALLOC`], [`METHOD_GET_NODE`] and
+/// [`METHOD_SIGN_IDENTITIES`], which a client calls for its node, and [`METHOD_NODE`], with which a follower passes it on,
 /// [`METHOD_ARCHIVE`] and [`METHOD_STAGE`], with which servers hand each other
 /// the archives of restores, [`METHOD_RESTORE`] and [`METHOD_INDEX`], what a
 /// follower needs of its leader for a restore and a save (raft restore plan Q6,
@@ -141,6 +144,8 @@ impl Methods {
                 return nodes.asked::<NodeSpecificRequest>(body, held).await;
             }
             METHOD_GET_ALLOCS => return nodes.asked::<AllocsGetRequest>(body, held).await,
+            METHOD_GET_ALLOC => return nodes.asked::<AllocGetRequest>(body, held).await,
+            METHOD_GET_NODE => return nodes.asked::<NodeGetRequest>(body, held).await,
             METHOD_SIGN_IDENTITIES => {
                 return nodes.asked::<AllocSignIdentitiesRequest>(body, held).await;
             }
@@ -171,6 +176,7 @@ impl Router for Methods {
         reply.map(Body::into_vec)
     }
 
+    #[allow(clippy::too_many_lines)] // an arm for each method
     async fn call_charged(&self, method: String, body: Body, _: SocketAddr) -> ChargedReply {
         match method.as_str() {
             METHOD_PING => Ok(Body::new(EMPTY_MAP.to_vec())),
@@ -206,6 +212,8 @@ impl Router for Methods {
             | METHOD_UPDATE_ALLOC
             | METHOD_GET_CLIENT_ALLOCS
             | METHOD_GET_ALLOCS
+            | METHOD_GET_ALLOC
+            | METHOD_GET_NODE
             | METHOD_SIGN_IDENTITIES => self.node(method, body, None).await,
             METHOD_NODE => {
                 let req: Result<NodeRequest, _> = decode(&body);
@@ -501,7 +509,7 @@ pub(crate) mod tests {
     use crate::agent::{NODE, lone_log, test_log};
     use crate::cluster::tests::lone_cluster as raft_cluster;
     use crate::identities::tests as identities;
-    use crate::node_rpc::tests::{self as node_rpc, nil, whole};
+    use crate::node_rpc::tests::{self as node_rpc, has, nil, no, whole};
     use kiyome_core::{RandomIdGen, SystemClock};
     use kiyome_raft::openraft::raft::AppendEntriesRequest;
     use kiyome_raft::openraft::{BasicNode, Vote};
@@ -2195,6 +2203,136 @@ pub(crate) mod tests {
         follower.kept.has_alloc("a", 11);
         let behind = Err(ERR_NO_LEADER.to_owned());
         assert_eq!(follower.fetch(&["a"], 10, false).await, behind);
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
+    impl Alone {
+        /// What a client is told that asks for the allocation `id`.
+        async fn one(&self, id: &str, seen: u64, allow_stale: bool) -> node_rpc::Single {
+            let req = AllocGetRequest {
+                allow_stale,
+                ..node_rpc::one(id, seen)
+            };
+            let body = Body::new(encode(&req).unwrap());
+            let answer = self
+                .methods
+                .call_charged(METHOD_GET_ALLOC.into(), body, PEER);
+            let answer = tokio::time::timeout(WAIT, answer).await.unwrap();
+            let answer = answer.map_err(|e| e.text)?;
+            assert_eq!(answer.charged(), answer.len());
+            node_rpc::one_of(&answer)
+        }
+
+        /// The same for the node `id`.
+        async fn peer(&self, id: &str, allow_stale: bool) -> node_rpc::Single {
+            let req = NodeSpecificRequest {
+                allow_stale,
+                ..node_rpc::peer(id, 0)
+            };
+            let body = Body::new(encode(&req).unwrap());
+            let answer = self
+                .methods
+                .call_charged(METHOD_GET_NODE.into(), body, PEER);
+            let answer = tokio::time::timeout(WAIT, answer).await.unwrap();
+            node_rpc::peer_of(&answer.map_err(|e| e.text)?)
+        }
+    }
+
+    // req: WIRE-001, WIRE-004 (a follower answers from its own state what is there. It
+    // may be behind, so what it lacks the leader has or has not: the allocation, or
+    // that one of the client's own replaces it)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_follower_that_is_behind_says_of_nothing_that_it_is_missing() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        let near = |txn: &mut ronin_state::Txn<'_>| {
+            txn.upsert_node(ronin_structs::Node {
+                id: "near".into(),
+                secret_id: "its own".into(),
+                modify_index: 7,
+                ..ronin_structs::Node::default()
+            });
+        };
+        let before = |index| {
+            move |txn: &mut ronin_state::Txn<'_>| {
+                txn.upsert_alloc(node_rpc::alloc("before", "near", index));
+            }
+        };
+        let own = |txn: &mut ronin_state::Txn<'_>| {
+            let id = node_rpc::request().node.unwrap().id;
+            txn.upsert_alloc(node_rpc::replaces("before", "own", &id, 9));
+        };
+        leader.kept.at(7, near);
+        leader.kept.at(8, before(8));
+        leader.kept.at(9, own);
+        for stale in [true, false] {
+            // The follower has neither, then the one before, but not for whom.
+            assert_eq!(follower.one("before", 0, stale).await, has(8, "before"));
+            assert_eq!(follower.peer("near", stale).await, has(7, "near"));
+            assert_eq!(follower.one("nope", 0, stale).await, no(9));
+        }
+        follower.kept.at(7, near);
+        follower.kept.at(8, before(8));
+        for stale in [true, false] {
+            assert_eq!(follower.one("before", 0, stale).await, has(8, "before"));
+            assert_eq!(follower.peer("near", stale).await, has(7, "near"));
+        }
+        // A write here that is no news of it: the leader is asked all the same.
+        let mut open = pin!(follower.one("before", 8, true));
+        assert!(waits(&mut open).await);
+        follower.kept.has_alloc("another", 9);
+        assert_eq!(open.await, has(8, "before"));
+
+        // Once it has both, a stale answer is its own, and so is the wait.
+        follower.kept.at(10, own);
+        leader.kept.at(11, before(11));
+        assert_eq!(follower.one("before", 0, true).await, has(8, "before"));
+        assert_eq!(follower.one("before", 0, false).await, has(11, "before"));
+        let mut open = pin!(follower.one("before", 8, true));
+        assert!(waits(&mut open).await);
+        follower.kept.at(11, before(11));
+        assert_eq!(open.await, has(11, "before"));
+        // Nor does one that stays behind say so at the end of the wait.
+        leader.kept.at(13, before(13));
+        let mut open = pin!(follower.one("before", 13, true));
+        assert!(waits(&mut open).await);
+        follower.clock.advance(Duration::from_mins(6));
+        assert_eq!(open.await, has(13, "before"));
+        for server in [follower, leader] {
+            server.log.shutdown().await;
+        }
+    }
+
+    // req: WIRE-001, WIRE-004 (also a leader says that there is none only of a state
+    // that has all that was committed when it was asked, as its majority confirms)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_leader_says_that_one_is_missing_only_when_it_is_sure() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let [leader, follower] = &leader_and_follower(&dirs).await;
+        for server in [leader, follower] {
+            server.kept.has_alloc("own", 8);
+            assert_eq!(server.one("nope", 0, true).await, no(8));
+        }
+        // What the group committed, its state lacks.
+        let mut committed = 0;
+        while committed <= 8 {
+            let write = ronin_server::commit::Write::Cancel(Vec::new());
+            (committed, _) = leader.log.write(write).await.unwrap();
+        }
+        let behind = Err(ERR_NO_LEADER.to_owned());
+        for server in [leader, follower] {
+            for stale in [true, false] {
+                assert_eq!(server.one("nope", 0, stale).await, behind);
+                assert_eq!(server.peer("nope", stale).await, behind);
+                assert_eq!(server.one("own", 0, stale).await, has(8, "own"));
+            }
+        }
+        leader.kept.has_alloc("another", committed);
+        for server in [leader, follower] {
+            assert_eq!(server.one("nope", 0, true).await, no(committed));
+        }
         for server in [follower, leader] {
             server.log.shutdown().await;
         }

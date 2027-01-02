@@ -5,8 +5,9 @@
 //! multiplexed session, whose streams each start with [`STREAM_BYTE`]. It
 //! serves what a Go client calls ([`METHOD_PING`], [`METHOD_REGISTER`],
 //! [`METHOD_UPDATE_STATUS`], [`METHOD_UPDATE_ALLOC`], [`METHOD_GET_CLIENT_ALLOCS`],
-//! [`METHOD_GET_ALLOCS`], [`METHOD_SIGN_IDENTITIES`]) and ronin-internal methods ([`METHOD_HTTP`], [`METHOD_NODE`], [`METHOD_ELECT`],
-//! [`METHOD_ARCHIVE`], [`METHOD_STAGE`], [`METHOD_RESTORE`], [`METHOD_INDEX`],
+//! [`METHOD_GET_ALLOCS`], [`METHOD_GET_ALLOC`], [`METHOD_GET_NODE`],
+//! [`METHOD_SIGN_IDENTITIES`]) and ronin-internal methods ([`METHOD_HTTP`],
+//! [`METHOD_NODE`], [`METHOD_ELECT`], [`METHOD_ARCHIVE`], [`METHOD_STAGE`], [`METHOD_RESTORE`], [`METHOD_INDEX`],
 //! [`METHOD_BOOTSTRAP`]; WIRE-004, ADR-0017); every other byte is refused.
 
 use std::collections::HashMap;
@@ -57,6 +58,14 @@ pub const METHOD_GET_CLIENT_ALLOCS: &str = "Node.GetClientAllocs";
 /// Fetches allocations of a client's node, whole: `AllocsGetRequest` →
 /// `AllocsGetResponse`.
 pub const METHOD_GET_ALLOCS: &str = "Alloc.GetAllocs";
+
+/// Waits for a change to one allocation, which one of the client's node may
+/// replace: `AllocGetRequest` → `AllocGetResponse`.
+pub const METHOD_GET_ALLOC: &str = "Alloc.GetAlloc";
+
+/// Fetches the node of such an allocation: `NodeSpecificRequest` →
+/// `NodeGetResponse`.
+pub const METHOD_GET_NODE: &str = "Node.GetNode";
 
 /// Signs identities of the tasks of a client's node:
 /// `AllocSignIdentitiesRequest` → `AllocSignIdentitiesResponse`.

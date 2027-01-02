@@ -545,7 +545,13 @@ So nil as the answer to the first question, or to the one about the node, lets a
 | what ends the wait for an unknown one | the next write to any allocation | the next write to any node, and also a `Node.UpdateAlloc` |
 
 - **Unlike `Alloc.GetAllocs`,** an answer that comes without news still has the allocation.
-- **ronin** serves neither yet (to change in M3b). It is to take both from a node for what it needs: a node asks for its own allocations, the one before an own one, and that one's node; anything else is answered as an unknown ID. That is ronin's own rule.
+- **ronin** serves both as recorded, as blocking reads like `Alloc.GetAllocs` (above), but for this:
+  - *What a node may ask for* is what it needs: its own allocations and the one that an own one names as `PreviousAllocation`, but not the one before that; itself and the node of that previous allocation. Anything else is answered as an unknown ID, with the same `Index` and the same end of a wait. That is ronin's own rule. Whose the question is comes from `AuthToken` alone.
+  - *nil comes from a leader only,* since it starts a replacement at once. A server that lacks the allocation or the node, or does not know of one that would allow the question, asks the leader, also with `AllowStale` and at the end of a wait. The leader says nil only once a majority has confirmed that it leads, and its state has all that was committed by then. Without a leader, or without that majority, the error is `No cluster leader`. What a server has it answers itself with `AllowStale`.
+  - *An ID that is no UUID,* and an empty one, is an unknown one: nil, where the reference has an error. No client was seen to send one.
+  - *An unknown node:* a `Node.UpdateAlloc` does not end the wait.
+  - *A restore* ends an open wait.
+  - *The size* of an answer counts as with `Alloc.GetAllocs`, and the same errors come without room, or from a follower that has to ask the leader for one larger than 16 MiB. Such an error holds the replacement back until the client asks again.
 - **Not recorded:** see §5.
 
 ### Three servers
@@ -738,13 +744,13 @@ A rejection has the fields of the entry and `Reason`.
 - **With a running allocation it makes about 4 calls a minute**, nearly all heartbeats, as without one once it has registered. Most calls in one second were 10, while jobs came and went. A debug build of ronin took about 1 % of a core in both cases.
 - **Stopped, it is `down`** 21 and 25 s later; the limit is 30 s, the longest TTL and the grace. Started again it is `ready` with the same ID.
 - **A drain** with a deadline of 1 h, of a node with a service and a batch job, while there is a second client:
-  - The service is stopped on the node and placed on the other one. The replacement was still `pending` when the run ended: ronin does not serve yet what its client asks for first, `Alloc.GetAlloc` (to change in M3b).
+  - The service is stopped on the node and placed on the other one. The replacement was still `pending` when the run ended: ronin did not serve yet what its client asks for first, `Alloc.GetAlloc`. It does now; this was not run again yet.
   - The batch job runs on, and so the drain stays under way. It outlives a restart of the client, which starts the task again in the same allocation.
   - Once the batch job has ended the drain is `complete`, and the node stays `ineligible`.
   - *With no other node* for the service, ronin did not stop it, and the drain went on: it had not ended after about 60 s with a deadline of 1 h, nor after 45 s with one of 5 s. Seen once each, in runs that are not in the file.
   - *The reference* stops such an allocation on its only node (to change in M3b). A healthy one went to `stop` and `complete` without the deadline having been reached: the deadline was 5 s, and the event `Node drain complete` has no `Details` (`fixtures/cli/recorded/cli-nodes.json`, `drain-monitor-alloc`; also in `cli.md`, "The drain monitor"). One whose health was not known was stopped too, and there the event has `deadline_reached` `true` (`fixtures/api/recorded/node_drain.json`, `drained`).
 - **Another leader.** With three servers the node stays `ready` when the leader is killed, and when the next one is stopped in order. A service runs on meanwhile: the same allocation, and its task is not started again. It can be stopped at the last leader. A batch job whose task ends after a change of the leader is `complete` and its job `dead` at the new one within 3 s. So it was after both changes. The client takes the servers from the answers to its heartbeats. Its log names a call that failed at a server that went away, not the same one each time.
-- **Not served yet:** `Alloc.GetAlloc`, `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`; the answer is `unknown method <name>`. So jobs with a Nomad service or with a template that reads a variable were not run.
+- **Not served yet:** `ServiceRegistration.*`, `Variables.Read` and `ACL.WhoAmI`; the answer is `unknown method <name>`. So jobs with a Nomad service or with a template that reads a variable were not run.
 - **The counts of a deployment** (`PlacedAllocs`, `HealthyAllocs`, `UnhealthyAllocs`) stay 0 at ronin, also when it is `successful`; the reference counts them (`fixtures/api/recorded/deployments.json`; to change in M3b).
 - **A client with an allocation it cannot fetch does not rest.** That was seen in six earlier runs, when ronin did not serve `Alloc.GetAllocs`: 72 to 370 rounds of three calls a minute, up to 81 calls in one second. It is gone since ronin serves it.
 

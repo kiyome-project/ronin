@@ -21,10 +21,10 @@ use ronin_rpc::{decode, encode, pool_config};
 use ronin_server::raft::TypeConfig;
 use ronin_structs::secret::Secret;
 use ronin_structs::{
-    AllocSignIdentitiesRequest, AllocSignIdentitiesResponse, AllocUpdateRequest, Allocation,
-    AllocsGetRequest, AllocsGetResponse, GenericResponse, NodeClientAllocsResponse,
-    NodeRegisterRequest, NodeSpecificRequest, NodeUpdateResponse, NodeUpdateStatusRequest,
-    TaskIdentityRequest,
+    AllocGetRequest, AllocGetResponse, AllocSignIdentitiesRequest, AllocSignIdentitiesResponse,
+    AllocUpdateRequest, Allocation, AllocsGetRequest, AllocsGetResponse, GenericResponse,
+    NodeClientAllocsResponse, NodeGetResponse, NodeRegisterRequest, NodeSpecificRequest,
+    NodeUpdateResponse, NodeUpdateStatusRequest, TaskIdentityRequest,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -630,6 +630,7 @@ async fn reports_that_it_runs(
     for agent in agents {
         let path = format!("/v1/allocation/{alloc}?index={}", index - 1);
         assert_eq!(json_at(agent, &path).await["ClientStatus"], "running");
+        has_one_of_each(agent, (node, alloc)).await;
     }
     index
 }
@@ -650,6 +651,34 @@ async fn answers_what_it_cannot_sign(at: &Agent, token: &Secret, alloc: &str) ->
     let answer = answer.unwrap();
     assert_eq!(answer.rejections.unwrap()[0].reason, "task not found");
     answer.last_contact
+}
+
+/// `at` is asked for `alloc` and for `node`, and for an ID that neither has.
+async fn has_one_of_each(at: &Agent, (node, alloc): (&str, &str)) {
+    for allow_stale in [true, false] {
+        for (id, there) in [(alloc, true), (node, false)] {
+            let ask = AllocGetRequest {
+                alloc_id: id.into(),
+                auth_token: SECRET.into(),
+                allow_stale,
+                ..AllocGetRequest::default()
+            };
+            let answer = call::<AllocGetResponse>(at, "Alloc.GetAlloc", &ask).await;
+            assert_eq!(answer.unwrap().alloc.is_some(), there, "{id}");
+        }
+        for (id, there) in [(node, true), (alloc, false)] {
+            let ask = NodeSpecificRequest {
+                node_id: id.into(),
+                auth_token: SECRET.into(),
+                allow_stale,
+                ..NodeSpecificRequest::default()
+            };
+            let answer = call::<NodeGetResponse>(at, "Node.GetNode", &ask).await;
+            let found = answer.unwrap().node;
+            assert_eq!(found.is_some(), there, "{id}");
+            assert!(found.is_none_or(|n| n.secret_id == Secret::default()));
+        }
+    }
 }
 
 // req: WIRE-001, WIRE-004 (every server tells a client that allows it of a new
