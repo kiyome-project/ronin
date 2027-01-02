@@ -22,9 +22,12 @@ def tenths: . * 10 | round / 10;
     | select((.at + "Z" | fromdateiso8601) >= $killed) | .says]) as $errors
 | {
   # For how long the client then waited with its next heartbeat, as it says itself: if the
-  # one before failed, and only ever at the connection to the server that was killed. Else 0.
-  waits_itself: ($errors | map(select(contains("error performing RPC to server: ") and contains(" rpc=Node.UpdateStatus "))) as $failed
-    | if $failed != [] and all($failed[]; endswith(" server=\($gone):4647") and test("stream closed|EOF|failed to get conn|dial timed out"))
+  # one before and a question for its allocations failed, and both only ever at the
+  # connection to the server that was killed. Else 0.
+  waits_itself: ([["Node.UpdateStatus", "Alloc.GetAllocs"][] as $rpc
+    | $errors | map(select(contains("error performing RPC to server: ") and contains(" rpc=\($rpc) ")))] as [$failed, $asked]
+    | if $failed != [] and $asked != [] and all($failed[], $asked[];
+        endswith(" server=\($gone):4647") and test("stream closed|EOF|failed to get conn|dial timed out"))
       then first($errors[] | capture("error heartbeating\\. retrying: .* period=(?<s>[0-9.]+)s$").s | tonumber | tenths) // 0 else 0 end),
   ran_while_paused: ($ran | map(select(.client == "client-1" and (.at as $at | any($absences[]; $at > .left and $at < .back))) | .job) | unique),
   # Of how many allocations the task ran.
