@@ -926,9 +926,13 @@ returns() {
 # the first client is back: it gives the task that is not kept 5 s to end, and hears
 # of it within 2 s. After the absence `leader` it may first try for 10 s to reach the
 # server that is gone. Seen: 1 s, in which the task of `apart` looks for a signal once.
+# If its heartbeat failed there too, it sends the next one only after a time that it
+# chooses itself and writes to its log. If its question for its allocations failed there as
+# well, it does not ask again before that: 27 s were seen. So that time is added, see
+# client-away.jq.
 RETURN='{"in-time": 7, "too-late": 7, "leader": 15}'
 run_ronin_away() {
-  local n name first asked raw since TWO
+  local n name first asked raw since killed TWO
   ronin_prepare "$1"
   for n in 0 1 2; do ronin_up "$n" 3; done
   within 60 "a leader" leads 0 >/dev/null
@@ -991,6 +995,7 @@ run_ronin_away() {
   first=$(leads 0) || fail "no leader"
   asked=$(((first + 1) % 3))
   mark kill
+  killed=$(date +%s)
   podman kill "${SERVERS[$first]}" >/dev/null
   within 30 "another leader" other_leads "$asked" "$first"
   mark elected
@@ -1011,14 +1016,17 @@ run_ronin_away() {
   for name in $("${JQ[@]}" -r '.[].ID' <"$RAW/allocations.json"); do api "$asked" "allocation/$name"; done >"$RAW/whole.jsonl"
   # `dev` has the repository at another path.
   raw=${RAW#"$ROOT/"}
+  save_logs
   "$ROOT/dev" jq -n --rawfile ran "$raw/ran.txt" --rawfile absences "$raw/absences.txt" \
-    --slurpfile unknown "$raw/unknown.jsonl" --slurpfile whole "$raw/whole.jsonl" -f devenv/scripts/client-away.jq >"$RAW/away.json"
+    --slurpfile unknown "$raw/unknown.jsonl" --slurpfile whole "$raw/whole.jsonl" \
+    --rawfile log "$raw/client.log" --argjson killed "$killed" --arg gone "10.89.77.$((10 + first))" -f devenv/scripts/client-away.jq >"$RAW/away.json"
   away '.ran_while_paused == []' || fail "a task of the paused client ran, so nothing is known of two at once"
   # Else nothing would be known of two at once.
   away '.tasks == (["late-alone", "late-original", "late-replacement", "led-original", "led-replacement", "led-short", "original",
     "replacement", "short"] | map({key: ., value: 2}) | from_entries + {alone: 1, edited: 1, "led-alone": 1, fails: 5})' ||
     fail "not each allocation of each job wrote that its task ran"
-  away "all(.together[]; .after != null and .until <= (${RETURN})[.after])" || fail "two tasks of a job ran without a return, or too long after it"
+  away ".waits_itself as \$more | all(.together[]; .after != null
+    and .until <= (${RETURN})[.after] + if .after == \"leader\" then \$more else 0 end)" || fail "two tasks of a job ran without a return, or too long after it"
   away '.fails | map(.delay) == [5, 10, 20, 40]' || fail "not the delays of fails that were to be"
   away 'all(.fails[], .replaced[]; .seconds >= .delay and .seconds < .delay + 3)' || fail "a replacement came too early or too late"
   away '.replaced | map(.job) == ["late-alone", "late-original", "late-replacement", "led-original", "led-replacement",
