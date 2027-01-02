@@ -407,6 +407,7 @@ pub fn warnings(job: &Job) -> Vec<String> {
         }
         // Inferred is where a delay stops being low: recorded are 0 and 10 s.
         let policy = group.reschedule_policy.as_deref();
+        let policy = policy.filter(|_| ["service", "batch"].contains(&job.r#type.as_str()));
         if policy.is_some_and(|p| p.unlimited && p.delay < MIN_DELAY) {
             items.push(format!(
                 "Group {} has warnings: 1 error occurred:\n\t* Reschedule policy has unlimited \

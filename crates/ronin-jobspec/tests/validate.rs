@@ -301,6 +301,15 @@ fn the_task_items_come_before_the_group_item() {
     );
 }
 
+// req: JS-004 (the warning for a low delay is for the types that reschedule)
+#[test]
+fn a_low_delay_warns_where_jobs_are_rescheduled() {
+    let low = json!({"Attempts": 0, "Delay": 0, "Unlimited": true});
+    for (kind, items) in [("service", 1), ("batch", 1), ("system", 0), ("sysbatch", 0)] {
+        assert_eq!(warned(&rescheduling(kind, &low)).len(), items, "{kind}");
+    }
+}
+
 // req: JS-004 (no services or an empty list of them: no warning)
 #[test]
 fn other_jobs_get_no_warning() {
