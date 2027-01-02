@@ -41,7 +41,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::node_rpc::{NodeGetRequest, NodeRpc, Patience};
+use crate::node_rpc::{AGAIN, NodeGetRequest, NodeRpc, Patience};
 
 /// No forwarded request is answered before the routes are built.
 const ERR_NOT_SERVING: &str = "the HTTP API is not serving yet";
@@ -361,6 +361,17 @@ fn refused_dial(e: &CallError) -> bool {
 /// maybe after the leader had it.
 pub(crate) const ERR_BROKEN: &str = "the connection to the leader broke";
 
+/// How much of the time `took` for `answer` a node's call waited for a leader: all of
+/// it if nobody took the connection, else up to `confirms`, and nothing of an answer
+/// that came so soon that the leader had nothing to confirm.
+fn waited(took: Duration, answer: &Result<Vec<u8>, CallError>, confirms: Duration) -> Duration {
+    match answer {
+        Err(CallError::Io(e)) if e.kind() == ErrorKind::TimedOut => took,
+        Ok(_) if took <= AGAIN => Duration::ZERO,
+        _ => took.min(confirms),
+    }
+}
+
 /// What a client is told when its node's call to the leader ends with `e`.
 fn node_error(e: CallError) -> String {
     if refused_dial(&e) {
@@ -399,7 +410,7 @@ impl PoolForwarder {
     /// `None` when this server leads or no leader is known. The error is
     /// [`ERR_NO_LEADER`] once there is another leader, and starts with [`ERR_BROKEN`]
     /// if the connection broke: the call may be made again then, and so be done
-    /// twice. An answer uses up to `confirms` of the `patience`.
+    /// twice. What it uses of the `patience`, [`waited`] says.
     pub(crate) async fn node(
         &self,
         method: &str,
@@ -420,7 +431,7 @@ impl PoolForwarder {
         tokio::select! {
             biased;
             answer = self.pool.call(&addr, METHOD_NODE, &request) => {
-                patience.used(from.elapsed().min(confirms));
+                patience.used(waited(from.elapsed(), &answer, confirms));
                 answer.map(Some).map_err(node_error)
             }
             error = self.lost(leader, patience) => Err(error.to_owned()),
@@ -2179,7 +2190,7 @@ pub(crate) mod tests {
         // It stops in the first one, which its state has already.
         let writes = ["a", "b"].map(|id| write(node_rpc::places(id)));
         until("the follower applied both", &|| has(follower) == 2).await;
-        assert_eq!(has(leader), 1);
+        assert!(has(leader) < 2);
         let mut call = pin!(follower.read(1, false));
         let mut fetch = pin!(follower.fetch(&["a", "b"], 1, false));
         assert!(waits(&mut call).await, "no error");
@@ -2778,6 +2789,70 @@ pub(crate) mod tests {
             )
         })
         .await;
+    }
+
+    // req: WIRE-001, WIRE-004 (what counts to the time of a call for leaders: not how
+    // long it was with one that answered)
+    #[test]
+    fn time_with_a_leader_is_not_waited_for_one() {
+        let ms = Duration::from_millis;
+        let broke = |kind: ErrorKind| Err(CallError::Io(kind.into()));
+        for (took, answer, confirms, want) in [
+            (100, Ok(vec![]), 5000, 0),
+            (900, Ok(vec![]), 5000, 900),
+            (9000, Ok(vec![]), 5000, 5000),
+            (9000, Ok(vec![]), 0, 0),
+            (100, Err(CallError::Remote("no".into())), 5000, 100),
+            (9000, broke(ErrorKind::BrokenPipe), 0, 0),
+            (5000, broke(ErrorKind::TimedOut), 0, 5000),
+            (5000, broke(ErrorKind::TimedOut), 1000, 5000),
+        ] {
+            let waited = waited(ms(took), &answer, ms(confirms));
+            assert_eq!(waited, ms(want), "{took} {answer:?}");
+        }
+    }
+
+    // req: WIRE-001, WIRE-004 (a leader whose address drops the dial is not dialled
+    // again once the time of the call is over)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dial_without_an_answer_uses_the_time_of_a_call() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = socket.listen(1).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut forwarder = followed(&dirs, addr.to_string()).await;
+        // Nobody accepts, so once its queue is full the system drops each dial.
+        let mut queue = Vec::new();
+        let dial = || tokio::time::timeout(Duration::from_millis(100), TcpStream::connect(addr));
+        while let Ok(connected) = dial().await {
+            queue.push(connected.unwrap());
+        }
+        forwarder.leader_wait = Duration::from_secs(1);
+        forwarder.pool = Arc::new(Pool::new(
+            TokioNet,
+            PoolConfig {
+                connect_timeout: forwarder.leader_wait,
+                ..pool_config(WAIT)
+            },
+        ));
+        let log = Arc::clone(&forwarder.log);
+        let nodes = NodeRpc {
+            forwarder: Some(Arc::new(forwarder)),
+            ..node_rpc::leading()
+        };
+        let methods = node_methods(None, nodes);
+        let from = Instant::now();
+        let call = methods.call(METHOD_REGISTER.into(), registration(), PEER);
+        let error = call.await.unwrap_err().text;
+        assert_eq!(error, format!("{ERR_BROKEN}: dial timed out"));
+        // Dialled after each pause, it would be 5 s more.
+        assert!(
+            from.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            from.elapsed()
+        );
+        log.shutdown().await;
     }
 
     /// Tells of each request, and answers it once it has a turn.

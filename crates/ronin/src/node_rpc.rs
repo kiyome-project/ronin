@@ -87,7 +87,7 @@ const LOOK: Duration = Duration::from_millis(50);
 /// After how long a call is passed on again that was told that nobody leads, as that
 /// server may not know yet that it was elected, or whose connection broke
 /// (provisional).
-const AGAIN: Duration = Duration::from_millis(250);
+pub(crate) const AGAIN: Duration = Duration::from_millis(250);
 /// What a call keeps of its time for a leader to confirm its state, however long it
 /// waited for one (provisional).
 const CONFIRM: Duration = Duration::from_secs(1);
@@ -113,8 +113,27 @@ impl Patience {
     /// if too many calls wait.
     pub(crate) async fn for_leader<F: Future>(&self, future: F) -> Option<F::Output> {
         let _room = self.room.try_acquire().ok()?;
-        let most = self.left().saturating_sub(CONFIRM);
-        self.spend(most, future).await
+        self.spend(self.for_leaders(), future).await
+    }
+
+    fn for_leaders(&self) -> Duration {
+        self.left().saturating_sub(CONFIRM)
+    }
+
+    /// Waits before the call is made again, for the last time a shorter while;
+    /// `false` if it may not be.
+    async fn pause(&self) -> bool {
+        let pause = AGAIN.min(self.for_leaders());
+        let Ok(_room) = self.room.try_acquire() else {
+            return false;
+        };
+        if pause.is_zero() {
+            return false;
+        }
+        let from = Instant::now();
+        tokio::time::sleep(pause).await;
+        self.used(from.elapsed());
+        true
     }
 
     /// `future`, in which a leader confirms its state; `None` if that takes longer
@@ -245,8 +264,7 @@ impl NodeRpc {
             }
             match attempt().await {
                 Err(e) if e.text == ERR_NO_LEADER || e.text.starts_with(ERR_BROKEN) => {
-                    let pause = patience.for_leader(tokio::time::sleep(AGAIN));
-                    if pause.await.is_none() {
+                    if !patience.pause().await {
                         return Err(e);
                     }
                 }
@@ -2871,6 +2889,30 @@ pub(crate) mod tests {
             let patience = reading().0.patience(Some(left));
             assert_eq!(took(false, &patience).await, want);
         }
+    }
+
+    // req: WIRE-001 (a call is tried again until its time is over, the last time after
+    // what is left of it, and not if too many calls wait)
+    #[tokio::test(start_paused = true)]
+    async fn the_last_try_is_at_the_end_of_the_time() {
+        let (rpc, _, _) = reading();
+        let tries = std::sync::atomic::AtomicUsize::new(0);
+        let patience = rpc.patience(None);
+        patience.used(Duration::from_millis(4400));
+        let from = Instant::now();
+        let refused = || {
+            tries.fetch_add(1, Ordering::Relaxed);
+            ready(Err::<(), ErrorReply>(ERR_NO_LEADER.into()))
+        };
+        assert!(rpc.led(&patience, refused).await.is_err());
+        let took = from.elapsed().as_millis();
+        assert!((600..610).contains(&took), "{took} ms");
+        assert_eq!(tries.swap(0, Ordering::Relaxed), 4);
+        let _all = rpc
+            .leaderless
+            .try_acquire_many(u32::try_from(LEADERLESS).unwrap());
+        assert!(rpc.led(&rpc.patience(None), refused).await.is_err());
+        assert_eq!(tries.into_inner(), 1);
     }
 
     /// Its leader was heard of that long ago, in seconds.
