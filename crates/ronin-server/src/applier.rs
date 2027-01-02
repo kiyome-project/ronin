@@ -143,10 +143,13 @@ pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
                     list.retain(|a| !is_new(a));
                 }
             }
-            // No eviction without its preemptor, no failed allocation stopped
-            // without its replacement.
-            let waits =
-                |a: &Allocation| a.client_status == ALLOC_FAILED && unreplaced.contains(&a.id);
+            // No eviction without its preemptor, no failed or migrating
+            // allocation stopped without the replacement that had a place.
+            let waits = |a: &Allocation| {
+                let migrates = a.desired_transition.migrate == Some(true);
+                (a.client_status == ALLOC_FAILED || migrates && a.client_status != CLIENT_LOST)
+                    && unreplaced.contains(&a.id)
+            };
             for list in plan.stop.values_mut() {
                 list.retain(|a| !dropped.contains(&a.preempted_by_allocation) && !waits(a));
             }

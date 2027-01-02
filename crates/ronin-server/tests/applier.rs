@@ -399,16 +399,22 @@ fn a_rejected_preemptor_evicts_nothing() {
     assert_eq!(r.rejected, [("n1".to_string(), "cpu".to_string())]);
 }
 
-// req: STS-4 (a failed allocation waits for its replacement, so its stop is
-// dropped with it; one that is lost or migrates stops all the same)
+// req: STS-4 (a failed or migrating allocation with a place for its replacement
+// waits for it, so its stop is dropped with that one; a lost one stops all the
+// same, and one that migrates without a place)
 #[test]
-fn a_rejected_replacement_leaves_the_failed_allocation() {
-    let stored = |id: &str, client_status: &str| Allocation {
-        client_status: client_status.into(),
-        create_index: 3,
-        ..alloc(id, "n2", 100)
+fn a_rejected_replacement_leaves_the_allocation() {
+    let stored = |id: &str, client_status: &str| {
+        let mut a = Allocation {
+            client_status: client_status.into(),
+            create_index: 3,
+            ..alloc(id, "n2", 100)
+        };
+        // The lost one was on a node that drained.
+        a.desired_transition.migrate = ["migrates", "lost", "alone"].contains(&id).then_some(true);
+        a
     };
-    let all = ["failed", "other", "running", "lost"];
+    let all = ["failed", "other", "migrates", "running", "lost", "alone"];
     let status = |id| if id == "other" { "failed" } else { id };
     let s = state(all.map(|id| stored(id, status(id))).to_vec());
     let replacing = |id: &str, node: &str| Allocation {
@@ -418,10 +424,14 @@ fn a_rejected_replacement_leaves_the_failed_allocation() {
     // `n3` is down.
     let place = |id| replacing(id, if id == "other" { "n1" } else { "n3" });
     let stop = |id| stopped(stored(id, status(id)));
-    let plan = request(all.map(place).to_vec(), all.map(stop).to_vec());
+    let placed = all.into_iter().filter(|id| *id != "alone").map(place);
+    let plan = request(placed.collect(), all.map(stop).to_vec());
     let r = apply(&s, plan);
     assert_eq!(ids(&r.committed.upsert), ["new-other"]);
-    assert_eq!(ids(&r.committed.stop), ["other", "running", "lost"]);
+    assert_eq!(
+        ids(&r.committed.stop),
+        ["other", "running", "lost", "alone"]
+    );
 }
 
 fn of_job(a: Allocation, namespace: &str, job: &str) -> Allocation {
