@@ -41,11 +41,13 @@
 //! liveness plan Q5). A server that does not know it halts. Kind 1 has every
 //! job and applies as it always did.
 //!
-//! Kinds 1, 10, 38 and 43 have the field `counts` since 2027-01-02, which leaders
-//! set: the entry counts allocations in their deployments, which moves their
-//! `ModifyIndex`. Without it, it is false and the entry applies as it always did:
-//! the changes of deployments in an old log name the index from before. No other
-//! kind places an allocation or changes its health. The changes in kind 10 have
+//! Kinds 1, 10, 38 and 43 have the field `derived` since 2027-01-02, which leaders
+//! set: the entry counts allocations in their deployments, and a plan (1 and 38)
+//! also links an allocation to its replacement and describes an unknown one. That
+//! moves the `ModifyIndex` of deployments and allocations. Without it, it is false
+//! and the entry applies as it always did: the later changes and collections in an
+//! old log name the index from before. No other kind places an allocation or changes
+//! its health. The changes in kind 10 have
 //! `unless_ended` and `evaluation` since then.
 //!
 //! Kind [`GROUP_KIND`], 37, is no [`Write`]: its payload is the 16 bytes of

@@ -69,10 +69,12 @@ pub struct PlanResult {
     pub rejected: Vec<(String, String)>,
     /// When something was rejected: the state index it was checked at.
     pub refresh_index: Option<u64>,
-    /// Whether the placements count in their deployment: set for the log, and
-    /// false in the entries of earlier builds, which did not count.
+    /// Whether the entry has the meaning of this build, which also writes what
+    /// follows from its allocations: the counts of deployments, the links to
+    /// replacements and the description of unknown ones. Set for the log, and false
+    /// in the entries of earlier builds, which apply as they did there.
     #[serde(default)]
-    pub counts: bool,
+    pub derived: bool,
 }
 
 /// Checks `plan` against `state`. See the module docs.
@@ -167,7 +169,7 @@ pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
         committed: plan,
         rejected,
         refresh_index,
-        counts: false,
+        derived: false,
     }
 }
 

@@ -977,7 +977,7 @@ mod writes {
             node_id: "n1".into(),
             updates: vec![update],
             seed: "seed".into(),
-            counts: true,
+            derived: true,
         }
     }
 

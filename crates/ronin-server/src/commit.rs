@@ -414,10 +414,9 @@ pub enum Write {
         updates: Vec<ClientUpdate>,
         /// For the IDs of the evaluations.
         seed: String,
-        /// Whether the health counts in the deployments: false in the entries of
-        /// earlier builds, which did not count.
+        /// As [`PlanResult::derived`]: here the counts.
         #[serde(default)]
-        counts: bool,
+        derived: bool,
     },
     /// The private key that signs the group's identities, as PKCS#8. The first
     /// one applied counts; a later one changes nothing (ADR-0018).
@@ -580,10 +579,10 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         Write::NodesExpired { .. } | Write::NodeStatus { .. } | Write::RegisterNode { .. }
     );
     // The only writes that place allocations or change their health.
-    let counts = match &write {
-        Write::Plan(_, result) | Write::PlanJobOnce(_, result) => result.counts,
-        Write::Deployments(writes) => writes.counts,
-        Write::ClientUpdates { counts, .. } => *counts,
+    let derived = match &write {
+        Write::Plan(_, result) | Write::PlanJobOnce(_, result) => result.derived,
+        Write::Deployments(writes) => writes.derived,
+        Write::ClientUpdates { derived, .. } => *derived,
         _ => false,
     };
     match write {
@@ -651,7 +650,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
             node_id,
             updates,
             seed,
-            counts: _,
+            derived: _,
         } => client_updates(
             txn,
             (&node_id, &seed),
@@ -865,7 +864,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         }
     }
     debug_assert_eq!(txn.index(), index);
-    if counts {
+    if derived {
         count(txn, &before, now);
     }
     refresh_touched(txn, &before, allocs_written, of_nodes, &mut applied);
@@ -944,8 +943,9 @@ const DESC_CLIENT_UNKNOWN: &str = "alloc is unknown since its node is disconnect
 /// applier rebased it with (its desired status and description, a lost or
 /// unknown client status, its preemption, job and follow-up). What was
 /// written since the plan was applied stays, the end on its client too. A field
-/// that it reads of `planned` has to be in [`changes`].
-fn planned_onto(current: &Allocation, planned: Allocation) -> Allocation {
+/// that it reads of `planned` has to be in [`changes`]. `derived`:
+/// [`PlanResult::derived`].
+fn planned_onto(current: &Allocation, planned: Allocation, derived: bool) -> Allocation {
     let mut a = current.clone();
     a.desired_status = planned.desired_status;
     a.desired_description = planned.desired_description;
@@ -953,7 +953,7 @@ fn planned_onto(current: &Allocation, planned: Allocation) -> Allocation {
     if [CLIENT_LOST, CLIENT_UNKNOWN].contains(&planned.client_status.as_str())
         && !CLIENT_TERMINAL.contains(&current.client_status.as_str())
     {
-        if planned.client_status == CLIENT_UNKNOWN {
+        if derived && planned.client_status == CLIENT_UNKNOWN {
             DESC_CLIENT_UNKNOWN.clone_into(&mut a.client_description);
         }
         a.client_status = planned.client_status;
@@ -975,10 +975,11 @@ fn plan(
     applied: &mut Applied,
     allocs_written: &mut Vec<(String, String)>,
 ) {
+    let derived = result.derived;
     let request = result.committed;
     // Previous allocation → what was really placed for it; the newest one wins.
     let placed = request.upsert.values().flatten();
-    let placed = placed.filter(|a| txn.state().alloc(&a.id).is_none());
+    let placed = placed.filter(|a| derived && txn.state().alloc(&a.id).is_none());
     let mut links: IndexMap<String, String> = placed
         .map(|a| (a.previous_allocation.clone(), a.id.clone()))
         .collect();
@@ -991,7 +992,7 @@ fn plan(
         allocs_written.push((a.namespace.clone(), a.job_id.clone()));
         let a = match txn.state().alloc(&a.id) {
             Some(current) => {
-                let mut a = planned_onto(current, a);
+                let mut a = planned_onto(current, a, derived);
                 if let Some(next) = links.swap_remove(&a.id) {
                     a.next_allocation = next;
                 }
@@ -2328,7 +2329,7 @@ pub fn report(leader: &mut Leader, applied: &Applied, index: u64) {
 /// with all its jobs and with what clients reported, and it can be too large for
 /// the log.
 fn plan_write(ticket: Ticket, mut result: PlanResult) -> Write {
-    result.counts = true;
+    result.derived = true;
     let request = &mut result.committed;
     let mut updates = request.upsert.values().flatten();
     if request.job.is_some() && updates.any(|a| a.job.is_none()) {

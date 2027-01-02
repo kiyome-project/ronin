@@ -769,7 +769,7 @@ fn every_write() -> Vec<Write> {
             node_id: s(),
             updates: vec![],
             seed: s(),
-            counts: true,
+            derived: true,
         },
         Write::SigningKey(vec![].into()),
     ]

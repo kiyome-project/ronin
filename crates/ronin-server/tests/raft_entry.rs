@@ -121,7 +121,7 @@ fn every_write() -> Vec<Write> {
                 },
                 rejected: vec![(s("n3"), s("node is not ready"))],
                 refresh_index: Some(8),
-                counts: true,
+                derived: true,
             },
         ),
         Write::Evals(
@@ -207,7 +207,7 @@ fn every_write() -> Vec<Write> {
                 at: at(1_767_225_603),
             }],
             evals: vec![Arc::new(eval("e9"))],
-            counts: true,
+            derived: true,
         }),
         Write::Register {
             job: Box::new(job()),
@@ -407,7 +407,7 @@ fn every_write() -> Vec<Write> {
                 }),
             }],
             seed: s("seed"),
-            counts: true,
+            derived: true,
         },
         Write::SigningKey(KEY.to_vec().into()),
     ]
@@ -504,8 +504,8 @@ fn a_registration_without_a_seed_is_read() {
     assert_eq!(decode(&entry).unwrap(), Some(want));
 }
 
-/// The fields that say that an entry counts in deployments, and what came with them.
-const NEW_FIELDS: [&str; 3] = ["counts", "unless_ended", "evaluation"];
+/// The field that says that an entry has the meaning of this build, and what came with it.
+const NEW_FIELDS: [&str; 3] = ["derived", "unless_ended", "evaluation"];
 
 /// `write` as an earlier build wrote it: without [`NEW_FIELDS`].
 fn of_an_earlier_build(write: &Write) -> Write {
@@ -565,7 +565,7 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
     };
     let plan = PlanResult {
         committed: plan,
-        counts: true,
+        derived: true,
         ..PlanResult::default()
     };
     let report = |healthy| Write::ClientUpdates {
@@ -580,7 +580,7 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
             ..ClientUpdate::default()
         }],
         seed: s("seed"),
-        counts: true,
+        derived: true,
     };
     for (healthy, status) in [(true, "successful"), (false, "failed")] {
         let ends = Write::Deployments(DeploymentWrites {
@@ -592,7 +592,7 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
                 revert_to: (!healthy).then_some(0),
                 ..DeploymentUpdate::default()
             }],
-            counts: true,
+            derived: true,
             ..DeploymentWrites::default()
         });
         for kind in [Write::Plan, Write::PlanJobOnce] {
@@ -623,6 +623,67 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
             };
             assert_eq!((job.version, job.priority, job.stable), want);
         }
+    }
+}
+
+// req: FSM-1, RFT-002 (a plan in the log of an earlier build writes only what it did
+// there: what it replaces keeps its index, so a collection that names it is not late)
+#[test]
+fn an_old_plan_leaves_what_it_replaces() {
+    let upsert = |allocs| PlanResult {
+        committed: PlanRequest {
+            upsert: IndexMap::from([(s("n1"), allocs)]),
+            ..PlanRequest::default()
+        },
+        derived: true,
+        ..PlanResult::default()
+    };
+    let new = Allocation {
+        previous_allocation: s("failed"),
+        create_index: 0,
+        ..alloc("new")
+    };
+    let away = Allocation {
+        client_status: s("unknown"),
+        ..alloc("away")
+    };
+    let collected = Write::Gc(GcPlan {
+        allocs: vec![Target {
+            id: s("failed"),
+            modify_index: 3,
+        }],
+        ..GcPlan::default()
+    });
+    for kind in [Write::Plan, Write::PlanJobOnce] {
+        let mut store = StateStore::new();
+        let mut txn = store.txn(3).unwrap();
+        txn.upsert_node(draining_node(false));
+        txn.upsert_job(job());
+        for (id, status) in [("failed", "failed"), ("away", "running")] {
+            txn.upsert_alloc(Allocation {
+                client_status: s(status),
+                modify_index: 3,
+                ..alloc(id)
+            });
+        }
+        txn.commit();
+        let plan = kind(Ticket(1), upsert(vec![new.clone(), away.clone()]));
+        let mut txn = store.next_txn();
+        apply(&mut txn, of_an_earlier_build(&plan), 7).unwrap();
+        txn.commit();
+        let state = store.snapshot();
+        let failed = state.alloc("failed").unwrap();
+        assert_eq!(
+            (failed.next_allocation.as_str(), failed.modify_index),
+            ("", 3)
+        );
+        let away = state.alloc("away").unwrap();
+        assert_eq!(away.client_status, "unknown");
+        assert_eq!(away.client_description, "");
+        let mut txn = store.next_txn();
+        apply(&mut txn, collected.clone(), 7).unwrap();
+        txn.commit();
+        assert!(store.snapshot().alloc("failed").is_none());
     }
 }
 

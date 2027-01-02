@@ -918,7 +918,7 @@ mod outbox_parts {
                     },
                 ],
                 evals: vec![Arc::new(eval("w1", "pending", 0))],
-                counts: true,
+                derived: true,
             }),
         );
         let s = store.reader().snapshot();
@@ -1464,7 +1464,7 @@ mod outbox_parts {
                 })
                 .collect(),
             evals: (0..3_000).map(of_deployment).collect(),
-            counts: true,
+            derived: true,
         };
         let outbox = Outbox {
             drain: drainer.take(),
@@ -4401,6 +4401,8 @@ mod jobs_once {
     fn as_before(plan: PlanRequest) -> Write {
         let result = PlanResult {
             committed: plan,
+            // Only the form is compared, not what an earlier build left out.
+            derived: true,
             ..Default::default()
         };
         Write::Plan(ticket(), result)
@@ -4970,7 +4972,7 @@ mod client_updates {
             node_id: "n1".into(),
             updates,
             seed: "seed".into(),
-            counts: true,
+            derived: true,
         }
     }
 
@@ -5418,7 +5420,7 @@ mod client_updates {
                 node_id: "n1".into(),
                 updates: ["1", "2", "3", "4"].map(|id| says(id, "failed")).into(),
                 seed: seed.into(),
-                counts: true,
+                derived: true,
             };
             let applied = try_at(&mut store, 10, write).unwrap();
             let of = applied
@@ -5530,7 +5532,7 @@ mod deployment_counts {
         };
         let result = PlanResult {
             committed,
-            counts: true,
+            derived: true,
             ..Default::default()
         };
         Write::Plan(ticket(), result)
@@ -5551,7 +5553,7 @@ mod deployment_counts {
             node_id: "n1".into(),
             updates: of.iter().map(one).collect(),
             seed: "seed".into(),
-            counts: true,
+            derived: true,
         }
     }
 
@@ -5657,7 +5659,7 @@ mod deployment_counts {
         let unhealthy = DeploymentWrites {
             updates: vec![change(5, "failed")],
             alloc_health: vec![by_hand("c", false)],
-            counts: true,
+            derived: true,
             ..Default::default()
         };
         let applied = write(&mut store, Write::Deployments(unhealthy));
@@ -5768,7 +5770,7 @@ mod deployment_counts {
         let all = |updates| {
             Write::Deployments(DeploymentWrites {
                 updates,
-                counts: true,
+                derived: true,
                 ..Default::default()
             })
         };
@@ -5817,7 +5819,7 @@ mod deployment_counts {
                 evals: ["its", "other"]
                     .map(|id| Arc::new(eval(id, "pending", 0)))
                     .into(),
-                counts: true,
+                derived: true,
                 ..Default::default()
             };
             let applied = write(&mut store, Write::Deployments(writes));
@@ -5867,7 +5869,7 @@ mod deployment_counts {
         };
         let writes = DeploymentWrites {
             updates: vec![fails],
-            counts: true,
+            derived: true,
             ..Default::default()
         };
         write(&mut store, Write::Deployments(writes));

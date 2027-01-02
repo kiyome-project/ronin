@@ -872,7 +872,7 @@ impl NodeRpc {
             node_id: node.id.clone(),
             updates: client_updates(sent, body.len())?,
             seed: self.api.ids.generate().to_string(),
-            counts: true,
+            derived: true,
         })
     }
 

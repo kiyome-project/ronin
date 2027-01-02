@@ -866,7 +866,7 @@ impl Leading {
             node_id: "n".into(),
             updates: vec![update],
             seed: "seed".into(),
-            counts: true,
+            derived: true,
         })
         .await;
     }
@@ -983,7 +983,7 @@ async fn a_failed_allocation_is_replaced() {
             node_id: "n".into(),
             updates: vec![update],
             seed: "another seed".into(),
-            counts: true,
+            derived: true,
         })
         .await;
     assert!(server.is_idle().await);

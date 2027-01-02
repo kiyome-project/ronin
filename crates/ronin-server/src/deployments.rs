@@ -204,10 +204,10 @@ pub struct DeploymentWrites {
     pub alloc_health: Vec<AllocHealth>,
     /// Evaluations so the schedulers move the rollouts on.
     pub evals: Vec<Arc<Evaluation>>,
-    /// Whether the health counts in the deployments: set by [`Self::parts`], and
-    /// false in the entries of earlier builds, which did not count.
+    /// As [`PlanResult::derived`](crate::applier::PlanResult::derived): here the
+    /// counts. Set by [`Self::parts`].
     #[serde(default)]
-    pub counts: bool,
+    pub derived: bool,
 }
 
 impl DeploymentWrites {
@@ -248,7 +248,7 @@ impl DeploymentWrites {
         let changes = packed(units, CHANGES_PER_WRITE, Self::items);
         let mut changes = changes.into_iter().map(|units| {
             let mut part = Self {
-                counts: true,
+                derived: true,
                 ..Self::default()
             };
             for unit in units {
@@ -260,12 +260,12 @@ impl DeploymentWrites {
         // The last of the health goes with the first changes.
         let shared = Self {
             alloc_health: health.next_back().unwrap_or_default().to_vec(),
-            counts: true,
+            derived: true,
             ..changes.next().unwrap_or_default()
         };
         let health = health.map(|c| Self {
             alloc_health: c.to_vec(),
-            counts: true,
+            derived: true,
             ..Self::default()
         });
         health.chain([shared]).chain(changes).collect()
