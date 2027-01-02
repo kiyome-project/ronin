@@ -482,17 +482,58 @@ async fn a_refused_update_is_planned_again_with_its_link() {
     assert_eq!(after.previous_allocation, "a0");
 }
 
-// req: STS-4 (retries are bounded, scheduler plan Q38)
+// req: STS-4, SCH-001 (retries are bounded, as recorded: 5 plans, for a batch job 2;
+// that of `sysbatch` is ronin's own; then another evaluation tries again later)
 #[tokio::test]
-async fn retries_stop_after_five_plans() {
-    let sink = Sink::new(
-        store(&["n1"], Some(job("service", 1, 100)), vec![]),
-        Mode::Reject,
-    );
-    let err = run_eval(&sink, eval("pending")).await.unwrap_err();
-    assert!(err.0.contains('5'), "{err}");
-    assert_eq!(sink.plans.lock().unwrap().len(), 5);
-    assert!(sink.writes.lock().unwrap().is_empty());
+async fn an_evaluation_fails_after_its_last_plan() {
+    for (kind, most) in [("service", 5), ("batch", 2), ("sysbatch", 5)] {
+        let first = Evaluation {
+            r#type: kind.into(),
+            ..eval("pending")
+        };
+        let mut store = store(&["n1"], Some(job(kind, 1, 100)), vec![]);
+        let mut txn = store.txn(11).unwrap();
+        txn.upsert_eval(first.clone());
+        txn.commit();
+        let sink = Sink::new(store, Mode::Reject);
+        let p = processor(&sink, &FakeClock::default());
+        let run = |e| p.process(delivery(e), sink.snapshot());
+        run(first).await.unwrap();
+        assert_eq!(sink.plans.lock().unwrap().len(), most, "{kind}");
+
+        let s = sink.snapshot();
+        let failed = s.eval("e1").unwrap();
+        assert_eq!(failed.status, "failed");
+        let why = format!("maximum attempts reached ({most})");
+        assert_eq!(failed.status_description, why);
+        assert!(failed.plan_annotations.is_some());
+        let again = s.eval(&failed.blocked_eval).unwrap().as_ref().clone();
+        let why = "created due to placement conflicts";
+        assert_eq!(
+            (
+                &*again.status,
+                &*again.triggered_by,
+                &*again.status_description
+            ),
+            ("blocked", "max-plan-attempts", why)
+        );
+        assert_eq!((&*again.previous_eval, &*again.r#type), ("e1", kind));
+        assert!(again.snapshot_index > 0);
+        {
+            // It is there before the other one names it.
+            let writes = sink.writes.lock().unwrap();
+            assert!(writes[0].update.is_none());
+            assert_eq!(writes.len(), 2);
+        }
+
+        // That one fails in the same way, with another one after it.
+        run(again.clone()).await.unwrap();
+        let s = sink.snapshot();
+        let failed = s.eval(&again.id).unwrap();
+        assert_eq!(failed.status, "failed");
+        let next = s.eval(&failed.blocked_eval).unwrap();
+        assert_eq!((&*next.status, &next.previous_eval), ("blocked", &again.id));
+    }
 }
 
 // req: SCH-001 (failed placements block the evaluation)

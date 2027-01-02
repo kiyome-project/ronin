@@ -1016,3 +1016,72 @@ fn a_deleted_eval_leaves_the_tracker() {
     l.eval_committed(follows("h3", "p2", 6), 17);
     assert_eq!(tracked(&l).as_deref(), Some("h3"));
 }
+
+/// The evaluation that waits after the plans of `of` were refused too often.
+fn refused(id: &str, of: &str, snapshot: u64, at: i64) -> Evaluation {
+    Evaluation {
+        triggered_by: "max-plan-attempts".into(),
+        previous_eval: of.into(),
+        modify_time: at,
+        ..blocked(id, "j1", snapshot, "c1")
+    }
+}
+
+fn nanos(clock: &FakeClock) -> i64 {
+    i64::try_from(clock.now().as_nanosecond()).unwrap()
+}
+
+// req: STS-4, SCH-001 (ronin's own: what was refused too often runs again after 30 s
+// and no earlier, whatever changes, also if the leader is another one then)
+#[test]
+fn a_plan_refused_too_often_is_tried_again_later() {
+    let (mut l, clock) = leader();
+    l.establish(&state(vec![]));
+    let m = refused("m1", "e1", 11, nanos(&clock));
+    l.eval_committed(m.clone(), 12);
+    assert_eq!(l.blocked().get("default", "j1").unwrap().id, "m1");
+    assert_eq!(l.node_committed(&node("c1", "ready", "eligible"), 13), 0);
+    clock.advance(Duration::from_secs(29));
+    assert!(l.broker_mut().dequeue(ALL).is_none());
+
+    l.establish(&state(vec![m]));
+    assert!(l.broker_mut().dequeue(ALL).is_none());
+    clock.advance(Duration::from_secs(1));
+    let d = l.broker_mut().dequeue(ALL).unwrap();
+    assert_eq!((&*d.eval.id, &*d.eval.status), ("m1", "blocked"));
+
+    // Refused again: the next one waits as long.
+    l.eval_committed(refused("m2", "m1", 14, nanos(&clock)), 15);
+    let failed = Evaluation {
+        blocked_eval: "m2".into(),
+        ..eval("m1", "j1", "failed")
+    };
+    l.eval_committed(failed, 16);
+    l.ack("m1", &d.token).unwrap();
+    assert_eq!(l.blocked().get("default", "j1").unwrap().id, "m2");
+    clock.advance(Duration::from_secs(29));
+    assert!(l.broker_mut().dequeue(ALL).is_none());
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(l.broker_mut().dequeue(ALL).unwrap().eval.id, "m2");
+}
+
+// req: STS-4, SCH-001 (one evaluation of a job waits: the newer one)
+#[test]
+fn a_job_has_one_evaluation_that_waits_after_refusals() {
+    let (mut l, clock) = leader();
+    l.establish(&state(vec![]));
+    let at = nanos(&clock);
+    l.eval_committed(refused("m2", "e2", 12, at), 12);
+    l.eval_committed(refused("m1", "e1", 11, at), 13);
+    l.eval_committed(blocked("b", "j1", 13, "c1"), 14);
+    let cancel: Vec<String> = l
+        .take_outbox()
+        .cancel
+        .iter()
+        .map(|e| e.id.clone())
+        .collect();
+    assert_eq!(cancel, ["m1", "m2"]);
+    assert_eq!(l.blocked().get("default", "j1").unwrap().id, "b");
+    // The older one never was in the broker.
+    assert_eq!(l.broker().stats().total_waiting, 1);
+}

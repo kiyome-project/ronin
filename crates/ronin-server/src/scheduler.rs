@@ -17,7 +17,9 @@
 //!    queue) and waits for the commit, which carries the evaluation;
 //! 4. when the applier rejected part of the plan, waits until its state
 //!    reaches the result's `refresh_index` (at most [`REFRESH_WAIT`]) and
-//!    starts over, at most [`MAX_PLANS`] plans in all; then fails;
+//!    starts over, at most [`MAX_PLANS`] plans in all ([`MAX_PLANS_BATCH`]
+//!    for a batch job); then it fails, and another evaluation tries again
+//!    later ([`refused_eval`]);
 //! 5. writes the evaluation's completion ([`eval_writes`]), naming the
 //!    blocked evaluation and the job's deployment after the plan
 //!    (`completion_deployment`). A run that placed everything cancels the
@@ -51,7 +53,7 @@ use ronin_structs::{Evaluation, Job};
 use crate::applier::PlanResult;
 use crate::eval_writes::{
     EvalWrites, blocked_eval, eval_writes, followup_evals, followup_ids, preemption_evals,
-    stale_blocked,
+    refused_eval, stale_blocked,
 };
 use crate::leader::{EVAL_BLOCKED, EVAL_PENDING};
 use crate::plan_request::{PlanRequest, materialize};
@@ -60,8 +62,10 @@ use crate::view::StateView;
 use crate::worker::BoxFuture;
 use crate::{Delivery, LeaderHandle, ProcessError, Processor};
 
-/// Plans submitted for one evaluation before it fails.
+/// Plans submitted for one evaluation before it fails (recorded for a service job).
 pub const MAX_PLANS: usize = 5;
+/// The same for a batch job (recorded).
+pub const MAX_PLANS_BATCH: usize = 2;
 /// How long a worker waits for its state to reach a refresh index.
 pub const REFRESH_WAIT: Duration = Duration::from_secs(5);
 
@@ -156,7 +160,8 @@ impl SchedulerProcessor {
         let mut next: Option<String> = None;
         // All runs share the steps that the evaluation may take.
         let mut matcher = Matcher::default();
-        for _ in 0..MAX_PLANS {
+        let mut refused = 0;
+        loop {
             // The state's copy decides, not the broker's: the evaluation may
             // have ended while it waited.
             let Some(eval) = snapshot.eval(&delivery.eval.id).cloned() else {
@@ -215,6 +220,35 @@ impl SchedulerProcessor {
                 let made = made.find(|e| e.previous_eval == eval.id);
                 next = next.or_else(|| made.map(|e| e.id.clone()));
                 if let Some(refresh) = result.refresh_index {
+                    refused += 1;
+                    let most = if eval.r#type == "batch" {
+                        MAX_PLANS_BATCH
+                    } else {
+                        MAX_PLANS
+                    };
+                    if refused == most {
+                        let job = job.as_deref();
+                        let deployment = completion_deployment(&snapshot, job, &result.committed);
+                        let index = snapshot.index();
+                        let id = self.ids.generate().to_string();
+                        let again = refused_eval(&eval, &id, index, now);
+                        let next = next.as_deref();
+                        let mut update =
+                            eval_writes(&eval, &outcome, index, Some(&id), next, &deployment, now);
+                        update.status_description = format!("maximum attempts reached ({most})");
+                        EvalStatus::Failed.as_str().clone_into(&mut update.status);
+                        // On its own, as the blocked evaluation of a run (Q117).
+                        let again = EvalWrites {
+                            update: None,
+                            create: vec![again],
+                        };
+                        self.sink.write_evals(token, again).await?;
+                        let update = EvalWrites {
+                            update: Some(update),
+                            create: Vec::new(),
+                        };
+                        return self.sink.write_evals(token, update).await.map(drop);
+                    }
                     snapshot = self.fresh(refresh).await;
                     continue;
                 }
@@ -248,10 +282,6 @@ impl SchedulerProcessor {
                 .await?;
             return Ok(());
         }
-        Err(ProcessError(format!(
-            "plan rejected {MAX_PLANS} times for evaluation {}",
-            delivery.eval.id
-        )))
     }
 
     /// Runs the scheduler for `eval` on `state`.

@@ -18,6 +18,9 @@
 //! changed before this server led it does not know by class: an evaluation from
 //! before the last of it is released whatever its classes.
 //!
+//! An evaluation whose plans were refused too often (`max-plan-attempts`) waits for
+//! a time and not for capacity: no change releases it, the leader runs it.
+//!
 //! Each job has at most one blocked evaluation. A newer one (higher
 //! `SnapshotIndex`, or the later one on a tie) replaces the older, which goes
 //! to the duplicates list for the leader to cancel.
@@ -26,6 +29,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use ronin_structs::Evaluation;
+
+use crate::eval_writes::TRIGGER_MAX_PLANS;
 
 type JobKey = (String, String);
 
@@ -60,6 +65,9 @@ fn job_key(eval: &Evaluation) -> JobKey {
 
 /// Whether a change to `class` may let `eval` place more.
 fn wants(eval: &Evaluation, class: &str) -> bool {
+    if eval.triggered_by == TRIGGER_MAX_PLANS {
+        return false;
+    }
     eval.escaped_computed_class
         || eval
             .class_eligibility
@@ -143,6 +151,9 @@ impl BlockedEvals {
     /// Whether something `eval` could use changed after its snapshot.
     fn missed_change(&self, eval: &Evaluation) -> bool {
         let after = |index: u64| index > eval.snapshot_index;
+        if eval.triggered_by == TRIGGER_MAX_PLANS {
+            return false;
+        }
         if after(self.changed_before) {
             return true;
         }

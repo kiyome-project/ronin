@@ -227,10 +227,13 @@ async fn an_allocation_that_is_back_cancels_its_end() {
     let end = s.state().eval(&end.id).unwrap().clone();
     let why = (end.status.as_str(), end.status_description.as_str());
     assert_eq!(why, ("canceled", "allocs reconnected"));
-    assert_eq!(beat(&s, &first).await, "ready");
+    // ronin's own: its plan is not refused though the node is not `ready` yet.
     quiet(&s).await;
     let back = triggered(&s, "reconnect");
     assert_eq!((back.len(), back[0].status.as_str()), (1, "complete"));
+    assert!(triggered(&s, "max-plan-attempts").is_empty());
+    assert_eq!(beat(&s, &first).await, "ready");
+    quiet(&s).await;
     let states = states(&s, &first.id);
     let want = [
         ("unknown".to_owned(), gone),

@@ -92,6 +92,7 @@ use std::time::Duration;
 
 use kiyome_core::{Clock, Env};
 use ronin_state::{State, Table};
+use ronin_structs::go::GoTime;
 use ronin_structs::variable::Variable;
 use ronin_structs::{Evaluation, Job, Node};
 
@@ -99,7 +100,7 @@ use crate::applier::{PlanQueue, PlanResult, Ticket, apply};
 use crate::commit::Write;
 use crate::deployments::{DeploymentError, DeploymentUpdate, DeploymentWatcher, DeploymentWrites};
 use crate::drainer::{DrainWrites, Drainer};
-use crate::eval_writes::EvalWrites;
+use crate::eval_writes::{EvalWrites, TRIGGER_MAX_PLANS};
 use crate::gc::{CoreGc, GcConfig, GcPlan};
 use crate::heartbeat::{Expired, HeartbeatConfig, Heartbeats};
 use crate::periodic::{ForceError, Launch, PeriodicDispatcher};
@@ -111,6 +112,10 @@ use crate::{AckError, BlockedEvals, Broker, BrokerConfig};
 pub const EVAL_PENDING: &str = "pending";
 /// Evaluation status: waiting for capacity.
 pub const EVAL_BLOCKED: &str = "blocked";
+const NANOS: i64 = 1_000_000_000;
+/// How long an evaluation waits that follows one whose plans were refused too often,
+/// in nanoseconds: ronin's own, so a job that is always refused makes few plans.
+const REFUSED_WAIT: i64 = 30 * NANOS;
 /// Evaluation status: its run is done.
 pub const EVAL_COMPLETE: &str = "complete";
 /// Node status: ready to run work.
@@ -558,10 +563,24 @@ impl Leader {
     }
 
     /// Tracks a blocked evaluation, or releases it at once if it missed a
-    /// change it can use.
+    /// change it can use. One whose plans were refused too often also goes to the
+    /// broker, where it waits for [`REFUSED_WAIT`].
     fn block(&mut self, eval: Arc<Evaluation>) {
-        if let Some(released) = self.blocked.block(eval) {
+        if let Some(released) = self.blocked.block(Arc::clone(&eval)) {
             self.release(released);
+            return;
+        }
+        let tracked = self.blocked.get(&eval.namespace, &eval.job_id);
+        if eval.triggered_by == TRIGGER_MAX_PLANS && tracked.is_some_and(|t| t.id == eval.id) {
+            let at = eval.modify_time.saturating_add(REFUSED_WAIT);
+            let wait_until = GoTime::from_unix(
+                at.div_euclid(NANOS),
+                u32::try_from(at.rem_euclid(NANOS)).unwrap_or(0),
+            );
+            self.broker.enqueue(Evaluation {
+                wait_until,
+                ..Evaluation::clone(&eval)
+            });
         }
     }
 

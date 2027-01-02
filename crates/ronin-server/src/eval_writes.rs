@@ -59,6 +59,13 @@ pub const TRIGGER_ROLLING_UPDATE: &str = "rolling-update";
 /// Triggered by: allocations evicted by preemption (provisional, plan
 /// Q50).
 pub const TRIGGER_PREEMPTION: &str = "preemption";
+/// Triggered by: the end of an evaluation whose plans were refused too often
+/// (recorded).
+pub const TRIGGER_MAX_PLANS: &str = "max-plan-attempts";
+/// Status description of such a blocked evaluation (recorded).
+pub const DESC_MAX_PLANS: &str = "created due to placement conflicts";
+/// The same once another evaluation has done its work (recorded).
+pub const DESC_MAX_PLANS_CANCELED: &str = "canceled after more recent eval was processed";
 /// Triggered by: a job registration, and a forced evaluation (recorded).
 pub const TRIGGER_JOB_REGISTER: &str = "job-register";
 /// Triggered by: a job's stop or purge (recorded).
@@ -154,6 +161,19 @@ pub fn blocked_eval(
     })
 }
 
+/// The blocked evaluation `id` that tries again what the plans of `eval`, the last one
+/// made from the state at `snapshot_index`, were refused (recorded,
+/// `docs/protocol/scheduler.md`).
+#[must_use]
+pub fn refused_eval(eval: &Evaluation, id: &str, snapshot_index: u64, now: i64) -> Evaluation {
+    Evaluation {
+        id: id.to_owned(),
+        status_description: DESC_MAX_PLANS.to_owned(),
+        snapshot_index,
+        ..child(eval, EVAL_BLOCKED, TRIGGER_MAX_PLANS, now)
+    }
+}
+
 /// The completion of `eval` after a run with `outcome` on the state at
 /// `snapshot_index`: its status, failed placements, queued allocations,
 /// plan annotations, snapshot index, `deployment_id` and `BlockedEval`
@@ -195,7 +215,8 @@ pub fn eval_writes(
 /// jobs HTTP API plan Q117): the job's blocked evaluations in `state` but
 /// `eval` itself, and `own`, the one an earlier attempt of the run wrote,
 /// when `state` does not have it yet. Each is `canceled` at `now`, naming
-/// `eval` ([`desc_successful`]).
+/// `eval` ([`desc_successful`]), but for one that waits after refused plans
+/// ([`DESC_MAX_PLANS_CANCELED`]).
 #[must_use]
 pub fn stale_blocked(
     state: &State,
@@ -216,7 +237,11 @@ pub fn stale_blocked(
     let description = desc_successful(&eval.id);
     for b in &mut canceled {
         EVAL_CANCELED.clone_into(&mut b.status);
-        description.clone_into(&mut b.status_description);
+        if b.triggered_by == TRIGGER_MAX_PLANS {
+            DESC_MAX_PLANS_CANCELED.clone_into(&mut b.status_description);
+        } else {
+            description.clone_into(&mut b.status_description);
+        }
         b.modify_time = now;
     }
     canceled

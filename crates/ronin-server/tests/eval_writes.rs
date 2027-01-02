@@ -371,6 +371,14 @@ fn a_successful_run_cancels_its_jobs_blocked_evaluations() {
             ("canceled", "evaluation \"e1\" successful", NOW, 4)
         );
     }
+    // One that waits because its plans were refused (recorded, `back-*`).
+    let refused = Evaluation {
+        triggered_by: "max-plan-attempts".into(),
+        ..own
+    };
+    let got = stale_blocked(&state, &run, Some(&refused), NOW);
+    let why = "canceled after more recent eval was processed";
+    assert_eq!(got.last().unwrap().status_description, why);
     // The earlier attempt's, once the state has it, is canceled once.
     let got = stale_blocked(&state, &run, Some(&of("b-old", "web", "blocked")), NOW);
     let ids: Vec<&str> = got.iter().map(|e| e.id.as_str()).collect();
