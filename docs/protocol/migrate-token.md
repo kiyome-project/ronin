@@ -2,6 +2,8 @@
 
 Status: from Nomad v1.6.5, written 2027-01-02 (OQ-04). Nomad 2.0.7 makes the token in the same way (§5).
 
+Signed off 2027-01-02 (the "Reviewer" of `docs/spec/02-clean-room.md` §2) by a second agent: vectors and the recorded tokens computed again.
+
 A group with `ephemeral_disk { migrate = true }` takes its data along when it moves to another node. The server gives the new node a token for the old allocation, in `MigrateTokens` of the answer to `Node.GetClientAllocs`.
 
 ## Sources (CR-1)
