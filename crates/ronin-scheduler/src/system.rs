@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexMap;
 use ronin_structs::{Allocation, Job, TaskGroup};
 
-use crate::alloc::{is_live, returned};
+use crate::alloc::{is_live, lost_at, returned};
 use crate::classify::classify;
 use crate::constraint::Matcher;
 use crate::feasible::Feasibility;
@@ -97,6 +97,8 @@ pub fn reconcile_system<V: ClusterView>(
 /// What [`GroupRun::keep`] needs to know of the others.
 struct Kept<'a, 'c> {
     disconnecting: HashSet<&'a str>,
+    /// Whether the node is `ready`.
+    ready: bool,
     changes: &'c mut Changes<'a>,
 }
 
@@ -139,6 +141,7 @@ impl GroupRun<'_> {
         let ids = |list: &[&'a Allocation]| list.iter().map(|a| a.id.as_str()).collect();
         let mut kept = Kept {
             disconnecting: ids(&sets.disconnecting),
+            ready: false,
             changes,
         };
         let mut destructive = Vec::new();
@@ -152,6 +155,7 @@ impl GroupRun<'_> {
             let node = view.node(node_id);
             let admitted = node.is_some_and(|n| feasibility.admits(n));
             let takes_new = node.is_some_and(|n| ready(n));
+            kept.ready = node.is_some_and(|n| n.status == "ready");
             for (i, a) in list.iter().enumerate() {
                 if i > 0 {
                     out.stop(a, StopReason::Shrink, false);
@@ -230,6 +234,15 @@ impl GroupRun<'_> {
             return;
         }
         if alloc.client_status == "unknown" {
+            // Its client has not said a word of it, and no other change may come.
+            if kept.ready && alloc.followup_eval_id.is_empty() {
+                let at = lost_at(alloc, Some(self.job));
+                out.delayed.extend(at.map(|at| Delayed {
+                    alloc_id: alloc.id.clone(),
+                    at,
+                    reason: Later::Disconnect,
+                }));
+            }
             out.desired_mut(name).ignore += 1;
             return;
         }

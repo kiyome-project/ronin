@@ -443,6 +443,8 @@ The last column is *as recorded*; *limit of ronin*, a deviation that stays, sinc
 | is made eligible | each that takes it | each with an allocation there that has not ended | none |
 | is purged | each that took it | the same | none |
 
+ronin's own, so that no node stays `disconnected` for ever: one that goes `down` or becomes `disconnected` also evaluates each `system` job with an allocation there that runs, though the node is in another datacenter or pool by now. And a node that is `disconnected` and misses one more heartbeat evaluates each job, but for `sysbatch`, with an allocation there that no plan has called `unknown`: its plan came late, or its evaluation failed.
+
 - **A `system` job takes the node** if its datacenters and its pool do; the pool `all` takes each node. Its constraints do not count: one that they refuse is evaluated too, also one that they refuse on every node. One of another pool, of another datacenter, or stopped is not.
 - **`sysbatch` jobs** get none at all: not one that the node would take, not one whose allocation runs there. So none is placed on a new node; and the allocation of one that ran there is still `run` and `running` while the node is `down`, and after its purge.
 - **A blocked evaluation** of a `service` or `batch` job is released when the node becomes `ready`, is made eligible, or has another class that fits, and places what is missing. There is no new one. So also when a node registers with more memory, which evaluates nothing itself: jobs of the types `service`, `batch` and `system` that waited for memory got their allocations at once (run `changes`, `09-memory`).

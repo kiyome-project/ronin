@@ -31,7 +31,7 @@ use crate::classify::classify;
 use crate::names::{Indexes, alloc_index, alloc_name};
 use crate::place::JobBytes;
 use crate::reconnect::{Keep, keep};
-use crate::reschedule::{NO_PLACEMENT, Policy, Reschedule, decide, decide_from};
+use crate::reschedule::{NO_PLACEMENT, Policy, Reschedule, decide, due};
 use crate::rollout::{Progress, plan};
 use crate::steps::Steps;
 use crate::update::{Change, Changes};
@@ -438,19 +438,22 @@ impl GroupCtx<'_> {
     }
 
     /// What becomes of `a`, whose node has just gone away: its replacement is a
-    /// reschedule, and waits as one. There is none if a deployment runs now, also
+    /// reschedule, and waits as one, however short its delay: the evaluation that
+    /// `a` then names is what a later one goes by if this finds no place or its plan is
+    /// refused. There is none if a deployment runs now, also
     /// not after that one has ended (recorded): then `a` waits for nothing but the
     /// end of its `lost_after`, which its `FollowupEvalID` says ([`Self::unknown`]).
     fn disconnecting<'a>(&self, a: &'a Allocation) -> Slot<'a> {
-        let disconnect = self.group.disconnect.as_ref();
-        let replace = disconnect.and_then(|d| d.replace).unwrap_or(true);
         let policy = Policy::of(self.group, &self.job.r#type);
-        let policy = policy.filter(|_| replace && self.active_current.is_none());
-        match policy.map(|p| decide_from(a, &p, self.now, self.now)) {
-            Some(Reschedule::Now) if !self.batch() => Slot::New(a, Why::Disconnect),
-            Some(Reschedule::Later(at)) => Slot::Keep(a, Role::Delayed(Some(at))),
-            _ => Slot::Keep(a, Role::Idle),
-        }
+        let policy = policy.filter(|_| self.replaces() && self.active_current.is_none());
+        let at = policy.and_then(|p| due(a, &p, self.now, self.now));
+        Slot::Keep(a, at.map_or(Role::Idle, |at| Role::Delayed(Some(at))))
+    }
+
+    /// Whether the group replaces an allocation that is away, before it is lost.
+    fn replaces(&self) -> bool {
+        let disconnect = self.group.disconnect.as_ref();
+        disconnect.and_then(|d| d.replace).unwrap_or(true)
     }
 
     /// What becomes of `a`, which is `unknown` and has no replacement. One is placed
@@ -464,15 +467,16 @@ impl GroupCtx<'_> {
         changes: &mut Changes<'a>,
         steps: &mut Steps,
     ) -> Slot<'a> {
-        let due = || match view.eval(&a.followup_eval_id) {
+        let due = match view.eval(&a.followup_eval_id) {
             Some(e) => {
                 e.triggered_by == TRIGGER_ALLOC_RESCHEDULE && unix_nanos(&e.wait_until) <= self.now
             }
-            None => !a.followup_eval_id.is_empty(),
+            // An end of `lost_after` may have been deleted too.
+            None => !a.followup_eval_id.is_empty() && self.replaces(),
         };
         if self.updates() && self.outdated(a, changes, steps) {
             Slot::Keep(a, Role::Outdated)
-        } else if !self.batch() && due() {
+        } else if !self.batch() && due {
             Slot::New(a, Why::Disconnect)
         } else {
             Slot::Keep(a, Role::Idle)

@@ -164,22 +164,20 @@ pub fn decide(alloc: &Allocation, policy: &Policy, now: i64) -> Reschedule {
     if alloc.desired_transition.force_reschedule == Some(true) {
         return Reschedule::Now;
     }
-    decide_from(alloc, policy, failed_at(alloc), now)
+    match due(alloc, policy, failed_at(alloc), now) {
+        None => Reschedule::Never,
+        Some(due) if due <= now.saturating_add(SOON) => Reschedule::Now,
+        Some(due) => Reschedule::Later(due),
+    }
 }
 
-/// As [`decide`], for an `alloc` whose delay counts from `from`.
+/// When the delay of `alloc` is over that counts from `from`; `None` if `policy`
+/// allows no replacement at `now`.
 #[must_use]
-pub fn decide_from(alloc: &Allocation, policy: &Policy, from: i64, now: i64) -> Reschedule {
+pub fn due(alloc: &Allocation, policy: &Policy, from: i64, now: i64) -> Option<i64> {
     let delay = policy.delay_of(alloc);
-    if !has_attempt(alloc, policy, now) || !policy.unlimited && delay > policy.interval {
-        return Reschedule::Never;
-    }
-    let due = from.saturating_add(as_nanos(delay));
-    if due <= now.saturating_add(SOON) {
-        Reschedule::Now
-    } else {
-        Reschedule::Later(due)
-    }
+    let allowed = has_attempt(alloc, policy, now) && (policy.unlimited || delay <= policy.interval);
+    allowed.then(|| from.saturating_add(as_nanos(delay)))
 }
 
 fn events(alloc: &Allocation) -> &[RescheduleEvent] {

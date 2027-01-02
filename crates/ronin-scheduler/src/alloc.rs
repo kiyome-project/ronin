@@ -19,6 +19,9 @@ pub fn is_live(alloc: &Allocation) -> bool {
 /// How long `alloc` is waited for while its node is away, in nanoseconds: a
 /// positive `disconnect.lost_after` of its group, in the version of the job that it
 /// has, else in `current`. `max_client_disconnect` does nothing (recorded).
+///
+/// The apply of log entries decides by this and by [`lost_at`]: another rule here would
+/// give the entries of old logs another meaning.
 #[must_use]
 pub fn lost_after(alloc: &Allocation, current: Option<&Job>) -> Option<i64> {
     let job = alloc.job.as_deref().or(current)?;

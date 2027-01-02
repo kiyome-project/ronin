@@ -520,6 +520,34 @@ fn an_evaluation_stays_while_another_one_waits_for_it() {
     assert_eq!(applied.evals.len(), 2);
 }
 
+// req: SCH-001 (one that waits for its replacement and for its own end names only the
+// first: that end stays until no allocation that is wanted is `unknown`)
+#[test]
+fn an_end_stays_while_another_one_is_unknown() {
+    for (trigger, desired, want) in [
+        ("max-disconnect-timeout", "run", "pending"),
+        ("max-disconnect-timeout", "stop", "canceled"),
+        ("alloc-reschedule", "run", "canceled"),
+    ] {
+        let mut store = waiting(&["a"], "pending");
+        let end = store.snapshot().eval("end").unwrap().as_ref().clone();
+        let mut txn = store.next_txn();
+        txn.upsert_eval(Evaluation {
+            triggered_by: trigger.into(),
+            ..end
+        });
+        txn.upsert_alloc(Allocation {
+            followup_eval_id: "later".into(),
+            desired_status: desired.into(),
+            ..unknown("b", "web", 1)
+        });
+        txn.commit();
+        write(&mut store, reported(&[("a", "running")])).unwrap();
+        let status = &store.snapshot().eval("end").unwrap().status.clone();
+        assert_eq!(status, want, "{trigger}, {desired}");
+    }
+}
+
 // req: SCH-001 (one that is to stop keeps what it named; a stopped job, or one that
 // is gone, is not evaluated; an evaluation that is gone is not made again)
 #[test]
@@ -625,21 +653,67 @@ fn a_node_disconnects_before_it_is_down() {
     };
     let away = |evals: &str| ("disconnected".to_owned(), evals.to_owned());
     assert_eq!(miss(&mut store), away("keeps plain"));
-    // It is still disconnected: nothing new to evaluate. NOW is second 1.
-    assert_eq!(miss(&mut store), away(""));
+    // No plan has come of it yet.
+    assert_eq!(miss(&mut store), away("keeps plain"));
     let set = |store: &mut StateStore, a: Allocation| {
         let mut txn = store.next_txn();
         txn.upsert_alloc(a);
         txn.commit();
     };
+    // Once one has, there is nothing new to evaluate. NOW is second 1.
     set(&mut store, unknown("a", "keeps", -58));
+    assert_eq!(miss(&mut store), away("plain"));
+    set(&mut store, alloc("b", "plain", "n", "lost"));
     assert_eq!(miss(&mut store), away(""));
     set(&mut store, unknown("a", "keeps", -59));
-    let down = ("down".to_owned(), "keeps plain".to_owned());
+    let down = ("down".to_owned(), "keeps".to_owned());
     assert_eq!(miss(&mut store), down);
     let node = store.snapshot().node("n").unwrap().clone();
     assert_eq!(write(&mut store, missed("n")).unwrap(), Applied::default());
     assert_eq!(*store.snapshot().node("n").unwrap(), node);
+}
+
+// req: spec 05 §3 (ronin's own: a `system` job with a live allocation on a node that
+// it does not take any more is evaluated when that one is away or `down`, as nothing
+// else would end it. One of a `sysbatch` job stays as it is, as recorded)
+#[test]
+fn a_node_that_goes_evaluates_what_it_no_longer_takes() {
+    let moved = |id: &str, kind: &str| Job {
+        datacenters: Some(vec!["eu*".into()]),
+        ..job(id, kind, 60)
+    };
+    let jobs = vec![
+        moved("sys", "system"),
+        moved("stopped", "system"),
+        moved("batch", "sysbatch"),
+        job("web", "service", 60),
+    ];
+    let allocs = |web| {
+        let stopped = Allocation {
+            desired_status: "stop".into(),
+            ..alloc("b", "stopped", "n", "running")
+        };
+        vec![
+            alloc("a", "sys", "n", "running"),
+            stopped,
+            alloc("c", "batch", "n", "running"),
+            alloc("d", "web", "n", web),
+        ]
+    };
+    let mut away = store(vec![node("n", "ready")], jobs.clone(), allocs("running"));
+    let applied = write(&mut away, missed("n")).unwrap();
+    assert_eq!(applied.nodes[0].status, "disconnected");
+    assert_eq!(evaluated(&applied), ["web", "sys"]);
+    let back = write(&mut away, status_of("n", SECRET, "ready")).unwrap();
+    assert_eq!(evaluated(&back), ["web"]);
+    let plain = jobs.into_iter().map(|mut j| {
+        j.task_groups.as_mut().unwrap()[0].disconnect = None;
+        j
+    });
+    let mut down = store(vec![node("n", "ready")], plain.collect(), allocs("lost"));
+    let applied = write(&mut down, missed("n")).unwrap();
+    assert_eq!(applied.nodes[0].status, "down");
+    assert_eq!(evaluated(&applied), ["sys"]);
 }
 
 // req: RFT-002 (old entries: a node waits for `max_client_disconnect` and for any

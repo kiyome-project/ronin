@@ -215,16 +215,20 @@ fn a_replacement_waits_for_the_delay() {
     assert!(r.place.is_empty() && r.stop.is_empty());
     let d = &r.desired["g"];
     assert_eq!((d.disconnect, d.ignore, d.reschedule_later), (1, 1, 1));
-    // A delay of a second is as good as none, as for one that failed.
+    // However short the delay: no recording has one below 5 s here, and what has no
+    // evaluation of its own is not tried again.
     let soon = with(|g| {
         let p = g.reschedule_policy.as_mut().unwrap();
         (p.delay, p.max_delay) = (S, S);
     });
     let r = run(&cluster([alloc("a", &soon, "disconnected")]), &soon);
-    assert_eq!(places(&r), [(Some("a"), true)]);
+    assert_eq!(places(&r), []);
     assert_eq!(
         r.delayed,
-        [delayed("a", NOW + LOST_AFTER, Later::Disconnect)]
+        [
+            delayed("a", NOW + LOST_AFTER, Later::Disconnect),
+            delayed("a", NOW + S, Later::Reschedule)
+        ]
     );
 }
 
@@ -251,6 +255,10 @@ fn a_replacement_comes_once_its_time_is_over() {
     // Collected meanwhile.
     let r = run(&cluster([a.clone()]), &j);
     assert_eq!(places(&r), [(Some("a"), true)]);
+    // But not where nothing is to replace it: that was the end of its time.
+    let alone = with(|g| g.disconnect.as_mut().unwrap().replace = Some(false));
+    let b = unknown(alloc("a", &alone, "disconnected"), NOW, "deleted");
+    idle(&run(&cluster([b]), &alone));
     // Only once: its replacement holds the place.
     let mut replacement = alloc("r", &j, "ready");
     replacement.previous_allocation = "a".into();
@@ -435,6 +443,12 @@ fn one_that_was_unknown_before_the_upgrade_has_an_end() {
     assert!(r.place.is_empty() && r.stop.is_empty());
     let r = run_as(&v, &j, &eval("other"), None, NOW + 40 * S);
     assert_eq!(stops(&r), [("a", StopReason::Lost)]);
+    // So does that of one whose last state is another.
+    let mut a = unknown(alloc("a", &j, "disconnected"), NOW - 30 * S, "");
+    a.alloc_states.as_mut().unwrap().push(state("running", NOW));
+    a.modify_time = NOW - 20 * S;
+    let r = run(&cluster([a]), &j);
+    assert_eq!(r.delayed, [delayed("a", NOW + 40 * S, Later::Disconnect)]);
 }
 
 // req: SCH-001 (recorded, `old-word`: `max_client_disconnect` does nothing, also in
@@ -699,6 +713,23 @@ fn a_system_job_waits_for_its_node() {
     lost.desired_description = "alloc not needed due to job update".into();
     let r = run_system(&one_node("ready", lost), &j, NOW);
     assert_eq!(places(&r), [(None, false)]);
+}
+
+// req: SCH-001 (ronin's own: its node is `ready` and its client says nothing of it. Then
+// its end is asked for, once)
+#[test]
+fn a_system_job_does_not_wait_for_a_silent_client() {
+    let j = of_type("system", true);
+    let since = NOW - 20 * S;
+    let a = unknown(alloc("a", &j, "n"), since, "");
+    let r = run_system(&one_node("ready", a.clone()), &j, NOW);
+    assert_eq!(
+        r.delayed,
+        [delayed("a", since + LOST_AFTER, Later::Disconnect)]
+    );
+    assert!(r.stop.is_empty() && r.place.is_empty());
+    let asked = unknown(a, since, "end");
+    idle(&run_system(&one_node("ready", asked), &j, NOW));
 }
 
 // req: SCH-001 (recorded, `sysbatch-plain`, `sysbatch-waits`: nothing happens)

@@ -552,6 +552,18 @@ fn own_jobs_on<'a>(state: &'a State, node_id: &str) -> impl Iterator<Item = &'a 
     jobs_on(state, node_id).into_iter().filter(own)
 }
 
+/// The jobs with a live allocation on the node `node_id` that is as `wanted`.
+fn jobs_with<'a>(
+    state: &'a State,
+    node_id: &str,
+    wanted: impl Fn(&Allocation) -> bool,
+) -> impl Iterator<Item = &'a Arc<Job>> {
+    let allocs = state.allocs_by_node(node_id);
+    allocs
+        .filter(move |a| is_live(a) && wanted(a))
+        .filter_map(|a| state.job(&a.namespace, &a.job_id))
+}
+
 /// As [`evals_for_node`], for the `node` that is made eligible again: for each
 /// `service` and `batch` job that it runs, and for each `system` job that takes it,
 /// but for no `sysbatch` job (recorded, `node_eligibility.json`; that a job of another
@@ -635,7 +647,9 @@ impl<'a> NodeChanges<'a> {
     /// The jobs that the change to `node`, which was `before`, may mean something to
     /// (recorded: `docs/protocol/rpc.md` §4, "Which jobs are evaluated"): the `service`
     /// and `batch` jobs that it runs and each `system` job that takes it, whatever it
-    /// became, but for an `initializing` that no absence came before.
+    /// became, but for an `initializing` that no absence came before. Of a node that is
+    /// away or `down` also the `system` jobs that run there and do not take it any more
+    /// (ronin's own): nothing else would end their allocations.
     ///
     /// In an old entry the jobs of any type that it runs, and if it is `ready` and
     /// eligible each `system` and `sysbatch` job that takes it; none if it is
@@ -650,8 +664,11 @@ impl<'a> NodeChanges<'a> {
                 .system
                 .get_or_insert_with(|| system_jobs(state).cloned().collect());
             let system = jobs_taking(system.iter(), node, &mut self.cost);
+            let gone = [NODE_STATUS_DOWN, NODE_STATUS_DISCONNECTED].contains(&&*node.status);
+            let left = jobs_with(state, &node.id, |_| gone).filter(|j| j.r#type == "system");
             return own_jobs_on(state, &node.id)
                 .chain(system)
+                .chain(left)
                 .cloned()
                 .collect();
         }
@@ -663,7 +680,10 @@ impl<'a> NodeChanges<'a> {
     }
 
     /// The evaluations of the entry at `index`, which made `node` of `before`: none if
-    /// it has the same status and class.
+    /// it has the same status and class. But if it missed one more heartbeat while it is
+    /// `disconnected`, the jobs with an allocation there that no plan has called `unknown`
+    /// yet: it came late, or its evaluation failed, and the node would wait for it for
+    /// ever (ronin's own). Not those of a `sysbatch` job, which stay as they are.
     pub(crate) fn evals(
         &mut self,
         state: &State,
@@ -674,10 +694,16 @@ impl<'a> NodeChanges<'a> {
         let same = before.is_some_and(|before| {
             before.status == node.status && before.computed_class == node.computed_class
         });
-        if same {
+        let jobs = if !same {
+            self.jobs(state, before, node)
+        } else if self.away && node.status == NODE_STATUS_DISCONNECTED {
+            jobs_with(state, &node.id, |a| a.client_status != CLIENT_UNKNOWN)
+                .filter(|j| j.r#type != "sysbatch")
+                .cloned()
+                .collect()
+        } else {
             return Vec::new();
-        }
-        let jobs = self.jobs(state, before, node);
+        };
         let mut open: HashMap<_, usize> = HashMap::new();
         for e in state.evals_by_node(&node.id) {
             if e.status == EVAL_PENDING && e.triggered_by == TRIGGER_NODE_UPDATE {

@@ -32,8 +32,8 @@ use ronin_server::{
 use ronin_state::{Snapshot, StateStore};
 use ronin_structs::{
     AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation, Constraint,
-    DriverInfo, Evaluation, Job, Node, NodeCpuResources, NodeDiskResources, NodeMemoryResources,
-    NodeResources, Resources, Task, TaskGroup,
+    DisconnectStrategy, DriverInfo, Evaluation, Job, Node, NodeCpuResources, NodeDiskResources,
+    NodeMemoryResources, NodeResources, ReschedulePolicy, Resources, Task, TaskGroup,
 };
 use tokio::sync::watch;
 
@@ -723,6 +723,62 @@ async fn followups_survive_a_rejected_plan() {
         (NOW + 29 * SECOND) / SECOND,
         "service default delay 30s after the failure"
     );
+}
+
+// req: SCH-001 (ronin's own: the replacement of one that is away, whose delay is the
+// shortest, comes also if the first plan for it is refused)
+#[tokio::test]
+async fn a_replacement_of_one_that_is_away_survives_a_refused_plan() {
+    let mut j = job("service", 1, 600);
+    let group = &mut j.task_groups.as_mut().unwrap()[0];
+    group.disconnect = Some(Box::new(DisconnectStrategy {
+        lost_after: 3_600 * SECOND,
+        ..Default::default()
+    }));
+    group.reschedule_policy = Some(Box::new(ReschedulePolicy {
+        delay: SECOND,
+        delay_function: "constant".into(),
+        unlimited: true,
+        ..Default::default()
+    }));
+    let away = Allocation {
+        job_id: "web".into(),
+        name: "web.g[0]".into(),
+        task_group: "g".into(),
+        job: Some(Arc::new(j.clone())),
+        ..other("a0", "n0", 600)
+    };
+    let mut nodes = store(&["n1", "n2"], Some(j), vec![away]);
+    let mut txn = nodes.txn(nodes.snapshot().index() + 1).unwrap();
+    txn.upsert_node(Node {
+        status: "disconnected".into(),
+        ..node("n0")
+    });
+    txn.commit();
+    let sink = Sink::new(nodes, Mode::Race);
+    run_eval(&sink, eval("pending")).await.unwrap();
+    let s = sink.snapshot();
+    let a0 = s.alloc("a0").unwrap();
+    assert_eq!(a0.client_status, "unknown");
+    let later = s.eval(&a0.followup_eval_id).unwrap().as_ref().clone();
+    assert_eq!(later.triggered_by, "alloc-reschedule");
+    // The first plan for the replacement loses its race too.
+    sink.plans.lock().unwrap().clear();
+    {
+        let mut nodes = sink.store.lock().unwrap();
+        let index = nodes.snapshot().index() + 1;
+        let mut txn = nodes.txn(index).unwrap();
+        txn.upsert_alloc(Allocation {
+            desired_status: "stop".into(),
+            client_status: "complete".into(),
+            ..other("racer", "n0", 1000)
+        });
+        txn.commit();
+    }
+    run_eval(&sink, later).await.unwrap();
+    assert_eq!(sink.plans.lock().unwrap().len(), 2);
+    let replaced = |a: &Arc<Allocation>| a.previous_allocation == "a0";
+    assert!(job_allocs(&sink.snapshot()).iter().any(replaced));
 }
 
 // req: spec 05 §3 (workers schedule through the leader's plan queue)

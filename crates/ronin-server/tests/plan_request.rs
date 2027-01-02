@@ -510,19 +510,11 @@ fn one_that_is_away_is_not_noted() {
         client_status: "unknown".into(),
         ..old("a1", "n1", &j)
     };
-    let s = state(vec![unknown, old("a2", "n2", &j)]);
     let p = Plan {
-        disconnect: vec!["a2".into()],
-        no_place: vec!["a1".into(), "a2".into()],
+        no_place: vec!["a1".into()],
         ..plan()
     };
-    let r = run(&s, &j, &p, &[]);
-    assert!(upserts(&r, "n1").is_empty());
-    let [a2] = upserts(&r, "n2") else {
-        panic!("{r:?}")
-    };
-    assert_eq!(a2.client_status, "unknown");
-    assert_eq!(a2.reschedule_tracker, None);
+    assert!(run(&state(vec![unknown]), &j, &p, &[]).is_empty());
 }
 
 // req: SCH-001 (deployments track their placements)

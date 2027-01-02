@@ -269,14 +269,10 @@ pub fn materialize(
         a.modify_time = now;
         r.upsert.entry(a.node_id.clone()).or_default().push(a);
     }
-    let leaves: HashSet<&String> = plan.disconnect.iter().collect();
-    for id in &plan.no_place {
-        // One that is away has not failed: when it does after its return, it waits for
-        // its delay as any other.
-        let here = |a: &Allocation| a.client_status != CLIENT_UNKNOWN && !leaves.contains(id);
-        let Some(mut a) = existing(id).filter(here) else {
-            continue;
-        };
+    // One that is away has not failed: when it does after its return, it waits for its
+    // delay as any other.
+    let noted = plan.no_place.iter().filter_map(|id| existing(id));
+    for mut a in noted.filter(|a| a.client_status != CLIENT_UNKNOWN) {
         let tracker = a.reschedule_tracker.get_or_insert_default();
         // Once: the evaluation that waits for room comes here again and again.
         if tracker.last_reschedule != NO_PLACEMENT {

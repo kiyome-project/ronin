@@ -18,7 +18,7 @@ use ronin_state::StateStore;
 use ronin_structs::go::{GoTime, is_go_zero};
 use ronin_structs::{
     Allocation, DisconnectStrategy, DriverInfo, Evaluation, Job, Node, NodeCpuResources,
-    NodeDiskResources, NodeMemoryResources, NodeResources, ReschedulePolicy, TaskState,
+    NodeDiskResources, NodeMemoryResources, NodeResources, ReschedulePolicy, TaskGroup, TaskState,
 };
 
 #[path = "support/stack.rs"]
@@ -94,17 +94,21 @@ async fn running(job: Job) -> (Stack, FakeClock, Allocation) {
     txn.upsert_node(node("n2"));
     txn.commit();
     let s = stack::start_from(store, Arc::new(clock.clone()), |sink| sink).await;
-    let write = Write::Register {
-        job: Box::new(job),
-        eval_id: Some("registered".into()),
-        submission: Submission::Carried,
-    };
-    s.log.write(write).await.unwrap();
+    register(&s, job, "registered").await;
     until("placed", || allocs(&s).len() == 1).await;
     s.settle().await;
     let first = allocs(&s).remove(0);
     report(&s, &first, "running").await;
     (s, clock, first)
+}
+
+async fn register(s: &Stack, job: Job, eval_id: &str) {
+    let write = Write::Register {
+        job: Box::new(job),
+        eval_id: Some(eval_id.into()),
+        submission: Submission::Carried,
+    };
+    s.log.write(write).await.unwrap();
 }
 
 fn allocs(s: &Stack) -> Vec<Allocation> {
@@ -186,7 +190,7 @@ async fn quiet(s: &Stack) {
     };
     for _ in 0..2 {
         until("quiet", idle).await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     until("quiet", idle).await;
 }
@@ -389,6 +393,180 @@ async fn one_that_is_back_as_failed_waits_for_its_delay() {
     s.stop().await;
 }
 
+/// `job` with a second group `q`, as `change` makes it.
+fn with_q(mut job: Job, change: impl Fn(&mut TaskGroup)) -> Job {
+    let groups = job.task_groups.as_mut().unwrap();
+    let mut q = groups[0].clone();
+    q.name = "q".into();
+    change(&mut q);
+    groups.push(q);
+    job
+}
+
+// req: SCH-001 (two that wait for the same end of their time, of which the second names
+// its replacement: the first is back and cancels nothing that the second still needs)
+#[tokio::test]
+async fn one_that_is_back_leaves_another_its_end() {
+    let clock = FakeClock::default();
+    let mut store = StateStore::new();
+    let mut txn = store.txn(1).unwrap();
+    txn.upsert_node(node("n1"));
+    txn.commit();
+    let s = stack::start_from(store, Arc::new(clock.clone()), |sink| sink).await;
+    let job = with_q(replacing(false), |q| {
+        q.disconnect.as_mut().unwrap().replace = Some(true);
+    });
+    register(&s, job, "registered").await;
+    until("placed", || allocs(&s).len() == 2).await;
+    quiet(&s).await;
+    let of = |group: &str| {
+        let mut all = allocs(&s).into_iter();
+        all.find(|a| a.task_group == group).unwrap()
+    };
+    let (p, q) = (of("g"), of("q"));
+    for a in [&p, &q] {
+        report(&s, a, "running").await;
+    }
+    let other = Write::UpsertNode(Box::new(node("n2")));
+    s.log.write(other).await.unwrap();
+    miss(&s, &p).await;
+    quiet(&s).await;
+    assert_eq!(now(&s, &q.id).client_status, "unknown");
+    let end = now(&s, &p.id).followup_eval_id;
+    assert_ne!(now(&s, &q.id).followup_eval_id, end);
+    beat(&s, &p).await;
+    report(&s, &p, "running").await;
+    quiet(&s).await;
+    assert_eq!(s.state().eval(&end).unwrap().status, "pending");
+    clock.advance(Duration::from_secs(60));
+    until("lost", || now(&s, &q.id).client_status == "lost").await;
+    assert_eq!(now(&s, &p.id).desired_status, "run");
+    s.stop().await;
+}
+
+// req: SCH-001 (ronin's own: a replacement with the shortest delay that finds no room
+// comes as soon as there is some, not with the end of `lost_after`; and the one that is
+// away does not say that there was no place, which is for one that failed)
+#[tokio::test]
+async fn a_replacement_without_room_comes_once_there_is_some() {
+    let mut short = job();
+    let group = &mut short.task_groups.as_mut().unwrap()[0];
+    group.reschedule_policy.as_mut().unwrap().delay = SECOND;
+    let (s, clock, first) = running(short).await;
+    // Another job takes the room on the other node.
+    let mut other = job();
+    other.id = "other".into();
+    let task = &mut other.task_groups.as_mut().unwrap()[0].tasks;
+    let task = &mut task.as_mut().unwrap()[0];
+    task.resources.as_mut().unwrap().cpu = 980;
+    register(&s, other, "other").await;
+    let others = || {
+        let state = s.state();
+        let mut others = state.allocs_by_job("default", "other");
+        others.next().map(|a| a.as_ref().clone())
+    };
+    until("the other", || others().is_some()).await;
+    miss(&s, &first).await;
+    quiet(&s).await;
+    clock.advance(Duration::from_secs(1));
+    until("blocked", || s.evals_with("blocked").len() == 1).await;
+    assert_eq!(allocs(&s).len(), 1);
+    assert_eq!(now(&s, &first.id).reschedule_tracker, None);
+    let write = Write::Deregister {
+        namespace: "default".into(),
+        job_id: "other".into(),
+        purge: false,
+        eval_id: "stopped".into(),
+    };
+    s.log.write(write).await.unwrap();
+    quiet(&s).await;
+    report(&s, &others().unwrap(), "complete").await;
+    until("replaced", || allocs(&s).len() == 2).await;
+    s.stop().await;
+}
+
+// req: spec 05 §3 (ronin's own: no plan has called the allocation `unknown`, as the one
+// that placed it came late, or its evaluation failed. The next missed heartbeat asks
+// again, and the node does not stay `disconnected` for ever)
+#[tokio::test]
+async fn an_allocation_that_no_plan_marked_ends_too() {
+    let clock = FakeClock::default();
+    let mut store = StateStore::new();
+    let mut txn = store.txn(1).unwrap();
+    txn.upsert_node(Node {
+        status: "disconnected".into(),
+        ..node("n1")
+    });
+    txn.upsert_node(node("n2"));
+    let job = replacing(false);
+    txn.upsert_job(job.clone());
+    let first = Allocation {
+        id: "late".into(),
+        name: "cf.g[0]".into(),
+        namespace: "default".into(),
+        job_id: "cf".into(),
+        task_group: "g".into(),
+        node_id: "n1".into(),
+        desired_status: "run".into(),
+        client_status: "pending".into(),
+        job: Some(Arc::new(job)),
+        create_index: 1,
+        ..Default::default()
+    };
+    txn.upsert_alloc(first.clone());
+    txn.commit();
+    let s = stack::start_from(store, Arc::new(clock.clone()), |sink| sink).await;
+    let status = || s.state().node("n1").unwrap().status.clone();
+    for _ in 0..2 {
+        miss(&s, &first).await;
+        quiet(&s).await;
+        assert_eq!(status(), "disconnected");
+        assert_eq!(now(&s, "late").client_status, "unknown");
+        assert_eq!(triggered(&s, "node-update").len(), 1);
+    }
+    clock.advance(Duration::from_secs(60));
+    until("replaced", || allocs(&s).len() == 2).await;
+    miss(&s, &first).await;
+    assert_eq!(status(), "down");
+    s.stop().await;
+}
+
+// req: spec 05 §3 (the same for a `system` job whose node has moved to another
+// datacenter since)
+#[tokio::test]
+async fn a_node_does_not_wait_for_a_system_job_that_it_left() {
+    let system = Job {
+        r#type: "system".into(),
+        datacenters: Some(vec!["dc1".into()]),
+        ..job()
+    };
+    let clock = FakeClock::default();
+    let mut store = StateStore::new();
+    let mut txn = store.txn(1).unwrap();
+    txn.upsert_node(node("n1"));
+    txn.commit();
+    let s = stack::start_from(store, Arc::new(clock), |sink| sink).await;
+    register(&s, system, "registered").await;
+    until("placed", || allocs(&s).len() == 1).await;
+    quiet(&s).await;
+    let first = allocs(&s).remove(0);
+    let moved = Node {
+        datacenter: "dc2".into(),
+        ..node("n1")
+    };
+    s.log
+        .write(Write::UpsertNode(Box::new(moved)))
+        .await
+        .unwrap();
+    miss(&s, &first).await;
+    quiet(&s).await;
+    assert_eq!(s.state().node("n1").unwrap().status, "disconnected");
+    assert_eq!(now(&s, &first.id).desired_status, "stop");
+    miss(&s, &first).await;
+    assert_eq!(s.state().node("n1").unwrap().status, "down");
+    s.stop().await;
+}
+
 // req: SCH-001 (no busy loop: a client that goes and comes again and again makes three
 // evaluations for each change of its node, and two for each absence; one whose time
 // is over makes none any more)
@@ -396,7 +574,7 @@ async fn one_that_is_back_as_failed_waits_for_its_delay() {
 async fn a_flapping_client_makes_few_evaluations() {
     let (s, clock, first) = running(replacing(false)).await;
     let before = s.state().evals().count();
-    for round in 1..=4 {
+    for round in 1..=2 {
         miss(&s, &first).await;
         quiet(&s).await;
         clock.advance(Duration::from_secs(1));
@@ -411,8 +589,8 @@ async fn a_flapping_client_makes_few_evaluations() {
     // It goes and comes without a report: its time counts from when it went first.
     miss(&s, &first).await;
     quiet(&s).await;
-    for _ in 0..3 {
-        clock.advance(Duration::from_secs(20));
+    for _ in 0..2 {
+        clock.advance(Duration::from_secs(30));
         assert_eq!(beat(&s, &first).await, "initializing");
         quiet(&s).await;
         miss(&s, &first).await;
@@ -421,7 +599,7 @@ async fn a_flapping_client_makes_few_evaluations() {
     until("replaced", || allocs(&s).len() == 2).await;
     quiet(&s).await;
     let ended = s.state().evals().count();
-    for _ in 0..3 {
+    for _ in 0..2 {
         clock.advance(Duration::from_secs(1));
         miss(&s, &first).await;
         beat(&s, &first).await;

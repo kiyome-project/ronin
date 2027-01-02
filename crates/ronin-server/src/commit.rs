@@ -45,7 +45,7 @@ use crate::drainer::DrainWrites;
 use crate::eval_writes::EvalWrites;
 use crate::eval_writes::{
     TRIGGER_ALLOC_FAILURE, TRIGGER_ALLOC_STOP, TRIGGER_JOB_DEREGISTER, TRIGGER_JOB_REGISTER,
-    TRIGGER_JOB_SCALING, TRIGGER_PERIODIC_JOB, TRIGGER_RECONNECT,
+    TRIGGER_JOB_SCALING, TRIGGER_MAX_DISCONNECT_TIMEOUT, TRIGGER_PERIODIC_JOB, TRIGGER_RECONNECT,
 };
 use crate::gc::{GcPlan, eval_terminal};
 use crate::heartbeat::{Expired, missed_heartbeat};
@@ -1241,7 +1241,8 @@ fn client_updates(
 
 /// Cancels the evaluations `ends`, each with its job, which waited for allocations
 /// that are back: a complete one too (recorded), but none for which another
-/// allocation of the job still waits.
+/// allocation of the job still waits. One that waits for two names only the first, so the
+/// end of a `lost_after` stays as long as any is `unknown`.
 fn cancel_ends(
     txn: &mut Txn<'_>,
     ends: IndexMap<String, (String, String)>,
@@ -1250,11 +1251,13 @@ fn cancel_ends(
 ) {
     for (id, (namespace, job_id)) in ends {
         let state = txn.state();
-        let waits = |a: &Arc<Allocation>| a.followup_eval_id == id;
-        if state.allocs_by_job(&namespace, &job_id).any(waits) {
-            continue;
-        }
-        if let Some(e) = state.eval(&id) {
+        let Some(e) = state.eval(&id) else { continue };
+        let end = e.triggered_by == TRIGGER_MAX_DISCONNECT_TIMEOUT;
+        let waits = |a: &Arc<Allocation>| {
+            a.followup_eval_id == id
+                || end && a.desired_status == DESIRED_RUN && a.client_status == CLIENT_UNKNOWN
+        };
+        if !state.allocs_by_job(&namespace, &job_id).any(waits) {
             let e = Evaluation {
                 status: EVAL_CANCELED.to_owned(),
                 status_description: DESC_RECONNECTED.to_owned(),
