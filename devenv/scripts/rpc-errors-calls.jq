@@ -2,7 +2,8 @@
 # those of servers-interop.sh (`writes`, `reads-both`, `write`, `behind`), and
 # those of identity-interop.sh (`first` to `index`, and `status` to `tokens`),
 # where $on also has the identities that node a got, `first` and `second`; and
-# those of alloc-interop.sh (`get`, `get-waiting`):
+# those of alloc-interop.sh (`get`, `get-waiting`), and those that
+# node-interop.sh lists itself (`listed`):
 #   jq -nc --arg step nodes|beats|calls|after|reads|... --argjson on '{"a": <allocation of node a>, "index": <index>}' \
 #     -f rpc-errors-calls.jq
 # Each right call is followed by the same one with one thing wrong. All nodes,
@@ -263,6 +264,16 @@ elif $step == "get" or $step == "get-waiting" then
       get_node("node-waits"; min($on.highest_node)),
       get_node("node-unknown-waits"; no_node | min($on.highest_node))]
   end) | together
+elif $step == "listed" then
+  # $on is a list of {name, do, n}, what each is, of node n, and `node` and
+  # `body`, what is otherwise there; an update has `allocs` and their `status`.
+  [$on[] | . as $c | (
+    if .do == "register" then register(.name; .n; .Node *= ($c.node // {}))
+    elif .do == "beat" then beat(.name; .n; .)
+    elif .do == "read" then read(.name; .NodeID = id($c.n) | .SecretID = secret($c.n) | .AuthToken = secret($c.n))
+    else call(.name; "Node.UpdateAlloc"; {Region: "global", AuthToken: secret($c.n),
+      Alloc: [$c.allocs[] | {ID: ., NodeID: id($c.n), ClientStatus: $c.status}]}) end)
+    | .body *= ($c.body // {})] | if $on[0].together then together else .[] end
 elif $step == "tokens" then
   register("register-token-wrong"; a; .Node.Status = "ready" | .AuthToken = wrong),
   register("register-token-altered"; a; .Node.Status = "ready" | .AuthToken = ($on.first | altered))

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a 2.0.7 client and three 2.0.7 servers do when servers stop, are killed,
-# have no leader and return, in nine runs. The client reaches each server only
+# have no leader and return, in twelve runs. The client reaches each server only
 # through that server's recording proxy (spikes/codec-msgpack), and is told of
 # one. Runs on the host: it starts containers, isolated by
 # spikes/codec-msgpack/capture/isolated.sh.
@@ -13,6 +13,12 @@
 #                 above its state, and when it is behind
 #   grace         no client: how long a made-up node that has gone silent stays
 #                 `ready`, with the same leader and after an election
+#   gap           no client: made-up calls at a follower, two of each kind a
+#                 second, from before the leader is killed until another leads
+#   alone         no client: the same at the leader, whose two followers are
+#                 killed and come back
+#   leaves        no client: the same at the third server, while a follower and
+#                 then the leader leave in order, and come back
 # In each run a made-up node beats at each server all the time, and the HTTP
 # API of each is asked for its members, Raft peers, leader and nodes.
 #   devenv/scripts/servers-interop.sh [<run>[-2]] ... | facts
@@ -82,11 +88,11 @@ taken() {
 }
 alive() { holds agent/members "[.Members[] | select(.Status == \"alive\")] | length == $1"; }
 # Three servers with a proxy each, and the caller; in a run with a client also that.
-up() {
+up() { # flags for the servers...
   local n
   "$ROOT/dev" cargo build -q --locked -p xtask
   isolated_prepare
-  servers_up
+  servers_up "$@"
   for n in 0 1 2; do
     proxy_up "${PROXIES[$n]}" "10.89.77.2$n" "10.89.77.1$n:4647" "$RAW/conns-$n" \
       as=10.89.77.10:4647=10.89.77.20:4647,10.89.77.11:4647=10.89.77.21:4647,10.89.77.12:4647=10.89.77.22:4647
@@ -275,6 +281,104 @@ run_grace() {
   wait_for "node-2 down again" node_is node-2 down
   at end
 }
+# A heartbeat, a registration and a read of node-1, none of which waits for the
+# one before, twice a second. Each has the time at which it was sent.
+# shellcheck disable=SC2016
+STREAM='mkdir -p /out/stream
+for name in $1; do
+  jq -c "select(.name == \"$name\") | del(.with)" /out/writes.calls.jsonl /out/reads-both.calls.jsonl >"/out/stream/$name.call"
+done
+i=0
+while [ ! -e /out/stream/stop ]; do
+  i=$((i + 1))
+  for name in $1; do
+    { ms=$(date +%s%3N)
+      /cache/target/debug/xtask --root / fixtures rpc-call --addr "10.89.77.1$0:4647" --calls "/out/stream/$name.call" --limit 30 |
+        jq -c --argjson ms "$ms" ". + {at: \$ms}" >"/out/stream/$i.$name.json"; } &
+  done
+  sleep 0.5
+done
+wait
+cat /out/stream/*.json >/out/stream.jsonl'
+stream() { # server: until `streamed`
+  caller jq -nc --arg step writes --argjson on "$ON" -f /scripts/rpc-errors-calls.jq >"$RAW/writes.calls.jsonl"
+  caller jq -nc --arg step reads-both --argjson on "$ON" -f /scripts/rpc-errors-calls.jq >"$RAW/reads-both.calls.jsonl"
+  caller bash -euc "$STREAM" "$1" "register beat read read-stale" </dev/null &
+  STREAMING=$!
+}
+streamed() { caller touch /out/stream/stop; wait "$STREAMING"; }
+
+run_gap() {
+  local ON LEADER STREAMING asked
+  up
+  made_up .
+  LEADER=$(leader)
+  asked=$(((LEADER + 1) % 3))
+  AT=$asked
+  roles "$asked" "the follower that is asked" "$LEADER" "the leader" "$((3 - asked - LEADER))" "the other follower"
+  stream "$asked"
+  sleep 3
+  at gone
+  podman kill "${SERVERS[$LEADER]}" >/dev/null
+  at ended
+  wait_for "another leader" another_leads "$LEADER"
+  # Longer than the 10 s that a call to the old one takes.
+  sleep 15
+  streamed
+  at end
+}
+run_alone() {
+  local ON LEADER STREAMING
+  up
+  made_up .
+  LEADER=$(leader)
+  AT=$LEADER
+  roles "$LEADER" "the leader" "$(((LEADER + 1) % 3))" "a follower" "$(((LEADER + 2) % 3))" "a follower"
+  stream "$LEADER"
+  sleep 3
+  at gone
+  podman kill "${SERVERS[$(((LEADER + 1) % 3))]}" "${SERVERS[$(((LEADER + 2) % 3))]}" >/dev/null
+  at ended
+  wait_for "30 s alone" past 30000
+  at back
+  podman start "${SERVERS[$(((LEADER + 1) % 3))]}" "${SERVERS[$(((LEADER + 2) % 3))]}" >/dev/null
+  wait_for "a leader again" leader
+  sleep 15
+  streamed
+  at end
+}
+run_leaves() {
+  local ON LEADER STREAMING asked other
+  up -config /capture/server-leaves.hcl
+  made_up .
+  LEADER=$(leader)
+  asked=$(((LEADER + 1) % 3)) other=$((3 - asked - LEADER))
+  AT=$asked
+  roles "$asked" "the one that stays" "$LEADER" "the leader" "$other" "the follower that leaves"
+  stream "$asked"
+  sleep 3
+  at "follower gone"
+  podman stop -t 60 "${SERVERS[$other]}" >/dev/null
+  at "follower ended"
+  sleep 15
+  at "follower back"
+  podman start "${SERVERS[$other]}" >/dev/null
+  wait_for "three servers alive" alive 3
+  wait_for "three voters" holds operator/raft/configuration '[.Servers[] | select(.Voter)] | length == 3'
+  sleep 5
+  leads "$LEADER" || { echo "another one leads" >&2; exit 1; }
+  at "leader gone"
+  podman stop -t 60 "${SERVERS[$LEADER]}" >/dev/null
+  at "leader ended"
+  wait_for "another leader" another_leads "$LEADER"
+  sleep 15
+  at "leader back"
+  podman start "${SERVERS[$LEADER]}" >/dev/null
+  wait_for "three servers alive" alive 3
+  wait_for "three voters" holds operator/raft/configuration '[.Servers[] | select(.Voter)] | length == 3'
+  streamed
+  at end
+}
 # asking <number> <server>: so many connections of the caller to it are open,
 # but for the loop of heartbeats, which may have one more.
 asking() { [ "$(caller cat /proc/net/tcp | grep -c " $(printf '%02X' $((10 + $2)))4D590A:1227 01 ")" -gt "$1" ]; }
@@ -306,14 +410,14 @@ facts() {
       [ "$n" != 0 ] || log=$dir/proxy.log
       sed -n "s/.*proxy: conn [0-9]* from [0-9.:]*: .*/10.89.77.1$n:4647/p" "$log"
     done >"$dir/unreached.txt"
-    touch "$dir/node.json" "$dir/allocations.json" "$dir/client.log"
+    touch "$dir/node.json" "$dir/allocations.json" "$dir/client.log" "$dir/stream.jsonl"
     jq -n --arg run "$run" --rawfile marks "$dir/marks.txt" --slurpfile roles "$dir/roles.json" \
       --slurpfile sent "$dir/sent.jsonl" --slurpfile got "$dir/got.jsonl" --slurpfile node "$dir/node.json" \
-      --slurpfile allocations "$dir/allocations.json" --rawfile unreached "$dir/unreached.txt" --rawfile log "$dir/client.log" \
+      --slurpfile allocations "$dir/allocations.json" --rawfile unreached "$dir/unreached.txt" --rawfile log "$dir/client.log" --slurpfile stream "$dir/stream.jsonl" \
       -f devenv/scripts/servers-interop.jq "$dir"/conns-?/calls.jsonl "$dir"/watch-?.jsonl "$dir"/beats-?.jsonl' facts "$1" "$2"
 }
 
 OUT=target/servers-interop
-RUNS=(stop-leader kill-leader stop-own kill-own stop-own-leader kill-own-leader no-leader follower grace)
+RUNS=(stop-leader kill-leader stop-own kill-own stop-own-leader kill-own-leader no-leader follower grace gap alone leaves)
 make_runs "$@"
 make_fixture three-servers.json "Nomad 2.0.7, three servers and a client, ACLs off, no TLS"

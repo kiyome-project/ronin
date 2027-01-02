@@ -5,7 +5,8 @@
 # three (codec-server, -2, -3) that the client reaches without it.
 # devenv/scripts/rpc-errors.sh takes a server alone, and codec-caller, no agent,
 # that calls it as a made-up node; servers-interop.sh there three, and that caller;
-# identity-interop.sh a server, a client and that caller.
+# identity-interop.sh a server, a client and that caller; node-interop.sh a
+# server and that caller.
 # Needs ROOT (the repository) and RAW (where egress-probe.txt goes).
 #
 # RULE (fixtures/README.md, "Network isolation"): every container here sits
@@ -100,12 +101,12 @@ server_up() { # out dir, proxy mode, as for isolated_up: the server and its prox
 # Three reference servers in place of the one, after isolated_prepare. Each
 # advertises its own address, so that their Raft goes through no proxy; the
 # proxies' mode `as` keeps the clients on the proxies.
-servers_up() {
+servers_up() { # flags for each of them...
   local key n
   key=$(head -c 32 /dev/urandom | base64)
   for n in 0 1 2; do
     start_agent "${SERVERS[$n]}" --ip "10.89.77.1$n" -v "$HERE:/capture:ro,Z" --entrypoint nomad "$NOMAD_IMAGE" \
-      agent -config /capture/server-three.hcl -node "${SERVERS[$n]}" -encrypt "$key"
+      agent -config /capture/server-three.hcl -node "${SERVERS[$n]}" -encrypt "$key" "$@"
   done
 }
 

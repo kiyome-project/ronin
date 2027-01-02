@@ -2,10 +2,11 @@
 #   jq -n --arg run stop-leader --rawfile marks marks.txt --slurpfile roles roles.json \
 #     --slurpfile sent sent.jsonl --slurpfile got got.jsonl --slurpfile node node.json \
 #     --slurpfile allocations allocations.json --rawfile unreached unreached.txt \
-#     --rawfile log client.log \
+#     --rawfile log client.log --slurpfile stream stream.jsonl \
 #     -f servers-interop.jq conns-?/calls.jsonl watch-?.jsonl beats-?.jsonl
 # `sent` and `got` are the single calls of the made-up node, and `unreached` the
-# servers that a proxy could not reach, one line for each connection. Files that
+# servers that a proxy could not reach, one line for each connection; `stream`
+# has the calls that were sent one after another all the time. Files that
 # a run does not have are empty. Servers have their role in place of an address.
 def lines: split("\n") | map(select(. != ""));
 # The values one after another, each once until it changes.
@@ -83,8 +84,39 @@ def ttls: map(.answer.HeartbeatTTL | ttl) | unique;
 | (if $run == "no-leader" then $again else $another end) as $elected
 | def lacks($one): IN(.[]; $one) | not;
 def holds: . as $have | all($gone[]; IN($have[]));
+# What the server $asked says of another one from $since to $until: each change, and when.
+def course($asked; $one; $since; $until):
+  ($watch | map(select(.server == $asked and .ms > $since and .ms < $until))) as $w
+  | {members_say: ($w | map({ms, is: (.members[$one | split(":")[0]] // "nothing")}) | reduce .[] as $x ([]; if length > 0 and .[-1].is == $x.is then . else . + [$x] end)
+      | map("\(.is) after \(.ms - $since | seconds) s")),
+    no_peer_of_Raft_any_more_after_s: ($w | first_at(.raft | lacks($one)) | if . then . - $since | seconds else null end),
+    answers_leave_it_out_after_s: ($lists | map(select(.server == $asked and .ms > $since and .ms < $until)) | first_at(.servers | lacks($one)) | if . then . - $since | seconds else null end)};
+# The leader as $asked names it from $since on.
+def leaders($asked; $since): $watch | map(select(.server == $asked and .ms > $since))
+  | reduce .[] as $x ([]; if length > 0 and .[-1].leader == $x.leader then . else . + [$x] end)
+  | map("\(if .leader == "" then "none" else .leader | role end) after \(.ms - $since | seconds) s");
+# The calls of `stream` by what their server said of its leader when each was sent.
+def streamed($asked): ($watch | map(select(.server == $asked))) as $seen
+  | ([$at.gone, $at["leader gone"]] | map(select(. != null)) | .[0]) as $went
+  | ($seen | map(select(.ms < $went)) | .[-1].leader) as $old
+  | $stream | map(. as $c | ($seen | map(select(.ms <= $c.at)) | .[-1].leader) as $now
+      | {name, when: (if $c.at < $went then "before" elif $now == "" then "without a leader"
+          elif $now == $old and ($at.back == null or $c.at < $at.back) then "the old leader still named" else "with a leader again" end),
+        what: (if .error then (.error | text) elif .ms < 1000 then "taken at once" else "taken after a wait" end), ms, late: (.at - $went | seconds)})
+  | group_by(.name) | map({key: .[0].name, value: (group_by(.when) | map({key: .[0].when, value: (group_by(.what) | map({key: .[0].what, value: (if .[0].what == "taken at once" then true
+      else "\(length) sent \(map(.late) | min) to \(map(.late) | max) s after it went, took \(map(.ms) | min) to \(map(.ms) | max) ms" end)}) | from_entries)}) | from_entries)}) | from_entries;
 {($run): (
-if $run == "grace" then
+if $run | IN("gap", "alone", "leaves") then
+  ($roles | to_entries) as $r
+  | ($r | map(select(.value | IN("the follower that is asked", "the one that stays") or ($run == "alone" and . == "the leader"))) | .[0].key) as $asked
+  | {calls: streamed($asked), made_up_node: ($watch | map(.nodes["node-1"] // empty) | unique)}
+  + if $run == "leaves" then
+      {left: ($r | map(select(.key != $asked) | .key as $one | (if .value == "the leader" then "leader" else "follower" end) as $w
+        | {key: .value, value: {gone: course($asked; $one; $at["\($w) gone"]; $at["\($w) back"]), ended_after_s: ($at["\($w) ended"] - $at["\($w) gone"] | seconds),
+            back: ($watch | map(select(.ms > $at["\($w) back"])) | first_at((.members[$one | split(":")[0]] == "alive") and (.raft | lacks($one) | not)) | . - $at["\($w) back"] | seconds)}}) | from_entries),
+        leaders_after_the_leader_went: leaders($asked; $at["leader gone"])}
+    else {leaders: leaders($asked; $at.gone), back_after_s: (if $at.back then $at.back - $at.gone | seconds else null end)} end
+elif $run == "grace" then
   (reduce ($watch[] | select(.server | IN($gone[]) | not) | select(.nodes["node-2"] != null) | {ms, is: .nodes["node-2"]}) as $w ([];
     if length > 0 and .[-1].is == $w.is then . else . + [$w] end)
     # The run ends when it is `down` again, maybe before the next look.
