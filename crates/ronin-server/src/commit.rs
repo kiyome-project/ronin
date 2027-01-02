@@ -247,8 +247,8 @@ pub enum Write {
         #[serde(default)]
         seed: Option<String>,
     },
-    /// Evaluations, written as they are (the follow-ups of a node write,
-    /// plan Q74, Q77).
+    /// Evaluations, written as they are: those of a node that is evaluated by hand
+    /// ([`nodes::evaluated`]), and from older leaders the follow-ups of a node write.
     Evaluations(Vec<Arc<Evaluation>>),
     /// A node's scheduling eligibility (plan Q27).
     Eligibility {

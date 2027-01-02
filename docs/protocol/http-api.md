@@ -175,7 +175,7 @@ Recorded 2026-12-14 with the reference's client. Routes and bodies: https://deve
 
   Where it is not 0 there was a write for it, with nothing in it. `PUT /v1/node/:id/evaluate` makes one write, so with evaluations too `EvalCreateIndex` is `Index`; their `NodeModifyIndex` is the older one of the node, and the answer has a `HeartbeatTTL` of 0.
 
-  **ronin:** it does not serve `PUT /v1/node/:id/evaluate`. The others answer as these tables say.
+  **ronin** answers as these tables say. `PUT /v1/node/:id/evaluate` evaluates the jobs that the node would if it became eligible; of one that is `down` or `disconnected` also each `system` job that still has an allocation there, as with a purge. Recorded is only a `ready` node. Its errors are those of a purge (provisional).
 - Purge answers a node update response with `EvalIDs` and `EvalCreateIndex` the index plus one (at ronin the index), or without an evaluation as above; the node is then 404 `node not found`.
 - A node's `SecretID` is empty in every answer, as recorded, and in the events. A `filter` on a list of nodes reads it as empty too (provisional): it could else be asked for it a few characters at a time.
 - A node ID that is not 36 characters is 500 `node lookup failed: index error: UUID must be 36 characters` on drain, purge and eligibility; an unknown full ID is 500 `node not found` on drain and purge.

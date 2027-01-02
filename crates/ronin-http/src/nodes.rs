@@ -13,6 +13,7 @@ use indexmap::IndexMap;
 use ronin_server::commit::{CommitError, Write};
 use ronin_server::leader::NODE_ELIGIBLE;
 use ronin_server::log::LogError;
+use ronin_server::nodes::evaluated;
 use ronin_state::Table;
 use ronin_structs::{Allocation, Node, NodeListStub};
 use ronin_structs::{DrainSpec, NodeEligibilityUpdateResponse, NodeUpdateResponse};
@@ -31,6 +32,7 @@ pub const PREFIX_LEAD: &str = "node lookup failed: ";
 use crate::jobs::ERR_BAD_BODY;
 use crate::reads::read_index;
 use crate::response::{ApiError, json_read, json_write};
+use crate::snapshot::caught_up;
 use crate::writes::refused;
 
 /// The node attribute `os=true` adds to a stub (provisional, plan Q17).
@@ -274,6 +276,44 @@ pub async fn drain(
         eval_i_ds,
         index,
         node_modify_index: index,
+    };
+    Ok(json_write(index, &body))
+}
+
+/// `PUT`/`POST /v1/node/:node_id/evaluate`: evaluates the jobs of the node, which stays
+/// as it is. The evaluations are the only write; without any there is one only if the
+/// state has an allocation of the node (recorded: `docs/protocol/http-api.md`).
+///
+/// # Errors
+/// 500 for a short or unknown node ID, or without a majority.
+pub async fn evaluate(
+    State(api): State<Api>,
+    Path(node_id): Path<String>,
+) -> Result<Response, ApiError> {
+    check_node_id(&node_id)?;
+    // It may be that nothing is written that would show that this server still leads.
+    caught_up(&api).await?;
+    let evals = {
+        let state = api.reader().snapshot();
+        let node = state.node(&node_id);
+        let node = node.ok_or_else(|| ApiError::Refused(ERR_NODE_NOT_FOUND.to_owned()))?;
+        let now = i64::try_from(api.clock.now().as_nanosecond()).unwrap_or(i64::MAX);
+        let evals = evaluated(&state, node, &api.ids.generate().to_string(), now);
+        let writes = !evals.is_empty() || state.allocs_by_node(&node_id).next().is_some();
+        writes.then_some(evals)
+    };
+    let (index, eval_i_ds) = if let Some(evals) = evals {
+        let written = write_node(&api, &node_id, Write::Evaluations(evals), false).await;
+        let (index, (_, ids)) = written.map_err(|e| node_refused(&api, &e))?;
+        (index, ids)
+    } else {
+        (0, None)
+    };
+    let body = NodeUpdateResponse {
+        eval_create_index: index,
+        eval_i_ds,
+        index,
+        ..NodeUpdateResponse::default()
     };
     Ok(json_write(index, &body))
 }
