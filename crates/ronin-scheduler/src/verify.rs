@@ -23,6 +23,8 @@ pub const DEVICE_COLLISION: &str = "device collision";
 ///
 /// # Errors
 /// The first problem found: a collision, then an exhausted dimension.
+///
+/// The apply of log entries uses this: another answer needs a new field of the entry.
 pub fn node_takes(node: &Node, live: &[&Allocation], adding: &[&Allocation]) -> Result<(), String> {
     let cap = Capacity::of(node);
     let mut used = Usage::of(live.iter().copied());

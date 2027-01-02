@@ -16,6 +16,8 @@ const VOLUME_HOST: &str = "host";
 const PATTERN: usize = 16;
 
 /// Whether the node takes new work: ready, eligible and not draining.
+///
+/// The apply of log entries uses this: another answer needs a new field of the entry.
 #[must_use]
 pub fn ready(node: &Node) -> bool {
     node.status == NODE_READY

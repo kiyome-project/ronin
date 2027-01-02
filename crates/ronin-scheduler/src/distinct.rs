@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ronin_structs::{Constraint, Job, Node, TaskGroup};
+use ronin_structs::{Allocation, Constraint, Job, Node, TaskGroup};
 
 use crate::alloc::is_live;
 use crate::capacity::Usage;
@@ -103,6 +103,38 @@ pub enum DistinctViolation {
     Property(String),
 }
 
+/// What of its job may break a distinct constraint beside `kept`, an allocation of
+/// `job` that stays: on which node (`None`: any, as the property of the nodes is not
+/// looked at) and of which group (`None`: any).
+///
+/// The apply of log entries uses this: another answer needs a new field of the entry.
+#[must_use]
+pub fn held_by<'a>(job: &'a Job, kept: &'a Allocation) -> Vec<(Option<&'a str>, Option<&'a str>)> {
+    let mut groups = job.task_groups.iter().flatten();
+    let group = groups.find(|g| g.name == kept.task_group);
+    let group = group.and_then(|g| g.constraints.as_ref());
+    let scoped = [
+        (None, job.constraints.as_ref()),
+        (Some(&*kept.task_group), group),
+    ];
+    let held = scoped.into_iter().flat_map(|(scope, constraints)| {
+        let constraints = constraints.into_iter().flatten();
+        constraints.filter(|c| is_distinct(c)).map(move |c| {
+            let hosts = c.operand == DISTINCT_HOSTS;
+            (hosts.then_some(&*kept.node_id), scope)
+        })
+    });
+    held.collect()
+}
+
+/// Whether `c` is a distinct constraint that is not turned off.
+fn is_distinct(c: &Constraint) -> bool {
+    match c.operand.as_str() {
+        DISTINCT_HOSTS => c.r_target != "false",
+        operand => operand == DISTINCT_PROPERTY,
+    }
+}
+
 #[derive(Debug)]
 struct Property {
     key: String,
@@ -136,10 +168,7 @@ impl Distinct {
             scoped
                 .iter()
                 .flat_map(|(job_level, cs)| cs.iter().flatten().map(move |c| (*job_level, c)))
-                .filter(|(_, c)| match c.operand.as_str() {
-                    DISTINCT_HOSTS => c.r_target != "false",
-                    operand => operand == DISTINCT_PROPERTY,
-                })
+                .filter(|(_, c)| is_distinct(c))
         };
         if constraints().next().is_none() {
             return Self {

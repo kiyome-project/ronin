@@ -32,6 +32,8 @@ pub struct Capacity {
 
 impl Capacity {
     /// The node's resources minus its reservations, never below zero.
+    ///
+    /// The apply of log entries uses this: another answer needs a new field of the entry.
     #[must_use]
     pub fn of(node: &Node) -> Self {
         let Some(res) = node.node_resources.as_deref() else {
@@ -143,6 +145,8 @@ pub struct Usage {
 
 impl Usage {
     /// Sums the live allocations among `allocs`.
+    ///
+    /// The apply of log entries uses this: another answer needs a new field of the entry.
     pub fn of<'a>(allocs: impl Iterator<Item = &'a Allocation>) -> Self {
         let mut u = Self::default();
         for res in allocs

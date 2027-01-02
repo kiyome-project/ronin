@@ -497,30 +497,28 @@ mod plans {
     // applied it, and plans again on the state of that write)
     #[test]
     fn a_plan_refused_as_it_is_applied_is_planned_again() {
-        for all_at_once in [false, true] {
-            let (mut l, _) = leader();
-            let s = with_nodes();
-            l.establish(&s);
-            let p = PlanRequest {
-                all_at_once,
-                ..plan(&mut l, "e", 50, "n1")
-            };
-            let ticket = l.submit_plan(p).unwrap();
-            l.apply_plans(&s);
-            let why = vec![("n1".to_owned(), "node is not ready".to_owned())];
-            // Another ticket is no plan that is out.
-            l.refused(Ticket(999), &why, 11);
-            let applied = Applied {
-                tickets: vec![ticket],
-                refused: why.clone(),
-                ..Applied::default()
-            };
-            report(&mut l, &applied, 11);
-            let (r, _) = l.plan_outcome(ticket).unwrap();
-            assert_eq!((r.refresh_index, r.rejected), (Some(11), why.clone()));
-            assert_eq!(r.committed.is_empty(), all_at_once);
-            l.refused(ticket, &why, 12);
-        }
+        let (mut l, _) = leader();
+        let s = with_nodes();
+        l.establish(&s);
+        let mut p = plan(&mut l, "e", 50, "n1");
+        p.upsert.insert("gone".into(), p.upsert["n1"].clone());
+        let ticket = l.submit_plan(p).unwrap();
+        l.apply_plans(&s);
+        let why = vec![("n1".to_owned(), "node is not ready".to_owned())];
+        // What the leader refused itself stays.
+        let own = ("gone".to_owned(), "node not found".to_owned());
+        // Another ticket is no plan that is out.
+        l.refused(Ticket(999), &why, 11);
+        let applied = Applied {
+            tickets: vec![ticket],
+            refused: why.clone(),
+            ..Applied::default()
+        };
+        report(&mut l, &applied, 11);
+        let (r, _) = l.plan_outcome(ticket).unwrap();
+        assert_eq!(r.refresh_index, Some(11));
+        assert_eq!(r.rejected, [vec![own], why.clone()].concat());
+        l.refused(ticket, &why, 12);
     }
 
     // req: spec 05 §3 (a rejected plan returns without a write)

@@ -11,11 +11,13 @@
 //!   the plan stops ([`node_takes`]); a node that fails loses all its new
 //!   allocations, and the result names it with the reason and carries the state
 //!   index as `refresh_index`, so the worker plans again on fresher state;
-//! - with `all_at_once`, any rejection rejects the whole plan; otherwise
-//!   the evictions of a rejected node's new allocations (preemption) are
+//! - the evictions of a rejected node's new allocations (preemption) are
 //!   dropped with them, and the stops of the allocations that they replace, but
 //!   for one that is lost with its node. A dropped stop leaves its node's room
-//!   taken, so that node is checked again without it;
+//!   taken, so that node is checked again without it, and its place under a
+//!   `distinct_*` constraint: nothing new comes that may break it ([`held_by`]);
+//! - with `all_at_once`, any rejection drops all new allocations in this way. What
+//!   belongs to none of them applies;
 //! - an allocation of a job that runs to its end, and that ended by itself since
 //!   the plan was made, is not stopped, and nothing runs it again;
 //! - an eviction of an allocation the latest state no longer runs (another
@@ -46,6 +48,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use indexmap::{IndexMap, IndexSet};
 use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
+use ronin_scheduler::distinct::held_by;
 use ronin_scheduler::filters::ready as takes_new;
 use ronin_scheduler::reschedule::NO_PLACEMENT;
 use ronin_scheduler::verify::node_takes;
@@ -64,6 +67,9 @@ pub const REJECT_NO_NODE: &str = "node not found";
 pub const REJECT_NOT_READY: &str = "node is not ready";
 /// Rejection reason: the node is ineligible or drains.
 pub const REJECT_NO_NEW: &str = "node takes no new allocations";
+/// Rejection reason: an allocation stays whose stop was dropped, and a distinct
+/// constraint of the job counts it.
+pub const REJECT_DISTINCT: &str = "a distinct constraint still counts an allocation that stays";
 /// Rejection reason: the plan's job was stopped since the plan was made.
 pub const REJECT_JOB_STOPPED: &str = "job is stopped";
 
@@ -121,23 +127,13 @@ pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
     }
     let (rejected, dropped) = check(state, &plan);
     if !rejected.is_empty() {
-        if plan.all_at_once {
-            plan.upsert.clear();
-            plan.stop.clear();
-            plan.deployment = None;
-            plan.cancel_deployment = None;
-            plan.evals.clear();
-        } else {
-            for (_, list) in plan
-                .upsert
-                .iter_mut()
-                .filter(|(n, _)| rejected.contains_key(*n))
-            {
+        for (node, list) in &mut plan.upsert {
+            if plan.all_at_once || rejected.contains_key(node) {
                 list.retain(|a| !is_new(a));
             }
-            for list in plan.stop.values_mut() {
-                list.retain(|a| !dropped.contains(&a.id));
-            }
+        }
+        for list in plan.stop.values_mut() {
+            list.retain(|a| !dropped.contains(&a.id));
         }
     }
     plan.stop.retain(|_, l| !l.is_empty());
@@ -155,6 +151,7 @@ pub fn apply(state: &State, mut plan: PlanRequest) -> PlanResult {
 /// The nodes that do not take the new allocations of `plan`, each with the reason,
 /// and the stops that are dropped with them.
 fn check(state: &State, plan: &PlanRequest) -> (IndexMap<String, String>, HashSet<String>) {
+    let job = plan.job.as_deref();
     let stops: HashMap<&str, &Allocation> = plan
         .stop
         .values()
@@ -175,6 +172,8 @@ fn check(state: &State, plan: &PlanRequest) -> (IndexMap<String, String>, HashSe
     }
     let mut rejected: IndexMap<String, String> = IndexMap::new();
     let mut dropped: HashSet<String> = HashSet::new();
+    // What dropped stops of the job's own leave no place for ([`held_by`]).
+    let mut held: HashSet<(Option<&str>, Option<&str>)> = HashSet::new();
     let mut unchecked: IndexSet<&str> = plan.upsert.keys().map(String::as_str).collect();
     // A dropped stop takes its room back, which another new allocation may have.
     while !unchecked.is_empty() {
@@ -185,7 +184,18 @@ fn check(state: &State, plan: &PlanRequest) -> (IndexMap<String, String>, HashSe
                 continue;
             }
             let stays = |id: &str| !stops.contains_key(id) || dropped.contains(id);
-            let Err(reason) = takes(state, plan.job.as_deref(), node_id, &adding, stays) else {
+            let taken = adding.iter().any(|a| {
+                let group = Some(a.task_group.as_str());
+                let keys = [(Some(node_id), None), (Some(node_id), group), (None, None)];
+                keys.iter()
+                    .chain([&(None, group)])
+                    .any(|k| held.contains(k))
+            });
+            let reason = if taken {
+                REJECT_DISTINCT.to_owned()
+            } else if let Err(reason) = takes(state, job, node_id, &adding, stays) {
+                reason
+            } else {
                 continue;
             };
             rejected.insert(node_id.to_owned(), reason);
@@ -196,8 +206,17 @@ fn check(state: &State, plan: &PlanRequest) -> (IndexMap<String, String>, HashSe
             {
                 dropped.insert(a.id.clone());
                 unchecked.insert(&a.node_id);
+                let own = job.filter(|j| (&j.namespace, &j.id) == (&a.namespace, &a.job_id));
+                for key in own.into_iter().flat_map(|j| held_by(j, a)) {
+                    if held.insert(key) && key.0.is_none() {
+                        unchecked.extend(plan.upsert.keys().map(String::as_str));
+                    }
+                }
             }
         }
+    }
+    if plan.all_at_once && !rejected.is_empty() {
+        dropped.extend(tied.values().flatten().map(|a| a.id.clone()));
     }
     (rejected, dropped)
 }
@@ -279,29 +298,23 @@ fn stays_done(state: &State, job: Option<&Job>, stop: &Allocation) -> bool {
 /// Lets preemptors list, and victims' jobs be evaluated for, only the
 /// evictions `plan` still commits.
 fn keep_preemptions_in_step(plan: &mut PlanRequest) {
-    let evictions: Vec<&Allocation> = plan
-        .stop
-        .values()
-        .flatten()
-        .filter(|a| !a.preempted_by_allocation.is_empty())
-        .collect();
+    let evictions = plan.stop.values().flatten();
+    let evictions = evictions.filter(|a| !a.preempted_by_allocation.is_empty());
+    let (mut pairs, mut jobs) = (HashSet::new(), HashSet::new());
+    for a in evictions {
+        pairs.insert((a.id.as_str(), a.preempted_by_allocation.as_str()));
+        jobs.insert((a.namespace.as_str(), a.job_id.as_str()));
+    }
     for a in plan.upsert.values_mut().flatten() {
         if let Some(victims) = &mut a.preempted_allocations {
-            victims.retain(|v| {
-                evictions
-                    .iter()
-                    .any(|e| &e.id == v && e.preempted_by_allocation == a.id)
-            });
+            victims.retain(|v| pairs.contains(&(v.as_str(), a.id.as_str())));
             if victims.is_empty() {
                 a.preempted_allocations = None;
             }
         }
     }
     plan.evals.retain(|e| {
-        e.triggered_by != TRIGGER_PREEMPTION
-            || evictions
-                .iter()
-                .any(|v| v.namespace == e.namespace && v.job_id == e.job_id)
+        e.triggered_by != TRIGGER_PREEMPTION || jobs.contains(&(&*e.namespace, &*e.job_id))
     });
 }
 

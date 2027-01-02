@@ -456,11 +456,8 @@ impl Leader {
     pub fn refused(&mut self, ticket: Ticket, rejected: &[(String, String)], index: u64) {
         let out = self.in_flight.as_mut().filter(|(t, _)| *t == ticket);
         if let Some((_, result)) = out {
-            result.rejected = rejected.to_vec();
+            result.rejected.extend_from_slice(rejected);
             result.refresh_index = Some(index);
-            if result.committed.all_at_once {
-                result.committed = PlanRequest::default();
-            }
         }
     }
 

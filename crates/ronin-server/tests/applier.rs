@@ -16,8 +16,9 @@ use ronin_server::applier::{PlanQueue, PlanResult, apply};
 use ronin_server::plan_request::PlanRequest;
 use ronin_state::{Snapshot, StateStore};
 use ronin_structs::{
-    AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation, Evaluation, Job,
-    Node, NodeCpuResources, NodeMemoryResources, NodeResources, RescheduleTracker,
+    AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation, Constraint,
+    Evaluation, Job, Node, NodeCpuResources, NodeMemoryResources, NodeResources, RescheduleTracker,
+    TaskGroup,
 };
 
 fn node(id: &str, status: &str) -> Node {
@@ -172,18 +173,25 @@ fn a_node_that_is_gone_or_down_rejects() {
     assert_eq!(r.refresh_index, Some(42));
 }
 
-// req: STS-4 (all_at_once plans commit whole or not at all)
+// req: STS-4 (all_at_once plans place whole or not at all: then what would be replaced
+// runs on. What nothing replaces is stopped, and a mark is written, all the same)
 #[test]
-fn all_at_once_rejects_everything() {
-    let s = state(vec![alloc("a", "n1", 900), alloc("x", "n2", 100)]);
+fn all_at_once_places_all_or_nothing() {
+    let old = |id: &str| Allocation {
+        create_index: 3,
+        ..alloc(id, "n2", 100)
+    };
+    let s = state(vec![alloc("a", "n1", 900), old("x"), old("y"), old("z")]);
     let mut req = request(
-        vec![alloc("b", "n1", 400), alloc("c", "n2", 100)],
-        vec![stopped(alloc("x", "n2", 100))],
+        vec![alloc("b", "n1", 400), replacing("x", "n2", 100), old("z")],
+        vec![stopped(old("x")), stopped(old("y"))],
     );
     req.all_at_once = true;
+    req.evals = vec![job_eval("default", "web", "alloc-reschedule")];
     let r = apply(&s, req);
-    assert!(r.committed.upsert.is_empty());
-    assert!(r.committed.stop.is_empty());
+    assert_eq!(ids(&r.committed.upsert), ["z"]);
+    assert_eq!(ids(&r.committed.stop), ["y"]);
+    assert_eq!(r.committed.evals.len(), 1);
     assert_eq!(r.rejected, [("n1".to_string(), "cpu".to_string())]);
     assert_eq!(r.refresh_index, Some(42));
 }
@@ -492,6 +500,85 @@ fn a_dropped_stop_keeps_its_room() {
         assert_eq!(why, want.map(|(n, w)| (n.to_owned(), w.to_owned())));
         assert!(apply(&s("ready"), plan).rejected.is_empty());
     }
+}
+
+// req: STS-4, SCH-001 (ronin's own: if an allocation stays that a `distinct_*`
+// constraint counts, no new one of its job comes that may break the constraint)
+#[test]
+fn a_dropped_stop_keeps_its_distinct_slot() {
+    let distinct = |operand: &str, value: &str| Constraint {
+        l_target: "${meta.rack}".into(),
+        operand: operand.into(),
+        r_target: value.into(),
+    };
+    let (hosts, property) = (
+        distinct("distinct_hosts", "true"),
+        distinct("distinct_property", "1"),
+    );
+    let off = distinct("distinct_hosts", "false");
+    let in_group = |a: Allocation, group: &str| Allocation {
+        task_group: group.into(),
+        ..a
+    };
+    // `a` on n1 is to move to n3, which is down. `b` takes the node of `a`, `c` another
+    // one; `b` is of another group, `c` of the same.
+    let s = state(vec![in_group(alloc("a", "n1", 100), "g")]);
+    let plan = |job: Vec<Constraint>, group: Vec<Constraint>| PlanRequest {
+        job: Some(Arc::new(Job {
+            constraints: Some(job),
+            task_groups: Some(vec![
+                TaskGroup {
+                    name: "g".into(),
+                    constraints: Some(group),
+                    ..TaskGroup::default()
+                },
+                TaskGroup {
+                    name: "other".into(),
+                    ..TaskGroup::default()
+                },
+            ]),
+            namespace: "default".into(),
+            id: "web".into(),
+            ..Job::default()
+        })),
+        ..request(
+            vec![
+                in_group(replacing("a", "n3", 100), "g"),
+                in_group(alloc("c", "n2", 100), "g"),
+                in_group(alloc("b", "n1", 100), "other"),
+            ],
+            vec![stopped(in_group(alloc("a", "n1", 100), "g"))],
+        )
+    };
+    for (what, job, group, left) in [
+        ("none", vec![], vec![off.clone()], vec!["c", "b"]),
+        ("hosts of the job", vec![hosts.clone()], vec![], vec!["c"]),
+        ("hosts of the group", vec![], vec![hosts], vec!["c", "b"]),
+        (
+            "property of the job",
+            vec![property.clone()],
+            vec![],
+            vec![],
+        ),
+        ("property of the group", vec![], vec![property], vec!["b"]),
+        ("off", vec![off], vec![], vec!["c", "b"]),
+    ] {
+        let r = apply(&s, plan(job, group));
+        assert_eq!(ids(&r.committed.upsert), left, "{what}");
+        assert!(r.committed.stop.is_empty(), "{what}");
+        assert_eq!(r.rejected.len(), 3 - left.len(), "{what}");
+    }
+    // Two of the group on one host.
+    let mut same = plan(vec![], vec![distinct("distinct_hosts", "")]);
+    same.upsert = [in_group(alloc("d", "n1", 100), "g")]
+        .into_iter()
+        .chain(same.upsert.shift_remove("n3").unwrap())
+        .map(|a| (a.node_id.clone(), vec![a]))
+        .collect();
+    let r = apply(&s, same);
+    assert!(r.committed.upsert.is_empty());
+    let why = "a distinct constraint still counts an allocation that stays";
+    assert_eq!(r.rejected[1], ("n1".to_owned(), why.to_owned()));
 }
 
 // req: STS-4 (nothing new comes to a node that takes no new work any more; what is there
