@@ -239,6 +239,16 @@ pub(crate) async fn lone_log(dir: &Path) -> Arc<RaftLog> {
 /// bootstraps, and so leads alone.
 #[cfg(test)]
 pub(crate) async fn test_log(dir: &Path, raft: (u64, String, bool)) -> Arc<RaftLog> {
+    held_log(dir, raft).await.0
+}
+
+/// [`test_log`], and its leader: whoever holds that one keeps the log from
+/// applying on.
+#[cfg(test)]
+pub(crate) async fn held_log(
+    dir: &Path,
+    raft: (u64, String, bool),
+) -> (Arc<RaftLog>, LeaderHandle) {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
     let ids: Arc<dyn IdGen> = Arc::new(RandomIdGen);
     let rng: Arc<dyn Rng> = Arc::new(SystemRng::with_seed(1));
@@ -247,7 +257,7 @@ pub(crate) async fn test_log(dir: &Path, raft: (u64, String, bool)) -> Arc<RaftL
     let bootstrap = raft.2;
     let (log, leadership) = open_log(dir, raft, &handle, &clock, &ids).await.unwrap();
     lead_alone(&log, &leadership, bootstrap).await.unwrap();
-    log
+    (log, handle)
 }
 
 /// Starts the server gossip pool for `agent` in `region` on `serf` with

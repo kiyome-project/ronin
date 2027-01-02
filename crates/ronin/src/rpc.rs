@@ -507,7 +507,7 @@ pub(crate) mod tests {
     #![allow(clippy::unwrap_used)] // test-only
 
     use super::*;
-    use crate::agent::{NODE, lone_log, test_log};
+    use crate::agent::{NODE, held_log, lone_log, test_log};
     use crate::cluster::tests::lone_cluster as raft_cluster;
     use crate::identities::tests as identities;
     use crate::node_rpc::tests::{self as node_rpc, has, nil, no, whole};
@@ -519,10 +519,11 @@ pub(crate) mod tests {
     use ronin_http::forward::LEADER_WAIT;
     use ronin_http::{AgentInfo, Api, ClusterStatus};
     use ronin_rpc::{SESSION_BYTE, STREAM_BYTE, session_config};
-    use ronin_server::Leader;
+    use ronin_server::commit::Write;
     use ronin_server::log::Log;
     use ronin_server::nodes::{ERR_UPDATES_BODY, MAX_UPDATES_BODY};
     use ronin_server::raft::{RpcLimits, serve_rpc, serve_rpc_with};
+    use ronin_server::{Leader, LeaderHandle};
     use ronin_structs::{Allocation, NodeClientAllocsResponse};
     use std::pin::{Pin, pin};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1803,11 +1804,20 @@ pub(crate) mod tests {
     /// A leader and its follower, both with the node of [`node_rpc::request`].
     /// They end with the test's runtime.
     async fn leader_and_follower(dirs: &[tempfile::TempDir; 2]) -> [Alone; 2] {
+        servers(dirs, false).await.0
+    }
+
+    /// [`leader_and_follower`]; with `real` each reads the state of its Raft log
+    /// instead of its own. And the leader of the first one's log.
+    async fn servers(dirs: &[tempfile::TempDir; 2], real: bool) -> ([Alone; 2], LeaderHandle) {
         let one = async |node: u64, dir: &tempfile::TempDir| {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap().to_string();
-            let log = test_log(dir.path(), (node, addr.clone(), node == NODE)).await;
-            let (nodes, kept, clock) = node_rpc::reading();
+            let (log, leader) = held_log(dir.path(), (node, addr.clone(), node == NODE)).await;
+            let (mut nodes, kept, clock) = node_rpc::reading();
+            if real {
+                nodes.api.log = Arc::clone(&log) as Arc<dyn Log>;
+            }
             if node != NODE {
                 nodes.api.leader.as_ref().unwrap().with(Leader::revoke);
             }
@@ -1816,16 +1826,18 @@ pub(crate) mod tests {
             let methods = node_methods(Some(&log), NodeRpc { forwarder, ..nodes });
             let stop = CancellationToken::new();
             drop(serve_rpc(listener, &log, methods.clone(), stop));
-            Alone {
+            let server = Alone {
                 log,
                 addr,
                 methods,
                 kept,
                 clock,
                 cluster,
-            }
+            };
+            (server, leader)
         };
-        let servers = [one(NODE, &dirs[0]).await, one(NODE + 1, &dirs[1]).await];
+        let (first, held) = one(NODE, &dirs[0]).await;
+        let servers = [first, one(NODE + 1, &dirs[1]).await.0];
         let [leader, follower] = &servers;
         let learner = BasicNode::new(&follower.addr);
         let added = leader.log.raft().add_learner(NODE + 1, learner, true);
@@ -1833,7 +1845,7 @@ pub(crate) mod tests {
         let mut follows = follower.log.raft().metrics();
         let known = follows.wait_for(|m| m.current_leader == Some(NODE));
         known.await.unwrap();
-        servers
+        (servers, held)
     }
 
     /// Whether `call` still waits after a while.
@@ -1887,8 +1899,8 @@ pub(crate) mod tests {
     }
 
     // req: WIRE-001, WIRE-004 (what may not be stale waits for the news here,
-    // and is the leader's, which can have more; so it is at the end of the wait.
-    // A leader that is behind what the client has seen has no answer)
+    // and is the leader's, which can have more; so it is at the end of the wait, as
+    // recorded also if not even the leader has the index that the client sent)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_followers_strict_read_has_the_leaders_news() {
         let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
@@ -1908,10 +1920,13 @@ pub(crate) mod tests {
         follower.clock.advance(Duration::from_mins(6));
         assert_eq!(call.await.unwrap().0, 10);
 
-        let mut call = pin!(follower.read(30, false));
-        assert!(waits(&mut call).await);
-        follower.kept.has_alloc("a", 31);
-        assert_eq!(call.await, Err(ERR_NO_LEADER.to_owned()));
+        for stale in [false, true] {
+            let mut call = pin!(follower.read(30, stale));
+            assert!(waits(&mut call).await);
+            follower.clock.advance(Duration::from_mins(6));
+            let all = ["a", "b", "c"].map(str::to_owned).to_vec();
+            assert_eq!(call.await, Ok((10, all)));
+        }
         for server in [follower, leader] {
             server.log.shutdown().await;
         }
@@ -2000,47 +2015,81 @@ pub(crate) mod tests {
         }
     }
 
-    // req: WIRE-001, WIRE-004 (what the follower has applied before its leader,
-    // the leader's answer would lack)
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_leader_behind_its_follower_has_no_answer() {
-        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
-        let [leader, follower] = &leader_and_follower(&dirs).await;
-        for server in [leader, follower] {
-            server.kept.has_alloc("a", 8);
-        }
-        let behind = Err(ERR_NO_LEADER.to_owned());
-        follower.kept.restart(100);
-        assert_eq!(follower.read(8, false).await, behind);
-        leader.kept.at(100, |_| {});
-        follower.kept.has_alloc("b", 101);
-        assert_eq!(follower.read(100, false).await, behind);
-        leader.kept.has_alloc("b", 101);
-        let both = vec!["a".to_owned(), "b".to_owned()];
-        assert_eq!(follower.read(100, false).await, Ok((101, both)));
-        for server in [follower, leader] {
-            server.log.shutdown().await;
+    /// Keeps the server of `leader` from applying more than one entry until it is
+    /// dropped.
+    struct AppliesLate(
+        std::sync::mpsc::Sender<()>,
+        Option<std::thread::JoinHandle<()>>,
+    );
+
+    impl AppliesLate {
+        fn new(leader: &LeaderHandle) -> Self {
+            let (release, released) = std::sync::mpsc::channel();
+            let (holds, held) = std::sync::mpsc::channel();
+            let leader = leader.clone();
+            let holder = std::thread::spawn(move || {
+                leader.with(|_| {
+                    holds.send(()).unwrap();
+                    released.recv().unwrap();
+                });
+            });
+            held.recv().unwrap();
+            Self(release, Some(holder))
         }
     }
 
-    // req: WIRE-001, WIRE-004 (a purge that the leader has not applied yet: no
-    // purge for the client, but nothing changes here that a read could wait for)
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_purge_before_the_leaders_ends_a_followers_read() {
-        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
-        let [leader, follower] = &leader_and_follower(&dirs).await;
-        for server in [leader, follower] {
-            server.kept.has_alloc("a", 8);
+    impl Drop for AppliesLate {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+            self.1.take().unwrap().join().unwrap();
         }
-        let mut open = pin!(follower.read(8, true));
+    }
+
+    // req: WIRE-001, WIRE-004, RFT-002 (a follower can have applied what its leader
+    // committed and has not applied yet itself: the leader answers once it has, a
+    // read of allocations as well as one whose node was purged)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_leader_that_applies_late_is_waited_for() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let ([leader, follower], held) = &servers(&dirs, true).await;
+        let node = node_rpc::request().node.unwrap();
+        leader.log.write(Write::UpsertNode(node)).await.unwrap();
+        let state = |server: &Alone| server.log.reader().snapshot();
+        let has = |server: &Alone| state(server).allocs_by_node(node_rpc::ID).count();
+        let write = |write| {
+            let log = Arc::clone(&leader.log);
+            tokio::spawn(async move { log.write(write).await })
+        };
+
+        let late = AppliesLate::new(held);
+        // It stops in the first one, which its state has already.
+        let writes = ["a", "b"].map(|id| write(node_rpc::places(id)));
+        until("the follower applied both", &|| has(follower) == 2).await;
+        assert_eq!(has(leader), 1);
+        let mut call = pin!(follower.read(1, false));
+        assert!(waits(&mut call).await, "no error");
+        drop(late);
+        let (seen, allocs) = call.await.unwrap();
+        assert_eq!(allocs.len(), 2);
+        for write in writes {
+            write.await.unwrap().unwrap();
+        }
+
+        let mut open = pin!(follower.read(seen, true));
         assert!(waits(&mut open).await);
-        follower.kept.purge(9);
-        let behind = Err(ERR_NO_LEADER.to_owned());
-        assert_eq!(open.await, behind, "it does not wait on");
-        assert_eq!(follower.read(8, true).await, behind);
-        leader.kept.purge(9);
-        let refused = follower.read(8, true).await;
-        assert_eq!(refused, Err("Permission denied".to_owned()));
+        let late = AppliesLate::new(held);
+        let node_id = node_rpc::ID.to_owned();
+        let purge = Write::NodePurge { node_id };
+        let writes = [Write::Cancel(Vec::new()), purge].map(write);
+        let gone = || state(follower).node(node_rpc::ID).is_none();
+        until("the follower applied the purge", &gone).await;
+        assert!(state(leader).node(node_rpc::ID).is_some());
+        assert!(waits(&mut open).await, "no error");
+        drop(late);
+        assert_eq!(open.await.unwrap().1, Vec::<String>::new());
+        for write in writes {
+            write.await.unwrap().unwrap();
+        }
         for server in [follower, leader] {
             server.log.shutdown().await;
         }
@@ -2199,11 +2248,6 @@ pub(crate) mod tests {
         follower.kept.has_alloc("a", 9);
         assert_eq!(stale.await, whole(9, &["a"]));
         assert_eq!(strict.await, whole(10, &["a"]), "the leader's");
-
-        // The leader has not applied what the follower goes by.
-        follower.kept.has_alloc("a", 11);
-        let behind = Err(ERR_NO_LEADER.to_owned());
-        assert_eq!(follower.fetch(&["a"], 10, false).await, behind);
         for server in [follower, leader] {
             server.log.shutdown().await;
         }

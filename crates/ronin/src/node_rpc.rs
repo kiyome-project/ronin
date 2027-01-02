@@ -18,6 +18,7 @@ use std::time::Duration;
 use kiyome_rpc::{Body, ChargedReply, Reply};
 use ronin_gossip::ServerTags;
 use ronin_http::blocking::{DEFAULT_WAIT, jittered};
+use ronin_http::forward::LEADER_WAIT;
 use ronin_http::job_routes::ERR_NO_LEADER;
 use ronin_http::{Api, Forwarder as _};
 use ronin_identity::SigningKey;
@@ -363,7 +364,7 @@ impl NodeRpc {
         let question = question.about_client().from(here);
         match self.pass_on(&question).await? {
             Some(_) => Ok(()),
-            None => self.known_to_leader(&question).map(drop),
+            None => self.known_to_leader(&question).await.map(drop),
         }
     }
 
@@ -378,31 +379,51 @@ impl NodeRpc {
 
     /// [`Self::ask`] on the leader. That an allocation is gone starts its replacement
     /// at once, also while it runs, and an error holds it back: both are said only
-    /// once a majority confirmed that this server leads, of a state with all that was
-    /// committed by then.
+    /// of a state that is [`Self::confirmed`]. An index that not even that one has
+    /// is one that the group never had: the answer is what there is, as recorded.
     async fn as_leader(&self, question: &Question) -> Result<Body, String> {
         let mut question = question.clone();
-        let mut state = self.known_to_leader(&question)?;
+        let mut state = self.known_to_leader(&question).await?;
         question.well_formed()?;
-        if question.single(&state).is_some_and(Single::lacks)
-            && let Some(forwarder) = &self.forwarder
-        {
+        if question.single(&state).is_some_and(Single::lacks) {
             drop(state);
-            let confirmed = forwarder.index().await?;
-            state = self.known_to_leader(&question.from(confirmed))?;
+            let confirmed = self.confirmed().await?.index();
+            state = self.known_to_leader(&question.from(confirmed)).await?;
         }
-        self.told(Some(&state), &question, question.seen).await
+        let least = Some(question.seen).filter(|seen| *seen <= state.index());
+        self.told(Some(&state), &question, least.unwrap_or(0)).await
     }
 
     /// The state of this server, which leads and knows the client of `question`.
-    /// One that is behind the question's index has no answer.
-    fn known_to_leader(&self, question: &Question) -> Result<Snapshot, String> {
+    /// Another server can have applied before this one what this one committed, so a
+    /// state behind the question's index is [`Self::confirmed`] first.
+    async fn known_to_leader(&self, question: &Question) -> Result<Snapshot, String> {
         self.leader()?;
-        let state = self.api.reader().snapshot();
+        let mut state = self.api.reader().snapshot();
+        if state.index() < question.seen {
+            drop(state);
+            state = self.confirmed().await?;
+            self.leader()?;
+        }
         if !question.known(&state) {
             return Err(question.refusal(&state).to_owned());
         }
-        if state.index() < question.seen {
+        Ok(state)
+    }
+
+    /// The state of this server with all that was committed when it was asked, as a
+    /// majority confirms; waited for as long as for a leader.
+    async fn confirmed(&self) -> Result<Snapshot, String> {
+        let index = match &self.forwarder {
+            Some(forwarder) => {
+                let index = tokio::time::timeout(LEADER_WAIT, forwarder.index()).await;
+                index.unwrap_or_else(|_| Err(ERR_NO_LEADER.to_owned()))?
+            }
+            None => 0,
+        };
+        let state = self.api.reader().snapshot();
+        // The index is another server's if that one leads by now.
+        if state.index() < index {
             return Err(ERR_NO_LEADER.to_owned());
         }
         Ok(state)
@@ -1504,11 +1525,13 @@ pub(crate) mod tests {
     use kiyome_testkit::FakeClock;
     use ronin_http::{AgentInfo, SelfOnly, StaticCluster};
     use ronin_rpc::METHOD_NODE;
+    use ronin_server::applier::{PlanQueue, PlanResult};
     use ronin_server::commit::{CommitError, writes_of};
     use ronin_server::log::{LocalLog, Log};
     use ronin_server::nodes::{
         ERR_NO_POOL, ERR_NODE_ID, ERR_SECRET, ERR_STATUS, ERR_TOO_MANY, ERR_UPDATES_GROW, MAX_NODES,
     };
+    use ronin_server::plan_request::PlanRequest;
     use ronin_server::worker::BoxFuture;
     use ronin_server::{Expired, LeaderConfig};
     use ronin_state::{StateReader, StateStore, Txn};
@@ -2180,6 +2203,18 @@ pub(crate) mod tests {
             alloc_modify_index: 7,
             ..Allocation::default()
         }
+    }
+
+    /// The plan that places the allocation `id` on the node of [`request`].
+    pub(crate) fn places(id: &str) -> Write {
+        let plan = PlanResult {
+            committed: PlanRequest {
+                upsert: IndexMap::from([(ID.to_owned(), vec![alloc(id, ID, 0)])]),
+                ..PlanRequest::default()
+            },
+            ..PlanResult::default()
+        };
+        Write::Plan(PlanQueue::default().ticket(), plan)
     }
 
     /// What a client asks that has seen `seen`.
