@@ -243,12 +243,20 @@ if $run == "updates" then {updates:
           | "with a write: " + ([$marks[] | select(.what != "end" and .at - $from <= $g.ms + 1000)][-1].what)
         elif $g.ms < 1000 then "at once" else "after MaxQueryTime and up to a sixteenth more" end)}}) | from_entries)
 } elif $run | IN("drains", "returns", "systems") then {($run): drains
-} elif $run | IN("again", "away") then {($run): {
+} elif $run | IN("again", "away", "old-word") then {($run): ({
   # The writes of `limited` stand for those of the other chains.
   jobs: (of("Job") | map(.is.ID) | unique - ["refused", "filler"] | map(. as $name | {key: ., value: (story(.)
-    | if $run == "again" and ($name | IN("capped", "capped-6", "capped-10", "constant", "counted", "fibonacci", "spaced")) then del(.writes) else . end)}) | from_entries),
+    | if $run == "again" and ($name | IN("capped", "capped-6", "capped-10", "constant", "counted", "fibonacci", "fibonacci-capped",
+      "fibonacci-10", "exponential-drops", "fibonacci-drops", "fibonacci-drops-all", "spaced")) then del(.writes) else . end)}) | from_entries),
   refused: ([$marks[].what | select(startswith("refused ")) | ltrimstr("refused ") | split(": ") | {key: .[0], value: (.[1:] | join(": ") | rtrimstr(" "))}] | from_entries)
-}} elif $run == "replaces" then {replaces: before_replacements
+}
++ if $run == "old-word" then {
+  # What the job had when it was sent, and what the server has of it.
+  blocks: ([$marks[].what | capture("^(?<key>by-[a-z]+) (?<what>sent|warnings) (?<value>.*)$")] | group_by(.key) | map(.[0].key as $job | {key: $job, value: (
+    (map({key: .what, value: (.value | fromjson)}) | from_entries)
+    + {kept: (of("Job") | map(.is | select(.ID == $job) | .TaskGroups[0] | {MaxClientDisconnect, Disconnect}) | unique)})}) | from_entries),
+  client_1: (of("Node") | map(.is.Status) | changes)
+} else {} end)} elif $run == "replaces" then {replaces: before_replacements
 } else {($run): ({
   jobs: (of("Job") | map(.is.ID) | unique | map({key: ., value: one_job(.)}) | from_entries),
   fetches: ({"client-1": $calls, "client-2": $calls2} | map_values(select(length > 0) | fetches))

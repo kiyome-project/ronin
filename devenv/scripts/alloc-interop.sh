@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What a 2.0.7 server and its 2.0.7 clients say to each other when allocations
-# go wrong, in eleven runs. Each client reaches the server only through a
+# go wrong, in twelve runs. Each client reaches the server only through a
 # recording proxy (spikes/codec-msgpack). Runs on the host: it starts
 # containers, isolated by spikes/codec-msgpack/capture/isolated.sh.
 #   fails         one client: tasks that end with 1, with each restart mode, a
@@ -40,13 +40,15 @@
 #                 deployments end and a replacement is replaced; also a `batch`
 #                 and `system` jobs, `max_client_disconnect`, and jobs that like
 #                 one of the nodes better
+#   old-word      one client, which is out of reach for a while: two jobs with
+#                 `max_client_disconnect` alone, sent by the CLI and as JSON
 # Every proxy but that one changes nothing; the second renames the server's
 # address, which is the first proxy, to its own (mode `as`). In `replaces` it
 # also renames IDs, or has a third one behind it that makes up errors.
-#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|drains|returns|systems|replaces|asks|again|away][-2] ... | facts
-# Without a name it makes each run twice, in about 70 minutes; `-2` is the
+#   devenv/scripts/alloc-interop.sh [fails|lost|cannot-fetch|migrates|drains|returns|systems|replaces|asks|again|away|old-word][-2] ... | facts
+# Without a name it makes each run twice, in about 75 minutes; `-2` is the
 # second time. Raw output in target/alloc-interop/<run>/, with tokens; an older
-# one is kept beside it. Once all twenty-two are there it writes their facts, and in
+# one is kept beside it. Once all twenty-four are there it writes their facts, and in
 # what the two times differ, to fixtures/wire/rpc/nomad-2.0.7/allocs.json;
 # `facts` does only that.
 set -euo pipefail
@@ -627,6 +629,12 @@ run_again() {
   broken spaced 5
   broken counted 12
   for name in 6 10; do broken "capped-$name" 7; done
+  broken fibonacci-capped 8
+  broken fibonacci-10 10
+  broken exponential-drops 6
+  broken exponential-drops-all 5
+  broken fibonacci-drops 7
+  broken fibonacci-drops-all 4
   for name in limited batch rolling; do broken "$name" 3; done
   broken no-room 1
   job exponential again -var delay=1s -var function=exponential
@@ -639,11 +647,18 @@ run_again() {
   job spaced again -var attempts=3 -var interval=30s -var lasts=15
   # Theirs last a little less and more than `max_delay`.
   for name in 6 10; do job "capped-$name" again -var delay=1s -var function=exponential -var max_delay=8s -var "lasts=$name"; done
+  job fibonacci-capped again -var delay=1s -var function=fibonacci -var max_delay=8s
+  job fibonacci-10 again -var delay=1s -var function=fibonacci -var max_delay=8s -var lasts=10
+  # Events leave the interval: some of them, and all. The next delays of the first two get longer than it.
+  job exponential-drops again -var delay=2s -var function=exponential -var attempts=3 -var interval=40s -var lasts=14
+  job exponential-drops-all again -var delay=2s -var function=exponential -var attempts=3 -var interval=30s -var lasts=32
+  job fibonacci-drops again -var delay=3s -var function=fibonacci -var attempts=3 -var interval=30s -var lasts=10
+  job fibonacci-drops-all again -var delay=3s -var function=fibonacci -var attempts=3 -var interval=30s -var lasts=32
   job batch again -var type=batch -var function=exponential -var attempts=2
   job rolling again -var tracked=true -var function=exponential
   job no-room again -var cpu=2000 -var delay=15s
   wait_for "no-room failed" newest no-room 1 failed
-  job filler again -var cpu=2500
+  job filler again -var cpu=2050
   job deployed again -var tracked=true -var function=exponential -var attempts=2
   job canary-again again -var tracked=true
   job canary-never again -var tracked=true -var attempts=-1
@@ -693,6 +708,12 @@ run_again() {
   wait_for "fibonacci running" newest fibonacci 10 running
   wait_for "spaced running" newest spaced 6 running
   for name in 6 10; do wait_for "capped-$name running" newest "capped-$name" 8 running; done
+  wait_for "fibonacci-capped running" newest fibonacci-capped 9 running
+  wait_for "fibonacci-10 running" newest fibonacci-10 11 running
+  wait_for "exponential-drops failed" newest exponential-drops 6 failed
+  wait_for "exponential-drops-all failed" newest exponential-drops-all 5 failed
+  wait_for "fibonacci-drops running" newest fibonacci-drops 8 running
+  wait_for "fibonacci-drops-all running" newest fibonacci-drops-all 5 running
   wait_for "the evaluations done" quiet
 }
 
@@ -752,6 +773,26 @@ run_away() {
   wait_for "the evaluations done" quiet
 }
 
+# word <job> <file with its JSON>: what of the block is in it, for both words.
+word() { mark "$1 sent $(caller jq -c '.Job.TaskGroups[0] | {MaxClientDisconnect, Disconnect}' <"$2")"; }
+run_old_word() {
+  local name
+  up calls
+  podman exec -i codec-server nomad job run -output - <"$HERE/old-word.nomad.hcl" >"$RAW/job.json"
+  word by-cli "$RAW/job.json"
+  job by-cli old-word
+  caller jq -c '.Job |= (.ID = "by-json" | .Name = .ID)' <"$RAW/job.json" >"$RAW/by-json.json"
+  word by-json "$RAW/by-json.json"
+  api jobs -X PUT -d @- <"$RAW/by-json.json" >"$RAW/answer.json"
+  mark "by-json warnings $(caller jq -c .Warnings <"$RAW/answer.json")"
+  for name in by-cli by-json; do wait_for "$name deployed" deployed "$name"; done
+  wait_for "the evaluations done" quiet
+  podman pause codec-proxy >/dev/null
+  wait_for "client-1 away" holds nodes 'any(.[]; .Status | IN("down", "disconnected"))'
+  sleep 5
+  wait_for "the evaluations done" quiet
+}
+
 one_run() { # name of the run
   new_raw "$1"
   mkdir -p "$RAW/conns-2"
@@ -782,6 +823,6 @@ facts() {
 }
 
 OUT=target/alloc-interop
-RUNS=(fails lost cannot-fetch migrates drains returns systems replaces asks again away)
+RUNS=(fails lost cannot-fetch migrates drains returns systems replaces asks again away old-word)
 make_runs "$@"
 make_fixture allocs.json "Nomad 2.0.7 server and clients, ACLs off, no TLS" updates
