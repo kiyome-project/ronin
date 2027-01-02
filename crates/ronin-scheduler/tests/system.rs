@@ -242,16 +242,28 @@ fn marked_allocations_stop() {
 // node is eligible again names the drained one, and so waits for its end)
 #[test]
 fn what_a_drain_stopped_is_the_previous_one() {
-    let j = system();
-    for client in ["running", "complete"] {
-        let v = nodes(1).with_alloc(marked(Allocation {
-            desired_status: "stop".into(),
-            ..alloc("a0", &j, "n0", client)
-        }));
-        let r = rec(&v, Some(&j), false);
-        assert!(r.stop.is_empty(), "{client}");
-        assert_eq!(r.place[0].previous.as_deref(), Some("a0"), "{client}");
+    for (kind, sysbatch) in [("system", false), ("sysbatch", true)] {
+        let j = job(kind, vec![group("g", 100)]);
+        for client in ["running", "complete"] {
+            let v = nodes(1).with_alloc(marked(Allocation {
+                desired_status: "stop".into(),
+                ..alloc("a0", &j, "n0", client)
+            }));
+            let r = rec(&v, Some(&j), sysbatch);
+            assert!(r.stop.is_empty(), "{kind} {client}");
+            assert_eq!(r.place.len(), 1, "{kind} {client}");
+            assert_eq!(r.place[0].previous.as_deref(), Some("a0"));
+        }
     }
+}
+
+// req: SCH-001 (ronin's own: a mark that comes after the end of the task changes nothing)
+#[test]
+fn a_marked_sysbatch_allocation_that_is_complete_stays_done() {
+    let j = job("sysbatch", vec![group("g", 100)]);
+    let v = nodes(1).with_alloc(marked(alloc("a0", &j, "n0", "complete")));
+    let r = rec(&v, Some(&j), true);
+    assert!(r.stop.is_empty() && r.place.is_empty());
 }
 
 // req: SCH-001 (ronin's own: the node is eligible again before the marked allocation has
