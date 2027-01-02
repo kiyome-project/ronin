@@ -156,6 +156,12 @@ pub fn tag(write: &Write) -> Tag {
         | Write::Scale { .. }
         | Write::Dispatch { .. } => Tag::split(JOB_REGISTERED),
         Write::Deregister { .. } => Tag::split(JOB_DEREGISTERED),
+        // The watcher's marks of failed allocations, with their evaluations (recorded).
+        Write::Deployments(w)
+            if w.updates.is_empty() && w.alloc_health.is_empty() && !w.reschedule.is_empty() =>
+        {
+            Tag::of(ALLOCATION_UPDATE_DESIRED_STATUS)
+        }
         // Promotions and allocation health are deployment writes too.
         Write::Deployments(_) => Tag::of(DEPLOYMENT_STATUS_UPDATE),
         Write::SetVariable { .. } | Write::DeleteVariable { .. } | Write::LapseLocks(_) => {

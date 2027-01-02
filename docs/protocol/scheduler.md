@@ -165,7 +165,7 @@ From the runs `jobs` and `texts` of `devenv/scripts/node-interop.sh` (made-up no
     - what has failed and was not healthy before holds its place of `max_parallel` until its replacement is healthy;
     - a deployment fails with `Failed due to unhealthy allocations` as soon as an unhealthy allocation has failed for good, be it for `attempts` (recorded) or for a delay longer than the `interval`. One that failed for good without having been called unhealthy does not: then the progress deadline decides;
     - an allocation that fails just as its deployment ends may be left without the mark. The watcher, a new leader's too, then makes one more `deployment-watcher` evaluation of the job, unless a follow-up waits;
-    - in the event stream the mark is a `DeploymentStatusUpdate`; at the reference it is an `AllocationUpdateDesiredStatus` (to change in M3b).
+    - in the event stream the mark is an `AllocationUpdateDesiredStatus`, with its evaluation, as at the reference. Only if the same entry also changes a deployment or a health that was set by hand, all its events are `DeploymentStatusUpdate`. An entry of an earlier build is called the same if it is applied again.
 - **When it is due:** the delay counts from the `FinishedAt` of the task (`rpc.md` §4). ronin does the same: as recorded.
 - **None if a deployment ran when the node went.** Their allocations became `unknown`, and no replacement was planned: the only evaluation that waits is `max-disconnect-timeout`.
   - `back-early` differs from `back-best` in two things: the deployment runs, and the allocation has no health yet.

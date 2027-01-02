@@ -12,9 +12,10 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use indexmap::IndexMap;
 use ronin_server::applier::{PlanResult, Ticket};
 use ronin_server::commit::{VarOp, VersionRef, Write};
-use ronin_server::deployments::DeploymentWrites;
+use ronin_server::deployments::{DeploymentUpdate, DeploymentWrites};
 use ronin_server::dispatch::DispatchRequest;
 use ronin_server::drainer::DrainWrites;
 use ronin_server::eval_writes::EvalWrites;
@@ -913,6 +914,41 @@ fn a_drain_types_its_node_apart() {
             ]
         )]
     );
+}
+
+// req: API-007 (the marks of the deployment watcher and their evaluations are
+// `AllocationUpdateDesiredStatus` as recorded, unless the write changes a deployment)
+#[test]
+fn the_marks_of_failed_allocations_have_their_type() {
+    let marks = DeploymentWrites {
+        reschedule: IndexMap::from([("d1".into(), vec!["a1".into()])]),
+        ..DeploymentWrites::default()
+    };
+    let with_change = DeploymentWrites {
+        updates: vec![DeploymentUpdate::default()],
+        ..marks.clone()
+    };
+    let with_health = DeploymentWrites {
+        alloc_health: vec![ronin_server::AllocHealth {
+            alloc_id: "a2".into(),
+            healthy: true,
+            at: jiff::Timestamp::UNIX_EPOCH,
+        }],
+        ..marks.clone()
+    };
+    let changes = [
+        up(Object::Alloc(Arc::new(alloc()))),
+        up(Object::Eval(Arc::new(eval("")))),
+    ];
+    for (writes, kind) in [
+        (marks, "AllocationUpdateDesiredStatus"),
+        (with_change, "DeploymentStatusUpdate"),
+        (with_health, "DeploymentStatusUpdate"),
+    ] {
+        let write = Write::Deployments(writes);
+        let want = vec![ev("Allocation", kind, "a1"), ev("Evaluation", kind, "e1")];
+        assert_eq!(shape(&frames(&tag(&write), 20, &changes)), [(20, want)]);
+    }
 }
 
 // req: API-007 (a client's report sends its allocations, not the node that notes it)
