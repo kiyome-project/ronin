@@ -1341,7 +1341,7 @@ fn long_names_count() {
         });
         let mut steps = Steps::default();
         // What is outside of the group differs, so it is not compared.
-        reconcile(&v, Some(&j), "default", "web", None, 0, &mut steps);
+        reconcile(&v, Some(&j), &web(), None, 0, &mut steps);
         steps.used()
     };
     assert_eq!(old(&long) - old("g"), 10);
@@ -1351,6 +1351,15 @@ fn long_names_count() {
     // And for a constraint of the group.
     let distinct = [c("${attr.rack}", "distinct_property", "99")];
     assert_eq!(each(&long, &distinct, 1), 68 + 3 + 8 + 10);
+}
+
+/// An evaluation of the job `web`.
+fn web() -> Evaluation {
+    Evaluation {
+        namespace: "default".into(),
+        job_id: "web".into(),
+        ..Default::default()
+    }
 }
 
 // req: SCH-001 (an old job is compared once outside of its groups, and once for
@@ -1407,7 +1416,7 @@ fn a_spent_comparison_updates_nothing_in_place() {
     let in_place = |limit| {
         let mut s = Steps::default();
         s.limit(limit);
-        let r = reconcile(&v, Some(&new), "default", "web", None, 0, &mut s);
+        let r = reconcile(&v, Some(&new), &web(), None, 0, &mut s);
         (r.in_place, s.used())
     };
     let (updated, all) = in_place(u64::MAX);

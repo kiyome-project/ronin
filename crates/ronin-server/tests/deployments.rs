@@ -22,7 +22,8 @@ use ronin_server::{
 use ronin_state::{Snapshot, StateStore};
 use ronin_structs::go::GoTime;
 use ronin_structs::{
-    AllocDeploymentStatus, Allocation, Deployment, DeploymentState, Evaluation, Job, TaskGroup,
+    AllocDeploymentStatus, Allocation, Deployment, DeploymentState, Evaluation, Job,
+    ReschedulePolicy, TaskGroup,
 };
 
 const MIN: i64 = 60_000_000_000;
@@ -812,6 +813,10 @@ fn any_write_makes_the_writes_not_empty() {
             evals: vec![Arc::new(ronin_structs::Evaluation::default())],
             ..DeploymentWrites::default()
         },
+        DeploymentWrites {
+            reschedule: marks("d", 1),
+            ..DeploymentWrites::default()
+        },
     ] {
         assert!(!w.is_empty(), "{w:?}");
     }
@@ -1297,6 +1302,12 @@ fn eval_of(id: &str, deployment: &str) -> Arc<Evaluation> {
     })
 }
 
+/// The marks of `n` failed allocations of `deployment`.
+fn marks(deployment: &str, n: usize) -> IndexMap<String, Vec<String>> {
+    let allocs = (0..n).map(|i| i.to_string()).collect();
+    IndexMap::from([(deployment.to_owned(), allocs)])
+}
+
 fn reports(n: usize) -> Vec<AllocHealth> {
     let at = FakeClock::default().now();
     let one = |i: usize| AllocHealth {
@@ -1314,6 +1325,7 @@ fn small_writes_stay_whole() {
     let small = DeploymentWrites {
         updates: vec![promoting("d1", 1), promoting("d2", 1)],
         alloc_health: reports(3),
+        reschedule: marks("d2", 2),
         evals: vec![eval_of("e2", "d2"), eval_of("e3", "d3")],
         derived: true,
     };
@@ -1345,10 +1357,12 @@ fn large_writes_are_split_into_parts() {
         ..promoting("resumed", 0)
     });
     let mut evals = vec![eval_of("health", "other"), eval_of("again", "d0")];
+    evals.push(eval_of("marks", "marked"));
     evals.extend((0..600).map(|i| eval_of(&format!("e{i}"), &id(i))));
     let writes = DeploymentWrites {
         updates,
         alloc_health: reports(10_001),
+        reschedule: marks("marked", 1_500),
         evals,
         derived: false,
     };
@@ -1368,6 +1382,7 @@ fn large_writes_are_split_into_parts() {
             (0, 1, 0),
             (0, 1, 0),
             (0, 0, 1),
+            (0, 0, 1),
         ]
     );
     assert!(parts.iter().all(|p| p.derived));
@@ -1380,7 +1395,10 @@ fn large_writes_are_split_into_parts() {
             assert!(part.updates.iter().any(|u| u.id == e.deployment_id));
         }
     }
-    assert_eq!(parts[6].evals, [eval_of("health", "other")]);
+    // The marks of a deployment stay with its evaluation.
+    assert_eq!(parts[6].evals, [eval_of("marks", "marked")]);
+    assert_eq!(parts[6].reschedule, writes.reschedule);
+    assert_eq!(parts[7].evals, [eval_of("health", "other")]);
 }
 
 // req: spec 05 §3 (deployment watcher: of what is asked by hand all but a
@@ -1548,5 +1566,162 @@ fn a_new_watcher_goes_on_after_each_part() {
             let d = s.deployment(&failing(i)).unwrap();
             assert_eq!(d.status, small, "{written}: {i}");
         }
+    }
+}
+
+/// A failed allocation of group `web`.
+fn failed(id: &str, healthy: Option<bool>) -> Allocation {
+    Allocation {
+        client_status: "failed".into(),
+        modify_time: at(0),
+        ..alloc(id, "web", healthy)
+    }
+}
+
+/// Job `web` whose group is replaced at most `attempts` times.
+fn limited(version: u64, attempts: i64) -> Job {
+    let mut j = job(version, false, 1);
+    let policy = ReschedulePolicy {
+        attempts,
+        interval: 60 * MIN,
+        delay: MIN,
+        ..Default::default()
+    };
+    j.task_groups.as_mut().unwrap()[0].reschedule_policy = Some(Box::new(policy));
+    j
+}
+
+// req: spec 05 §3 (deployment watcher: as recorded, `allocs.json`, `again`: an
+// allocation that fails while the deployment runs is marked once, with an evaluation)
+#[test]
+fn a_failed_allocation_is_marked_once() {
+    let (mut w, _) = watcher();
+    let s = |allocs| {
+        let d = deployment(vec![("web", group(3))]);
+        state(d, allocs, vec![job(2, false, 3)])
+    };
+    let ids = |writes: &DeploymentWrites| writes.reschedule.get("d1").cloned().unwrap_or_default();
+    let one = || vec![failed("a1", None), alloc("a2", "web", None)];
+    w.update(&s(one()));
+    let writes = w.take();
+    assert_eq!(ids(&writes), ["a1"]);
+    assert_eq!(writes.evals.len(), 1);
+    assert_eq!(writes.evals[0].triggered_by, "deployment-watcher");
+    assert!(writes.updates.is_empty() && !writes.is_empty());
+    // It is not asked for again before it is in the state.
+    for _ in 0..2 {
+        w.update(&s(one()));
+        assert!(w.take().is_empty());
+    }
+    // A second one is, and one evaluation does for it and for one that is healthy.
+    w.update(&s(vec![
+        failed("a1", None),
+        failed("a2", None),
+        healthy_at("a3", "web", 1),
+    ]));
+    let writes = w.take();
+    assert_eq!((ids(&writes), writes.evals.len()), (vec!["a2".into()], 1));
+    // Once it is marked nobody asks, a new leader neither.
+    let mut marked = failed("a1", None);
+    marked.desired_transition.reschedule = Some(true);
+    w.set_enabled(true);
+    w.update(&s(vec![marked]));
+    assert!(w.take().is_empty());
+    // A new leader asks for a mark that the old one did not write.
+    w.set_enabled(true);
+    w.update(&s(one()));
+    assert_eq!(ids(&w.take()), ["a1"]);
+}
+
+// req: spec 05 §3 (deployment watcher: an allocation that fails just before its
+// deployment ends, unseen by the watcher, is evaluated once more)
+#[test]
+fn a_failure_at_the_end_of_a_deployment_is_evaluated() {
+    for (last, evals) in [
+        (failed("a1", Some(true)), 1),
+        (healthy_at("a1", "web", 1), 0),
+    ] {
+        let (mut w, _) = watcher();
+        let d = deployment(vec![("web", group(1))]);
+        let before = vec![healthy_at("a1", "web", 1)];
+        w.update(&state(d.clone(), before, vec![job(2, false, 1)]));
+        w.take();
+        let ended = Deployment {
+            status: "successful".into(),
+            ..d
+        };
+        let s = state(ended, vec![last], vec![job(2, false, 1)]);
+        w.update(&s);
+        let writes = w.take();
+        assert_eq!(writes.evals.len(), evals);
+        assert!(writes.reschedule.is_empty() && writes.updates.is_empty());
+        w.update(&s);
+        assert!(w.take().is_empty());
+    }
+}
+
+// req: spec 05 §3 (deployment watcher: a write has a limited number of marks, and the
+// next one has the rest)
+#[test]
+fn many_failed_allocations_are_marked_one_write_after_another() {
+    let (mut w, _) = watcher();
+    let mut allocs: Vec<_> = (0..5_001).map(|i| failed(&format!("a{i}"), None)).collect();
+    let d = || deployment(vec![("web", group(5_001))]);
+    w.update(&state(d(), allocs.clone(), vec![job(2, false, 5_001)]));
+    let first = w.take().reschedule.swap_remove("d1").unwrap();
+    assert_eq!(first.len(), 5_000);
+    for a in &mut allocs {
+        a.desired_transition.reschedule = first.contains(&a.id).then_some(true);
+    }
+    w.update(&state(d(), allocs, vec![job(2, false, 5_001)]));
+    let rest = w.take().reschedule.swap_remove("d1").unwrap();
+    assert_eq!(rest.len(), 1);
+    assert!(!first.contains(&rest[0]));
+}
+
+// req: spec 05 §3 (deployment watcher: as recorded, `allocs.json`, `again-service`,
+// `rolling` and `exits`: the deployment fails with an allocation that is unhealthy and
+// not replaced any more)
+#[test]
+fn a_deployment_fails_with_an_allocation_that_is_given_up() {
+    let of = |a: Allocation, j: Job| {
+        let (mut w, _) = watcher();
+        w.update(&state(
+            deployment(vec![("web", group(1))]),
+            vec![a],
+            vec![j],
+        ));
+        w.take()
+    };
+    let bad = || failed("a1", Some(false));
+    let writes = of(bad(), limited(2, 0));
+    assert_eq!(writes.updates[0].status, "failed");
+    let why = &writes.updates[0].status_description;
+    assert_eq!(why, "Failed due to unhealthy allocations");
+    assert!(writes.reschedule.is_empty());
+    // The failure makes an evaluation, which it names (recorded).
+    assert_eq!(writes.evals.len(), 1);
+    assert_eq!(writes.updates[0].evaluation, writes.evals[0].id);
+    // One that is replaced does not fail it.
+    let writes = of(bad(), limited(2, 1));
+    assert!(writes.updates.is_empty() && !writes.reschedule.is_empty());
+    let running = alloc("a1", "web", Some(false));
+    let stopped = Allocation {
+        desired_status: "stop".into(),
+        ..bad()
+    };
+    let gone = Job {
+        stop: true,
+        ..limited(2, 0)
+    };
+    for (a, j) in [
+        (failed("a1", None), limited(2, 0)),
+        (running, limited(2, 0)),
+        (stopped, limited(2, 0)),
+        // The job has gone on, or has stopped.
+        (bad(), limited(3, 0)),
+        (bad(), gone),
+    ] {
+        assert_eq!(of(a, j).updates, []);
     }
 }

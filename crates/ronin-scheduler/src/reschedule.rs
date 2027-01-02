@@ -9,8 +9,15 @@
 
 use std::time::Duration;
 
-use ronin_structs::go::is_go_zero;
-use ronin_structs::{Allocation, TaskGroup};
+use ronin_structs::go::{GoTime, is_go_zero};
+use ronin_structs::{Allocation, RescheduleEvent, TaskGroup, TaskState};
+
+/// The most events that a tracker has without a limit of attempts (recorded).
+const KEPT: usize = 6;
+
+/// What may be left of a delay for the replacement to be placed at once, in
+/// nanoseconds: recorded is that 1 s is little enough, and 2 s is not.
+const SOON: i64 = 1_000_000_000;
 
 /// How the delay grows from one reschedule to the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,7 +26,7 @@ pub enum DelayFunction {
     Constant,
     /// `delay`, doubled after every reschedule.
     Exponential,
-    /// The sum of the two previous delays, starting `delay, delay`.
+    /// The sum of the last two delays, starting `delay, delay`.
     Fibonacci,
 }
 
@@ -28,7 +35,7 @@ pub enum DelayFunction {
 pub struct Policy {
     /// Reschedules allowed within `interval`.
     pub attempts: u32,
-    /// The window in which `attempts` count.
+    /// The window in which `attempts` count, and the longest delay with them.
     pub interval: Duration,
     /// The first delay.
     pub delay: Duration,
@@ -81,32 +88,43 @@ impl Policy {
         (policy.unlimited || policy.attempts > 0).then_some(policy)
     }
 
-    /// The delay before reschedule number `n + 1`, after `n` earlier ones.
+    /// The delay before `failed` is replaced, from those of the last events in its
+    /// tracker, however old they are (recorded: `docs/protocol/scheduler.md`).
     #[must_use]
-    pub fn delay_after(&self, n: usize) -> Duration {
-        match self.function {
-            DelayFunction::Constant => self.delay,
-            DelayFunction::Exponential => {
-                let mut d = self.delay;
-                for _ in 0..n {
-                    if d >= self.max_delay {
-                        break;
-                    }
-                    d = d.saturating_mul(2);
-                }
-                d.min(self.max_delay)
-            }
-            DelayFunction::Fibonacci => {
-                let (mut prev, mut d) = (self.delay, self.delay);
-                for _ in 1..n {
-                    if d >= self.max_delay {
-                        break;
-                    }
-                    (prev, d) = (d, d.saturating_add(prev));
-                }
-                d.min(self.max_delay)
-            }
+    pub fn delay_of(&self, failed: &Allocation) -> Duration {
+        let mut delays = events(failed).iter().rev().map(|e| nanos(e.delay));
+        let Some(last) = delays.next() else {
+            return self.delay;
+        };
+        // Inferred: recorded is that with 8 s one that ran for 6 s does not start
+        // again, and one that ran for 10 s does.
+        if last >= self.max_delay && ran_for(failed) >= Some(as_nanos(self.max_delay)) {
+            return self.delay;
         }
+        let next = match self.function {
+            DelayFunction::Constant => self.delay,
+            DelayFunction::Exponential => last.saturating_mul(2),
+            // They only grow: after a longer one they have started again.
+            DelayFunction::Fibonacci => delays
+                .next()
+                .filter(|before| *before <= last)
+                .map_or(self.delay, |before| before.saturating_add(last)),
+        };
+        next.min(self.max_delay).max(self.delay)
+    }
+
+    /// The events of `failed` that its replacement at `now` takes over: those
+    /// within the interval, or without a limit the newest (recorded).
+    #[must_use]
+    pub fn events_of(&self, failed: &Allocation, now: i64) -> Vec<RescheduleEvent> {
+        let events = events(failed);
+        if self.unlimited {
+            let old = events.len().saturating_sub(KEPT - 1);
+            return events.iter().skip(old).cloned().collect();
+        }
+        let since = now.saturating_sub(as_nanos(self.interval));
+        let recent = events.iter().filter(|e| e.reschedule_time > since);
+        recent.cloned().collect()
     }
 }
 
@@ -121,55 +139,58 @@ pub enum Reschedule {
     Never,
 }
 
-/// When to replace `alloc`, failed or marked for rescheduling, under
-/// `policy` at `now` (Unix nanoseconds).
-///
-/// `-force-reschedule` replaces at once, past the limit; `alloc stop`
-/// (transition `reschedule`) replaces at once within the limit (plan Q15).
+/// When to replace `alloc`, which failed, under `policy` at `now` (Unix
+/// nanoseconds). `-force-reschedule` replaces at once, past the limit; the mark of
+/// the deployment watcher (transition `reschedule`) changes nothing here.
 #[must_use]
 pub fn decide(alloc: &Allocation, policy: &Policy, now: i64) -> Reschedule {
     if alloc.desired_transition.force_reschedule == Some(true) {
         return Reschedule::Now;
     }
-    let events = alloc
-        .reschedule_tracker
-        .as_deref()
-        .and_then(|t| t.events.as_deref())
-        .unwrap_or_default();
+    let delay = policy.delay_of(alloc);
     if !policy.unlimited {
-        let since = now.saturating_sub(as_nanos(policy.interval));
-        let recent = events.iter().filter(|e| e.reschedule_time > since).count();
-        if recent >= usize::try_from(policy.attempts).unwrap_or(usize::MAX) {
+        let attempts = usize::try_from(policy.attempts).unwrap_or(usize::MAX);
+        if policy.events_of(alloc, now).len() >= attempts || delay > policy.interval {
             return Reschedule::Never;
         }
     }
-    if alloc.desired_transition.reschedule == Some(true) {
-        return Reschedule::Now;
-    }
-    let due = failed_at(alloc).saturating_add(as_nanos(policy.delay_after(events.len())));
-    if due <= now {
+    let due = failed_at(alloc).saturating_add(as_nanos(delay));
+    if due <= now.saturating_add(SOON) {
         Reschedule::Now
     } else {
         Reschedule::Later(due)
     }
 }
 
+fn events(alloc: &Allocation) -> &[RescheduleEvent] {
+    let tracker = alloc.reschedule_tracker.as_deref();
+    tracker
+        .and_then(|t| t.events.as_deref())
+        .unwrap_or_default()
+}
+
 /// When `alloc` failed: its latest task finish, else its modify time (Q15).
 fn failed_at(alloc: &Allocation) -> i64 {
-    alloc
-        .task_states
-        .iter()
-        .flat_map(|m| m.values())
-        .flatten()
-        .filter(|s| !is_go_zero(&s.finished_at))
-        .map(|s| {
-            s.finished_at
-                .unix_secs()
-                .saturating_mul(1_000_000_000)
-                .saturating_add(i64::from(s.finished_at.nsec))
-        })
-        .max()
-        .unwrap_or(alloc.modify_time)
+    let ends = times(alloc, |s| s.finished_at);
+    ends.max().unwrap_or(alloc.modify_time)
+}
+
+/// From the first start of a task of `alloc` to the last end of one, if its client
+/// said both.
+fn ran_for(alloc: &Allocation) -> Option<i64> {
+    let start = times(alloc, |s| s.started_at).min();
+    let end = times(alloc, |s| s.finished_at).max();
+    start.zip(end).map(|(start, end)| end.saturating_sub(start))
+}
+
+/// The times `of` the tasks of `alloc` that are set, in Unix nanoseconds.
+fn times(alloc: &Allocation, of: fn(&TaskState) -> GoTime) -> impl Iterator<Item = i64> {
+    let states = alloc.task_states.iter().flat_map(|m| m.values()).flatten();
+    states.map(of).filter(|t| !is_go_zero(t)).map(|t| {
+        t.unix_secs()
+            .saturating_mul(1_000_000_000)
+            .saturating_add(i64::from(t.nsec))
+    })
 }
 
 fn nanos(n: i64) -> Duration {

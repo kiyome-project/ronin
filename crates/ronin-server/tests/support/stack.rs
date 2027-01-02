@@ -36,14 +36,22 @@ pub struct Stack {
     sup: Supervisor,
     clock: Arc<dyn Clock>,
     _workers: WorkerPool,
-    _lead: watch::Sender<Leadership>,
+    pub lead: watch::Sender<Leadership>,
 }
 
 /// Starts the stack; its worker submits through `wrap` of the leader.
 /// Redeliveries come at once. The pool `empty` is written first; the
 /// subscription starts after it.
 pub async fn start(wrap: impl FnOnce(Arc<dyn PlanSink>) -> Arc<dyn PlanSink>) -> Stack {
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+    start_from(StateStore::new(), Arc::new(SystemClock::new()), wrap).await
+}
+
+/// The same with the state in `store`, by `clock`.
+pub async fn start_from(
+    mut store: StateStore,
+    clock: Arc<dyn Clock>,
+    wrap: impl FnOnce(Arc<dyn PlanSink>) -> Arc<dyn PlanSink>,
+) -> Stack {
     let ids: Arc<dyn IdGen> = Arc::new(SeqIdGen::default());
     let env = Env::new(
         Arc::clone(&clock),
@@ -59,7 +67,6 @@ pub async fn start(wrap: impl FnOnce(Arc<dyn PlanSink>) -> Arc<dyn PlanSink>) ->
         ..LeaderConfig::default()
     };
     let handle = LeaderHandle::new(Leader::new(config, &env), Arc::clone(&clock));
-    let mut store = StateStore::new();
     ronin_server::node_pools::bootstrap(&mut store);
     let log = Arc::new(LocalLog::new(
         store,
@@ -119,7 +126,7 @@ pub async fn start(wrap: impl FnOnce(Arc<dyn PlanSink>) -> Arc<dyn PlanSink>) ->
         sup,
         clock,
         _workers: workers,
-        _lead: lead,
+        lead,
     }
 }
 

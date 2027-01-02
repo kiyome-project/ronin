@@ -32,7 +32,7 @@ use crate::feasible::Feasibility;
 use crate::filters::ready;
 use crate::names::alloc_name;
 use crate::place::JobBytes;
-use crate::reconcile::{Delayed, Place, Reconciled, StopReason, by_group};
+use crate::reconcile::{Delayed, Later, Place, Reconciled, StopReason, by_group};
 use crate::steps::{Steps, TEXT};
 use crate::update::{Change, Changes};
 use crate::view::ClusterView;
@@ -273,6 +273,7 @@ impl GroupRun<'_> {
                 out.delayed.push(Delayed {
                     alloc_id: a.id.clone(),
                     at: self.now.saturating_add(wait),
+                    reason: Later::RollingUpdate,
                 });
                 out.desired_mut(name).ignore += 1;
             }

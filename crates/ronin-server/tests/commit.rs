@@ -917,6 +917,7 @@ mod outbox_parts {
                         at,
                     },
                 ],
+                reschedule: IndexMap::new(),
                 evals: vec![Arc::new(eval("w1", "pending", 0))],
                 derived: true,
             }),
@@ -958,6 +959,42 @@ mod outbox_parts {
         );
         assert_eq!(s.eval("w1").unwrap().create_index, 10);
         assert!(applied.jobs.iter().any(|j| j.version == 2));
+    }
+
+    // req: STS-4 (the watcher's marks are written to what has failed and is not
+    // replaced yet, with the evaluation)
+    #[test]
+    fn failed_allocations_are_marked() {
+        let mut store = store();
+        let of = |id: &str, client: &str, desired: &str| Allocation {
+            client_status: client.into(),
+            desired_status: desired.into(),
+            ..alloc(id, 4)
+        };
+        with(&mut store, |t| {
+            t.upsert_alloc(of("failed", "failed", "run"));
+            t.upsert_alloc(of("replaced", "failed", "stop"));
+            t.upsert_alloc(of("running", "running", "run"));
+        });
+        let ids = ["failed", "replaced", "running", "gone"].map(String::from);
+        let writes = DeploymentWrites {
+            reschedule: IndexMap::from([("d1".to_owned(), ids.to_vec())]),
+            evals: vec![Arc::new(eval("w1", "pending", 0))],
+            derived: true,
+            ..Default::default()
+        };
+        commit(&mut store, Write::Deployments(writes));
+        let s = store.reader().snapshot();
+        for (id, mark, index) in [
+            ("failed", Some(true), 10),
+            ("replaced", None, 4),
+            ("running", None, 4),
+        ] {
+            let a = s.alloc(id).unwrap();
+            assert_eq!(a.desired_transition.reschedule, mark, "{id}");
+            assert_eq!(a.modify_index, index, "{id}");
+        }
+        assert!(s.eval("w1").is_some());
     }
 
     // req: STS-4 (a stable mark on the current version marks the job too)
@@ -1462,6 +1499,9 @@ mod outbox_parts {
                     healthy: true,
                     at,
                 })
+                .collect(),
+            reschedule: (0..16)
+                .map(|d| (uuid(d), (0..5_000).map(uuid).collect()))
                 .collect(),
             evals: (0..3_000).map(of_deployment).collect(),
             derived: true,
@@ -4477,6 +4517,34 @@ mod jobs_once {
         for id in &ids {
             assert_eq!(state.alloc(id).unwrap().job.as_deref(), Some(&new));
         }
+    }
+
+    // req: SCH-001, STS-4 (a plan writes that a replacement found no place, and no
+    // other tracker)
+    #[test]
+    fn a_plan_says_that_there_was_no_place() {
+        let noted = |id: &str, last: &str| {
+            let tracker = ronin_structs::RescheduleTracker {
+                last_reschedule: last.into(),
+                ..Default::default()
+            };
+            Allocation {
+                reschedule_tracker: Some(Box::new(tracker)),
+                ..alloc(id, 4)
+            }
+        };
+        let plan = PlanRequest {
+            upsert: by_node(vec![noted("a1", "no placement"), noted("a2", "ok")]),
+            ..Default::default()
+        };
+        let allocs = [alloc("a1", 4), alloc("a2", 4)];
+        same_state(&allocs, &plan);
+        let mut store = store_with(&allocs);
+        commit(&mut store, from_outbox(plan));
+        let s = store.reader().snapshot();
+        let tracker = |id: &str| s.alloc(id).unwrap().reschedule_tracker.clone();
+        assert_eq!(tracker("a1").unwrap().last_reschedule, "no placement");
+        assert_eq!(tracker("a2"), None);
     }
 
     // req: RFT-002, STS-4 (raft liveness Q5: every kind of change a plan

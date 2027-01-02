@@ -714,6 +714,8 @@ async fn followups_survive_a_rejected_plan() {
     let f = s.eval(&followup).unwrap();
     assert_eq!(f.status, "pending");
     assert_eq!(f.previous_eval, "e1");
+    // The first plan committed it, and the rerun made none.
+    assert_eq!(s.eval("e1").unwrap().next_eval, followup);
     assert_eq!(
         f.wait_until.unix_secs(),
         (NOW + 29 * SECOND) / SECOND,

@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use ronin_scheduler::reconcile::{Delayed, Place, Reconciled, StopReason, reconcile};
+use ronin_scheduler::reconcile::{Delayed, Later, Place, Reconciled, StopReason, reconcile};
 use ronin_scheduler::steps::Steps;
 use ronin_scheduler::system::reconcile_system;
 use ronin_scheduler::testing::MemView;
@@ -509,6 +509,7 @@ fn destructive_updates_are_paced_by_max_parallel() {
     let later = |id: &str, at| Delayed {
         alloc_id: id.into(),
         at,
+        reason: Later::RollingUpdate,
     };
     let at = NOW + 30 * SECOND;
     assert_eq!(
@@ -576,7 +577,7 @@ fn a_change_of_one_group_is_none_of_another() {
     let steps = &mut Steps::default();
     for r in [
         rec(&v, Some(&new), false),
-        reconcile(&v, Some(&new), "default", "sys", None, NOW, steps),
+        reconcile(&v, Some(&new), &eval("system"), None, NOW, steps),
     ] {
         assert_eq!(r.in_place, ["g"]);
     }
@@ -584,7 +585,7 @@ fn a_change_of_one_group_is_none_of_another() {
     let new = next(&new, |j| j.affinities = Some(vec![]));
     for r in [
         rec(&v, Some(&new), false),
-        reconcile(&v, Some(&new), "default", "sys", None, NOW, steps),
+        reconcile(&v, Some(&new), &eval("system"), None, NOW, steps),
     ] {
         assert!(r.in_place.is_empty());
     }
@@ -929,6 +930,7 @@ fn paced_updates_become_a_followup() {
         o.followups,
         [FollowUp {
             at: NOW + 30 * SECOND,
+            reason: Later::RollingUpdate,
             alloc_ids: vec!["a1".into(), "a2".into()],
         }]
     );

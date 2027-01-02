@@ -12,9 +12,10 @@
 use indexmap::IndexMap;
 use kiyome_testkit::SeqIdGen;
 use ronin_scheduler::plan::{Blocked, EvalStatus, FollowUp, Outcome};
+use ronin_scheduler::reconcile::Later;
 use ronin_server::eval_writes::{
-    EvalWrites, TRIGGER_QUEUED_ALLOCS, TRIGGER_RESCHEDULE_LATER, TRIGGER_ROLLING_UPDATE,
-    blocked_eval, eval_writes, followup_evals, followup_ids, stale_blocked,
+    EvalWrites, TRIGGER_QUEUED_ALLOCS, TRIGGER_ROLLING_UPDATE, blocked_eval, eval_writes,
+    followup_evals, followup_ids, stale_blocked,
 };
 use ronin_structs::go::GoTime;
 use ronin_structs::{AllocMetric, DesiredUpdates, Evaluation, PlanAnnotations};
@@ -65,7 +66,7 @@ fn complete() -> Outcome {
 #[test]
 fn a_complete_run_updates_only_the_evaluation() {
     assert_eq!(blocked_eval(&evaluation(), &complete(), "b", 33, NOW), None);
-    let u = &eval_writes(&evaluation(), &complete(), 33, None, "d1", NOW);
+    let u = &eval_writes(&evaluation(), &complete(), 33, None, None, "d1", NOW);
     assert_eq!(u.id, "e1");
     assert_eq!(u.deployment_id, "d1");
     assert_eq!(u.status, "complete");
@@ -75,7 +76,7 @@ fn a_complete_run_updates_only_the_evaluation() {
         u.queued_allocations,
         Some(IndexMap::from([("g".to_string(), 0)]))
     );
-    assert_eq!(u.blocked_eval, "");
+    assert_eq!((u.blocked_eval.as_str(), u.next_eval.as_str()), ("", ""));
     // The run's annotations, asked for or not (recorded).
     assert_eq!(u.plan_annotations.as_deref(), Some(&complete().annotations));
     assert_eq!(u.modify_time, NOW);
@@ -100,7 +101,7 @@ fn failed_placements_create_a_blocked_evaluation() {
         ..complete()
     };
     let b = &blocked_eval(&evaluation(), &outcome, "b1", 33, NOW).unwrap();
-    let u = eval_writes(&evaluation(), &outcome, 33, Some("b1"), "", NOW);
+    let u = eval_writes(&evaluation(), &outcome, 33, Some("b1"), None, "", NOW);
     assert_eq!(b.id, "b1");
     assert_eq!(u.blocked_eval, "b1");
     assert_eq!(u.status, "complete");
@@ -138,10 +139,12 @@ fn followups_wait_until_their_time() {
         followups: vec![
             FollowUp {
                 at: NOW + 30 * SECOND,
+                reason: Later::Reschedule,
                 alloc_ids: vec!["a1".into()],
             },
             FollowUp {
                 at: NOW + 60 * SECOND + 5,
+                reason: Later::Reschedule,
                 alloc_ids: vec!["a2".into(), "a3".into()],
             },
         ],
@@ -155,12 +158,14 @@ fn followups_wait_until_their_time() {
             (id(2), vec!["a2".to_string(), "a3".to_string()])
         ]
     );
-    let created = followup_evals(&evaluation(), "batch", &outcome, &followups, NOW);
+    let created = followup_evals(&evaluation(), &outcome, &followups, NOW);
     assert_eq!(created.len(), 2);
     let f = &created[1];
     assert_eq!(f.id, id(2));
     assert_eq!(f.status, "pending");
-    assert_eq!(f.triggered_by, TRIGGER_RESCHEDULE_LATER);
+    // As recorded.
+    assert_eq!(f.triggered_by, "alloc-reschedule");
+    assert_eq!(f.status_description, "created for delayed rescheduling");
     assert_eq!(f.previous_eval, "e1");
     assert_eq!(f.r#type, "service");
     assert_eq!(f.wait_until, GoTime::from_unix(NOW / SECOND + 60, 5));
@@ -169,6 +174,9 @@ fn followups_wait_until_their_time() {
         GoTime::from_unix(NOW / SECOND + 30, 0)
     );
     assert_eq!((f.create_time, f.modify_time), (NOW, NOW));
+    // The run's evaluation names the one that its plan committed.
+    let u = eval_writes(&evaluation(), &outcome, 33, None, Some("n1"), "", NOW);
+    assert_eq!(u.next_eval, "n1");
     // The evaluation's own writes no longer create them.
     assert_eq!(blocked_eval(&evaluation(), &outcome, "b", 33, NOW), None);
 }
@@ -180,17 +188,16 @@ fn system_followups_are_rolling_updates() {
     let outcome = Outcome {
         followups: vec![FollowUp {
             at: NOW + 30 * SECOND,
+            reason: Later::RollingUpdate,
             alloc_ids: vec!["a1".into()],
         }],
         ..complete()
     };
-    for kind in ["system", "sysbatch"] {
-        let followups = followup_ids(&outcome, &ids);
-        let created = followup_evals(&evaluation(), kind, &outcome, &followups, NOW);
-        assert_eq!(created[0].triggered_by, TRIGGER_ROLLING_UPDATE, "{kind}");
-    }
+    let followups = followup_ids(&outcome, &ids);
+    let created = followup_evals(&evaluation(), &outcome, &followups, NOW);
+    assert_eq!(created[0].triggered_by, TRIGGER_ROLLING_UPDATE);
+    assert_eq!(created[0].status_description, "");
     assert_eq!(TRIGGER_ROLLING_UPDATE, "rolling-update");
-    assert_eq!(TRIGGER_RESCHEDULE_LATER, "alloc-failure");
 }
 
 // req: SCH-001 (blocked evaluations wait for changes after their snapshot)
@@ -203,7 +210,7 @@ fn writes_carry_the_snapshot_index() {
         }),
         ..complete()
     };
-    let u = eval_writes(&evaluation(), &outcome, 33, Some("b"), "", NOW);
+    let u = eval_writes(&evaluation(), &outcome, 33, Some("b"), None, "", NOW);
     assert_eq!(u.snapshot_index, 33);
     let b = blocked_eval(&evaluation(), &outcome, "b", 33, NOW).unwrap();
     assert_eq!(b.snapshot_index, 33);

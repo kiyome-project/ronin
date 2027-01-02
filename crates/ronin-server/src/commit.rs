@@ -38,7 +38,7 @@ use ronin_structs::{
 use serde::{Deserialize, Serialize};
 
 use crate::Leader;
-use crate::applier::{PlanResult, Ticket};
+use crate::applier::{PlanResult, Ticket, no_placement};
 use crate::deployments::{
     DEPLOYMENT_RUNNING, DeploymentWrites, TERMINAL as DEPLOYMENT_TERMINAL, canary, go_nanos, health,
 };
@@ -46,8 +46,8 @@ use crate::dispatch::{DispatchRequest, dispatched_child};
 use crate::drainer::DrainWrites;
 use crate::eval_writes::EvalWrites;
 use crate::eval_writes::{
-    TRIGGER_ALLOC_STOP, TRIGGER_JOB_DEREGISTER, TRIGGER_JOB_REGISTER, TRIGGER_JOB_SCALING,
-    TRIGGER_PERIODIC_JOB, TRIGGER_RESCHEDULE_LATER,
+    TRIGGER_ALLOC_FAILURE, TRIGGER_ALLOC_STOP, TRIGGER_JOB_DEREGISTER, TRIGGER_JOB_REGISTER,
+    TRIGGER_JOB_SCALING, TRIGGER_PERIODIC_JOB,
 };
 use crate::gc::{GcPlan, eval_terminal};
 use crate::heartbeat::{Expired, MissedHeartbeat, missed_heartbeat};
@@ -941,12 +941,15 @@ const DESC_CLIENT_UNKNOWN: &str = "alloc is unknown since its node is disconnect
 
 /// The allocation as it stands now with a plan's changes to it: those the
 /// applier rebased it with (its desired status and description, a lost or
-/// unknown client status, its preemption, job and follow-up). What was
-/// written since the plan was applied stays, the end on its client too. A field
-/// that it reads of `planned` has to be in [`changes`]. `derived`:
+/// unknown client status, its preemption, job and follow-up, and that it found no
+/// place). What was written since the plan was applied stays, the end on its client
+/// too. A field that it reads of `planned` has to be in [`changes`]. `derived`:
 /// [`PlanResult::derived`].
 fn planned_onto(current: &Allocation, planned: Allocation, derived: bool) -> Allocation {
     let mut a = current.clone();
+    if let Some(tracker) = no_placement(&planned) {
+        a.reschedule_tracker = Some(tracker);
+    }
     a.desired_status = planned.desired_status;
     a.desired_description = planned.desired_description;
     a.preempted_by_allocation = planned.preempted_by_allocation;
@@ -1134,7 +1137,7 @@ fn client_updates(
             && let Some(job) = to_reschedule(txn.state(), &a, now)
         {
             let id = nodes::eval_id(seed, node_id, job);
-            let e = job_eval(id, job, TRIGGER_RESCHEDULE_LATER, now);
+            let e = job_eval(id, job, TRIGGER_ALLOC_FAILURE, now);
             failed.insert(key.clone(), e);
         }
         allocs_written.push(key);
@@ -1147,7 +1150,7 @@ fn client_updates(
 }
 
 /// The job of `a`, which failed, if the scheduler replaces it at `now` or later.
-fn to_reschedule<'a>(state: &'a State, a: &Allocation, now: i64) -> Option<&'a Job> {
+pub(crate) fn to_reschedule<'a>(state: &'a State, a: &Allocation, now: i64) -> Option<&'a Job> {
     let job = state.job(&a.namespace, &a.job_id)?;
     let mut groups = job.task_groups.iter().flatten();
     let policy = Policy::of(groups.find(|g| g.name == a.task_group)?, &job.r#type)?;
@@ -2054,9 +2057,9 @@ fn collect(
 /// Deployment changes (each only if the deployment is still at the index
 /// it was decided at, or has not ended, if that is enough, and stamped with `now` as
 /// its `ModifyTime`:
-/// recorded, `events.json` indexes 20, 21 and 29), allocation health, and
-/// their evaluations. A change that comes too late is left out, with the evaluation
-/// that it names.
+/// recorded, `events.json` indexes 20, 21 and 29), allocation health, the marks of
+/// failed allocations, and their evaluations. A change that comes too late is left
+/// out, with the evaluation that it names.
 fn deployments(
     txn: &mut Txn<'_>,
     writes: DeploymentWrites,
@@ -2121,6 +2124,18 @@ fn deployments(
             continue;
         };
         set_health(&mut a, h.healthy, go_time(h.at), txn.index());
+        allocs_written.push((a.namespace.clone(), a.job_id.clone()));
+        alloc(txn, a, applied);
+    }
+    for id in writes.reschedule.into_values().flatten() {
+        let failed = |a: &&Arc<Allocation>| {
+            a.client_status == ALLOC_FAILED && a.desired_status == DESIRED_RUN
+        };
+        let Some(a) = txn.state().alloc(&id).filter(failed) else {
+            continue;
+        };
+        let mut a = a.as_ref().clone();
+        a.desired_transition.reschedule = Some(true);
         allocs_written.push((a.namespace.clone(), a.job_id.clone()));
         alloc(txn, a, applied);
     }
@@ -2358,6 +2373,7 @@ fn plan_write(ticket: Ticket, mut result: PlanResult) -> Write {
 /// and [`planned_onto`] read. What its client reported can have megabytes.
 fn changes(planned: Allocation) -> Allocation {
     Allocation {
+        reschedule_tracker: no_placement(&planned),
         id: planned.id,
         namespace: planned.namespace,
         job_id: planned.job_id,

@@ -32,7 +32,7 @@ use crate::plan::{
     stop_description,
 };
 use crate::random::Random;
-use crate::reconcile::{DEPLOYMENT_TERMINAL, Reconciled, StopReason, reconcile};
+use crate::reconcile::{DEPLOYMENT_TERMINAL, Later, Reconciled, StopReason, reconcile};
 use crate::select::SchedulerParams;
 use crate::steps::TEXT;
 use crate::system::reconcile_system;
@@ -151,6 +151,13 @@ pub fn process<V: ClusterView>(
     }
     let stop = planned_stops(view, eval, &r, &deferred, &placed);
     let annotations = annotations(view, &r, &placed.allocs);
+    let done = replaced_by(&placed);
+    let due = r.place.iter().filter(|p| p.reschedule);
+    let no_place = due
+        .filter_map(|p| p.previous.as_ref())
+        .filter(|id| !done.contains(id.as_str()))
+        .cloned()
+        .collect();
     let outcome = Outcome {
         status: EvalStatus::Complete,
         status_description: String::new(),
@@ -174,6 +181,7 @@ pub fn process<V: ClusterView>(
         in_place: r.in_place,
         disconnect: r.disconnect,
         reconnect: r.reconnect,
+        no_place,
         deployment: r.deployment,
         cancel_deployment: r.cancel_deployment,
     };
@@ -240,14 +248,19 @@ fn reconciled<V: ClusterView>(
         reconcile(
             view,
             input.job,
-            &eval.namespace,
-            &eval.job_id,
+            eval,
             input.deployment,
             input.now,
             &mut matcher.steps,
         )
     };
     Ok((r, system))
+}
+
+/// The allocations whose replacement was placed.
+fn replaced_by(placed: &Placed) -> HashSet<&str> {
+    let allocs = placed.allocs.iter();
+    allocs.filter_map(|a| a.place.previous.as_deref()).collect()
 }
 
 /// The reconciler's stops, without deferred ones whose replacement was
@@ -263,11 +276,7 @@ fn planned_stops<V: ClusterView>(
         .allocs_by_job(&eval.namespace, &eval.job_id)
         .map(|a| (a.id.as_str(), a.node_id.as_str()))
         .collect();
-    let done: HashSet<&str> = placed
-        .allocs
-        .iter()
-        .filter_map(|a| a.place.previous.as_deref())
-        .collect();
+    let done = replaced_by(placed);
     r.stop
         .iter()
         .filter(|s| !deferred.contains(s.alloc_id.as_str()) || done.contains(s.alloc_id.as_str()))
@@ -333,14 +342,19 @@ fn annotations<V: ClusterView>(
     }
 }
 
-/// One follow-up per distinct time, in time order (plan Q21).
+/// One follow-up per distinct time and reason, in time order (plan Q21).
 fn followups(r: &Reconciled) -> Vec<FollowUp> {
-    let mut by_time: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    let mut by_time: BTreeMap<(i64, Later), Vec<String>> = BTreeMap::new();
     for d in &r.delayed {
-        by_time.entry(d.at).or_default().push(d.alloc_id.clone());
+        let waiting = by_time.entry((d.at, d.reason)).or_default();
+        waiting.push(d.alloc_id.clone());
     }
     by_time
         .into_iter()
-        .map(|(at, alloc_ids)| FollowUp { at, alloc_ids })
+        .map(|((at, reason), alloc_ids)| FollowUp {
+            at,
+            reason,
+            alloc_ids,
+        })
         .collect()
 }

@@ -152,6 +152,8 @@ impl SchedulerProcessor {
         let token = delivery.token.as_str();
         // The run's one blocked evaluation: a rerun rewrites it (Q117).
         let mut blocked: Option<Evaluation> = None;
+        // The first follow-up that a plan committed: a rerun makes none again.
+        let mut next: Option<String> = None;
         // All runs share the steps that the evaluation may take.
         let mut matcher = Matcher::default();
         for _ in 0..MAX_PLANS {
@@ -188,9 +190,6 @@ impl SchedulerProcessor {
                     .await?;
                 blocked = Some(b);
             }
-            let kind = job
-                .as_ref()
-                .map_or(eval.r#type.as_str(), |j| j.r#type.as_str());
             let followups = followup_ids(&outcome, &*self.ids);
             let mut request = materialize(
                 &snapshot,
@@ -202,7 +201,7 @@ impl SchedulerProcessor {
                 now,
             );
             token.clone_into(&mut request.eval_token);
-            request.evals = followup_evals(&eval, kind, &outcome, &followups, now);
+            request.evals = followup_evals(&eval, &outcome, &followups, now);
             request
                 .evals
                 .extend(preemption_evals(&plan, &snapshot, &*self.ids, now));
@@ -212,6 +211,9 @@ impl SchedulerProcessor {
             // Then the plan, which commits the evaluation with it.
             if !request.is_empty() {
                 let (result, _) = self.sink.submit(request).await?;
+                let mut made = result.committed.evals.iter();
+                let made = made.find(|e| e.previous_eval == eval.id);
+                next = next.or_else(|| made.map(|e| e.id.clone()));
                 if let Some(refresh) = result.refresh_index {
                     snapshot = self.fresh(refresh).await;
                     continue;
@@ -226,6 +228,7 @@ impl SchedulerProcessor {
                 &outcome,
                 snapshot.index(),
                 blocked.as_ref().filter(|_| needed).map(|b| b.id.as_str()),
+                next.as_deref(),
                 &deployment_id,
                 now,
             );

@@ -78,15 +78,37 @@ fn failed(failed_at: i64, events: &[i64]) -> Allocation {
     }
 }
 
-fn delay_after(p: &Policy, n: usize) -> Duration {
-    // n earlier events, failure at NOW, so the decision is due at NOW + delay.
-    let events: Vec<i64> = (0..n)
-        .map(|i| NOW - 1000 * S + i64::try_from(i).unwrap())
-        .collect();
-    match decide(&failed(NOW, &events), p, NOW) {
-        Reschedule::Later(at) => Duration::from_nanos(u64::try_from(at - NOW).unwrap()),
-        other => panic!("{other:?}"),
+/// The same with events that have these delays (in seconds).
+fn delayed(delays: &[i64]) -> Allocation {
+    let mut a = failed(NOW, &vec![NOW - S; delays.len()]);
+    if let Some(t) = a.reschedule_tracker.as_mut() {
+        for (e, delay) in t.events.iter_mut().flatten().zip(delays) {
+            e.delay = delay * S;
+        }
     }
+    a
+}
+
+/// The delays (in seconds) before the first `n` replacements, each of which takes
+/// over the events of the one before.
+fn delays(p: &Policy, n: usize) -> Vec<i64> {
+    let mut a = failed(NOW, &[]);
+    let mut out = Vec::new();
+    for _ in 0..n {
+        let delay = i64::try_from(p.delay_of(&a).as_secs()).unwrap();
+        out.push(delay);
+        let mut events = p.events_of(&a, NOW);
+        events.push(RescheduleEvent {
+            reschedule_time: NOW,
+            delay: delay * S,
+            ..Default::default()
+        });
+        a.reschedule_tracker = Some(Box::new(RescheduleTracker {
+            events: Some(events),
+            ..Default::default()
+        }));
+    }
+    out
 }
 
 // req: SCH-001 (documented reschedule defaults per job type)
@@ -165,19 +187,117 @@ fn system_and_disabled_never_reschedule() {
 // req: SCH-001 (delay functions: constant, exponential, fibonacci, max_delay)
 #[test]
 fn delays_grow_per_function() {
-    let constant = policy("constant", 5, 3600);
-    for n in 0..4 {
-        assert_eq!(delay_after(&constant, n), Duration::from_secs(5));
-    }
+    assert_eq!(delays(&policy("constant", 5, 3600), 4), [5; 4]);
     let exp = policy("exponential", 30, 3600);
-    let got: Vec<u64> = (0..9).map(|n| delay_after(&exp, n).as_secs()).collect();
-    assert_eq!(got, [30, 60, 120, 240, 480, 960, 1920, 3600, 3600]);
-    // Many events do not overflow.
-    assert_eq!(delay_after(&exp, 200), Duration::from_secs(3600));
+    let grown = [30, 60, 120, 240, 480, 960, 1920, 3600, 3600];
+    assert_eq!(delays(&exp, 9), grown);
     let fib = policy("fibonacci", 5, 30);
-    let got: Vec<u64> = (0..8).map(|n| delay_after(&fib, n).as_secs()).collect();
-    assert_eq!(got, [5, 5, 10, 15, 25, 30, 30, 30]);
-    assert_eq!(delay_after(&fib, 200), Duration::from_secs(30));
+    assert_eq!(delays(&fib, 8), [5, 5, 10, 15, 25, 30, 30, 30]);
+    // The largest delay there can be does not overflow.
+    let max = policy("exponential", 1, i64::MAX / S);
+    let last = delayed(&[i64::MAX / S - 1]);
+    assert_eq!(max.delay_of(&last), max.max_delay);
+}
+
+// req: SCH-001 (the delay comes from those of the last events, not from their
+// number, as recorded: runs `exponential-drops` and `fibonacci-drops`)
+#[test]
+fn a_delay_follows_from_the_last_ones() {
+    let secs = |p: &Policy, events: &[i64]| p.delay_of(&delayed(events)).as_secs();
+    let exp = policy("exponential", 2, 3600);
+    assert_eq!(secs(&exp, &[8, 16]), 32);
+    assert_eq!(secs(&exp, &[16]), 32);
+    let fib = policy("fibonacci", 3, 3600);
+    assert_eq!(secs(&fib, &[9, 15]), 24);
+    assert_eq!(secs(&fib, &[3, 3]), 6);
+    // With one event left, and after one that started again.
+    assert_eq!(secs(&fib, &[24]), 3);
+    assert_eq!(secs(&fib, &[24, 3]), 3);
+    // The policy may have changed since.
+    assert_eq!(secs(&exp, &[0]), 2);
+}
+
+// req: SCH-001 (delays start again after one that ran for `max_delay`, as recorded:
+// runs `capped`, `capped-6` and `capped-10`)
+#[test]
+fn delays_start_again_after_a_long_run() {
+    let ran = |last: i64, secs: i64| {
+        let mut a = delayed(&[4, last]);
+        for s in a.task_states.iter_mut().flat_map(|m| m.values_mut()) {
+            let s = s.as_mut().unwrap();
+            s.started_at = GoTime::from_unix(NOW / S - secs, 0);
+        }
+        a
+    };
+    let p = policy("exponential", 1, 8);
+    let secs = |a: &Allocation| p.delay_of(a).as_secs();
+    assert_eq!(secs(&ran(8, 10)), 1);
+    assert_eq!(secs(&ran(8, 8)), 1);
+    assert_eq!(secs(&ran(8, 6)), 8);
+    // The delay was not the longest yet.
+    assert_eq!(secs(&ran(4, 10)), 8);
+    // Nobody knows how long it ran.
+    assert_eq!(secs(&delayed(&[4, 8])), 8);
+    // From the first start to the last end of its tasks.
+    let mut two = ran(8, 6);
+    let task = TaskState {
+        started_at: GoTime::from_unix(NOW / S - 10, 0),
+        finished_at: GoTime::from_unix(NOW / S - 5, 0),
+        ..Default::default()
+    };
+    let states = two.task_states.as_mut().unwrap();
+    states.insert("first".into(), Some(task));
+    assert_eq!(secs(&two), 1);
+    // Fibonacci takes `delay` twice again: 1, 1, 2, 3.
+    let fib = policy("fibonacci", 1, 8);
+    assert_eq!(fib.delay_of(&ran(8, 10)).as_secs(), 1);
+    assert_eq!(fib.delay_of(&delayed(&[8, 1])).as_secs(), 1);
+    assert_eq!(fib.delay_of(&delayed(&[8, 1, 1])).as_secs(), 2);
+    assert_eq!(fib.delay_of(&delayed(&[8, 1, 1, 2])).as_secs(), 3);
+}
+
+// req: SCH-001 (a tracker has 6 events, or with `attempts` those of the interval,
+// as recorded: runs `constant`, `spaced` and `counted`)
+#[test]
+fn a_replacement_takes_over_the_last_events() {
+    let times = |p: &Policy, a: &Allocation| -> Vec<i64> {
+        let events = p.events_of(a, NOW);
+        events
+            .iter()
+            .map(|e| (NOW - e.reschedule_time) / S)
+            .collect()
+    };
+    let p = policy("constant", 5, 3600);
+    let seven = [700, 600, 500, 400, 300, 200, 100].map(|ago| NOW - ago * S);
+    // With its own one it has 6.
+    assert_eq!(times(&p, &failed(NOW, &seven)), [500, 400, 300, 200, 100]);
+    assert_eq!(times(&p, &failed(NOW, &seven[5..])), [200, 100]);
+    assert_eq!(times(&p, &failed(NOW, &[])), [0; 0]);
+    let counted = Policy {
+        attempts: 9,
+        interval: Duration::from_secs(700),
+        unlimited: false,
+        ..p
+    };
+    let recent = [600, 500, 400, 300, 200, 100];
+    assert_eq!(times(&counted, &failed(NOW, &seven)), recent);
+}
+
+// req: SCH-001 (with `attempts`, a delay longer than the interval ends it, as
+// recorded; that an equal one does not is ronin's own)
+#[test]
+fn a_delay_longer_than_the_interval_never_comes() {
+    let limited = |interval, unlimited| Policy {
+        attempts: 3,
+        interval: Duration::from_secs(interval),
+        unlimited,
+        ..policy("constant", 30, 3600)
+    };
+    let later = Reschedule::Later(NOW + 30 * S);
+    let a = failed(NOW, &[]);
+    assert_eq!(decide(&a, &limited(29, false), NOW), Reschedule::Never);
+    assert_eq!(decide(&a, &limited(30, false), NOW), later);
+    assert_eq!(decide(&a, &limited(29, true), NOW), later);
 }
 
 // req: SCH-001 (attempts count only inside the interval)
@@ -217,6 +337,15 @@ fn unlimited_ignores_attempts() {
     assert_eq!(decide(&a, &p, NOW), Reschedule::Now);
 }
 
+// req: SCH-001 (the last second of a delay is not waited for, as recorded)
+#[test]
+fn a_delay_of_one_second_is_none() {
+    let a = failed(NOW, &[]);
+    assert_eq!(decide(&a, &policy("constant", 1, 8), NOW), Reschedule::Now);
+    let two = decide(&a, &policy("constant", 2, 8), NOW);
+    assert_eq!(two, Reschedule::Later(NOW + 2 * S));
+}
+
 // req: SCH-001 (due reschedules happen now, others get a follow-up time)
 #[test]
 fn due_reschedules_are_now_and_others_later() {
@@ -252,24 +381,29 @@ fn due_reschedules_are_now_and_others_later() {
     assert_eq!(decide(&unfinished, &p, NOW), Reschedule::Now);
 }
 
-// req: SCH-001 (-force-reschedule and alloc stop place at once)
+// req: SCH-001 (-force-reschedule places at once; the mark of the deployment
+// watcher and `alloc stop` change nothing for one that failed, as recorded)
 #[test]
-fn force_reschedule_skips_delay_and_limit() {
+fn only_force_reschedule_skips_delay_and_limit() {
     let p = Policy {
         attempts: 1,
         interval: Duration::from_secs(600),
-        delay: Duration::from_secs(300),
-        function: DelayFunction::Constant,
-        max_delay: Duration::ZERO,
         unlimited: false,
+        ..policy("constant", 300, 3600)
     };
-    let mut a = failed(NOW, &[NOW - S]);
-    assert_eq!(decide(&a, &p, NOW), Reschedule::Never);
-    a.desired_transition.force_reschedule = Some(true);
-    assert_eq!(decide(&a, &p, NOW), Reschedule::Now);
-    // `alloc stop` (transition reschedule) replaces at once, within limits.
-    let mut b = failed(NOW, &[]);
-    b.client_status = "running".into();
-    b.desired_transition.reschedule = Some(true);
-    assert_eq!(decide(&b, &p, NOW), Reschedule::Now);
+    let mut used = failed(NOW, &[NOW - S]);
+    let mut first = failed(NOW, &[]);
+    for a in [&mut used, &mut first] {
+        a.desired_transition.reschedule = Some(true);
+        a.desired_transition.migrate = Some(true);
+    }
+    assert_eq!(decide(&used, &p, NOW), Reschedule::Never);
+    let later = Reschedule::Later(NOW + 300 * S);
+    assert_eq!(decide(&first, &p, NOW), later);
+    first.desired_transition.force_reschedule = Some(false);
+    assert_eq!(decide(&first, &p, NOW), later);
+    for a in [&mut used, &mut first] {
+        a.desired_transition.force_reschedule = Some(true);
+        assert_eq!(decide(a, &p, NOW), Reschedule::Now);
+    }
 }

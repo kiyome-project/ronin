@@ -8,7 +8,8 @@
 //! Per group, in order: allocations are sorted ([`crate::classify`]); lost
 //! ones are stopped and replaced, disconnected ones marked and replaced,
 //! reconnect pairs settled ([`crate::reconnect`]), migrations stopped and
-//! replaced, failures rescheduled ([`crate::reschedule`]). The allocations
+//! replaced, failures rescheduled ([`crate::reschedule`]; those of a running
+//! deployment once its watcher has marked them). The allocations
 //! that remain, with their planned replacements, are then cut to `count`
 //! (highest indexes first, plan Q14) or filled up (lowest free indexes);
 //! last, older versions are updated in place or destructively, paced by
@@ -18,7 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
 use ronin_structs::{
-    Allocation, Deployment, DeploymentState, DesiredUpdates, Job, TaskGroup, UpdateStrategy,
+    Allocation, Deployment, DeploymentState, DesiredUpdates, Evaluation, Job, TaskGroup,
+    UpdateStrategy,
 };
 
 use crate::alloc::is_live;
@@ -78,7 +80,8 @@ pub enum StopReason {
     Reschedule,
     /// Failed; it stops once its replacement is placed.
     Failed,
-    /// Canceled.
+    /// A canary that is not needed any more: its deployment has ended, or a
+    /// newer version ends it, and it was not promoted.
     Canceled,
     /// Its node no longer passes the group's checks (system schedulers).
     NodeInfeasible,
@@ -97,13 +100,24 @@ pub struct Stop {
     pub lost: bool,
 }
 
-/// A failed allocation to replace later.
+/// What an allocation that is replaced later waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Later {
+    /// The delay of its `reschedule` block.
+    Reschedule,
+    /// The next batch of an update (system schedulers).
+    RollingUpdate,
+}
+
+/// An allocation to replace later.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delayed {
-    /// The failed allocation.
+    /// The allocation.
     pub alloc_id: String,
     /// When to replace it (Unix nanoseconds).
     pub at: i64,
+    /// Why not now.
+    pub reason: Later,
 }
 
 /// A deployment to create for the job's current version.
@@ -126,7 +140,7 @@ pub struct Reconciled {
     pub disconnect: Vec<String>,
     /// Allocations that reconnect and keep running.
     pub reconnect: Vec<String>,
-    /// Failed allocations to replace later.
+    /// Allocations to replace later.
     pub delayed: Vec<Delayed>,
     /// A deployment to create.
     pub deployment: Option<NewDeployment>,
@@ -138,21 +152,20 @@ pub struct Reconciled {
 
 pub(crate) const DEPLOYMENT_TERMINAL: [&str; 3] = ["successful", "failed", "cancelled"];
 
-/// Reconciles job `job_id` in `namespace` (`job` is `None` once purged)
-/// with its allocations, given its latest `deployment`, at `now` (Unix
-/// nanoseconds), as far as `steps` allow.
+/// Reconciles the job of `eval` (`job` is `None` once purged) with its
+/// allocations, given its latest `deployment`, at `now` (Unix nanoseconds), as
+/// far as `steps` allow.
 pub fn reconcile<V: ClusterView>(
     view: &V,
     job: Option<&Job>,
-    namespace: &str,
-    job_id: &str,
+    eval: &Evaluation,
     deployment: Option<&Deployment>,
     now: i64,
     steps: &mut Steps,
 ) -> Reconciled {
     let mut out = Reconciled::default();
     let allocs: Vec<&Allocation> = view
-        .allocs_by_job(namespace, job_id)
+        .allocs_by_job(&eval.namespace, &eval.job_id)
         .map(AsRef::as_ref)
         .collect();
     let active = deployment.filter(|d| !DEPLOYMENT_TERMINAL.contains(&d.status.as_str()));
@@ -185,6 +198,8 @@ pub fn reconcile<V: ClusterView>(
         let ctx = GroupCtx {
             job,
             group,
+            eval_id: &eval.id,
+            latest: deployment,
             current,
             active_current: current.filter(|d| active.is_some_and(|a| a.id == d.id)),
             now,
@@ -268,7 +283,8 @@ enum Role {
     Reconnect,
     /// Failed, replaced later.
     Delayed(i64),
-    /// Failed, of an older version: updated, not rescheduled (recorded).
+    /// Failed, of an older version: updated, not rescheduled, or stopped if it
+    /// is above the count (recorded).
     Outdated,
 }
 
@@ -295,8 +311,11 @@ struct Acc<'a> {
     /// Allocations and planned replacements that count towards `count`.
     slots: Vec<Slot<'a>>,
     /// Live canaries of the running, unpromoted deployment; they never
-    /// count, and lost or failed ones are replaced by the rollout.
+    /// count, and lost ones are replaced by the rollout.
     canaries: Vec<&'a Allocation>,
+    /// Its failed canaries: they do not count either, and are rescheduled as the
+    /// others (inferred).
+    failed_canaries: Vec<Slot<'a>>,
     /// Allocations already stopped as reconnect losers.
     handled: HashSet<&'a str>,
 }
@@ -304,6 +323,10 @@ struct Acc<'a> {
 struct GroupCtx<'a> {
     job: &'a Job,
     group: &'a TaskGroup,
+    /// The evaluation that runs.
+    eval_id: &'a str,
+    /// The latest deployment.
+    latest: Option<&'a Deployment>,
     /// The latest deployment, if it is for the job's version.
     current: Option<&'a Deployment>,
     /// The same, if it is still running.
@@ -325,6 +348,14 @@ impl GroupCtx<'_> {
         let name = &self.group.name;
         out.desired_mut(name);
         let others = out.stop.len();
+        let (unneeded, allocs): (Vec<_>, Vec<_>) = allocs
+            .iter()
+            .copied()
+            .partition(|a| self.unneeded_canary(a));
+        for a in unneeded.iter().filter(|a| is_live(a)) {
+            out.stop(a, StopReason::Canceled, false);
+        }
+        let allocs = allocs.as_slice();
         let sets = classify(view, self.group, allocs);
         let mut acc = Acc::default();
 
@@ -386,7 +417,7 @@ impl GroupCtx<'_> {
         let count = usize::try_from(self.group.count).unwrap_or(0);
         self.shrink(&mut acc.slots, count, others, out);
         let fill = self.fill(&acc.slots, count, out);
-        self.finish(&acc.slots, &acc.canaries, fill, out, changes, steps)
+        self.finish(&acc, fill, out, changes, steps)
     }
 
     /// Settles reconnect pairs: the kept one reconnects, the other stops.
@@ -458,14 +489,12 @@ impl GroupCtx<'_> {
         let policy = Policy::of(self.group, &self.job.r#type);
         let updates = self.updates();
         for &a in failed {
-            if is_live(a) {
+            let live = is_live(a);
+            if live {
                 out.stop(a, StopReason::Reschedule, false);
             }
-            if self.waiting_canary(a) {
-                continue;
-            }
             let outdated = updates
-                && !is_live(a)
+                && !live
                 && a.job.as_ref().is_some_and(|j| {
                     changes.of(j, self.job, self.group, steps) == Change::Destructive
                 });
@@ -475,13 +504,44 @@ impl GroupCtx<'_> {
             }
             let decision = policy
                 .as_ref()
+                .filter(|_| !self.waits_for_mark(a))
                 .map_or(Reschedule::Never, |p| decide(a, p, self.now));
-            acc.slots.push(match decision {
+            let slot = match decision {
                 Reschedule::Now => Slot::New(a, Why::Reschedule),
+                // Its evaluation runs once: what it waited for is over, also if
+                // the policy has changed or the clock of this server is behind.
+                Reschedule::Later(_) if live || a.followup_eval_id == self.eval_id => {
+                    Slot::New(a, Why::Reschedule)
+                }
                 Reschedule::Later(at) => Slot::Keep(a, Role::Delayed(at)),
                 Reschedule::Never => Slot::Keep(a, Role::Idle),
-            });
+            };
+            if self.waiting_canary(a) {
+                acc.failed_canaries.push(slot);
+            } else {
+                acc.slots.push(slot);
+            }
         }
+    }
+
+    /// Whether `alloc`, which failed, is of the running deployment, whose watcher
+    /// has not marked it yet: until then nothing is done (recorded). The watcher
+    /// leaves a paused deployment alone, so that one is not waited for.
+    fn waits_for_mark(&self, alloc: &Allocation) -> bool {
+        let t = &alloc.desired_transition;
+        let marked = t.reschedule == Some(true) || t.force_reschedule == Some(true);
+        let running = self.active_current.filter(|d| d.status == "running");
+        !marked && running.is_some_and(|d| d.id == alloc.deployment_id)
+    }
+
+    /// A canary of the latest deployment that was not promoted and cannot be any
+    /// more ([`StopReason::Canceled`], recorded).
+    fn unneeded_canary(&self, alloc: &Allocation) -> bool {
+        alloc.deployment_status.as_ref().is_some_and(|s| s.canary)
+            && self.active_current.is_none()
+            && self
+                .latest
+                .is_some_and(|d| d.id == alloc.deployment_id && !self.promoted(d))
     }
 
     /// A canary of the running deployment that is not promoted yet: it
@@ -554,7 +614,9 @@ impl GroupCtx<'_> {
         let stopped: HashSet<String> = own.map(|s| s.alloc_id.clone()).collect();
         for i in order.into_iter().take(excess) {
             match slots.get(i) {
-                Some(&Slot::Keep(a, _)) if is_live(a) && !stopped.contains(&a.id) => {
+                Some(&Slot::Keep(a, role))
+                    if (is_live(a) || role == Role::Outdated) && !stopped.contains(&a.id) =>
+                {
                     out.stop(a, StopReason::Shrink, false);
                 }
                 Some(Slot::New(_, Why::Migrate)) => out.desired_mut(&self.group.name).stop += 1,
@@ -608,15 +670,14 @@ impl GroupCtx<'_> {
 
     fn replacement(&self, old: &Allocation, reschedule: bool) -> Place {
         let index = alloc_index(&old.name).unwrap_or(0);
-        self.place(index, false, Some(&old.id), reschedule)
+        self.place(index, self.waiting_canary(old), Some(&old.id), reschedule)
     }
 
     /// Emits the kept slots' actions and the rollout; returns the
     /// deployment state when a deployment should track the group.
     fn finish<'a>(
         &self,
-        slots: &[Slot<'a>],
-        canaries: &[&Allocation],
+        acc: &Acc<'a>,
         fill: usize,
         out: &mut Reconciled,
         changes: &mut Changes<'a>,
@@ -624,8 +685,7 @@ impl GroupCtx<'_> {
     ) -> Option<DeploymentState> {
         let name = self.group.name.clone();
         let mut old: Vec<&Allocation> = Vec::new();
-        let mut in_flight = 0;
-        for slot in slots {
+        for slot in acc.slots.iter().chain(&acc.failed_canaries) {
             match *slot {
                 Slot::New(a, why) => {
                     out.place.push(self.replacement(a, why == Why::Reschedule));
@@ -646,12 +706,7 @@ impl GroupCtx<'_> {
                         .as_ref()
                         .map_or(Change::None, |j| changes.of(j, self.job, self.group, steps));
                     match version {
-                        Change::None => {
-                            out.desired_mut(&name).ignore += 1;
-                            if self.in_flight(a) {
-                                in_flight += 1;
-                            }
-                        }
+                        Change::None => out.desired_mut(&name).ignore += 1,
                         Change::InPlace => {
                             out.in_place.push(a.id.clone());
                             out.desired_mut(&name).in_place_update += 1;
@@ -670,24 +725,34 @@ impl GroupCtx<'_> {
                         out.delayed.push(Delayed {
                             alloc_id: a.id.clone(),
                             at,
+                            reason: Later::Reschedule,
                         });
                     }
-                    out.desired_mut(&name).reschedule_later += 1;
+                    let d = out.desired_mut(&name);
+                    d.reschedule_later += 1;
+                    d.ignore += 1;
+                }
+                Slot::Keep(a, Role::Idle) if a.client_status == "failed" => {
+                    out.desired_mut(&name).ignore += 1;
                 }
                 Slot::Keep(_, Role::Idle | Role::Disconnected) => {}
             }
         }
-        in_flight += canaries.iter().filter(|a| self.in_flight(a)).count();
+        // One that failed holds its place too: its version is not rolled out
+        // further before its replacement is healthy.
+        let tracked = acc.slots.iter().map(Slot::alloc);
+        let tracked = tracked.chain(acc.canaries.iter().copied());
+        let in_flight = tracked.filter(|a| self.in_flight(a)).count();
 
         let update = self.strategy();
         let state = self.current.and_then(|d| self.state(d));
         let progress = Progress {
             old: old.len(),
             in_flight,
-            canaries_placed: canaries.len(),
+            canaries_placed: acc.canaries.len() + acc.failed_canaries.len(),
             promoted: state.is_some_and(|s| s.promoted),
             failed: self.current.is_some_and(|d| d.status == "failed"),
-            place: if slots.iter().all(|s| self.is_old(s.alloc())) {
+            place: if acc.slots.iter().all(|s| self.is_old(s.alloc())) {
                 fill
             } else {
                 0
@@ -703,7 +768,8 @@ impl GroupCtx<'_> {
                 out.desired_mut(&name).ignore += 1;
             }
         }
-        let mut taken = Indexes::of(canaries.iter().map(|a| a.name.as_str()));
+        let canaries = acc.canaries.iter().map(|a| a.name.as_str());
+        let mut taken = Indexes::of(canaries.chain(acc.failed_canaries.iter().map(Slot::name)));
         let names = self.job.id.len() + 2 * name.len();
         for _ in 0..rollout.canaries {
             if !steps.charge(CANARY + names) {
@@ -722,7 +788,7 @@ impl GroupCtx<'_> {
         })
     }
 
-    /// A live allocation of the running deployment that is not healthy yet.
+    /// An allocation of the running deployment that is not healthy.
     fn in_flight(&self, alloc: &Allocation) -> bool {
         self.active_current
             .is_some_and(|d| d.id == alloc.deployment_id)

@@ -24,7 +24,8 @@
 //!   latest state has it, not to the worker's older copy: a stop sets the
 //!   desired status and description (and `lost` unless it has ended, and the
 //!   preemptor of an eviction); an update sets the job,
-//!   `unknown` on a still live allocation, and a follow-up ID. Those of
+//!   `unknown` on a still live allocation, a follow-up ID, and a tracker that
+//!   says that there was no place. Those of
 //!   allocations the state no longer has are dropped, and so are updates
 //!   of allocations no longer meant to run. Eligibility and drains are not
 //!   checked again.
@@ -41,13 +42,13 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
 use ronin_scheduler::verify::node_takes;
 use ronin_state::State;
-use ronin_structs::Allocation;
+use ronin_structs::{Allocation, RescheduleTracker};
 use serde::{Deserialize, Serialize};
 
 use crate::commit::ALLOC_FAILED;
 use crate::eval_writes::TRIGGER_PREEMPTION;
 use crate::leader::NODE_READY;
-use crate::plan_request::{CLIENT_LOST, CLIENT_UNKNOWN, DESIRED_RUN, PlanRequest};
+use crate::plan_request::{CLIENT_LOST, CLIENT_UNKNOWN, DESIRED_RUN, NO_PLACEMENT, PlanRequest};
 
 /// Rejection reason: the node is not in the state.
 pub const REJECT_NO_NODE: &str = "node not found";
@@ -246,8 +247,20 @@ fn rebase_update(state: &State, planned: &Allocation) -> Option<Allocation> {
     if !planned.followup_eval_id.is_empty() {
         a.followup_eval_id.clone_from(&planned.followup_eval_id);
     }
+    if let Some(tracker) = no_placement(planned) {
+        a.reschedule_tracker = Some(tracker);
+    }
     a.modify_time = planned.modify_time;
     Some(a)
+}
+
+/// The tracker with which a plan says that the replacement of `planned` found no
+/// place; any other is the state's own, and a plan does not change it.
+pub(crate) fn no_placement(planned: &Allocation) -> Option<Box<RescheduleTracker>> {
+    let tracker = planned.reschedule_tracker.as_ref();
+    tracker
+        .filter(|t| t.last_reschedule == NO_PLACEMENT)
+        .cloned()
 }
 
 /// Plans waiting for the applier. See the module docs.

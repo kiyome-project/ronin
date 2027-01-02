@@ -11,7 +11,7 @@
 use indexmap::IndexMap;
 use ronin_structs::{AllocListStub, AllocMetric, Allocation, PlanAnnotations};
 
-use crate::reconcile::{NewDeployment, Place, StopReason};
+use crate::reconcile::{Later, NewDeployment, Place, StopReason};
 use crate::select::Placement;
 
 /// An allocation to create.
@@ -42,11 +42,13 @@ pub struct PlannedStop {
     pub description: &'static str,
 }
 
-/// A follow-up evaluation, for failed allocations to replace later.
+/// A follow-up evaluation, for allocations to replace later.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowUp {
     /// When it runs (Unix nanoseconds).
     pub at: i64,
+    /// What it waits for.
+    pub reason: Later,
     /// The allocations it replaces.
     pub alloc_ids: Vec<String>,
 }
@@ -72,6 +74,8 @@ pub struct Plan {
     pub disconnect: Vec<String>,
     /// Allocations that reconnect and keep running.
     pub reconnect: Vec<String>,
+    /// Failed allocations that are due and whose replacement found no place.
+    pub no_place: Vec<String>,
     /// A deployment to create.
     pub deployment: Option<NewDeployment>,
     /// A deployment to cancel.
@@ -89,6 +93,7 @@ impl Plan {
             && self.in_place.is_empty()
             && self.disconnect.is_empty()
             && self.reconnect.is_empty()
+            && self.no_place.is_empty()
             && self.deployment.is_none()
             && self.cancel_deployment.is_none()
     }
@@ -149,13 +154,14 @@ pub struct Outcome {
 
 /// The `DesiredDescription` of a stopped allocation, as recorded
 /// (`docs/protocol/scheduler.md`, "When an allocation ends or its node is
-/// away"); the last four are ronin's own (provisional).
+/// away"); the last three are ronin's own (provisional).
 #[must_use]
 pub fn stop_description(reason: StopReason) -> &'static str {
     match reason {
-        StopReason::JobStopped | StopReason::Shrink | StopReason::ReconnectReplaced => {
-            "alloc not needed due to job update"
-        }
+        StopReason::JobStopped
+        | StopReason::Shrink
+        | StopReason::ReconnectReplaced
+        | StopReason::Canceled => "alloc not needed due to job update",
         StopReason::Destructive => "alloc is being updated due to job update",
         StopReason::Migrate => "alloc is being migrated",
         StopReason::Tainted => "alloc not needed as node is tainted",
@@ -163,7 +169,6 @@ pub fn stop_description(reason: StopReason) -> &'static str {
         StopReason::ReconnectLoser => "alloc not needed due to disconnected client reconnect",
         StopReason::Failed => "",
         StopReason::Reschedule => "stopped to be rescheduled",
-        StopReason::Canceled => "canceled",
         StopReason::NodeInfeasible => "node no longer meets the job's constraints",
         StopReason::Preempted => "preempted to make room for a higher priority allocation",
     }

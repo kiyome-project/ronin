@@ -17,7 +17,7 @@ use ronin_server::plan_request::PlanRequest;
 use ronin_state::{Snapshot, StateStore};
 use ronin_structs::{
     AllocatedCpuResources, AllocatedResources, AllocatedTaskResources, Allocation, Evaluation, Job,
-    Node, NodeCpuResources, NodeMemoryResources, NodeResources,
+    Node, NodeCpuResources, NodeMemoryResources, NodeResources, RescheduleTracker,
 };
 
 fn node(id: &str, status: &str) -> Node {
@@ -293,6 +293,15 @@ fn updates_rebase_on_the_latest_allocation() {
     let mut disconnect = copy("g", "n2");
     disconnect.client_status = "unknown".into();
     let updated = copy("h", "n2");
+    // Only the tracker that says that there was no place is the plan's.
+    let tracker = |last: &str| {
+        Some(Box::new(RescheduleTracker {
+            last_reschedule: last.into(),
+            ..Default::default()
+        }))
+    };
+    followup.reschedule_tracker = tracker("no placement");
+    disconnect.reschedule_tracker = tracker("ok");
     let r = apply(
         &s,
         request(
@@ -323,6 +332,8 @@ fn updates_rebase_on_the_latest_allocation() {
     assert_eq!(upserts[0].client_status, "complete");
     assert_eq!(upserts[1].followup_eval_id, "f1");
     assert_eq!(upserts[1].client_status, "failed");
+    assert_eq!(upserts[1].reschedule_tracker, tracker("no placement"));
+    assert_eq!(upserts[2].reschedule_tracker, None);
 }
 
 fn evicted(a: Allocation, by: &str) -> Allocation {

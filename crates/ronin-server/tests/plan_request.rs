@@ -430,6 +430,45 @@ fn delayed_allocations_get_their_followup() {
     assert!(upserts(&r, "n2").is_empty());
 }
 
+// req: SCH-001 (as recorded: one that is due and found no place says so, once)
+#[test]
+fn a_replacement_without_a_place_is_noted_once() {
+    let j = job();
+    let failed = |id: &str, tracker: Option<RescheduleTracker>| Allocation {
+        client_status: "failed".into(),
+        reschedule_tracker: tracker.map(Box::new),
+        ..old(id, "n1", &j)
+    };
+    let event = RescheduleEvent {
+        reschedule_time: 5,
+        ..Default::default()
+    };
+    let moved = RescheduleTracker {
+        events: Some(vec![event.clone()]),
+        last_reschedule: "ok".into(),
+    };
+    let s = state(vec![failed("a1", None), failed("a2", Some(moved))]);
+    let p = Plan {
+        no_place: vec!["a1".into(), "a2".into(), "gone".into()],
+        ..plan()
+    };
+    let r = run(&s, &j, &p, &[]);
+    let noted = upserts(&r, "n1");
+    let said = |a: &Allocation| a.reschedule_tracker.as_deref().unwrap().clone();
+    let want = |events| RescheduleTracker {
+        events: Some(events),
+        last_reschedule: "no placement".into(),
+    };
+    assert_eq!(noted.len(), 2);
+    assert_eq!(said(&noted[0]), want(vec![]));
+    assert_eq!(said(&noted[1]), want(vec![event]));
+    let before = s.alloc("a1").unwrap();
+    assert_eq!(noted[0].modify_time, before.modify_time);
+    assert_eq!(noted[0].desired_status, "run");
+    // The evaluation that waits for room finds it written.
+    assert!(run(&state(noted.to_vec()), &j, &p, &[]).is_empty());
+}
+
 // req: SCH-001 (deployments track their placements)
 #[test]
 fn a_new_deployment_tracks_its_placements() {

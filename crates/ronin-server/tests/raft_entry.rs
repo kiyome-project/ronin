@@ -206,6 +206,7 @@ fn every_write() -> Vec<Write> {
                 healthy: true,
                 at: at(1_767_225_603),
             }],
+            reschedule: IndexMap::from([(s("d1"), vec![s("a2")])]),
             evals: vec![Arc::new(eval("e9"))],
             derived: true,
         }),
@@ -505,7 +506,7 @@ fn a_registration_without_a_seed_is_read() {
 }
 
 /// The field that says that an entry has the meaning of this build, and what came with it.
-const NEW_FIELDS: [&str; 3] = ["derived", "unless_ended", "evaluation"];
+const NEW_FIELDS: [&str; 4] = ["derived", "unless_ended", "evaluation", "reschedule"];
 
 /// `write` as an earlier build wrote it: without [`NEW_FIELDS`].
 fn of_an_earlier_build(write: &Write) -> Write {
@@ -624,6 +625,20 @@ fn the_log_of_a_build_without_counts_ends_its_deployments() {
             assert_eq!((job.version, job.priority, job.stable), want);
         }
     }
+}
+
+// req: FSM-1, RFT-002 (an entry of a build without the field marks no allocation)
+#[test]
+fn an_old_deployment_write_marks_nothing() {
+    let write = Write::Deployments(DeploymentWrites {
+        reschedule: IndexMap::from([(s("d1"), vec![s("a1")])]),
+        derived: true,
+        ..DeploymentWrites::default()
+    });
+    let Write::Deployments(old) = of_an_earlier_build(&write) else {
+        panic!("another kind");
+    };
+    assert_eq!(old, DeploymentWrites::default());
 }
 
 // req: FSM-1, RFT-002 (a plan in the log of an earlier build writes only what it did

@@ -47,8 +47,8 @@
 //! moves the `ModifyIndex` of deployments and allocations. Without it, it is false
 //! and the entry applies as it always did: the later changes and collections in an
 //! old log name the index from before. No other kind places an allocation or changes
-//! its health. The changes in kind 10 have
-//! `unless_ended` and `evaluation` since then.
+//! its health. The changes in kind 10 have `unless_ended` and `evaluation` since then,
+//! and the kind itself `reschedule`: an entry without it marks no allocation.
 //!
 //! Kind [`GROUP_KIND`], 37, is no [`Write`]: its payload is the 16 bytes of
 //! a Raft group ID the leader of a group without one proposes (raft safety

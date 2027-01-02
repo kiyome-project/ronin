@@ -13,19 +13,22 @@
 //! ([`eval_writes`]) last (jobs HTTP API plan Q117, recorded). Each follow-up time creates a
 //! `pending` evaluation with `WaitUntil` and `PreviousEval`; these are
 //! committed with the plan whose allocations point to them
-//! ([`followup_evals`]), so a lost evaluation write cannot orphan them.
+//! ([`followup_evals`]), so a lost evaluation write cannot orphan them. The
+//! completion names the first of them as `NextEval` (recorded, `allocs.json`).
 //!
 //! Each job whose allocations a plan preempts gets one `pending`
 //! evaluation, committed with the plan ([`preemption_evals`]).
 //!
-//! The follow-ups' `TriggeredBy` strings are not documented; they are
-//! provisional and kept in the constants below (plan Q34).
+//! What a follow-up says of why it waits is as recorded
+//! (`docs/protocol/scheduler.md`), but for the provisional `rolling-update` of
+//! system jobs (plan Q34).
 
 use std::collections::HashSet;
 
 use indexmap::IndexMap;
 use kiyome_core::IdGen;
 use ronin_scheduler::plan::{Outcome, Plan};
+use ronin_scheduler::reconcile::Later;
 use ronin_state::State;
 use ronin_structs::go::GoTime;
 use ronin_structs::{AllocMetric, Evaluation};
@@ -36,8 +39,14 @@ use crate::leader::{EVAL_BLOCKED, EVAL_PENDING};
 
 /// Triggered by: allocations the scheduler could not place (docs).
 pub const TRIGGER_QUEUED_ALLOCS: &str = "queued-allocs";
-/// Triggered by: a delayed reschedule (provisional, plan Q34).
-pub const TRIGGER_RESCHEDULE_LATER: &str = "alloc-failure";
+/// Triggered by: a client's report of a failure that may be rescheduled
+/// (recorded). In the log of an earlier build also the evaluation that waits for
+/// the delay.
+pub const TRIGGER_ALLOC_FAILURE: &str = "alloc-failure";
+/// Triggered by: the end of a reschedule's delay (recorded).
+pub const TRIGGER_ALLOC_RESCHEDULE: &str = "alloc-reschedule";
+/// Status description of an evaluation that waits for that end (recorded).
+pub const DESC_ALLOC_RESCHEDULE: &str = "created for delayed rescheduling";
 /// Triggered by: the next batch of a system job's update (provisional,
 /// plan Q34).
 pub const TRIGGER_ROLLING_UPDATE: &str = "rolling-update";
@@ -142,7 +151,8 @@ pub fn blocked_eval(
 /// The completion of `eval` after a run with `outcome` on the state at
 /// `snapshot_index`: its status, failed placements, queued allocations,
 /// plan annotations, snapshot index, `deployment_id` and `BlockedEval`
-/// (`blocked_id`, the blocked evaluation written before it). Recorded:
+/// (`blocked_id`, the blocked evaluation written before it), and `NextEval`
+/// (`next_id`, the follow-up its plan committed), if it has one. Recorded:
 /// `events.json`, indexes 5, 10, 23, 30 and 32 (jobs HTTP API plan Q117).
 #[must_use]
 pub fn eval_writes(
@@ -150,6 +160,7 @@ pub fn eval_writes(
     outcome: &Outcome,
     snapshot_index: u64,
     blocked_id: Option<&str>,
+    next_id: Option<&str>,
     deployment_id: &str,
     now: i64,
 ) -> Evaluation {
@@ -166,6 +177,9 @@ pub fn eval_writes(
     blocked_id
         .unwrap_or_default()
         .clone_into(&mut update.blocked_eval);
+    if let Some(next) = next_id {
+        next.clone_into(&mut update.next_eval);
+    }
     update.modify_time = now;
     update
 }
@@ -202,32 +216,33 @@ pub fn stale_blocked(
     canceled
 }
 
-/// The follow-up evaluations of `outcome` for `eval` of a `job_type` job,
-/// with the IDs from [`followup_ids`]. They are committed with the plan
-/// whose allocations point to them.
+/// The follow-up evaluations of `outcome` for `eval`, with the IDs from
+/// [`followup_ids`]. They are committed with the plan whose allocations point to
+/// them.
 #[must_use]
 pub fn followup_evals(
     eval: &Evaluation,
-    job_type: &str,
     outcome: &Outcome,
     followups: &[(String, Vec<String>)],
     now: i64,
 ) -> Vec<Evaluation> {
-    let trigger = if matches!(job_type, "system" | "sysbatch") {
-        TRIGGER_ROLLING_UPDATE
-    } else {
-        TRIGGER_RESCHEDULE_LATER
-    };
     followups
         .iter()
         .zip(&outcome.followups)
-        .map(|((id, _), f)| Evaluation {
-            id: id.clone(),
-            wait_until: GoTime::from_unix(
-                f.at.div_euclid(NANOS),
-                u32::try_from(f.at.rem_euclid(NANOS)).unwrap_or(0),
-            ),
-            ..child(eval, EVAL_PENDING, trigger, now)
+        .map(|((id, _), f)| {
+            let (trigger, description) = match f.reason {
+                Later::Reschedule => (TRIGGER_ALLOC_RESCHEDULE, DESC_ALLOC_RESCHEDULE),
+                Later::RollingUpdate => (TRIGGER_ROLLING_UPDATE, ""),
+            };
+            Evaluation {
+                id: id.clone(),
+                status_description: description.to_owned(),
+                wait_until: GoTime::from_unix(
+                    f.at.div_euclid(NANOS),
+                    u32::try_from(f.at.rem_euclid(NANOS)).unwrap_or(0),
+                ),
+                ..child(eval, EVAL_PENDING, trigger, now)
+            }
         })
         .collect()
 }

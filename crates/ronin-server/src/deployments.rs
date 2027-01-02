@@ -15,6 +15,11 @@
 //!   deployment fails. With zero, the first allocation marked unhealthy
 //!   fails the deployment instead; otherwise an unhealthy allocation is
 //!   replaced and only the deadline counts;
+//! - one that has failed is marked (`DesiredTransition.Reschedule`) with an
+//!   evaluation, if its `reschedule` block replaces it: until then the schedulers
+//!   leave it alone. An unhealthy one that failed and is not replaced any more
+//!   fails the deployment (recorded, `allocs.json`, `again-service`, `rolling` and
+//!   `exits`);
 //! - marking an allocation unhealthy through the allocation-health API
 //!   fails the deployment;
 //! - canaries wait for promotion; with `auto_promote` on every group that
@@ -47,8 +52,8 @@
 //!   one would be undone;
 //! - an allocation becoming healthy creates an evaluation of the job
 //!   (`deployment-watcher`, as in the docs' `eval list` sample) so the
-//!   schedulers place the next batch; so do a promotion, a failure by
-//!   hand, and a running deployment the watcher sees for the first time
+//!   schedulers place the next batch; so do a promotion, a failure, by
+//!   hand or not (recorded), and a running deployment the watcher sees for the first time
 //!   with healthy allocations (as when a leader takes over, since it may
 //!   have missed a change; plan Q118, provisional). An evaluation whose
 //!   update turns out stale only makes the schedulers look once more;
@@ -106,8 +111,9 @@ use ronin_structs::go::GoTime;
 use ronin_structs::{Allocation, Deployment, DeploymentState, Evaluation, Job};
 use serde::{Deserialize, Serialize};
 
-use crate::commit::packed;
+use crate::commit::{ALLOC_FAILED, packed, to_reschedule};
 use crate::leader::{EVAL_PENDING, wall_deadline};
+use crate::plan_request::DESIRED_RUN;
 
 /// Deployment status: rolling out.
 pub const DEPLOYMENT_RUNNING: &str = "running";
@@ -196,6 +202,11 @@ const HEALTH_PER_WRITE: usize = 5_000;
 /// groups stays whole: a job has at most 1000.
 const CHANGES_PER_WRITE: usize = 1_000;
 
+/// The most allocations of a deployment that are marked at once (provisional):
+/// they stay in one entry with their evaluation. The rest follows once it is
+/// written.
+const MARKS_PER_DEPLOYMENT: usize = 5_000;
+
 /// Raft writes the watcher wants applied.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DeploymentWrites {
@@ -203,6 +214,9 @@ pub struct DeploymentWrites {
     pub updates: Vec<DeploymentUpdate>,
     /// Allocation health set by hand.
     pub alloc_health: Vec<AllocHealth>,
+    /// Deployment → its failed allocations to mark for rescheduling.
+    #[serde(default)]
+    pub reschedule: IndexMap<String, Vec<String>>,
     /// Evaluations so the schedulers move the rollouts on.
     pub evals: Vec<Arc<Evaluation>>,
     /// As [`PlanResult::derived`](crate::applier::PlanResult::derived): here the
@@ -215,12 +229,15 @@ impl DeploymentWrites {
     /// Whether there is nothing to write.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.updates.is_empty() && self.alloc_health.is_empty() && self.evals.is_empty()
+        self.updates.is_empty()
+            && self.alloc_health.is_empty()
+            && self.reschedule.is_empty()
+            && self.evals.is_empty()
     }
 
     /// The writes split into parts for one log entry each, at least one, even if
-    /// it is empty: the health first, then each deployment's changes together
-    /// with its evaluations, then the other evaluations. What fits stays in one
+    /// it is empty: the health first, then each deployment's changes and marks
+    /// together with its evaluations, then the other evaluations. What fits stays in one
     /// part.
     ///
     /// The writing may end after any part. The health moves the `ModifyIndex` of a
@@ -233,6 +250,10 @@ impl DeploymentWrites {
         for u in self.updates {
             let own = by_deployment.entry(u.id.clone()).or_default();
             own.updates.push(u);
+        }
+        for (id, allocs) in self.reschedule {
+            let own = by_deployment.entry(id.clone()).or_default();
+            own.reschedule.insert(id, allocs);
         }
         let mut others = Vec::new();
         for e in self.evals {
@@ -276,13 +297,17 @@ impl DeploymentWrites {
     fn items(&self) -> usize {
         let groups = self.updates.iter();
         let groups = groups.map(|u| u.promote.len() + u.restarted.len());
-        self.updates.len() + self.evals.len() + groups.sum::<usize>()
+        let marks = self.reschedule.values().map(Vec::len);
+        self.updates.len() + self.evals.len() + groups.sum::<usize>() + marks.sum::<usize>()
     }
 
     /// Adds `later` behind these.
     fn append(&mut self, later: Self) {
         self.updates.extend(later.updates);
         self.alloc_health.extend(later.alloc_health);
+        for (id, allocs) in later.reschedule {
+            self.reschedule.entry(id).or_default().extend(allocs);
+        }
         self.evals.extend(later.evals);
     }
 }
@@ -411,6 +436,36 @@ pub(crate) fn go_nanos(t: &GoTime) -> i64 {
         .saturating_add(i64::from(t.nsec))
 }
 
+fn unix_nanos(t: Timestamp) -> i64 {
+    i64::try_from(t.as_nanosecond()).unwrap_or(i64::MAX)
+}
+
+/// The failed allocations of `groups` that are to be replaced and have no mark.
+fn unmarked<'a>(
+    state: &State,
+    groups: &[Group<'a>],
+    now: Timestamp,
+) -> impl Iterator<Item = &'a str> {
+    let allocs = groups.iter().flat_map(|g| g.allocs.iter().copied());
+    let waiting = allocs.filter(move |a| {
+        a.client_status == ALLOC_FAILED
+            && a.desired_transition.reschedule != Some(true)
+            && to_reschedule(state, a, unix_nanos(now)).is_some()
+    });
+    waiting.map(|a| a.id.as_str())
+}
+
+/// Whether `alloc`, unhealthy in `d`, has failed for good: the schedulers of the
+/// version of `d` do not replace it.
+fn given_up(state: &State, d: &Deployment, alloc: &Allocation, now: Timestamp) -> bool {
+    let job = state.job(&d.namespace, &d.job_id);
+    health(alloc) == Some(false)
+        && alloc.client_status == ALLOC_FAILED
+        && alloc.desired_status == DESIRED_RUN
+        && job.is_some_and(|j| !j.stop && j.version == d.job_version)
+        && to_reschedule(state, alloc, unix_nanos(now)).is_none()
+}
+
 fn nanos(n: i64) -> Timestamp {
     Timestamp::from_nanosecond(i128::from(n)).unwrap_or(Timestamp::MAX)
 }
@@ -489,6 +544,8 @@ pub struct DeploymentWatcher {
     asked: HashMap<String, u64>,
     /// Deployment → healthy allocations last seen.
     healthy_seen: HashMap<String, usize>,
+    /// Failed allocations whose mark was asked for and is not in the state yet.
+    marked: HashSet<String>,
     writes: DeploymentWrites,
     /// The next progress deadline.
     deadline: Option<Timestamp>,
@@ -504,6 +561,7 @@ impl DeploymentWatcher {
             enabled: false,
             asked: HashMap::new(),
             healthy_seen: HashMap::new(),
+            marked: HashSet::new(),
             writes: DeploymentWrites::default(),
             deadline: None,
         }
@@ -514,6 +572,7 @@ impl DeploymentWatcher {
         self.enabled = enabled;
         self.asked.clear();
         self.healthy_seen.clear();
+        self.marked.clear();
         self.writes = DeploymentWrites::default();
         self.deadline = None;
     }
@@ -557,12 +616,28 @@ impl DeploymentWatcher {
             .filter(|d| d.status == DEPLOYMENT_RUNNING)
             .collect();
         let ids: BTreeSet<&str> = running.iter().map(|d| d.id.as_str()).collect();
+        // One that has ended since may have left a failure without its mark, for which
+        // the schedulers still waited: nobody would replace it.
+        let seen = self
+            .healthy_seen
+            .keys()
+            .filter(|id| !ids.contains(id.as_str()));
+        let ended: Vec<&Arc<Deployment>> = seen.filter_map(|id| state.deployment(id)).collect();
+        for d in ended {
+            if unmarked(state, &groups(state, d), now).next().is_some() {
+                self.evaluate(state, d);
+            }
+        }
         self.asked.retain(|id, _| ids.contains(id.as_str()));
         self.healthy_seen.retain(|id, _| ids.contains(id.as_str()));
         let mut deadline: Option<Timestamp> = None;
+        let marked = std::mem::take(&mut self.marked);
         for d in running {
             let groups = groups(state, d);
-            self.follow_health(state, d, &groups);
+            let marks = self.mark_failed(state, d, &groups, &marked, now);
+            if self.healthier(d, &groups) || marks {
+                self.evaluate(state, d);
+            }
             let asked = self.asked.get(&d.id);
             if asked.is_some_and(|at| [d.modify_index, FAILING].contains(at)) {
                 continue;
@@ -574,15 +649,36 @@ impl DeploymentWatcher {
         self.deadline = deadline;
     }
 
-    /// Creates an evaluation when the deployment has more healthy
-    /// allocations than last seen, none when it is new to the watcher
-    /// (plan Q118).
-    fn follow_health(&mut self, state: &State, d: &Deployment, groups: &[Group<'_>]) {
+    /// Whether the deployment has more healthy allocations than last seen,
+    /// none when it is new to the watcher (plan Q118).
+    fn healthier(&mut self, d: &Deployment, groups: &[Group<'_>]) -> bool {
         let healthy: usize = groups.iter().map(Group::healthy).sum();
         let seen = self.healthy_seen.insert(d.id.clone(), healthy);
-        if healthy > seen.unwrap_or(0) {
-            self.evaluate(state, d);
+        healthy > seen.unwrap_or(0)
+    }
+
+    /// Asks for the marks of the failed allocations of `d` that are to be replaced,
+    /// but for those that were `asked` for before. Whether there are any.
+    fn mark_failed(
+        &mut self,
+        state: &State,
+        d: &Deployment,
+        groups: &[Group<'_>],
+        asked: &HashSet<String>,
+        now: Timestamp,
+    ) -> bool {
+        let (before, new): (Vec<&str>, Vec<&str>) =
+            unmarked(state, groups, now).partition(|id| asked.contains(*id));
+        let new = new.iter().take(MARKS_PER_DEPLOYMENT);
+        let new: Vec<String> = new.map(|id| (*id).to_owned()).collect();
+        self.marked.extend(before.into_iter().map(str::to_owned));
+        self.marked.extend(new.iter().cloned());
+        if new.is_empty() {
+            return false;
         }
+        let marks = self.writes.reschedule.entry(d.id.clone()).or_default();
+        marks.extend(new);
+        true
     }
 
     /// A `deployment-watcher` evaluation of the deployment's job, without
@@ -617,8 +713,9 @@ impl DeploymentWatcher {
         if groups.is_empty() {
             return None;
         }
-        if groups.iter().any(Group::fails_unhealthy) {
-            return Some(failure(state, d, groups, DESC_UNHEALTHY));
+        let mut allocs = groups.iter().flat_map(|g| &g.allocs);
+        if groups.iter().any(Group::fails_unhealthy) || allocs.any(|a| given_up(state, d, a, now)) {
+            return Some(self.failure(state, d, groups, DESC_UNHEALTHY));
         }
         let pending: Vec<&Group<'_>> = groups.iter().filter(|g| !g.done()).collect();
         if pending.is_empty() {
@@ -630,7 +727,7 @@ impl DeploymentWatcher {
         for g in pending.iter().filter(|g| !g.awaits_promotion()) {
             if let Some(by) = g.deadline() {
                 if by <= now {
-                    return Some(failure(state, d, groups, DESC_PROGRESS));
+                    return Some(self.failure(state, d, groups, DESC_PROGRESS));
                 }
                 *deadline = Some(deadline.map_or(by, |x| x.min(by)));
             }
@@ -650,6 +747,27 @@ impl DeploymentWatcher {
             .then(|| status(d, DEPLOYMENT_RUNNING, DESC_NEEDS_PROMOTION.to_owned()))
     }
 
+    /// The deployment fails for `why`, rolling back if a group auto-reverts, with
+    /// an evaluation.
+    fn failure(
+        &mut self,
+        state: &State,
+        d: &Deployment,
+        groups: &[Group<'_>],
+        why: &str,
+    ) -> DeploymentUpdate {
+        let to = groups
+            .iter()
+            .any(|g| g.state.auto_revert)
+            .then(|| revert_target(state, d))
+            .flatten();
+        DeploymentUpdate {
+            revert_to: to,
+            evaluation: self.evaluate(state, d),
+            ..status(d, DEPLOYMENT_FAILED, failed(why, to))
+        }
+    }
+
     fn ask(&mut self, update: DeploymentUpdate) {
         self.asked.insert(update.id.clone(), update.modify_index);
         self.writes.updates.push(update);
@@ -659,8 +777,7 @@ impl DeploymentWatcher {
     fn fail_by_hand(&mut self, state: &State, d: &Deployment, why: &str) -> DeploymentUpdate {
         let update = DeploymentUpdate {
             unless_ended: true,
-            evaluation: self.evaluate(state, d),
-            ..failure(state, d, &groups(state, d), why)
+            ..self.failure(state, d, &groups(state, d), why)
         };
         self.ask(update.clone());
         self.asked.insert(d.id.clone(), FAILING);
@@ -827,19 +944,6 @@ fn status(d: &Deployment, status: &str, description: String) -> DeploymentUpdate
         status: status.to_owned(),
         status_description: description,
         ..DeploymentUpdate::default()
-    }
-}
-
-/// The deployment fails for `why`, rolling back if a group auto-reverts.
-fn failure(state: &State, d: &Deployment, groups: &[Group<'_>], why: &str) -> DeploymentUpdate {
-    let to = groups
-        .iter()
-        .any(|g| g.state.auto_revert)
-        .then(|| revert_target(state, d))
-        .flatten();
-    DeploymentUpdate {
-        revert_to: to,
-        ..status(d, DEPLOYMENT_FAILED, failed(why, to))
     }
 }
 

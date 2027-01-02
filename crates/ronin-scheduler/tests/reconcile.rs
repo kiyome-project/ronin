@@ -12,14 +12,14 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use ronin_scheduler::reconcile::{Reconciled, StopReason, reconcile};
+use ronin_scheduler::reconcile::{Later, Reconciled, StopReason, reconcile};
 use ronin_scheduler::steps::Steps;
 use ronin_scheduler::testing::MemView;
 use ronin_structs::go::GoTime;
 use ronin_structs::{
     AllocDeploymentStatus, AllocMetric, Allocation, Deployment, DeploymentState, DesiredUpdates,
-    DisconnectStrategy, Job, Node, NodeScoreMeta, ReschedulePolicy, Task, TaskGroup, TaskState,
-    UpdateStrategy,
+    DisconnectStrategy, Evaluation, Job, Node, NodeScoreMeta, ReschedulePolicy, Task, TaskGroup,
+    TaskState, UpdateStrategy,
 };
 
 const S: i64 = 1_000_000_000;
@@ -90,8 +90,17 @@ fn cluster(allocs: Vec<Allocation>) -> MemView {
     v
 }
 
+fn eval(job_id: &str) -> Evaluation {
+    Evaluation {
+        id: "running".into(),
+        namespace: "default".into(),
+        job_id: job_id.into(),
+        ..Default::default()
+    }
+}
+
 fn run(v: &MemView, j: Option<&Job>, d: Option<&Deployment>) -> Reconciled {
-    reconcile(v, j, "default", "web", d, NOW, &mut Steps::default())
+    reconcile(v, j, &eval("web"), d, NOW, &mut Steps::default())
 }
 
 fn desired(r: &Reconciled) -> &DesiredUpdates {
@@ -420,16 +429,21 @@ fn failures_reschedule_now_or_later_or_never() {
     assert_eq!(r.delayed.len(), 1);
     assert_eq!(r.delayed[0].alloc_id, "later");
     assert_eq!(r.delayed[0].at, NOW + 20 * S);
+    assert_eq!(r.delayed[0].reason, Later::Reschedule);
     assert_eq!(stops(&r), vec![("now".into(), StopReason::Failed, false)]);
     assert_eq!(desired(&r).reschedule_now, 1);
     assert_eq!(desired(&r).reschedule_later, 1);
+    // As recorded, one that waits counts as ignored too.
+    assert_eq!(desired(&r).ignore, 1);
     // A disabled policy: never, and no replacement for count either.
     let mut j = job(2);
     group(&mut j).reschedule_policy = Some(Box::new(ReschedulePolicy::default()));
     let r = run(&v, Some(&j), None);
     assert!(r.place.is_empty() && r.delayed.is_empty());
-    // `alloc stop` on a running allocation: stopped and replaced at once.
+    assert_eq!(desired(&r).ignore, 2);
+    // One that is marked and still runs is stopped and replaced at once.
     let mut stopped = alloc("s", 0, 1, "n1");
+    stopped.modify_time = NOW;
     stopped.desired_transition.reschedule = Some(true);
     let v = cluster(vec![stopped]);
     let r = run(&v, Some(&job(1)), None);
@@ -724,7 +738,7 @@ fn shrinking_drops_planned_replacements_and_stopped_allocations() {
     );
     assert_eq!(r.stop, vec![]);
     assert_eq!(r.place, vec![]);
-    // An allocation stopped by an operator is stopped once.
+    // A marked allocation is stopped once.
     let mut s = alloc("s", 1, 1, "n1");
     s.desired_transition.reschedule = Some(true);
     let r = run(
@@ -771,9 +785,11 @@ fn canaries_outside_a_running_deployment_count() {
     let r = run(&v, Some(&job(2)), None);
     assert_eq!(r.place, vec![]);
     // A running deployment it does not belong to.
-    let d = deployment(1, "running", DeploymentState::default());
-    let r = run(&v, Some(&job(2)), Some(&d));
-    assert_eq!(r.place, vec![]);
+    for status in ["running", "successful"] {
+        let d = deployment(1, status, DeploymentState::default());
+        let r = run(&v, Some(&job(2)), Some(&d));
+        assert!(r.place.is_empty() && r.stop.is_empty(), "{status}");
+    }
 }
 
 // req: SCH-001 (a replacement that already stopped does not pair)
@@ -827,14 +843,22 @@ fn canary_rollout() -> (Job, Vec<Allocation>, Deployment) {
     (j, allocs, d)
 }
 
-// req: SCH-001 (a canary that fails is replaced as a canary; old ones stay)
+// req: SCH-001 (a canary that fails is rescheduled as a canary; old ones stay)
 #[test]
 fn a_failed_canary_does_not_shrink_old_allocations() {
-    let (j, allocs, d) = canary_rollout();
+    let (j, mut allocs, d) = canary_rollout();
+    // The watcher of the deployment has not marked it yet.
     let r = run(&cluster(allocs.clone()), Some(&j), Some(&d));
-    assert_eq!(r.stop, vec![]);
-    assert_eq!(r.delayed, vec![]);
-    assert_eq!(places(&r), vec![(name(0), None, true, false)]);
+    assert!(r.stop.is_empty() && r.place.is_empty() && r.delayed.is_empty());
+    // Marked, it waits for its delay, and then is replaced.
+    allocs[3].desired_transition.reschedule = Some(true);
+    let r = run(&cluster(allocs.clone()), Some(&j), Some(&d));
+    assert!(r.stop.is_empty() && r.place.is_empty());
+    assert_eq!(r.delayed[0].at, NOW + 30 * S);
+    allocs[3].followup_eval_id = "running".into();
+    let r = run(&cluster(allocs), Some(&j), Some(&d));
+    assert_eq!(stops(&r), [("c".into(), StopReason::Failed, false)]);
+    assert_eq!(places(&r), [(name(0), Some("c".into()), true, true)]);
     // Lost the same way: stopped as lost, replaced as a canary.
     let (j, mut allocs, d) = canary_rollout();
     allocs[3].client_status = "running".into();
@@ -1266,4 +1290,135 @@ fn a_failed_allocation_of_an_older_version_is_updated() {
     let r = run(&cluster(vec![same]), Some(&j), None);
     assert!(r.stop.is_empty());
     assert_eq!(r.delayed.len(), 1);
+}
+
+/// A failed allocation of the deployment `d1`, which ended `ago` s ago.
+fn failed_in_deployment(ago: i64) -> Allocation {
+    let mut f = failed("f", 0, NOW - ago * S);
+    f.deployment_id = "d1".into();
+    f
+}
+
+// req: SCH-001 (as recorded, `allocs.json`, `again`: an allocation that fails while
+// its deployment runs waits for the mark of the watcher, and then for its delay)
+#[test]
+fn a_failure_in_a_running_deployment_waits_for_its_mark() {
+    let j = with_update(job(1), 1, 0);
+    let of = |f: &Allocation, status: &str| {
+        let d = deployment(1, status, DeploymentState::default());
+        run(&cluster(vec![f.clone()]), Some(&j), Some(&d))
+    };
+    let unmarked = failed_in_deployment(60);
+    let r = of(&unmarked, "running");
+    assert!(r.stop.is_empty() && r.place.is_empty() && r.delayed.is_empty());
+    assert_eq!(desired(&r).ignore, 1);
+    // The watcher does not look at one that is paused or has ended.
+    for status in ["paused", "successful"] {
+        assert_eq!(of(&unmarked, status).place.len(), 1, "{status}");
+    }
+    // Nor at the allocations of another one.
+    let mut other = unmarked.clone();
+    other.deployment_id = "d0".into();
+    assert_eq!(of(&other, "running").place.len(), 1);
+    let mut marked = failed_in_deployment(10);
+    marked.desired_transition.reschedule = Some(true);
+    let r = of(&marked, "running");
+    assert!(r.place.is_empty());
+    assert_eq!(r.delayed[0].at, NOW + 20 * S);
+    let mut forced = failed_in_deployment(10);
+    forced.desired_transition.force_reschedule = Some(true);
+    assert_eq!(of(&forced, "running").place.len(), 1);
+}
+
+// req: SCH-001 (the evaluation that an allocation waited for replaces it, whatever
+// the delay is by then)
+#[test]
+fn the_followup_evaluation_replaces_what_waited_for_it() {
+    let mut f = failed("f", 0, NOW - 10 * S);
+    for (waits_for, replaced) in [("running", 1), ("other", 0)] {
+        f.followup_eval_id = waits_for.into();
+        let r = run(&cluster(vec![f.clone()]), Some(&job(1)), None);
+        assert_eq!(r.place.len(), replaced, "{waits_for}");
+        assert!(r.delayed.is_empty());
+    }
+}
+
+// req: SCH-001 (as recorded, `allocs.json`, `again`: `alloc stop` of a failed
+// allocation changes nothing)
+#[test]
+fn a_stop_of_a_failed_allocation_changes_nothing() {
+    let mut f = failed("f", 0, NOW - 10 * S);
+    let before = run(&cluster(vec![f.clone()]), Some(&job(1)), None);
+    assert_eq!(before.delayed.len(), 1);
+    f.desired_transition.migrate = Some(true);
+    assert_eq!(run(&cluster(vec![f]), Some(&job(1)), None), before);
+}
+
+// req: SCH-001 (an update goes no further while one of the new version has failed
+// and has no healthy replacement)
+#[test]
+fn a_failed_allocation_holds_its_place_in_the_rollout() {
+    let j = rolling(2, 1, 0);
+    let mut f = failed_in_deployment(10);
+    f.job = Some(Arc::new(j.clone()));
+    f.desired_transition.reschedule = Some(true);
+    let d = deployment(2, "running", DeploymentState::default());
+    let v = |f: Allocation| cluster(vec![f, alloc("old", 1, 1, "n1")]);
+    let r = run(&v(f.clone()), Some(&j), Some(&d));
+    assert_eq!(desired(&r).destructive_update, 0);
+    // One that was healthy before it failed does not.
+    f.deployment_status = Some(Box::new(AllocDeploymentStatus {
+        healthy: Some(true),
+        ..Default::default()
+    }));
+    let r = run(&v(f), Some(&j), Some(&d));
+    assert_eq!(desired(&r).destructive_update, 1);
+}
+
+// req: SCH-001 (as recorded, `allocs.json`: the canaries of a deployment that failed
+// or that a newer version ended are stopped, and the old ones stay)
+#[test]
+fn canaries_of_an_ended_deployment_stop() {
+    let canceled = [("c".into(), StopReason::Canceled, false)];
+    let (j, mut allocs, mut d) = canary_rollout();
+    allocs[3].client_status = "running".into();
+    allocs[3].task_states = None;
+    let mut newer = j.clone();
+    newer.version = 3;
+    group(&mut newer).tasks.as_mut().unwrap()[0].driver = "v3".into();
+    let r = run(&cluster(allocs.clone()), Some(&newer), Some(&d));
+    assert_eq!(stops(&r), canceled);
+    assert_eq!(places(&r), [(name(0), None, true, false)]);
+    d.status = "failed".into();
+    let r = run(&cluster(allocs.clone()), Some(&j), Some(&d));
+    assert_eq!(stops(&r), canceled);
+    assert!(r.place.is_empty());
+    // One that has ended already needs no stop, and is not replaced.
+    let mut ended = allocs.clone();
+    ended[3] = canary_rollout().1.remove(3);
+    let r = run(&cluster(ended), Some(&j), Some(&d));
+    assert!(r.stop.is_empty() && r.place.is_empty() && r.delayed.is_empty());
+    // A promoted one counts as the others do.
+    let state = d.task_groups.as_mut().unwrap()["g"].as_mut().unwrap();
+    state.promoted = true;
+    let r = run(&cluster(allocs), Some(&j), Some(&d));
+    assert_eq!(stops(&r), [("a0".into(), StopReason::Shrink, false)]);
+}
+
+// req: SCH-001 (as recorded, `allocs.json`, `again`, `canary-never`: the failed
+// allocation of the old version is stopped by the promotion, as it is above the count)
+#[test]
+fn a_promotion_stops_the_failed_one_of_the_old_version() {
+    let j = with_update(job(1), 1, 1);
+    let mut old = failed("old", 0, NOW - 60 * S);
+    old.job = alloc("", 0, 0, "n1").job;
+    let canary = waiting_canary("c", "n1", &j);
+    let state = DeploymentState {
+        promoted: true,
+        ..Default::default()
+    };
+    let d = deployment(1, "running", state);
+    let r = run(&cluster(vec![old, canary]), Some(&j), Some(&d));
+    assert_eq!(stops(&r), [("old".into(), StopReason::Shrink, false)]);
+    assert!(r.place.is_empty());
 }

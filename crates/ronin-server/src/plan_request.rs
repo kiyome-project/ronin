@@ -18,7 +18,8 @@
 //! - an in-place update is the allocation with the new job; a disconnect
 //!   sets `ClientStatus` `unknown`; a reconnect only touches `ModifyTime`;
 //! - a failed allocation whose reschedule waits gets its follow-up
-//!   evaluation's ID.
+//!   evaluation's ID, and one that is due and found no place a tracker that says
+//!   so (recorded).
 //!
 //! An allocation the snapshot no longer has is left out. Times are Unix
 //! nanoseconds.
@@ -55,6 +56,9 @@ pub const CLIENT_PENDING: &str = "pending";
 pub const CLIENT_LOST: &str = "lost";
 /// Client status: its node missed heartbeats.
 pub const CLIENT_UNKNOWN: &str = "unknown";
+/// `LastReschedule` of an allocation that is due and has no replacement for want
+/// of a place (recorded).
+pub const NO_PLACEMENT: &str = "no placement";
 /// Status description of a new deployment (recorded API fixture).
 pub const DEPLOYMENT_DESC_RUNNING: &str = "Deployment is running";
 
@@ -256,6 +260,18 @@ pub fn materialize(
             }
         }
     }
+    for id in &plan.no_place {
+        let Some(mut a) = existing(id) else { continue };
+        let tracker = a.reschedule_tracker.get_or_insert_default();
+        // Once: the evaluation that waits for room comes here again and again.
+        if tracker.last_reschedule != NO_PLACEMENT {
+            NO_PLACEMENT.clone_into(&mut tracker.last_reschedule);
+            tracker.events.get_or_insert_default();
+            // Its `ModifyTime` stays: without an end of a task its delay counts
+            // from there.
+            r.upsert.entry(a.node_id.clone()).or_default().push(a);
+        }
+    }
     r
 }
 
@@ -351,24 +367,24 @@ fn new_alloc(
     }
 }
 
-/// `prev`'s reschedule events plus this one, whose delay is what the
-/// group's policy gives after them.
+/// The reschedule events that the replacement of `prev` takes over, plus this one,
+/// whose delay is what the group's policy gives after them. Without a policy, as
+/// `-force-reschedule` may find it, all of them and no delay.
 fn reschedule_tracker(
     job: &Job,
     group: Option<&TaskGroup>,
     prev: &Allocation,
     now: i64,
 ) -> RescheduleTracker {
-    let mut events = prev
-        .reschedule_tracker
-        .as_ref()
-        .and_then(|t| t.events.clone())
-        .unwrap_or_default();
-    let delay = group
-        .and_then(|g| Policy::of(g, &job.r#type))
-        .map_or(0, |p| {
-            i64::try_from(p.delay_after(events.len()).as_nanos()).unwrap_or(i64::MAX)
-        });
+    let policy = group.and_then(|g| Policy::of(g, &job.r#type));
+    let (mut events, delay) = if let Some(p) = policy {
+        let delay = i64::try_from(p.delay_of(prev).as_nanos()).unwrap_or(i64::MAX);
+        (p.events_of(prev, now), delay)
+    } else {
+        let tracker = prev.reschedule_tracker.as_ref();
+        let events = tracker.and_then(|t| t.events.clone());
+        (events.unwrap_or_default(), 0)
+    };
     events.push(RescheduleEvent {
         reschedule_time: now,
         prev_alloc_id: prev.id.clone(),

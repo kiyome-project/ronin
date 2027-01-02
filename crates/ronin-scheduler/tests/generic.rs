@@ -16,7 +16,7 @@ use indexmap::IndexMap;
 use ronin_scheduler::constraint::Matcher;
 use ronin_scheduler::generic::{EvalInput, Unsupported, process};
 use ronin_scheduler::plan::{EvalStatus, FollowUp, Outcome, Plan, stop_description};
-use ronin_scheduler::reconcile::StopReason;
+use ronin_scheduler::reconcile::{Later, StopReason};
 use ronin_scheduler::score::Algorithm;
 use ronin_scheduler::select::{Preemption, SchedulerParams};
 use ronin_scheduler::testing::{MemView, Seeded};
@@ -311,16 +311,38 @@ fn delayed_reschedules_become_followups() {
         [
             FollowUp {
                 at: NOW + 10 * S,
+                reason: Later::Reschedule,
                 alloc_ids: vec!["early".into(), "early2".into()],
             },
             FollowUp {
                 at: NOW + 25 * S,
+                reason: Later::Reschedule,
                 alloc_ids: vec!["late".into()],
             },
         ]
     );
     // Not yet placed: queued until the follow-up runs.
     assert_eq!(o.queued["g"], 0);
+}
+
+// req: SCH-001 (as recorded: a failed allocation whose replacement finds no place
+// keeps running and says so)
+#[test]
+fn a_replacement_without_a_place_is_named() {
+    let j = job(vec![group("g", 2, 100)]);
+    let due = |i: usize| failed(&format!("due{i}"), i, &j, NOW - 60 * S);
+    let v = nodes(0).with_alloc(due(0)).with_alloc(due(1));
+    let (p, _) = ok(&v, Some(&j));
+    assert_eq!(p.no_place, ["due0", "due1"]);
+    assert!(p.stop.is_empty() && p.place.is_empty() && !p.is_empty());
+    // One node has room for one of them.
+    let j = job(vec![group("g", 2, 600)]);
+    let v = nodes(1).with_alloc(due(0)).with_alloc(due(1));
+    let (p, _) = ok(&v, Some(&j));
+    assert_eq!((p.no_place.len(), p.place.len()), (1, 1));
+    // What is missing, and was not rescheduled, is not named.
+    let (p, _) = ok(&nodes(0), Some(&j));
+    assert!(p.no_place.is_empty() && p.is_empty());
 }
 
 // req: SCH-006 (job plan annotations: DesiredTGUpdates)
