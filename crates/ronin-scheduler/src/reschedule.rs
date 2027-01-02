@@ -182,7 +182,8 @@ fn events(alloc: &Allocation) -> &[RescheduleEvent] {
 }
 
 /// When `alloc` failed: its latest task finish, else its modify time (Q15).
-fn failed_at(alloc: &Allocation) -> i64 {
+#[must_use]
+pub fn failed_at(alloc: &Allocation) -> i64 {
     let ends = times(alloc, |s| s.finished_at);
     ends.max().unwrap_or(alloc.modify_time)
 }

@@ -106,6 +106,7 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 use kiyome_core::{Clock, IdGen};
 use ronin_scheduler::alloc::is_live;
+use ronin_scheduler::reschedule::failed_at;
 use ronin_state::State;
 use ronin_structs::go::GoTime;
 use ronin_structs::{Allocation, Deployment, DeploymentState, Evaluation, Job};
@@ -440,17 +441,11 @@ fn unix_nanos(t: Timestamp) -> i64 {
     i64::try_from(t.as_nanosecond()).unwrap_or(i64::MAX)
 }
 
-/// The failed allocations of `groups` that are to be replaced and have no mark.
-fn unmarked<'a>(
-    state: &State,
-    groups: &[Group<'a>],
-    now: Timestamp,
-) -> impl Iterator<Item = &'a Allocation> {
+/// The failed allocations of `groups` that have no mark.
+fn unmarked<'a>(groups: &[Group<'a>]) -> impl Iterator<Item = &'a Allocation> {
     let allocs = groups.iter().flat_map(|g| g.allocs.iter().copied());
-    allocs.map(AsRef::as_ref).filter(move |a: &&Allocation| {
-        a.client_status == ALLOC_FAILED
-            && a.desired_transition.reschedule != Some(true)
-            && to_reschedule(state, a, unix_nanos(now))
+    allocs.map(AsRef::as_ref).filter(|a: &&Allocation| {
+        a.client_status == ALLOC_FAILED && a.desired_transition.reschedule != Some(true)
     })
 }
 
@@ -630,7 +625,12 @@ impl DeploymentWatcher {
             .filter(|d| new || self.healthy_seen.contains_key(&d.id))
             .collect();
         for d in ended {
-            if unmarked(state, &groups(state, d), now).any(|a| a.followup_eval_id.is_empty()) {
+            // As of the failure: later the attempts that it had used up count no more.
+            // Its `ModifyTime` is not that, as each report of the client sets it.
+            let left = |a: &Allocation| {
+                a.followup_eval_id.is_empty() && to_reschedule(state, a, failed_at(a))
+            };
+            if unmarked(&groups(state, d)).any(left) {
                 self.evaluate(state, d);
             }
         }
@@ -673,7 +673,8 @@ impl DeploymentWatcher {
         asked: &HashSet<String>,
         now: Timestamp,
     ) -> bool {
-        let waiting = unmarked(state, groups, now).map(|a| a.id.as_str());
+        let waiting = unmarked(groups).filter(|a| to_reschedule(state, a, unix_nanos(now)));
+        let waiting = waiting.map(|a| a.id.as_str());
         let (before, new): (Vec<&str>, Vec<&str>) = waiting.partition(|id| asked.contains(*id));
         // Those of before may still wait for the same entry.
         let room = MARKS_PER_DEPLOYMENT.saturating_sub(before.len());

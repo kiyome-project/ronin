@@ -54,13 +54,6 @@ impl MemView {
         self.jobs.push(Arc::new(job));
         self
     }
-
-    /// Adds an evaluation.
-    #[must_use]
-    pub fn with_eval(mut self, eval: Evaluation) -> Self {
-        self.evals.push(Arc::new(eval));
-        self
-    }
 }
 
 impl ClusterView for MemView {

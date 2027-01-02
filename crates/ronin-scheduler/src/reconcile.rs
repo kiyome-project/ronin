@@ -506,21 +506,18 @@ impl GroupCtx<'_> {
                 acc.slots.push(Slot::Keep(a, Role::Outdated));
                 continue;
             }
+            let decision = policy
+                .as_ref()
+                .filter(|_| !self.waits_for_mark(a))
+                .map_or(Reschedule::Never, |p| decide(a, p, self.now));
             let tracker = a.reschedule_tracker.as_ref();
-            let decision = if tracker.is_some_and(|t| t.last_reschedule == NO_PLACEMENT) {
-                // It has waited already, whatever the policy says by now.
-                Reschedule::Now
-            } else {
-                policy
-                    .as_ref()
-                    .filter(|_| !self.waits_for_mark(a))
-                    .map_or(Reschedule::Never, |p| decide(a, p, self.now))
-            };
+            let no_place = tracker.is_some_and(|t| t.last_reschedule == NO_PLACEMENT);
             let slot = match decision {
                 Reschedule::Now => Slot::New(a, Why::Reschedule),
                 // Its evaluation runs once: what it waited for is over, also if
-                // the policy has changed or the clock of this server is behind.
-                Reschedule::Later(_) if live || a.followup_eval_id == self.eval_id => {
+                // the policy has changed or the clock of this server is behind. So
+                // has one waited that found no place.
+                Reschedule::Later(_) if live || no_place || a.followup_eval_id == self.eval_id => {
                     Slot::New(a, Why::Reschedule)
                 }
                 Reschedule::Later(at) => {

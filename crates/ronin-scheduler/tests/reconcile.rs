@@ -18,8 +18,8 @@ use ronin_scheduler::testing::MemView;
 use ronin_structs::go::GoTime;
 use ronin_structs::{
     AllocDeploymentStatus, AllocMetric, Allocation, Deployment, DeploymentState, DesiredUpdates,
-    DisconnectStrategy, Evaluation, Job, Node, NodeScoreMeta, ReschedulePolicy, RescheduleTracker,
-    Task, TaskGroup, TaskState, UpdateStrategy,
+    DisconnectStrategy, Evaluation, Job, Node, NodeScoreMeta, RescheduleEvent, ReschedulePolicy,
+    RescheduleTracker, Task, TaskGroup, TaskState, UpdateStrategy,
 };
 
 const S: i64 = 1_000_000_000;
@@ -974,31 +974,43 @@ fn delayed_reschedules_are_requested_while_nothing_waits() {
     }
 }
 
-// req: SCH-001 (one that was due and found no place stays due, whatever its policy
-// says by then)
+// req: SCH-001 (one that was due and found no place stays due with a longer delay, but
+// not if its policy allows no replacement any more)
 #[test]
 fn what_found_no_place_stays_due() {
     let mut f = failed("f", 0, NOW - 10 * S);
     f.followup_eval_id = "f1".into();
-    let policies = [
-        ReschedulePolicy {
-            delay: 3_600 * S,
-            unlimited: true,
-            ..Default::default()
-        },
-        ReschedulePolicy::default(),
-    ];
-    for (last, placed) in [("no placement", 1), ("ok", 0)] {
+    let longer = ReschedulePolicy {
+        delay: 1_800 * S,
+        unlimited: true,
+        ..Default::default()
+    };
+    let attempts = |attempts| ReschedulePolicy {
+        attempts,
+        interval: 3_600 * S,
+        unlimited: false,
+        ..longer.clone()
+    };
+    // It has used one attempt.
+    let event = RescheduleEvent {
+        reschedule_time: NOW - 60 * S,
+        ..Default::default()
+    };
+    for (last, policy, placed) in [
+        ("no placement", longer.clone(), 1),
+        ("ok", longer.clone(), 0),
+        ("no placement", attempts(2), 1),
+        ("no placement", attempts(1), 0),
+        ("no placement", ReschedulePolicy::default(), 0),
+    ] {
         f.reschedule_tracker = Some(Box::new(RescheduleTracker {
+            events: Some(vec![event.clone()]),
             last_reschedule: last.into(),
-            ..Default::default()
         }));
-        for policy in &policies {
-            let mut j = job(1);
-            group(&mut j).reschedule_policy = Some(Box::new(policy.clone()));
-            let r = run(&cluster(vec![f.clone()]), Some(&j), None);
-            assert_eq!(r.place.len(), placed, "{last} {policy:?}");
-        }
+        let mut j = job(1);
+        group(&mut j).reschedule_policy = Some(Box::new(policy.clone()));
+        let r = run(&cluster(vec![f.clone()]), Some(&j), None);
+        assert_eq!(r.place.len(), placed, "{last} {policy:?}");
     }
 }
 

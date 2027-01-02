@@ -23,7 +23,7 @@ use ronin_state::{Snapshot, StateStore};
 use ronin_structs::go::GoTime;
 use ronin_structs::{
     AllocDeploymentStatus, Allocation, Deployment, DeploymentState, Evaluation, Job,
-    ReschedulePolicy, TaskGroup,
+    RescheduleEvent, ReschedulePolicy, RescheduleTracker, TaskGroup, TaskState,
 };
 
 const MIN: i64 = 60_000_000_000;
@@ -1671,7 +1671,8 @@ fn a_new_leader_looks_for_failures_without_a_mark() {
     let lost = failed("a1", Some(true));
     for (status, last, evals) in [
         ("successful", lost.clone(), 1),
-        ("failed", lost, 1),
+        ("failed", lost.clone(), 1),
+        ("paused", lost, 1),
         ("successful", waiting, 0),
         ("successful", healthy_at("a1", "web", 1), 0),
     ] {
@@ -1685,6 +1686,43 @@ fn a_new_leader_looks_for_failures_without_a_mark() {
             w.update(&s);
             assert_eq!(w.take().evals.len(), evals, "{status}");
         }
+    }
+}
+
+// req: spec 05 §3 (deployment watcher: an allocation whose attempts were used up when
+// it failed is not looked at again once the interval is over, also if its client has
+// reported it since)
+#[test]
+fn a_new_leader_revives_nothing_that_was_given_up() {
+    let used = |rescheduled: i64| {
+        let event = RescheduleEvent {
+            reschedule_time: at(rescheduled),
+            ..Default::default()
+        };
+        let task = TaskState {
+            finished_at: go(at(0)),
+            ..Default::default()
+        };
+        Allocation {
+            modify_time: at(70),
+            task_states: Some(IndexMap::from([("t".to_owned(), Some(task))])),
+            reschedule_tracker: Some(Box::new(RescheduleTracker {
+                events: Some(vec![event]),
+                ..Default::default()
+            })),
+            ..failed("a1", Some(true))
+        }
+    };
+    // Its one attempt an hour: within the hour before it failed, and before that.
+    for (rescheduled, evals) in [(-5, 0), (-65, 1)] {
+        let (mut w, clock) = watcher();
+        clock.advance(Duration::from_mins(120));
+        let ended = Deployment {
+            status: "successful".into(),
+            ..deployment(vec![("web", group(1))])
+        };
+        w.update(&state(ended, vec![used(rescheduled)], vec![limited(2, 1)]));
+        assert_eq!(w.take().evals.len(), evals, "{rescheduled}");
     }
 }
 
