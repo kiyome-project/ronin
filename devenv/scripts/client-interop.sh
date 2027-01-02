@@ -25,9 +25,11 @@
 #            task runs on. Then the node is purged while its client runs: it
 #            comes back, with an identity, and runs a job. The task that ran
 #            before the purge has ended, and another one runs in its place.
-#   ronin-3  three servers, without the proxy. A service runs on while the
-#            leader is killed and the next one is stopped, and can be stopped.
-#            A batch job that ends after each of the two is known to have ended.
+#   ronin-3  three servers and two clients, without a proxy. A service runs on
+#            while the leader is killed and the next one is stopped, and can be
+#            stopped. A batch job that ends after each of the two is known to have
+#            ended. Each time a replacement waits on the second client for the end of
+#            the one before, and that client asks about it while nobody leads.
 #   ronin-moves  one server and two clients, each behind a proxy. Services with
 #            one and three allocations and a `system` job on the only node: it
 #            drains, which is cancelled, drains until its deadline, and is made
@@ -493,8 +495,24 @@ run_ronin_ttl() {
   mark end
 }
 
+# moves_while <number of the server asked> <job> <command...>: an allocation of the
+# job is stopped on the first client, and the command ends the leader. The client of
+# the replacement hears of it after that.
+moves_while() {
+  local asked=$1 name=$2 old
+  shift 2
+  old=$(api "$asked" "job/$name/allocations" | "${JQ[@]}" -r '.[0].ID')
+  podman pause codec-client-2 >/dev/null
+  api "$asked" "allocation/$old/stop" -X PUT >/dev/null
+  within 10 "a replacement for $name" allocs "$asked" "$name" '.[1].NodeName == "client-2"'
+  echo "$name $(uptime)" >>"$RAW/leaderless.txt"
+  "$@" >/dev/null &
+  sleep 1
+  podman unpause codec-client-2 >/dev/null
+  wait "$!"
+}
 run_ronin_3() {
-  local n first second asked since
+  local n first second asked since ONE name
   ronin_prepare "$1"
   for n in 0 1 2; do ronin_up "$n" 3; done
   within 60 "a leader" leads 0 >/dev/null
@@ -506,15 +524,24 @@ run_ronin_3() {
   [ -n "$since" ] || fail "no start of serves to compare with"
   lasts killed
   lasts stopped
+  for name in moved-killed moved-stopped; do
+    mover "$name"
+    within 30 "$name running" up_on "$name" client-1 1
+  done
+  client_up codec-client-2 10.89.77.31 /capture/client-three-2.hcl -log-level=DEBUG -node=client-2
+  within 30 "the second client ready" sees 0 nodes 'any(.[]; .Name == "client-2" and .Status == "ready")'
+  ONE=$(node 0 | cut -d' ' -f1)
+  eligible "$ONE" ineligible
   mark running
   stays_ready 0 30
   first=$(leads 0) || fail "no leader"
   asked=$(((first + 1) % 3))
   mark kill
-  podman kill "${SERVERS[$first]}" >/dev/null
+  moves_while "$asked" moved-killed podman kill "${SERVERS[$first]}"
   within 30 "another leader after the kill" other_leads "$asked" "$first"
   mark elected
   ends_now "$asked" killed
+  within 90 "moved-killed on the second client" allocs "$asked" moved-killed '.[1].ClientStatus == "running"'
   stays_ready "$asked" 60
   within 10 "serves running on after the kill" runs_on "$asked" serves "$since"
   podman start "${SERVERS[$first]}" >/dev/null
@@ -522,16 +549,18 @@ run_ronin_3() {
   stays_ready "$first" 15
   second=$(leads "$asked") || fail "no leader"
   mark stop
-  podman stop -t 20 "${SERVERS[$second]}" >/dev/null
   asked=$(((second + 1) % 3))
+  moves_while "$asked" moved-stopped podman stop -t 20 "${SERVERS[$second]}"
   within 30 "another leader after the stop" other_leads "$asked" "$second"
   mark reelected
   ends_now "$asked" stopped
+  within 90 "moved-stopped on the second client" allocs "$asked" moved-stopped '.[1].ClientStatus == "running"'
   stays_ready "$asked" 60
   within 10 "serves running on after the stop" runs_on "$asked" serves "$since"
   mark job-stop
   stopped "$asked" serves
   state_at "$asked"
+  ran
   # Each election gives every node 5 minutes, so `ready` alone does not show
   # that the last leader hears this client. That it misses it soon does.
   mark client-stop
@@ -743,7 +772,7 @@ run_ronin_moves() {
   within 90 "collected on the second client" up_on collected client-2 1
   api 0 job/collected/allocations >"$RAW/collected.json"
   mark check
-  { podman exec codec-client sed 's/^/client-1 /' /tmp/ran; podman exec codec-client-2 sed 's/^/client-2 /' /tmp/ran; } >"$RAW/ran.txt"
+  ran
   told >"$RAW/told.json"
   moves >"$RAW/moves.json"
   moved '.started_again == [] and .at_once.three == 3 and (.at_once | del(.three) | all(.[]; . == 1))' ||
@@ -759,6 +788,10 @@ run_ronin_moves() {
     else "complete, stop, alloc is being migrated" end)' || fail "nomad alloc status shows something else"
   moved '.moves[] | select(.job == "collected") | .asked[-1] == "Alloc.GetAlloc: nil"' || fail "the collected one was still there"
   mark end
+}
+# ran: what the tasks of `mover` wrote on both clients.
+ran() {
+  { podman exec codec-client sed 's/^/client-1 /' /tmp/ran; podman exec codec-client-2 sed 's/^/client-2 /' /tmp/ran; } >"$RAW/ran.txt"
 }
 # moves: what client-moves.jq says of the run. moved <jq filter>: whether it holds.
 moves() {
@@ -782,7 +815,7 @@ facts() {
     given+=(--slurpfile "${name%%:*}" "$([ -f "$2/${name#*:}" ] && echo "$2/${name#*:}" || echo /dev/null)")
   done
   for name in jobs allocations evaluations deployments; do given+=(--slurpfile "$name" "$2/$name.json"); done
-  for name in cpu:cpu.txt marks:marks.txt status:status.txt log:client.log; do
+  for name in cpu:cpu.txt marks:marks.txt status:status.txt log:client.log ran:ran.txt leaderless:leaderless.txt; do
     given+=(--rawfile "${name%%:*}" "$([ -f "$2/${name#*:}" ] && echo "$2/${name#*:}" || echo /dev/null)")
   done
   "$ROOT/dev" jq -n --arg run "$1" "${given[@]}" -f devenv/scripts/client-on-ronin.jq

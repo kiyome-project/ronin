@@ -55,6 +55,13 @@ def asked: map(select(.dir == "c2s"));
       until_it_is_taken: ($rpcs[$purged:$back + 1] | map(line) | runs),
       seconds_until_then: ($rpcs[$back].t - $rpcs[$purged].t | round),
       then: ($rpcs[$back + 1:] | map(line) | unique)}
+  } end + if $leaderless == "" then {} else {
+    # Of each replacement that waited while the leader went: when the task before
+    # ended, and when its own started.
+    seconds_after_the_leader_went: ($leaderless | lines | map(split(" ") | .[0] as $job | (.[1] | tonumber) as $went
+      | ($ran | lines | map(split(" ") | select(.[2] == $job) | {key: "\(.[1]) on \(.[0])", value: (.[4] | tonumber)}) | from_entries)
+      | {key: $job, value: {ended: (.["end on client-1"] - $went | round), started: (.["start on client-2"] - $went | round)}})
+      | from_entries)
   } end + if $run != "ronin-moves" then {} else $moves[0] end + if $run != "ronin" then {} else {
     calls_per_minute: ([["idle", "ends"], ["running", "update"]] | map(. as [$from, $to] | {key: $from,
       value: ($rpcs | map(select(.t >= $at[$from] and .t < $at[$to])) | group_by(.method)
