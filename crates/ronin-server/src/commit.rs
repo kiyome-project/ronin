@@ -27,7 +27,7 @@ use ronin_jobspec::validate::multierror_texts;
 use ronin_scheduler::alloc::{CLIENT_TERMINAL, is_live};
 use ronin_scheduler::diff::same_job;
 use ronin_scheduler::reschedule::{Policy, Reschedule, decide};
-use ronin_state::{State, Table, Txn};
+use ronin_state::{Object, State, Table, Txn};
 use ronin_structs::go::{Bytes, GoTime};
 use ronin_structs::secret::{Secret, SecretBytes};
 use ronin_structs::{
@@ -39,7 +39,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::Leader;
 use crate::applier::{PlanResult, Ticket};
-use crate::deployments::{DEPLOYMENT_RUNNING, DeploymentWrites, TERMINAL as DEPLOYMENT_TERMINAL};
+use crate::deployments::{
+    DEPLOYMENT_RUNNING, DeploymentWrites, TERMINAL as DEPLOYMENT_TERMINAL, canary, health,
+};
 use crate::dispatch::{DispatchRequest, dispatched_child};
 use crate::drainer::DrainWrites;
 use crate::eval_writes::EvalWrites;
@@ -483,7 +485,8 @@ pub struct Applied {
     /// The variable written.
     pub variable: Option<Arc<ronin_structs::variable::Variable>>,
     /// Whether a scheduler configuration write replaced it (`Some(false)`:
-    /// its `cas` did not match).
+    /// its `cas` did not match), or the changes of deployments were all in
+    /// time (`Some(false)`: one came too late and was left out).
     pub updated: Option<bool>,
 }
 
@@ -572,6 +575,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         write,
         Write::NodesExpired { .. } | Write::NodeStatus { .. } | Write::RegisterNode { .. }
     );
+    let more = matches!(&write, Write::Deployments(writes) if writes.more);
     match write {
         Write::Plan(ticket, result) => {
             plan(txn, result, now, &mut applied, &mut allocs_written);
@@ -850,6 +854,7 @@ pub fn apply(txn: &mut Txn<'_>, write: Write, now: i64) -> Result<Applied, Commi
         }
     }
     debug_assert_eq!(txn.index(), index);
+    count(txn, &before, more, now);
     refresh_touched(txn, &before, allocs_written, of_nodes, &mut applied);
     Ok(applied)
 }
@@ -1157,6 +1162,64 @@ fn deployment(txn: &mut Txn<'_>, mut d: Deployment) {
     d.create_index = created(txn.state().deployment(&d.id).map(|o| o.create_index), index);
     d.modify_index = index;
     txn.upsert_deployment(d);
+}
+
+/// Counts in their deployments what the write did to allocations: `before` is the
+/// state before it. Whatever write it is, each new allocation and each change of
+/// health counts once. Nothing else does: a count is not taken back when an
+/// allocation stops (recorded: `docs/protocol/rpc.md` §4) or is deleted. If `more`
+/// of the health follows, the deployments keep their `ModifyIndex`
+/// ([`DeploymentWrites::more`]).
+fn count(txn: &mut Txn<'_>, before: &State, more: bool, now: i64) {
+    // Each deployment is written once, however many allocations changed.
+    let mut counted: IndexMap<String, Deployment> = IndexMap::new();
+    for change in txn.changes() {
+        let Object::Alloc(a) = &change.object else {
+            continue;
+        };
+        let old = before.alloc(&a.id);
+        let was = old.and_then(|old| health(old));
+        let is = health(a);
+        if change.deleted || (old.is_some() && was == is) {
+            continue;
+        }
+        if !counted.contains_key(&a.deployment_id)
+            && let Some(d) = txn.state().deployment(&a.deployment_id)
+        {
+            counted.insert(d.id.clone(), d.as_ref().clone());
+        }
+        let d = counted.get_mut(&a.deployment_id);
+        let groups = d.and_then(|d| d.task_groups.as_mut());
+        let Some(Some(g)) = groups.and_then(|g| g.get_mut(&a.task_group)) else {
+            continue;
+        };
+        if old.is_none() {
+            g.placed_allocs += 1;
+            if canary(a) {
+                let canaries = g.placed_canaries.get_or_insert_default();
+                canaries.push(a.id.clone());
+            }
+        }
+        // Not below zero: an earlier build counted nothing.
+        match was {
+            Some(true) => g.healthy_allocs = (g.healthy_allocs - 1).max(0),
+            Some(false) => g.unhealthy_allocs = (g.unhealthy_allocs - 1).max(0),
+            None => {}
+        }
+        match is {
+            Some(true) => g.healthy_allocs += 1,
+            Some(false) => g.unhealthy_allocs += 1,
+            None => {}
+        }
+    }
+    for mut d in counted.into_values() {
+        if more {
+            txn.upsert_deployment(d);
+        } else {
+            d.modify_time = now;
+            deployment(txn, d);
+        }
+    }
 }
 
 /// An object's `CreateIndex`: kept if it exists, else `index`.
@@ -1983,7 +2046,9 @@ fn collect(
 /// Deployment changes (each only if the deployment is still at the index
 /// it was decided at, and stamped with `now` as its `ModifyTime`:
 /// recorded, `events.json` indexes 20, 21 and 29), allocation health, and
-/// their evaluations.
+/// their evaluations. The health of a deployment whose change came too late is
+/// left out: the request is decided again, and a watcher that saw the health
+/// alone could end the deployment before.
 fn deployments(
     txn: &mut Txn<'_>,
     writes: DeploymentWrites,
@@ -1991,15 +2056,16 @@ fn deployments(
     applied: &mut Applied,
     allocs_written: &mut Vec<(String, String)>,
 ) {
+    let mut late = Vec::new();
     for u in writes.updates {
-        let Some(d) = txn
-            .state()
-            .deployment(&u.id)
-            .filter(|d| d.modify_index == u.modify_index)
-            .map(|d| d.as_ref().clone())
-        else {
+        let current = txn.state().deployment(&u.id);
+        let current = current.filter(|d| d.modify_index == u.modify_index);
+        let Some(d) = current.map(|d| d.as_ref().clone()) else {
+            applied.updated = Some(false);
+            late.push(u.id);
             continue;
         };
+        applied.updated.get_or_insert(true);
         // A deployment that ends on its own write refreshes its job's
         // status (plan Q119: an active deployment keeps the job running);
         // its creation and other updates do not (`events.json`, index 4).
@@ -2032,7 +2098,9 @@ fn deployments(
         deployment(txn, d);
     }
     for h in writes.alloc_health {
-        let Some(mut a) = txn.state().alloc(&h.alloc_id).map(|a| a.as_ref().clone()) else {
+        let a = txn.state().alloc(&h.alloc_id);
+        let a = a.filter(|a| !late.contains(&a.deployment_id));
+        let Some(mut a) = a.map(|a| a.as_ref().clone()) else {
             continue;
         };
         set_health(&mut a, h.healthy, go_time(h.at), txn.index());

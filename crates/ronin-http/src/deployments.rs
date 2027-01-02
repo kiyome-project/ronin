@@ -294,20 +294,21 @@ fn refusal(e: &DeploymentError) -> ApiError {
 }
 
 /// Writes `writes` through the API's log, in their parts; the index and the
-/// evaluation of the last one, which has the change of a request. What the log
+/// evaluation of the last one, which has the change of a request, and whether
+/// that change came too late. What the log
 /// refuses goes back to the leader's watcher, which does not ask for it again:
 /// that part and those after it, in their order.
 async fn write(
     api: &Api,
     leader: &LeaderHandle,
     writes: DeploymentWrites,
-) -> Result<(u64, Option<String>), ApiError> {
-    let mut written = (0, None);
+) -> Result<(u64, Option<String>, bool), ApiError> {
+    let mut written = (0, None, false);
     let mut parts = writes.parts().into_iter();
     while let Some(part) = parts.next() {
         let eval = part.evals.first().map(|e| e.id.clone());
         match api.log.write(Write::Deployments(part.clone())).await {
-            Ok((index, _)) => written = (index, eval),
+            Ok((index, applied)) => written = (index, eval, applied.updated == Some(false)),
             Err(e) => {
                 leader.with(|l| {
                     for left in std::iter::once(part).chain(parts).rev() {
@@ -341,9 +342,9 @@ type Ask<'a> =
 /// still had queued, and writes what it decided (module docs). Whatever the
 /// watcher queued meanwhile is written too, even when `ask` refuses: the
 /// watcher does not ask for it again. The answer's evaluation is the
-/// request's own. When the request's update loses to one written meanwhile
-/// for the same `ModifyIndex`, it is asked again on the state that one
-/// left: every lost race is another writer's progress.
+/// request's own. When the request's update loses to another write of the
+/// deployment, also one that only counts an allocation, it is asked again on the
+/// state that one left: every lost race is another writer's progress.
 async fn ask(api: &Api, ask: &Ask<'_>) -> Result<Response, ApiError> {
     let leader = api
         .leader
@@ -365,13 +366,7 @@ async fn ask(api: &Api, ask: &Ask<'_>) -> Result<Response, ApiError> {
                 return Err(refusal(&e));
             }
         };
-        let (index, eval) = write(api, leader, own).await?;
-        let lost = update.as_ref().is_some_and(|u| {
-            api.reader()
-                .snapshot()
-                .deployment(&u.id)
-                .is_none_or(|d| d.modify_index != index)
-        });
+        let (index, eval, lost) = write(api, leader, own).await?;
         if lost {
             continue;
         }

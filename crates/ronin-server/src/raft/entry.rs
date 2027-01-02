@@ -41,6 +41,9 @@
 //! liveness plan Q5). A server that does not know it halts. Kind 1 has every
 //! job and applies as it always did.
 //!
+//! Kind 10 has the field `more` since 2027-01-02: its health is counted, but
+//! leaves the deployment's `ModifyIndex`. Without it, `more` is false.
+//!
 //! Kind [`GROUP_KIND`], 37, is no [`Write`]: its payload is the 16 bytes of
 //! a Raft group ID the leader of a group without one proposes (raft safety
 //! plan Q1). It carries `ignore_unknown`, and [`decode`] does not know it.

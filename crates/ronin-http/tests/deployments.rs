@@ -924,4 +924,76 @@ mod writes {
         assert_eq!(queued, ids[5_000..].iter().collect::<Vec<_>>());
         assert_eq!((left.updates.len(), left.evals.len()), (1, 1));
     }
+
+    /// A log in which a client's report comes before the first write (0), or right
+    /// after it (1).
+    #[derive(Debug)]
+    struct Overtaken(Arc<LocalLog>, std::sync::atomic::AtomicUsize);
+
+    impl Log for Overtaken {
+        fn write(
+            &self,
+            write: Write,
+        ) -> ronin_server::worker::BoxFuture<
+            '_,
+            Result<(u64, ronin_server::commit::Applied), ronin_server::log::LogError>,
+        > {
+            use std::sync::atomic::Ordering::SeqCst;
+            Box::pin(async move {
+                if self.1.load(SeqCst) == 0 {
+                    self.0.write(report()).await?;
+                }
+                let written = self.0.write(write).await;
+                if self.1.fetch_sub(1, SeqCst) == 1 {
+                    self.0.write(report()).await?;
+                }
+                written
+            })
+        }
+
+        fn reader(&self) -> ronin_state::StateReader {
+            self.0.reader()
+        }
+    }
+
+    /// The client says that `a00000` is healthy.
+    fn report() -> Write {
+        use ronin_server::commit::{ClientHealth, ClientUpdate};
+        let update = ClientUpdate {
+            id: "a00000".into(),
+            client_status: "running".into(),
+            health: Some(ClientHealth {
+                healthy: true,
+                timestamp: ronin_structs::go::GoTime::default(),
+            }),
+            ..Default::default()
+        };
+        Write::ClientUpdates {
+            node_id: "n1".into(),
+            updates: vec![update],
+            seed: "seed".into(),
+        }
+    }
+
+    // req: API-002 (a report that counts moves the deployment: the change that an
+    // unhealthy mark asks for is then too late, and both are decided again. One that
+    // comes right after the change does not make it look lost)
+    #[tokio::test]
+    async fn a_report_beside_a_mark_does_not_lose_the_failure() {
+        for after in [0, 1] {
+            let (mut api, log, _) = with_many(1).await;
+            api.log = Arc::new(Overtaken(Arc::clone(&log), after.into()));
+            let uri = "/v1/deployment/allocation-health/d1";
+            let r = post(&api, uri, &unhealthy(&["c1".into()])).await;
+            assert_eq!(r.status(), StatusCode::OK, "{after}");
+            let index = json_of(r).await["Index"].as_u64().unwrap();
+            let d = dep(&log);
+            assert_eq!(
+                (d.status.as_str(), d.modify_index),
+                ("failed", index + after as u64)
+            );
+            let g = d.task_groups.as_ref().unwrap()["g"].as_ref().unwrap();
+            assert_eq!((g.healthy_allocs, g.unhealthy_allocs), (1, 1));
+        }
+    }
 }

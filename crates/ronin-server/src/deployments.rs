@@ -34,8 +34,9 @@
 //!
 //! Where the docs are silent, ronin chooses, and says so here:
 //!
-//! - health counts come from the allocations' reported health, not from
-//!   counters in the deployment, and only allocations still desired to
+//! - health counts come from the allocations' reported health, not from the
+//!   counters in the deployment, which only show what was placed and reported
+//!   and never fall when an allocation stops, and only allocations still desired to
 //!   run and not stopped on their client count; progress made by one that
 //!   stopped since still counts for the deadline;
 //! - a group whose canaries are all healthy, waiting for promotion, has no
@@ -193,6 +194,10 @@ pub struct DeploymentWrites {
     pub alloc_health: Vec<AllocHealth>,
     /// Evaluations so the schedulers move the rollouts on.
     pub evals: Vec<Arc<Evaluation>>,
+    /// More of the health follows in the next part ([`DeploymentWrites::parts`]),
+    /// so what this one counts leaves each deployment's `ModifyIndex`.
+    #[serde(default)]
+    pub more: bool,
 }
 
 impl DeploymentWrites {
@@ -207,9 +212,10 @@ impl DeploymentWrites {
     /// with its evaluations, then the other evaluations. What fits stays in one
     /// part.
     ///
-    /// The writing may end after any part. The health moves no `ModifyIndex` of a
-    /// deployment, so the changes that come after it still apply, and a watcher
-    /// that starts from the state decides on the health that is there.
+    /// The writing may end after any part. The health before the changes moves no
+    /// `ModifyIndex` of a deployment ([`DeploymentWrites::more`]), so the changes
+    /// still apply, and a watcher that starts from the state decides on the health
+    /// that is there.
     #[must_use]
     pub fn parts(self) -> Vec<Self> {
         let mut by_deployment: IndexMap<String, Self> = IndexMap::new();
@@ -245,6 +251,7 @@ impl DeploymentWrites {
         };
         let health = health.map(|c| Self {
             alloc_health: c.to_vec(),
+            more: true,
             ..Self::default()
         });
         health.chain([shared]).chain(changes).collect()
@@ -372,11 +379,13 @@ impl Group<'_> {
     }
 }
 
-fn health(alloc: &Allocation) -> Option<bool> {
+/// The health of `alloc` in its deployment, once it is known.
+pub(crate) fn health(alloc: &Allocation) -> Option<bool> {
     alloc.deployment_status.as_deref().and_then(|d| d.healthy)
 }
 
-fn canary(alloc: &Allocation) -> bool {
+/// Whether `alloc` is a canary of its deployment.
+pub(crate) fn canary(alloc: &Allocation) -> bool {
     alloc.deployment_status.as_deref().is_some_and(|d| d.canary)
 }
 

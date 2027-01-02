@@ -1253,6 +1253,7 @@ fn small_writes_stay_whole() {
         updates: vec![promoting("d1", 1), promoting("d2", 1)],
         alloc_health: reports(3),
         evals: vec![eval_of("e2", "d2"), eval_of("e3", "d3")],
+        more: false,
     };
     for writes in [small, DeploymentWrites::default()] {
         assert_eq!(writes.clone().parts(), [writes]);
@@ -1279,6 +1280,7 @@ fn large_writes_are_split_into_parts() {
         updates,
         alloc_health: reports(10_001),
         evals,
+        more: false,
     };
     let parts = writes.clone().parts();
     let sizes: Vec<_> = parts
@@ -1298,6 +1300,8 @@ fn large_writes_are_split_into_parts() {
             (0, 0, 1),
         ]
     );
+    let more: Vec<_> = parts.iter().map(|p| p.more).collect();
+    assert_eq!(more, [true, true, false, false, false, false, false]);
     let health: Vec<_> = parts.iter().flat_map(|p| p.alloc_health.clone()).collect();
     assert_eq!(health, writes.alloc_health);
     let first = &parts[2];

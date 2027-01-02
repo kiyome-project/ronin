@@ -204,6 +204,7 @@ fn every_write() -> Vec<Write> {
                 at: at(1_767_225_603),
             }],
             evals: vec![Arc::new(eval("e9"))],
+            more: true,
         }),
         Write::Register {
             job: Box::new(job()),
