@@ -1,6 +1,6 @@
 # Migrate token
 
-Status: from Nomad v1.6.5, written 2027-01-02 (OQ-04). That 2.0.7 still makes the token in this way is not confirmed (§5).
+Status: from Nomad v1.6.5, written 2027-01-02 (OQ-04). Nomad 2.0.7 makes the token in the same way (§5).
 
 A group with `ephemeral_disk { migrate = true }` takes its data along when it moves to another node. The server gives the new node a token for the old allocation, in `MigrateTokens` of the answer to `Node.GetClientAllocs`.
 
@@ -89,4 +89,6 @@ All values are made up. Computed with Python's standard library, `base64.urlsafe
 | Key of the map | the ID of the replacement | the same |
 | Who gets it | the node with the replacement | the same; the node that loses the allocation gets none |
 
-No difference was seen. *Open:* the recording kept the kind of the token only, not its value. So the hash, its key and its message cannot be known for 2.0.7 from it, nor how 2.0.7 compares, nor each condition of §2. Only a 2.0.7 client that checks a token made by §1, or a token of a 2.0.7 server computed again from the recorded IDs, would show it.
+No difference was seen. The fixture keeps the kind of a token only, but the raw runs that it was made from (`migrates` and `replaces`, each twice) have the values: 20 different tokens of 2.0.7 servers were computed again by §1 on 2027-01-02, and all agree. The key was the `SecretID` with which the other node had registered, the message the `PreviousAllocation` of the allocation whose ID is the key of the map.
+
+*Open:* how 2.0.7 compares a token (§3), and each condition of §2, were not recorded.
