@@ -448,10 +448,10 @@ Its own secret, its identity and an empty one are taken ("How identities are ren
 | `pending` | `No tasks have started` | `State` `pending`, before its first start and while a restart waits; in the second case with `StartedAt`, `LastRestart` and `Restarts` of 1 and more |
 | `running` | `Tasks are running` | `running` |
 | `failed` | `Failed tasks` | `dead` with `Failed` true; `StartedAt` is the zero time if it never ran |
-| `complete` | `All tasks have completed` | `dead` with `Failed` false. Here all were stopped, and ended with exit code 130. In a later run one was stopped while its restart waited: its last event was `Killing`, without a `Terminated` or `Killed` after it. The batch job of `client-interop.sh` ended by itself: `Terminated` with exit code 0 was the last event |
+| `complete` | `All tasks have completed` | `dead` with `Failed` false. Here all were stopped, and ended with exit code 130, or with 0 in `replaces`, whose task ends itself when it is told to stop. In `replaces` a client was also killed and started again with a task that the server had given up: its last events were `Failed Restoring Task` and `Killing`, without a `Terminated` or `Killed` after them. In a later run one was stopped while its restart waited: its last event was `Killing`, without a `Terminated` or `Killed` after it. The batch job of `client-interop.sh` ended by itself: `Terminated` with exit code 0 was the last event |
 
 - **`TaskStates`** has for each task `State`, `Failed`, `Restarts`, `StartedAt`, `FinishedAt`, `LastRestart`, `Paused` and `Events`. Each update repeats the earlier events. None had more than 10; in `waits`, which had more, the oldest were gone.
-- **An event** always has the same 24 fields, zero where they say nothing. `DisplayMessage` comes from the client. `Details` has strings, most of which repeat a field of the event; the `oom_killed` of `Terminated` is in no field. Seen (`task_event_filled`): `Received`, `Task Setup`, `Started`, `Driver Failure`, `Terminated`, `Restarting`, `Not Restarting`, `Killing`, `Killed`, `Alloc Unhealthy` and `Reconnected`.
+- **An event** always has the same 24 fields, zero where they say nothing. `DisplayMessage` comes from the client. `Details` has strings, most of which repeat a field of the event; the `oom_killed` of `Terminated` is in no field. Seen (`task_event_filled`): `Received`, `Task Setup`, `Started`, `Driver Failure`, `Terminated`, `Restarting`, `Not Restarting`, `Killing`, `Killed`, `Alloc Unhealthy`, `Reconnected` and, in `replaces` only, `Failed Restoring Task`.
 
 **Tasks that fail** (run `fails`, one client):
 
@@ -505,7 +505,7 @@ Runs `replaces` and `asks` of `devenv/scripts/alloc-interop.sh`, each made twice
 |---|---|---|---|---|---|
 | 1 | `Alloc.GetAlloc` with the `PreviousAllocation` | false | 0 | 0 | to 3 if that allocation has ended, or if there is none (`Alloc` nil); else to 2 |
 | 2 | the same | true | the `Index` of the answer before | 0 the first time, then 5 minutes | asks again after each answer, until the allocation has ended |
-| 3 | `Alloc.GetAlloc` once more | false | 0 | 0 | starts the task without `migrate`; else to 4 |
+| 3 | `Alloc.GetAlloc` once more | false | 0 | 0 | without `migrate`, or if there is none (`Alloc` nil), starts the task; else to 4 |
 | 4 | `Node.GetNode` with the `NodeID` of that allocation; `SecretID` is empty | true | 0 | 0 | starts the task once it has the data. No call to the server brings them |
 
 - **What counts as ended** is the `ClientStatus`: `complete`, `failed`, `lost` and `unknown` were seen to end the wait, `running` not, also with the `DesiredStatus` `stop`. So a drained allocation is waited for until its own client has reported the end, and a lost one not at all.
@@ -518,7 +518,7 @@ Runs `replaces` and `asks` of `devenv/scripts/alloc-interop.sh`, each made twice
 | `failed-plain`, `failed-both` | failed; its node had become ineligible | starts at once; with `migrate` it has the data |
 | `lost-plain`, and `down-plain` and others in `lost` | `lost`, or `unknown`: its node is gone | starts at once |
 | `lost-both` | `lost`, its client killed, with `migrate` | starts without the data, 14 s after the answer about the node, both times |
-| `silent-both` | `lost`, its client paused, so that it takes a connection and never answers, with `migrate` | stays `pending`, without another question to the server, for the 4 minutes that the client was paused. It started, with the data, once that client went on |
+| `silent-both` | `lost`, its client paused, so that it takes a connection and never answers, with `migrate` | stays `pending`, without another question to the server, while the client was paused, about 4 min 40 s. It started, with the data, once that client went on, 256 s and 261 s after the answer about the node |
 
 **An answer that helps the client less:**
 
@@ -526,10 +526,10 @@ Runs `replaces` and `asks` of `devenv/scripts/alloc-interop.sh`, each made twice
 |---|---|---|
 | `unknown-plain`, `unknown-both` | `Alloc.GetAlloc` is asked for an ID that no allocation has (the proxy had renamed the `PreviousAllocation`): no error, `Alloc` is nil | starts at once, with an empty disk, also with `migrate`; the client does not ask for a node. Here the one before it was still running |
 | `no-node-both` | `Node.GetNode` is asked for an ID that no node has: no error, `Node` is nil | starts at once, with an empty disk |
-| `error-plain`, `error-both` | an error for each `Alloc.GetAlloc` | stays `pending`. The client asks the same question again after 31 s to 57 s (16 times). Once the errors were gone it went on with the next question, and started |
-| `node-error-both` | an error for each `Node.GetNode` | the same: `pending`, and the same question again after as long |
+| `error-plain`, `error-both` | an error for each `Alloc.GetAlloc` | stays `pending`. The client asks the same question again after 31 s to 57 s (11 times). Once the errors were gone it went on with the next question, and started |
+| `node-error-both` | an error for each `Node.GetNode` | the same: `pending`, and the same question again after 31 s to 52 s (5 times) |
 
-So an error holds a replacement back for as long as it lasts, and nil lets it start. A server that will never have the allocation or the node must answer nil, not an error.
+So nil as the answer to the first question, or to the one about the node, lets a replacement start. An error for either held it back for as long as it lasted, here about 2 min 20 s, and then until the client asked again. Neither was recorded for the second question, while the client waits: not an allocation that is purged or collected meanwhile, and not an error. A server that will never have the allocation or the node has to answer the first question and the one about the node with nil, not with an error.
 
 **What the server answers** to a made-up node that asks for its own allocation, for itself, and for IDs that nothing has (`asks`). `AuthToken` was its secret, or its identity in the cases `-by-identity`; the answers were the same.
 
@@ -776,8 +776,9 @@ A rejection has the fields of the entry and `Reason`.
 | `batch` and `system` jobs on a node that is away, canaries, `max_client_disconnect`, `stop_on_client_after`, a drain that finds no place for more than one allocation or for a `batch` job (for one service it is recorded: §4, "A client with ronin as its server") | M3b; the client's side M6 | recording |
 | Why `reconnect` ends as `failed`, with a `max-plan-attempts` after it, in some cases and not in others | M3b: the end is the same, so ronin can do without | older source |
 | What `best_score` compares | M3b | recording, with nodes that differ clearly; else older source |
+| While a client waits for the allocation before its own: nil, since that one is purged or collected meanwhile, and an error | M3b | recording, as `replaces` |
 | `Alloc.GetAlloc` or `Node.GetNode` without an answer; a client that is restarted while it waits for the allocation before its own; a replacement that is stopped while the client gets errors | M3b | recording, as `replaces` |
-| How long a client waits for the data of a node that takes the connection and never answers, beyond the 4 minutes seen | M3b, with the migration of data; M5 for ronin's client | recording |
+| How long a client waits for the data of a node that takes the connection and never answers, beyond the 4 min 20 s seen | M3b, with the migration of data; M5 for ronin's client | recording |
 | How a migrate token is made | M3b | older source |
 | `Alloc.SignIdentities` that fails for a client with a right identity: does it try again, and when | M3b | recording, with the proxy's mode `fail` |
 | Whether a client sends calls with an empty token after refusals other than the one after a purge. After a heartbeat refused for an identity that ran out none was seen (`away`), and its registration was taken at once | M3b | recording, with the proxy's mode `fail`, so that the registration is refused too |

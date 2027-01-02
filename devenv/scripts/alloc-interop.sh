@@ -388,7 +388,7 @@ run_replaces() {
 }
 
 another() { job_on node-1 ".Job.ID = \"$1\" | .Job.Name = .Job.ID"; }
-eligible() { api "node/00000000-0000-4000-8000-00000000000$1/eligibility" -X PUT -d '{"Eligibility": "ineligible"}' >/dev/null; }
+ineligible() { api "node/00000000-0000-4000-8000-00000000000$1/eligibility" -X PUT -d '{"Eligibility": "ineligible"}' >/dev/null; }
 run_asks() {
   local ON waiting
   "$ROOT/dev" cargo build -q --locked -p xtask
@@ -422,10 +422,10 @@ run_asks() {
   calls beats null
   sleep 3
   at "another node"
-  eligible 2
+  ineligible 2
   sleep 3
   at "the node"
-  eligible 1
+  ineligible 1
   wait "$waiting"
 }
 

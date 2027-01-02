@@ -158,7 +158,8 @@ if $run == "updates" then {updates:
         Index: (.Index as $i | if $i == (.Alloc // .Node).ModifyIndex then "the ModifyIndex of it"
             elif $i == $last then "that of the last write to any" elif $i > $last then "that of a later write" else "another" end),
         SecretID: .Node.SecretID?, identities: (.Alloc | if . then has("SignedIdentities") else null end)} | with_entries(select(.value != null))) end),
-      came: (if $name | endswith("-waits") then ($marks[] | select(.what == "waiting") | .at) as $from
+      # Without a higher index it was the time that ended the wait.
+      came: (if ($name | endswith("-waits")) and $g.answer.Index > .body.MinQueryIndex then ($marks[] | select(.what == "waiting") | .at) as $from
           # The calls start a moment after the mark.
           | "with a write: " + ([$marks[] | select(.what != "end" and .at - $from <= $g.ms + 1000)][-1].what)
         elif $g.ms < 1000 then "at once" else "after MaxQueryTime and up to a sixteenth more" end)}}) | from_entries)
